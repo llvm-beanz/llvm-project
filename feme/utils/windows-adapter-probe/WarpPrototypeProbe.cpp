@@ -16034,6 +16034,1234 @@ void main(uint3 Id : SV_DispatchThreadID) {
   return Result;
 }
 
+// The binding under test in the range-flag matrix. Table kinds come first;
+// the last three are root descriptors.
+enum class RangeFlagKind : UINT {
+  CBV,
+  BufferSRV,
+  TextureSRV,
+  BufferUAV,
+  TextureUAV,
+  Sampler,
+  RootCBV,
+  RootSRV,
+  RootUAV,
+};
+
+const char *rangeFlagKindName(RangeFlagKind Kind) {
+  static const char *const Names[] = {
+      "CBV table",        "buffer SRV table",  "texture SRV table",
+      "buffer UAV table", "texture UAV table", "sampler table",
+      "root CBV",         "root SRV",          "root UAV"};
+  return Names[UINT(Kind)];
+}
+
+bool isRootRangeFlagKind(RangeFlagKind Kind) {
+  return Kind >= RangeFlagKind::RootCBV;
+}
+
+bool isUAVRangeFlagKind(RangeFlagKind Kind) {
+  return Kind == RangeFlagKind::BufferUAV ||
+         Kind == RangeFlagKind::TextureUAV || Kind == RangeFlagKind::RootUAV;
+}
+
+bool isTextureRangeFlagKind(RangeFlagKind Kind) {
+  return Kind == RangeFlagKind::TextureSRV || Kind == RangeFlagKind::TextureUAV;
+}
+
+// Upload-heap kinds take late CPU data writes directly; the others copy from
+// a late-written staging region inside the dispatch list.
+bool isUploadRangeFlagKind(RangeFlagKind Kind) {
+  return Kind == RangeFlagKind::CBV || Kind == RangeFlagKind::BufferSRV ||
+         Kind == RangeFlagKind::RootCBV || Kind == RangeFlagKind::RootSRV;
+}
+
+HRESULT createRangeFlagRoot(ID3D12Device *Device, RangeFlagKind Kind,
+                            bool Legacy, UINT Flags,
+                            ComPtr<ID3D12RootSignature> &Root) {
+  const bool Sampler = Kind == RangeFlagKind::Sampler;
+  const D3D12_DESCRIPTOR_RANGE_TYPE Type =
+      Kind == RangeFlagKind::CBV ? D3D12_DESCRIPTOR_RANGE_TYPE_CBV
+      : Kind == RangeFlagKind::BufferSRV || Kind == RangeFlagKind::TextureSRV
+          ? D3D12_DESCRIPTOR_RANGE_TYPE_SRV
+      : Sampler ? D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER
+                : D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+  const UINT Register = isUAVRangeFlagKind(Kind) ? 1 : 0;
+  D3D12_DESCRIPTOR_RANGE Ranges[2] = {
+      {Type, 1, Register, 0, 0}, {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0}};
+  D3D12_DESCRIPTOR_RANGE1 Ranges1[2] = {
+      {Type, 1, Register, 0, static_cast<D3D12_DESCRIPTOR_RANGE_FLAGS>(Flags),
+       0},
+      {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0,
+       D3D12_DESCRIPTOR_RANGE_FLAG_NONE, 0}};
+  D3D12_ROOT_PARAMETER Parameters[4]{};
+  D3D12_ROOT_PARAMETER1 Parameters1[4]{};
+  Parameters[0].ParameterType = Parameters1[0].ParameterType =
+      D3D12_ROOT_PARAMETER_TYPE_UAV;
+  Parameters[0].Descriptor = {0, 0};
+  Parameters1[0].Descriptor = {0, 0, D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE};
+  Parameters[1].ParameterType = Parameters1[1].ParameterType =
+      D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+  Parameters[1].Constants = Parameters1[1].Constants = {7, 0, 3};
+  if (isRootRangeFlagKind(Kind)) {
+    Parameters[2].ParameterType = Parameters1[2].ParameterType =
+        Kind == RangeFlagKind::RootCBV   ? D3D12_ROOT_PARAMETER_TYPE_CBV
+        : Kind == RangeFlagKind::RootSRV ? D3D12_ROOT_PARAMETER_TYPE_SRV
+                                         : D3D12_ROOT_PARAMETER_TYPE_UAV;
+    Parameters[2].Descriptor = {Register, 0};
+    Parameters1[2].Descriptor = {
+        Register, 0, static_cast<D3D12_ROOT_DESCRIPTOR_FLAGS>(Flags)};
+  } else {
+    Parameters[2].ParameterType = Parameters1[2].ParameterType =
+        D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    Parameters[2].DescriptorTable = {1, &Ranges[0]};
+    Parameters1[2].DescriptorTable = {1, &Ranges1[0]};
+  }
+  Parameters[3].ParameterType = Parameters1[3].ParameterType =
+      D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Parameters[3].DescriptorTable = {1, &Ranges[1]};
+  Parameters1[3].DescriptorTable = {1, &Ranges1[1]};
+  const UINT Count = Sampler ? 4 : 3;
+  D3D12_VERSIONED_ROOT_SIGNATURE_DESC Desc{};
+  if (Legacy) {
+    Desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_0;
+    Desc.Desc_1_0 = {Count, Parameters, 0, nullptr,
+                     D3D12_ROOT_SIGNATURE_FLAG_NONE};
+  } else {
+    Desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+    Desc.Desc_1_1 = {Count, Parameters1, 0, nullptr,
+                     D3D12_ROOT_SIGNATURE_FLAG_NONE};
+  }
+  ComPtr<ID3DBlob> Blob, Errors;
+  HRESULT Result = D3D12SerializeVersionedRootSignature(&Desc, &Blob, &Errors);
+  if (FAILED(Result))
+    return Result;
+  return Device->CreateRootSignature(
+      0, Blob->GetBufferPointer(), Blob->GetBufferSize(),
+      IID_PPV_ARGS(Root.ReleaseAndGetAddressOf()));
+}
+
+// Executes every legal descriptor-range and root-descriptor flag set against
+// each view kind and checks that the runtime rejects the illegal ones.
+// Volatile descriptors are written after recording, non-DATA_STATIC data is
+// written after recording, and buffer views keep bounds checks for every
+// flag set, as stock WARP always does.
+HRESULT exerciseRangeFlags(ID3D12Device *Device) {
+  constexpr char ShaderSource[] = R"(
+RWByteAddressBuffer Out : register(u0);
+cbuffer Args : register(b7) { uint Slot; uint Phase; uint ReadOnly; };
+#if KIND == 0 || KIND == 6
+cbuffer Input : register(b0) { uint4 Value; };
+#define READ0 Value.z
+#define READ1 Value.w
+#elif KIND == 1
+Buffer<uint> Input : register(t0);
+#define READ0 Input[1]
+#define READ1 Input[4]
+#elif KIND == 2
+Texture2D<uint> Input : register(t0);
+#define READ0 Input.Load(int3(1, 0, 0))
+#define READ1 Input.Load(int3(2, 0, 0))
+#elif KIND == 3
+RWStructuredBuffer<uint> Input : register(u1);
+#define READ0 Input[1]
+#define READ1 Input[4]
+#define WRITE(V) Input[1] = V; Input[4] = 0x5157
+#elif KIND == 4
+RWTexture2D<uint> Input : register(u1);
+#define READ0 Input[uint2(1, 0)]
+#define READ1 Input[uint2(2, 0)]
+#define WRITE(V) Input[uint2(1, 0)] = V; Input[uint2(2, 1)] = 0x5157
+#elif KIND == 5
+Texture2D<float> Image : register(t0);
+SamplerState Input : register(s0);
+#define READ0 asuint(Image.SampleLevel(Input, float2(1.25, 0.5), 0))
+#define READ1 asuint(Image.SampleLevel(Input, float2(0.25, 0.5), 0))
+#elif KIND == 7
+ByteAddressBuffer Input : register(t0);
+#define READ0 Input.Load(8)
+#define READ1 Input.Load(12)
+#else
+RWByteAddressBuffer Input : register(u1);
+#define READ0 Input.Load(8)
+#define READ1 Input.Load(12)
+#define WRITE(V) Input.Store(8, V)
+#endif
+[numthreads(1, 1, 1)] void main() {
+  uint V = READ0;
+  Out.Store2(Slot * 16 + Phase * 8, uint2(V, READ1));
+#ifdef WRITE
+  if (!ReadOnly) {
+    WRITE(V + 0x100);
+  }
+#endif
+}
+)";
+  D3D12_FEATURE_DATA_ROOT_SIGNATURE Support{D3D_ROOT_SIGNATURE_VERSION_1_1};
+  HRESULT Result =
+      report("Query range-flag root-signature version",
+             Device->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE, &Support,
+                                         sizeof(Support)));
+  if (FAILED(Result))
+    return Result;
+  if (Support.HighestVersion < D3D_ROOT_SIGNATURE_VERSION_1_1)
+    return report("Range flags require Root Signature 1.1", E_FAIL);
+
+  constexpr UINT DV = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
+  constexpr UINT Data = D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE;
+  constexpr UINT WhileSet =
+      D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC_WHILE_SET_AT_EXECUTE;
+  constexpr UINT Static = D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC;
+  constexpr UINT Bounds =
+      D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_STATIC_KEEPING_BUFFER_BOUNDS_CHECKS;
+  struct Config {
+    bool Legacy;
+    UINT Flags;
+  };
+  const Config TableConfigs[] = {{true, 0},
+                                 {false, 0},
+                                 {false, DV},
+                                 {false, Data},
+                                 {false, WhileSet},
+                                 {false, Static},
+                                 {false, DV | Data},
+                                 {false, DV | WhileSet},
+                                 {false, Bounds},
+                                 {false, Bounds | Data},
+                                 {false, Bounds | WhileSet},
+                                 {false, Bounds | Static}};
+  const Config SamplerConfigs[] = {{true, 0}, {false, 0}, {false, DV}};
+  const Config RootConfigs[] = {
+      {true, 0}, {false, 0}, {false, Data}, {false, WhileSet}, {false, Static}};
+  struct Case {
+    RangeFlagKind Kind;
+    bool Legacy;
+    UINT Flags;
+  };
+  std::vector<Case> Cases, Invalid;
+  for (UINT K = 0; K <= UINT(RangeFlagKind::RootUAV); ++K) {
+    auto Kind = static_cast<RangeFlagKind>(K);
+    if (Kind == RangeFlagKind::Sampler) {
+      for (const Config &C : SamplerConfigs)
+        Cases.push_back({Kind, C.Legacy, C.Flags});
+      for (UINT Flags : {Data, WhileSet, Static, Bounds, DV | Data})
+        Invalid.push_back({Kind, false, Flags});
+    } else if (isRootRangeFlagKind(Kind)) {
+      for (const Config &C : RootConfigs)
+        Cases.push_back({Kind, C.Legacy, C.Flags});
+      for (UINT Flags : {Data | Static, WhileSet | Static})
+        Invalid.push_back({Kind, false, Flags});
+    } else {
+      for (const Config &C : TableConfigs)
+        Cases.push_back({Kind, C.Legacy, C.Flags});
+      for (UINT Flags : {DV | Static, DV | Bounds, Data | Static})
+        Invalid.push_back({Kind, false, Flags});
+    }
+  }
+
+  // Runtime and driver validation must refuse illegal flag sets without
+  // removing the device.
+  for (const Case &C : Invalid) {
+    ComPtr<ID3D12RootSignature> Root;
+    if (SUCCEEDED(
+            createRangeFlagRoot(Device, C.Kind, C.Legacy, C.Flags, Root)) ||
+        Root) {
+      std::fprintf(stderr, "Range flags: %s flags 0x%x were accepted\n",
+                   rangeFlagKindName(C.Kind), C.Flags);
+      return report("Illegal range flags accepted", E_FAIL);
+    }
+  }
+  Result = report("Device state after illegal range flags",
+                  Device->GetDeviceRemovedReason());
+  if (FAILED(Result))
+    return Result;
+
+  const UINT CaseCount = UINT(Cases.size());
+  ComPtr<ID3DBlob> Shaders[9];
+  for (UINT K = 0; K < 9; ++K) {
+    std::string Kind = std::to_string(K);
+    const D3D_SHADER_MACRO Defines[] = {{"KIND", Kind.c_str()},
+                                        {nullptr, nullptr}};
+    ComPtr<ID3DBlob> Errors;
+    Result = D3DCompile(ShaderSource, sizeof(ShaderSource) - 1, "range flags",
+                        Defines, nullptr, "main", "cs_5_1", 0, 0, &Shaders[K],
+                        &Errors);
+    if (FAILED(Result)) {
+      if (Errors)
+        std::fprintf(stderr, "%.*s\n", int(Errors->GetBufferSize()),
+                     static_cast<const char *>(Errors->GetBufferPointer()));
+      return report("Compile range-flag shader", Result);
+    }
+  }
+  std::vector<ComPtr<ID3D12RootSignature>> Roots(CaseCount);
+  std::vector<ComPtr<ID3D12PipelineState>> Pipelines(CaseCount);
+  for (UINT I = 0; I < CaseCount; ++I) {
+    const Case &C = Cases[I];
+    Result = createRangeFlagRoot(Device, C.Kind, C.Legacy, C.Flags, Roots[I]);
+    if (FAILED(Result)) {
+      std::fprintf(stderr, "Range flags: %s %s flags 0x%x rejected\n",
+                   rangeFlagKindName(C.Kind), C.Legacy ? "1.0" : "1.1",
+                   C.Flags);
+      return report("Create range-flag root", Result);
+    }
+    D3D12_COMPUTE_PIPELINE_STATE_DESC PipelineDesc{};
+    PipelineDesc.pRootSignature = Roots[I].Get();
+    ID3DBlob *Shader = Shaders[UINT(C.Kind)].Get();
+    PipelineDesc.CS = {Shader->GetBufferPointer(), Shader->GetBufferSize()};
+    Result = report("Create range-flag pipeline",
+                    Device->CreateComputePipelineState(
+                        &PipelineDesc, IID_PPV_ARGS(&Pipelines[I])));
+    if (FAILED(Result))
+      return Result;
+  }
+
+  constexpr UINT RegionBytes = 256, StagingBytes = 512, Words = 64;
+  const UINT DecoyStaging = CaseCount * StagingBytes;
+  const UINT ImageStaging = DecoyStaging + StagingBytes;
+  const UINT OutBytes = CaseCount * 16;
+  const UINT BufferReadback = OutBytes;
+  const UINT TextureReadback =
+      (BufferReadback + CaseCount * RegionBytes + StagingBytes - 1) /
+      StagingBytes * StagingBytes;
+  const UINT ReadbackBytes = TextureReadback + CaseCount * StagingBytes;
+  D3D12_HEAP_PROPERTIES Heap{};
+  D3D12_RESOURCE_DESC BufferDesc{};
+  BufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  BufferDesc.Height = BufferDesc.DepthOrArraySize = BufferDesc.MipLevels = 1;
+  BufferDesc.SampleDesc.Count = 1;
+  BufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  auto CreateBuffer = [&](D3D12_HEAP_TYPE Type, UINT Bytes,
+                          D3D12_RESOURCE_STATES State,
+                          ComPtr<ID3D12Resource> &Buffer) {
+    Heap.Type = Type;
+    BufferDesc.Width = Bytes;
+    BufferDesc.Flags = Type == D3D12_HEAP_TYPE_DEFAULT
+                           ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                           : D3D12_RESOURCE_FLAG_NONE;
+    return Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE,
+                                           &BufferDesc, State, nullptr,
+                                           IID_PPV_ARGS(&Buffer));
+  };
+  auto CreateTexture = [&](DXGI_FORMAT Format, UINT Width, UINT Height,
+                           bool UAV, ComPtr<ID3D12Resource> &Texture) {
+    D3D12_RESOURCE_DESC Desc{};
+    Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    Desc.Width = Width;
+    Desc.Height = Height;
+    Desc.DepthOrArraySize = Desc.MipLevels = 1;
+    Desc.Format = Format;
+    Desc.SampleDesc.Count = 1;
+    Desc.Flags = UAV ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                     : D3D12_RESOURCE_FLAG_NONE;
+    Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    return Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                           D3D12_RESOURCE_STATE_COPY_DEST,
+                                           nullptr, IID_PPV_ARGS(&Texture));
+  };
+  ComPtr<ID3D12Resource> Inputs, DecoyInputs, Staging, UAVBuffer, DecoyUAV, Out,
+      Readback, DecoySRVTexture, DecoyUAVTexture, Image;
+  std::vector<ComPtr<ID3D12Resource>> Textures(CaseCount);
+  Result = CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, CaseCount * RegionBytes,
+                        D3D12_RESOURCE_STATE_GENERIC_READ, Inputs);
+  if (SUCCEEDED(Result))
+    Result = CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, RegionBytes,
+                          D3D12_RESOURCE_STATE_GENERIC_READ, DecoyInputs);
+  if (SUCCEEDED(Result))
+    Result = CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, ImageStaging + StagingBytes,
+                          D3D12_RESOURCE_STATE_GENERIC_READ, Staging);
+  if (SUCCEEDED(Result))
+    Result = CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, CaseCount * RegionBytes,
+                          D3D12_RESOURCE_STATE_COPY_DEST, UAVBuffer);
+  if (SUCCEEDED(Result))
+    Result = CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, RegionBytes,
+                          D3D12_RESOURCE_STATE_COPY_DEST, DecoyUAV);
+  if (SUCCEEDED(Result))
+    Result = CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, OutBytes,
+                          D3D12_RESOURCE_STATE_UNORDERED_ACCESS, Out);
+  if (SUCCEEDED(Result))
+    Result = CreateBuffer(D3D12_HEAP_TYPE_READBACK, ReadbackBytes,
+                          D3D12_RESOURCE_STATE_COPY_DEST, Readback);
+  if (SUCCEEDED(Result))
+    Result = CreateTexture(DXGI_FORMAT_R32_UINT, 2, 2, false, DecoySRVTexture);
+  if (SUCCEEDED(Result))
+    Result = CreateTexture(DXGI_FORMAT_R32_UINT, 2, 2, true, DecoyUAVTexture);
+  if (SUCCEEDED(Result))
+    Result = CreateTexture(DXGI_FORMAT_R32_FLOAT, 2, 1, false, Image);
+  for (UINT I = 0; I < CaseCount && SUCCEEDED(Result); ++I)
+    if (isTextureRangeFlagKind(Cases[I].Kind))
+      Result = CreateTexture(DXGI_FORMAT_R32_UINT, 2, 2,
+                             Cases[I].Kind == RangeFlagKind::TextureUAV,
+                             Textures[I]);
+  if (FAILED(Result))
+    return report("Create range-flag resources", Result);
+
+  UINT *InputWords = nullptr, *DecoyWords = nullptr;
+  unsigned char *StagingBytesPtr = nullptr;
+  D3D12_RANGE NoRead{};
+  Result = Inputs->Map(0, &NoRead, reinterpret_cast<void **>(&InputWords));
+  if (SUCCEEDED(Result))
+    Result =
+        DecoyInputs->Map(0, &NoRead, reinterpret_cast<void **>(&DecoyWords));
+  if (SUCCEEDED(Result))
+    Result =
+        Staging->Map(0, &NoRead, reinterpret_cast<void **>(&StagingBytesPtr));
+  if (FAILED(Result) || !InputWords || !DecoyWords || !StagingBytesPtr)
+    return report("Map range-flag uploads", FAILED(Result) ? Result : E_FAIL);
+
+  auto RealValue = [](UINT I) { return 0x10000u * (I + 1) + 0x1234u; };
+  auto StaleValue = [](UINT I) { return 0x5000000u | (I << 8); };
+  auto GuardWord = [](UINT I, UINT W) { return 0xBAD00000u | (I << 8) | W; };
+  auto BufferWord = [&](UINT I, UINT W, UINT V) {
+    return W == 2 ? V : W == 3 ? V ^ 0xFFFFu : GuardWord(I, W);
+  };
+  // Texel (1, 0) holds the value; the rest are guards.
+  auto TexelWord = [&](UINT I, UINT X, UINT Y, UINT V) {
+    return X == 1 && Y == 0 ? V : GuardWord(I, 0x80 | (Y << 4) | X);
+  };
+  auto WriteData = [&](UINT I, bool Real) {
+    const UINT V = Real ? RealValue(I) : StaleValue(I);
+    const RangeFlagKind Kind = Cases[I].Kind;
+    if (isUploadRangeFlagKind(Kind)) {
+      for (UINT W = 0; W < Words; ++W)
+        InputWords[I * Words + W] = BufferWord(I, W, V);
+    } else if (isTextureRangeFlagKind(Kind)) {
+      for (UINT Y = 0; Y < 2; ++Y)
+        for (UINT X = 0; X < 2; ++X) {
+          UINT Word = TexelWord(I, X, Y, V);
+          std::memcpy(StagingBytesPtr + I * StagingBytes + Y * 256 + X * 4,
+                      &Word, sizeof(Word));
+        }
+    } else if (Kind != RangeFlagKind::Sampler) {
+      for (UINT W = 0; W < Words; ++W) {
+        UINT Word = BufferWord(I, W, V);
+        std::memcpy(StagingBytesPtr + I * StagingBytes + W * 4, &Word,
+                    sizeof(Word));
+      }
+    }
+  };
+  auto DataStatic = [&](const Case &C) {
+    return !C.Legacy && (C.Flags & Static);
+  };
+  auto DescriptorsVolatile = [&](const Case &C) {
+    return C.Legacy || (C.Flags & DV);
+  };
+  auto ReadOnly = [&](const Case &C) {
+    return isUAVRangeFlagKind(C.Kind) && !C.Legacy &&
+           (C.Flags & (WhileSet | Static));
+  };
+  for (UINT W = 0; W < Words; ++W) {
+    UINT Word = 0xDEC00000u | W;
+    DecoyWords[W] = Word;
+    std::memcpy(StagingBytesPtr + DecoyStaging + W * 4, &Word, sizeof(Word));
+    std::memcpy(StagingBytesPtr + DecoyStaging + 256 + W * 4, &Word,
+                sizeof(Word));
+  }
+  const float ImageTexels[] = {1.0f, 2.0f};
+  std::memcpy(StagingBytesPtr + ImageStaging, ImageTexels, sizeof(ImageTexels));
+  for (UINT I = 0; I < CaseCount; ++I)
+    WriteData(I, DataStatic(Cases[I]));
+
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  ComPtr<ID3D12Fence> Fence;
+  ComPtr<ID3D12DescriptorHeap> Views, CPUViews, Samplers, CPUSamplers;
+  Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandAllocator(QueueDesc.Type,
+                                            IID_PPV_ARGS(&Allocator));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                       nullptr, IID_PPV_ARGS(&List));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+  D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{
+      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, CaseCount + 1,
+      D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  if (SUCCEEDED(Result))
+    Result = Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Views));
+  HeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&CPUViews));
+  HeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
+  HeapDesc.NumDescriptors = CaseCount;
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&CPUSamplers));
+  HeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Samplers));
+  if (FAILED(Result))
+    return report("Create range-flag command objects", Result);
+  const UINT ViewStride = Device->GetDescriptorHandleIncrementSize(
+      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+  const UINT SamplerStride = Device->GetDescriptorHandleIncrementSize(
+      D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+  auto ViewSlot = [&](ID3D12DescriptorHeap *Heap, UINT I) {
+    auto Handle = Heap->GetCPUDescriptorHandleForHeapStart();
+    Handle.ptr += SIZE_T(I) * ViewStride;
+    return Handle;
+  };
+  auto SamplerSlot = [&](ID3D12DescriptorHeap *Heap, UINT I) {
+    auto Handle = Heap->GetCPUDescriptorHandleForHeapStart();
+    Handle.ptr += SIZE_T(I) * SamplerStride;
+    return Handle;
+  };
+  // Writes the descriptor of case I, or its decoy, into Slot.
+  auto CreateDescriptor = [&](UINT I, bool Decoy,
+                              D3D12_CPU_DESCRIPTOR_HANDLE Slot) {
+    switch (Cases[I].Kind) {
+    case RangeFlagKind::CBV: {
+      D3D12_CONSTANT_BUFFER_VIEW_DESC Desc{
+          Decoy ? DecoyInputs->GetGPUVirtualAddress()
+                : Inputs->GetGPUVirtualAddress() + I * RegionBytes,
+          RegionBytes};
+      Device->CreateConstantBufferView(&Desc, Slot);
+      break;
+    }
+    case RangeFlagKind::BufferSRV: {
+      D3D12_SHADER_RESOURCE_VIEW_DESC Desc{};
+      Desc.Format = DXGI_FORMAT_R32_UINT;
+      Desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+      Desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+      Desc.Buffer.FirstElement = Decoy ? 1 : I * Words + 1;
+      Desc.Buffer.NumElements = 4;
+      Device->CreateShaderResourceView(Decoy ? DecoyInputs.Get() : Inputs.Get(),
+                                       &Desc, Slot);
+      break;
+    }
+    case RangeFlagKind::TextureSRV: {
+      D3D12_SHADER_RESOURCE_VIEW_DESC Desc{};
+      Desc.Format = DXGI_FORMAT_R32_UINT;
+      Desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+      Desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+      Desc.Texture2D.MipLevels = 1;
+      Device->CreateShaderResourceView(
+          Decoy ? DecoySRVTexture.Get() : Textures[I].Get(), &Desc, Slot);
+      break;
+    }
+    case RangeFlagKind::BufferUAV: {
+      D3D12_UNORDERED_ACCESS_VIEW_DESC Desc{};
+      Desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+      Desc.Buffer.FirstElement = Decoy ? 1 : I * Words + 1;
+      Desc.Buffer.NumElements = 4;
+      Desc.Buffer.StructureByteStride = 4;
+      Device->CreateUnorderedAccessView(
+          Decoy ? DecoyUAV.Get() : UAVBuffer.Get(), nullptr, &Desc, Slot);
+      break;
+    }
+    case RangeFlagKind::TextureUAV: {
+      D3D12_UNORDERED_ACCESS_VIEW_DESC Desc{};
+      Desc.Format = DXGI_FORMAT_R32_UINT;
+      Desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+      Device->CreateUnorderedAccessView(Decoy ? DecoyUAVTexture.Get()
+                                              : Textures[I].Get(),
+                                        nullptr, &Desc, Slot);
+      break;
+    }
+    case RangeFlagKind::Sampler: {
+      D3D12_SAMPLER_DESC Desc{};
+      Desc.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+      Desc.AddressU = Decoy ? D3D12_TEXTURE_ADDRESS_MODE_BORDER
+                            : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+      Desc.AddressV = Desc.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+      Desc.MaxAnisotropy = 1;
+      Desc.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+      Desc.MaxLOD = D3D12_FLOAT32_MAX;
+      Device->CreateSampler(&Desc, Slot);
+      break;
+    }
+    default:
+      break;
+    }
+  };
+  for (UINT I = 0; I < CaseCount; ++I) {
+    const Case &C = Cases[I];
+    if (isRootRangeFlagKind(C.Kind))
+      continue;
+    const bool Sampler = C.Kind == RangeFlagKind::Sampler;
+    auto Real = Sampler ? SamplerSlot(CPUSamplers.Get(), I)
+                        : ViewSlot(CPUViews.Get(), I);
+    auto Bound =
+        Sampler ? SamplerSlot(Samplers.Get(), I) : ViewSlot(Views.Get(), I);
+    CreateDescriptor(I, false, Real);
+    if (DescriptorsVolatile(C))
+      CreateDescriptor(I, true, Bound);
+    else
+      Device->CopyDescriptorsSimple(
+          1, Bound, Real,
+          Sampler ? D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER
+                  : D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+  }
+  {
+    D3D12_SHADER_RESOURCE_VIEW_DESC Desc{};
+    Desc.Format = DXGI_FORMAT_R32_FLOAT;
+    Desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    Desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    Desc.Texture2D.MipLevels = 1;
+    Device->CreateShaderResourceView(Image.Get(), &Desc,
+                                     ViewSlot(Views.Get(), CaseCount));
+  }
+
+  auto Transition = [&](ID3D12Resource *Resource, D3D12_RESOURCE_STATES Before,
+                        D3D12_RESOURCE_STATES After) {
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Transition = {Resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                          Before, After};
+    List->ResourceBarrier(1, &Barrier);
+  };
+  auto Footprint = [&](UINT Offset, DXGI_FORMAT Format, UINT Width,
+                       UINT Height) {
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT Placed{};
+    Placed.Offset = Offset;
+    Placed.Footprint = {Format, Width, Height, 1, 256};
+    return Placed;
+  };
+  auto CopyToTexture = [&](ID3D12Resource *Texture, UINT Offset,
+                           DXGI_FORMAT Format, UINT Width, UINT Height) {
+    D3D12_TEXTURE_COPY_LOCATION To{}, From{};
+    To.pResource = Texture;
+    To.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    From.pResource = Staging.Get();
+    From.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    From.PlacedFootprint = Footprint(Offset, Format, Width, Height);
+    List->CopyTextureRegion(&To, 0, 0, 0, &From, nullptr);
+  };
+  auto TextureState = [](RangeFlagKind Kind) {
+    return Kind == RangeFlagKind::TextureUAV
+               ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS
+               : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+  };
+  // Initialization list: decoys, the sampled image and DATA_STATIC data.
+  auto InitializeCase = [&](UINT I) {
+    const Case &C = Cases[I];
+    if (isTextureRangeFlagKind(C.Kind)) {
+      CopyToTexture(Textures[I].Get(), I * StagingBytes, DXGI_FORMAT_R32_UINT,
+                    2, 2);
+      Transition(Textures[I].Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                 TextureState(C.Kind));
+    } else if (C.Kind == RangeFlagKind::BufferUAV ||
+               C.Kind == RangeFlagKind::RootUAV) {
+      List->CopyBufferRegion(UAVBuffer.Get(), I * RegionBytes, Staging.Get(),
+                             I * StagingBytes, RegionBytes);
+    }
+  };
+  List->CopyBufferRegion(DecoyUAV.Get(), 0, Staging.Get(), DecoyStaging,
+                         RegionBytes);
+  Transition(DecoyUAV.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+             D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  CopyToTexture(DecoySRVTexture.Get(), DecoyStaging, DXGI_FORMAT_R32_UINT, 2,
+                2);
+  CopyToTexture(DecoyUAVTexture.Get(), DecoyStaging, DXGI_FORMAT_R32_UINT, 2,
+                2);
+  CopyToTexture(Image.Get(), ImageStaging, DXGI_FORMAT_R32_FLOAT, 2, 1);
+  Transition(DecoySRVTexture.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  Transition(DecoyUAVTexture.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+             D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  Transition(Image.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  for (UINT I = 0; I < CaseCount; ++I)
+    if (DataStatic(Cases[I]))
+      InitializeCase(I);
+  UINT64 FenceValue = 0;
+  Result = report("Close range-flag initialization", List->Close());
+  if (FAILED(Result))
+    return Result;
+  ID3D12CommandList *Lists[] = {List.Get()};
+  Queue->ExecuteCommandLists(1, Lists);
+  Result = waitQueue(Queue.Get(), Fence.Get(), ++FenceValue);
+  if (SUCCEEDED(Result))
+    Result = Allocator->Reset();
+  if (SUCCEEDED(Result))
+    Result = List->Reset(Allocator.Get(), nullptr);
+  if (FAILED(Result))
+    return report("Reset range-flag list", Result);
+
+  // Main list: non-static data arrives through copies recorded ahead of the
+  // bindings, from staging written only after Close.
+  for (UINT I = 0; I < CaseCount; ++I)
+    if (!DataStatic(Cases[I]))
+      InitializeCase(I);
+  Transition(UAVBuffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+             D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  ID3D12DescriptorHeap *Heaps[] = {Views.Get(), Samplers.Get()};
+  List->SetDescriptorHeaps(2, Heaps);
+  D3D12_RESOURCE_BARRIER UAVBarrier{};
+  UAVBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+  for (UINT I = 0; I < CaseCount; ++I) {
+    const Case &C = Cases[I];
+    List->SetComputeRootSignature(Roots[I].Get());
+    List->SetPipelineState(Pipelines[I].Get());
+    List->SetComputeRootUnorderedAccessView(0, Out->GetGPUVirtualAddress());
+    const UINT Constants[] = {I, 0, ReadOnly(C) ? 1u : 0u};
+    List->SetComputeRoot32BitConstants(1, 3, Constants, 0);
+    switch (C.Kind) {
+    case RangeFlagKind::RootCBV:
+      List->SetComputeRootConstantBufferView(2, Inputs->GetGPUVirtualAddress() +
+                                                    I * RegionBytes);
+      break;
+    case RangeFlagKind::RootSRV:
+      List->SetComputeRootShaderResourceView(2, Inputs->GetGPUVirtualAddress() +
+                                                    I * RegionBytes);
+      break;
+    case RangeFlagKind::RootUAV:
+      List->SetComputeRootUnorderedAccessView(
+          2, UAVBuffer->GetGPUVirtualAddress() + I * RegionBytes);
+      break;
+    case RangeFlagKind::Sampler: {
+      auto Table = Samplers->GetGPUDescriptorHandleForHeapStart();
+      Table.ptr += UINT64(I) * SamplerStride;
+      List->SetComputeRootDescriptorTable(2, Table);
+      Table = Views->GetGPUDescriptorHandleForHeapStart();
+      Table.ptr += UINT64(CaseCount) * ViewStride;
+      List->SetComputeRootDescriptorTable(3, Table);
+      break;
+    }
+    default: {
+      auto Table = Views->GetGPUDescriptorHandleForHeapStart();
+      Table.ptr += UINT64(I) * ViewStride;
+      List->SetComputeRootDescriptorTable(2, Table);
+      break;
+    }
+    }
+    List->Dispatch(1, 1, 1);
+    List->ResourceBarrier(1, &UAVBarrier);
+    List->SetComputeRoot32BitConstant(1, 1, 1);
+    List->Dispatch(1, 1, 1);
+    List->ResourceBarrier(1, &UAVBarrier);
+  }
+  Transition(Out.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+             D3D12_RESOURCE_STATE_COPY_SOURCE);
+  Transition(UAVBuffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+             D3D12_RESOURCE_STATE_COPY_SOURCE);
+  List->CopyBufferRegion(Readback.Get(), 0, Out.Get(), 0, OutBytes);
+  List->CopyBufferRegion(Readback.Get(), BufferReadback, UAVBuffer.Get(), 0,
+                         CaseCount * RegionBytes);
+  for (UINT I = 0; I < CaseCount; ++I) {
+    if (Cases[I].Kind != RangeFlagKind::TextureUAV)
+      continue;
+    Transition(Textures[I].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+    D3D12_TEXTURE_COPY_LOCATION To{}, From{};
+    From.pResource = Textures[I].Get();
+    From.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    To.pResource = Readback.Get();
+    To.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    To.PlacedFootprint = Footprint(TextureReadback + I * StagingBytes,
+                                   DXGI_FORMAT_R32_UINT, 2, 2);
+    List->CopyTextureRegion(&To, 0, 0, 0, &From, nullptr);
+  }
+  Result = report("Close range-flag list", List->Close());
+  if (FAILED(Result))
+    return Result;
+
+  // Legal post-record updates: volatile descriptors and non-static data.
+  for (UINT I = 0; I < CaseCount; ++I) {
+    const Case &C = Cases[I];
+    if (!DataStatic(C))
+      WriteData(I, true);
+    if (isRootRangeFlagKind(C.Kind) || !DescriptorsVolatile(C))
+      continue;
+    if (C.Kind == RangeFlagKind::Sampler)
+      Device->CopyDescriptorsSimple(1, SamplerSlot(Samplers.Get(), I),
+                                    SamplerSlot(CPUSamplers.Get(), I),
+                                    D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+    else
+      Device->CopyDescriptorsSimple(1, ViewSlot(Views.Get(), I),
+                                    ViewSlot(CPUViews.Get(), I),
+                                    D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+  }
+  Queue->ExecuteCommandLists(1, Lists);
+  Result = waitQueue(Queue.Get(), Fence.Get(), ++FenceValue);
+  if (FAILED(Result))
+    return report("Execute range-flag list", Result);
+
+  const UINT *Results = nullptr;
+  D3D12_RANGE Read{0, ReadbackBytes};
+  Result = report("Map range-flag readback",
+                  Readback->Map(0, &Read, (void **)&Results));
+  if (FAILED(Result) || !Results)
+    return FAILED(Result) ? Result : E_FAIL;
+  auto ReadWord = [&](UINT Offset) {
+    UINT Word;
+    std::memcpy(&Word,
+                reinterpret_cast<const unsigned char *>(Results) + Offset,
+                sizeof(Word));
+    return Word;
+  };
+  bool Good = true;
+  auto Check = [&](UINT I, const char *What, UINT Got, UINT Want) {
+    if (Got == Want)
+      return;
+    Good = false;
+    const Case &C = Cases[I];
+    std::fprintf(stderr,
+                 "Range flags: %s %s flags 0x%x %s: got 0x%08x expected "
+                 "0x%08x\n",
+                 rangeFlagKindName(C.Kind), C.Legacy ? "1.0" : "1.1", C.Flags,
+                 What, Got, Want);
+  };
+  float Two = 2.0f, One = 1.0f;
+  UINT TwoBits, OneBits;
+  std::memcpy(&TwoBits, &Two, sizeof(TwoBits));
+  std::memcpy(&OneBits, &One, sizeof(OneBits));
+  for (UINT I = 0; I < CaseCount; ++I) {
+    const Case &C = Cases[I];
+    const UINT Real = RealValue(I);
+    const bool Writes = isUAVRangeFlagKind(C.Kind) && !ReadOnly(C);
+    UINT First = Real, Second = Real ^ 0xFFFFu;
+    if (C.Kind == RangeFlagKind::BufferSRV ||
+        C.Kind == RangeFlagKind::TextureSRV ||
+        C.Kind == RangeFlagKind::BufferUAV ||
+        C.Kind == RangeFlagKind::TextureUAV)
+      Second = 0;
+    if (C.Kind == RangeFlagKind::Sampler) {
+      First = TwoBits;
+      Second = OneBits;
+    }
+    Check(I, "first read", ReadWord(I * 16), First);
+    Check(I, "first bounded read", ReadWord(I * 16 + 4), Second);
+    Check(I, "second read", ReadWord(I * 16 + 8),
+          Writes ? First + 0x100 : First);
+    Check(I, "second bounded read", ReadWord(I * 16 + 12), Second);
+    const UINT Final = Writes ? Real + 0x200 : Real;
+    if (C.Kind == RangeFlagKind::BufferUAV || C.Kind == RangeFlagKind::RootUAV)
+      for (UINT W = 0; W < Words; ++W)
+        Check(I, "buffer word",
+              ReadWord(BufferReadback + I * RegionBytes + W * 4),
+              W == 2 ? Final : BufferWord(I, W, Real));
+    if (C.Kind == RangeFlagKind::TextureUAV)
+      for (UINT Y = 0; Y < 2; ++Y)
+        for (UINT X = 0; X < 2; ++X)
+          Check(I, "texel",
+                ReadWord(TextureReadback + I * StagingBytes + Y * 256 + X * 4),
+                X == 1 && Y == 0 ? Final : TexelWord(I, X, Y, Real));
+  }
+  D3D12_RANGE NoWrite{};
+  Readback->Unmap(0, &NoWrite);
+  Result = report("Range-flag results", Good ? S_OK : E_FAIL);
+  if (SUCCEEDED(Result))
+    std::printf("Range flags: %u cases, %zu rejections PASS\n", CaseCount,
+                Invalid.size());
+  return Result;
+}
+
+// Append/consume and IncrementCounter/DecrementCounter on structured records
+// of 12 to 64 bytes with float, int and uint scalar/vector members. Lanes
+// append zero to three records each, and the counter lives either in a
+// separate resource or in the payload resource, at a nonzero offset.
+HRESULT exerciseStructuredAppendConsume(ID3D12Device *Device) {
+  constexpr char ShaderSource[] = R"(
+float F(uint T, uint K, uint I) { return float(T * 8 + K) * 0.25 + float(I); }
+int S(uint T, uint K, uint I) { return -int(T * 100 + K * 10 + I); }
+uint U(uint T, uint K, uint I) { return 0xC0000000u | (T << 12) | (K << 8) | I; }
+#if STRIDE == 12
+struct Record { int A; float B; uint C; };
+Record Make(uint T, uint K) {
+  Record R;
+  R.A = S(T, K, 0);
+  R.B = F(T, K, 1);
+  R.C = U(T, K, 2);
+  return R;
+}
+#elif STRIDE == 24
+struct Record { float3 P; int2 I; float W; };
+Record Make(uint T, uint K) {
+  Record R;
+  R.P = float3(F(T, K, 0), F(T, K, 1), F(T, K, 2));
+  R.I = int2(S(T, K, 3), S(T, K, 4));
+  R.W = F(T, K, 5);
+  return R;
+}
+#elif STRIDE == 36
+struct Record { float3 A; int3 B; uint3 C; };
+Record Make(uint T, uint K) {
+  Record R;
+  R.A = float3(F(T, K, 0), F(T, K, 1), F(T, K, 2));
+  R.B = int3(S(T, K, 3), S(T, K, 4), S(T, K, 5));
+  R.C = uint3(U(T, K, 6), U(T, K, 7), U(T, K, 8));
+  return R;
+}
+#elif STRIDE == 48
+struct Record { float4 Color; int4 Index; float2 UV; uint2 Tag; };
+Record Make(uint T, uint K) {
+  Record R;
+  R.Color = float4(F(T, K, 0), F(T, K, 1), F(T, K, 2), F(T, K, 3));
+  R.Index = int4(S(T, K, 4), S(T, K, 5), S(T, K, 6), S(T, K, 7));
+  R.UV = float2(F(T, K, 8), F(T, K, 9));
+  R.Tag = uint2(U(T, K, 10), U(T, K, 11));
+  return R;
+}
+#else
+struct Record { float4 A; int4 B; uint4 C; float4 D; };
+Record Make(uint T, uint K) {
+  Record R;
+  R.A = float4(F(T, K, 0), F(T, K, 1), F(T, K, 2), F(T, K, 3));
+  R.B = int4(S(T, K, 4), S(T, K, 5), S(T, K, 6), S(T, K, 7));
+  R.C = uint4(U(T, K, 8), U(T, K, 9), U(T, K, 10), U(T, K, 11));
+  R.D = float4(F(T, K, 12), F(T, K, 13), F(T, K, 14), F(T, K, 15));
+  return R;
+}
+#endif
+#if COUNTER_INDEX
+RWStructuredBuffer<Record> Records : register(u0);
+#elif CONSUME
+ConsumeStructuredBuffer<Record> Records : register(u0);
+#else
+AppendStructuredBuffer<Record> Records : register(u0);
+#endif
+RWStructuredBuffer<Record> Out : register(u1);
+[numthreads(8, 1, 1)] void main(uint3 Id : SV_DispatchThreadID) {
+#if CONSUME
+  [unroll] for (uint K = 0; K < 2; ++K) {
+#if COUNTER_INDEX
+    Out[Id.x * 2 + K] = Records[Records.DecrementCounter()];
+#else
+    Out[Id.x * 2 + K] = Records.Consume();
+#endif
+  }
+#else
+  [loop] for (uint K = 0; K < Id.x % 4; ++K) {
+#if COUNTER_INDEX
+    Records[Records.IncrementCounter()] = Make(Id.x, K);
+#else
+    Records.Append(Make(Id.x, K));
+#endif
+  }
+#endif
+}
+)";
+  struct Layout {
+    UINT Stride;
+    const char *Words;
+  };
+  const Layout Layouts[] = {{12, "sfu"},
+                            {24, "fffssf"},
+                            {36, "fffsssuuu"},
+                            {48, "ffffssssffuu"},
+                            {64, "ffffssssuuuuffff"}};
+  constexpr UINT AppendThreads = 16, ConsumeThreads = 8, Consumed = 16;
+  constexpr UINT FirstElement = 2, NumElements = 40, Seeded = 3;
+  constexpr UINT PayloadBytes = 8192, CounterBytes = 12288;
+  constexpr UINT SharedCounterOffset = 4096, CounterOffset = 8192;
+  constexpr UINT OutBytes = 1024 + 64;
+  constexpr unsigned char PayloadGuard = 0xee, CounterGuard = 0xa5;
+  UINT Appended = 0;
+  for (UINT T = 0; T < AppendThreads; ++T)
+    Appended += T % 4;
+  const UINT AfterAppend = Seeded + Appended;
+  const UINT AfterConsume = AfterAppend - Consumed;
+
+  D3D12_DESCRIPTOR_RANGE Range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 0};
+  D3D12_ROOT_PARAMETER Parameters[2]{};
+  Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Parameters[0].DescriptorTable = {1, &Range};
+  Parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+  Parameters[1].Descriptor.ShaderRegister = 1;
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{};
+  RootDesc.NumParameters = 2;
+  RootDesc.pParameters = Parameters;
+
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  ComPtr<ID3D12Fence> Fence;
+  ComPtr<ID3D12DescriptorHeap> Views;
+  D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{
+      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1,
+      D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  HRESULT Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandAllocator(QueueDesc.Type,
+                                            IID_PPV_ARGS(&Allocator));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                       nullptr, IID_PPV_ARGS(&List));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Views));
+  if (FAILED(Result))
+    return report("Create append/consume command objects", Result);
+
+  UINT64 FenceValue = 0;
+  UINT CaseCount = 0;
+  bool Good = true;
+  for (const Layout &L : Layouts) {
+    const UINT Stride = L.Stride;
+    const UINT RecordWords = Stride / 4;
+    // Word W of the record appended by lane T as its K-th record.
+    auto Expected = [&](UINT T, UINT K, UINT W) {
+      UINT Bits = 0;
+      if (L.Words[W] == 'f') {
+        float Value = float(T * 8 + K) * 0.25f + float(W);
+        std::memcpy(&Bits, &Value, sizeof(Bits));
+      } else if (L.Words[W] == 's') {
+        Bits = UINT(-INT(T * 100 + K * 10 + W));
+      } else {
+        Bits = 0xC0000000u | (T << 12) | (K << 8) | W;
+      }
+      return Bits;
+    };
+    std::vector<std::vector<UINT>> ExpectedRecords;
+    for (UINT T = 0; T < AppendThreads; ++T)
+      for (UINT K = 0; K < T % 4; ++K) {
+        std::vector<UINT> Record(RecordWords);
+        for (UINT W = 0; W < RecordWords; ++W)
+          Record[W] = Expected(T, K, W);
+        ExpectedRecords.push_back(std::move(Record));
+      }
+    std::sort(ExpectedRecords.begin(), ExpectedRecords.end());
+
+    ComPtr<ID3D12RootSignature> Roots[4];
+    ComPtr<ID3D12PipelineState> Pipelines[4];
+    std::string StrideText = std::to_string(Stride);
+    for (UINT P = 0; P < 4 && SUCCEEDED(Result); ++P) {
+      const D3D_SHADER_MACRO Defines[] = {{"STRIDE", StrideText.c_str()},
+                                          {"COUNTER_INDEX", P & 1 ? "1" : "0"},
+                                          {"CONSUME", P & 2 ? "1" : "0"},
+                                          {nullptr, nullptr}};
+      Result = createComputePipeline(
+          Device, ShaderSource, sizeof(ShaderSource) - 1, RootDesc, Roots[P],
+          Pipelines[P], nullptr, "cs_5_0", Defines);
+    }
+    if (FAILED(Result))
+      return Result;
+
+    for (bool CounterIndex : {false, true})
+      for (bool SharedCounter : {false, true}) {
+        ++CaseCount;
+        const char *Name =
+            CounterIndex ? "increment/decrement" : "append/consume";
+        const char *Storage = SharedCounter ? "shared" : "separate";
+        auto Fail = [&](const char *What) {
+          Good = false;
+          std::fprintf(stderr, "Structured %s stride %u (%s counter): %s\n",
+                       Name, Stride, Storage, What);
+        };
+        D3D12_HEAP_PROPERTIES Heap{};
+        D3D12_RESOURCE_DESC Desc{};
+        Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+        Desc.SampleDesc.Count = 1;
+        Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        auto CreateBuffer = [&](D3D12_HEAP_TYPE Type, UINT Bytes,
+                                D3D12_RESOURCE_STATES State,
+                                ComPtr<ID3D12Resource> &Buffer) {
+          Heap.Type = Type;
+          Desc.Width = Bytes;
+          Desc.Flags = Type == D3D12_HEAP_TYPE_DEFAULT
+                           ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                           : D3D12_RESOURCE_FLAG_NONE;
+          return Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE,
+                                                 &Desc, State, nullptr,
+                                                 IID_PPV_ARGS(&Buffer));
+        };
+        const UINT CounterSnapshot = PayloadBytes;
+        const UINT CounterReadback = PayloadBytes + 256;
+        const UINT OutReadback = CounterReadback + CounterBytes;
+        const UINT ReadbackBytes = OutReadback + OutBytes;
+        ComPtr<ID3D12Resource> Upload, Payload, Counter, Out, Readback;
+        Result =
+            CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, PayloadBytes + CounterBytes,
+                         D3D12_RESOURCE_STATE_GENERIC_READ, Upload);
+        if (SUCCEEDED(Result))
+          Result = CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, PayloadBytes,
+                                D3D12_RESOURCE_STATE_COPY_DEST, Payload);
+        if (SUCCEEDED(Result) && !SharedCounter)
+          Result = CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, CounterBytes,
+                                D3D12_RESOURCE_STATE_COPY_DEST, Counter);
+        if (SUCCEEDED(Result))
+          Result = CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, OutBytes,
+                                D3D12_RESOURCE_STATE_COPY_DEST, Out);
+        if (SUCCEEDED(Result))
+          Result = CreateBuffer(D3D12_HEAP_TYPE_READBACK, ReadbackBytes,
+                                D3D12_RESOURCE_STATE_COPY_DEST, Readback);
+        if (FAILED(Result))
+          return report("Create append/consume resources", Result);
+        ID3D12Resource *CounterResource =
+            SharedCounter ? Payload.Get() : Counter.Get();
+        const UINT Offset = SharedCounter ? SharedCounterOffset : CounterOffset;
+        // FeMe requires structured root UAV addresses aligned to the stride.
+        const UINT OutShift =
+            UINT((Stride - Out->GetGPUVirtualAddress() % Stride) % Stride);
+        const D3D12_GPU_VIRTUAL_ADDRESS OutAddress =
+            Out->GetGPUVirtualAddress() + OutShift;
+
+        std::vector<unsigned char> Seed(PayloadBytes + CounterBytes);
+        std::memset(Seed.data(), PayloadGuard, PayloadBytes);
+        std::memset(Seed.data() + PayloadBytes, CounterGuard, CounterBytes);
+        std::memcpy(Seed.data() + (SharedCounter ? 0 : PayloadBytes) + Offset,
+                    &Seeded, sizeof(Seeded));
+        void *Mapped = nullptr;
+        D3D12_RANGE NoRead{};
+        Result =
+            report("Map append/consume seed", Upload->Map(0, &NoRead, &Mapped));
+        if (FAILED(Result) || !Mapped)
+          return FAILED(Result) ? Result : E_FAIL;
+        std::memcpy(Mapped, Seed.data(), Seed.size());
+        Upload->Unmap(0, nullptr);
+
+        D3D12_UNORDERED_ACCESS_VIEW_DESC View{};
+        View.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+        View.Buffer.FirstElement = FirstElement;
+        View.Buffer.NumElements = NumElements;
+        View.Buffer.StructureByteStride = Stride;
+        View.Buffer.CounterOffsetInBytes = Offset;
+        Device->CreateUnorderedAccessView(
+            Payload.Get(), CounterResource, &View,
+            Views->GetCPUDescriptorHandleForHeapStart());
+
+        auto Transition = [&](ID3D12Resource *Resource,
+                              D3D12_RESOURCE_STATES Before,
+                              D3D12_RESOURCE_STATES After) {
+          D3D12_RESOURCE_BARRIER Barrier{};
+          Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+          Barrier.Transition = {
+              Resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, Before, After};
+          List->ResourceBarrier(1, &Barrier);
+        };
+        std::vector<ID3D12Resource *> Buffers = {Payload.Get(), Out.Get()};
+        if (!SharedCounter)
+          Buffers.push_back(Counter.Get());
+        List->CopyBufferRegion(Payload.Get(), 0, Upload.Get(), 0, PayloadBytes);
+        List->CopyBufferRegion(Out.Get(), 0, Upload.Get(), 0, OutBytes);
+        if (!SharedCounter)
+          List->CopyBufferRegion(Counter.Get(), 0, Upload.Get(), PayloadBytes,
+                                 CounterBytes);
+        for (ID3D12Resource *Buffer : Buffers)
+          Transition(Buffer, D3D12_RESOURCE_STATE_COPY_DEST,
+                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        ID3D12DescriptorHeap *Heaps[] = {Views.Get()};
+        List->SetDescriptorHeaps(1, Heaps);
+        const UINT Append = CounterIndex ? 1 : 0;
+        List->SetComputeRootSignature(Roots[Append].Get());
+        List->SetPipelineState(Pipelines[Append].Get());
+        List->SetComputeRootDescriptorTable(
+            0, Views->GetGPUDescriptorHandleForHeapStart());
+        List->SetComputeRootUnorderedAccessView(1, OutAddress);
+        List->Dispatch(AppendThreads / 8, 1, 1);
+        Transition(CounterResource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                   D3D12_RESOURCE_STATE_COPY_SOURCE);
+        List->CopyBufferRegion(Readback.Get(), CounterSnapshot, CounterResource,
+                               Offset, sizeof(UINT));
+        Transition(CounterResource, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        List->SetComputeRootSignature(Roots[Append + 2].Get());
+        List->SetPipelineState(Pipelines[Append + 2].Get());
+        List->SetComputeRootDescriptorTable(
+            0, Views->GetGPUDescriptorHandleForHeapStart());
+        List->SetComputeRootUnorderedAccessView(1, OutAddress);
+        List->Dispatch(ConsumeThreads / 8, 1, 1);
+        for (ID3D12Resource *Buffer : Buffers)
+          Transition(Buffer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                     D3D12_RESOURCE_STATE_COPY_SOURCE);
+        List->CopyBufferRegion(Readback.Get(), 0, Payload.Get(), 0,
+                               PayloadBytes);
+        if (!SharedCounter)
+          List->CopyBufferRegion(Readback.Get(), CounterReadback, Counter.Get(),
+                                 0, CounterBytes);
+        List->CopyBufferRegion(Readback.Get(), OutReadback, Out.Get(), 0,
+                               OutBytes);
+        Result = report("Close append/consume list", List->Close());
+        if (FAILED(Result))
+          return Result;
+        ID3D12CommandList *Lists[] = {List.Get()};
+        Queue->ExecuteCommandLists(1, Lists);
+        Result = waitQueue(Queue.Get(), Fence.Get(), ++FenceValue);
+        if (SUCCEEDED(Result))
+          Result = Allocator->Reset();
+        if (SUCCEEDED(Result))
+          Result = List->Reset(Allocator.Get(), nullptr);
+        if (FAILED(Result))
+          return report("Execute append/consume list", Result);
+
+        D3D12_RANGE Read{0, ReadbackBytes};
+        Result = report("Map append/consume readback",
+                        Readback->Map(0, &Read, &Mapped));
+        if (FAILED(Result) || !Mapped)
+          return FAILED(Result) ? Result : E_FAIL;
+        const auto *Bytes = static_cast<const unsigned char *>(Mapped);
+        auto Word = [&](UINT ByteOffset) {
+          UINT Value;
+          std::memcpy(&Value, Bytes + ByteOffset, sizeof(Value));
+          return Value;
+        };
+        auto RecordAt = [&](UINT ByteOffset) {
+          std::vector<UINT> Record(RecordWords);
+          for (UINT W = 0; W < RecordWords; ++W)
+            Record[W] = Word(ByteOffset + W * 4);
+          return Record;
+        };
+        if (Word(CounterSnapshot) != AfterAppend)
+          Fail("counter after append");
+        const UINT FinalCounter =
+            SharedCounter ? Word(Offset) : Word(CounterReadback + Offset);
+        if (FinalCounter != AfterConsume)
+          Fail("counter after consume");
+        // Everything outside the appended records keeps its guard bytes.
+        const UINT ViewStart = FirstElement * Stride;
+        const UINT AppendStart = ViewStart + Seeded * Stride;
+        const UINT AppendEnd = ViewStart + AfterAppend * Stride;
+        for (UINT B = 0; B < PayloadBytes; ++B) {
+          if (B >= AppendStart && B < AppendEnd)
+            continue;
+          if (SharedCounter && B >= Offset && B < Offset + 4)
+            continue;
+          if (Bytes[B] != PayloadGuard) {
+            Fail("payload guard byte changed");
+            break;
+          }
+        }
+        if (!SharedCounter)
+          for (UINT B = 0; B < CounterBytes; ++B) {
+            if (B >= Offset && B < Offset + 4)
+              continue;
+            if (Bytes[CounterReadback + B] != CounterGuard) {
+              Fail("counter guard byte changed");
+              break;
+            }
+          }
+        std::vector<std::vector<UINT>> Stored, Remaining, Taken;
+        for (UINT E = Seeded; E < AfterAppend; ++E)
+          Stored.push_back(RecordAt(ViewStart + E * Stride));
+        for (UINT E = AfterConsume; E < AfterAppend; ++E)
+          Remaining.push_back(RecordAt(ViewStart + E * Stride));
+        for (UINT E = 0; E < Consumed; ++E)
+          Taken.push_back(RecordAt(OutReadback + OutShift + E * Stride));
+        std::sort(Stored.begin(), Stored.end());
+        std::sort(Remaining.begin(), Remaining.end());
+        std::sort(Taken.begin(), Taken.end());
+        if (Stored != ExpectedRecords)
+          Fail("appended records differ");
+        if (Taken != Remaining)
+          Fail("consumed records are not the top of the stack");
+        for (UINT B = 0; B < OutBytes; ++B) {
+          if (B >= OutShift && B < OutShift + Consumed * Stride)
+            continue;
+          if (Bytes[OutReadback + B] != PayloadGuard) {
+            Fail("output guard byte changed");
+            break;
+          }
+        }
+        D3D12_RANGE NoWrite{};
+        Readback->Unmap(0, &NoWrite);
+      }
+  }
+  Result = report("Structured append/consume results", Good ? S_OK : E_FAIL);
+  if (SUCCEEDED(Result))
+    std::printf("Structured append/consume: %u cases PASS\n", CaseCount);
+  return Result;
+}
+
 int wmain(int Argc, wchar_t **Argv) {
   bool SubmissionAdmission =
       Argc == 2 && std::wcscmp(Argv[1], L"--submission-admission") == 0;
@@ -16052,6 +17280,16 @@ int wmain(int Argc, wchar_t **Argv) {
   bool VideoDepth =
       ReferenceVideoDepth ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--video-depth-formats") == 0);
+  bool ReferenceRangeFlags =
+      Argc == 2 && std::wcscmp(Argv[1], L"--reference-range-flags") == 0;
+  bool RangeFlags = ReferenceRangeFlags ||
+                    (Argc == 2 && std::wcscmp(Argv[1], L"--range-flags") == 0);
+  bool ReferenceStructuredAppend =
+      Argc == 2 &&
+      std::wcscmp(Argv[1], L"--reference-structured-append-consume") == 0;
+  bool StructuredAppend =
+      ReferenceStructuredAppend ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--structured-append-consume") == 0);
   bool ReferenceDuplicates =
       Argc == 2 &&
       std::wcscmp(Argv[1], L"--reference-duplicate-submissions") == 0;
@@ -17853,7 +19091,8 @@ int wmain(int Argc, wchar_t **Argv) {
       ReferenceComputeRootValidation || ReferenceSharedBuffer ||
       ReferenceSharedTexture || ReferenceSharedTextureLayout ||
       ReferenceSharedProcess || ReferenceFormatSupport || ReferenceGather ||
-      ReferenceVideoDepth || (ReferenceUAVClear && UAVClear) ||
+      ReferenceVideoDepth || ReferenceRangeFlags || ReferenceStructuredAppend ||
+      (ReferenceUAVClear && UAVClear) ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
       OrderedViews || OrderedTables || OrderedConstants || OrderedCBV ||
@@ -17886,14 +19125,15 @@ int wmain(int Argc, wchar_t **Argv) {
       !UAVHistory && !MemoryAdmission && !ServiceCompilerAdmission &&
       !ServiceDispatchAdmission && !RejectMemoryBudget &&
       !DuplicateSubmissions && !SubmissionAdmission && !FormatSupport &&
-      !Gather && !VideoDepth) {
+      !Gather && !VideoDepth && !RangeFlags && !StructuredAppend) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
         "[--reference|--expect-shader-rejection|--commands|"
         "--[reference-]duplicate-submissions|--submission-admission|"
         "--[reference-]format-support|--[reference-]gather|"
-        "--[reference-]video-depth-formats|"
+        "--[reference-]video-depth-formats|--[reference-]range-flags|"
+        "--[reference-]structured-append-consume|"
         "--buffer-commands|--dxil-commands FILE|"
         "--dxil-buffer-commands FILE|--[reference-]fences|"
         "--[reference-]explicit-removal|"
@@ -18176,6 +19416,16 @@ int wmain(int Argc, wchar_t **Argv) {
   if (VideoDepth) {
     if (SUCCEEDED(Result))
       Result = exerciseVideoDepthViews(Device.Get());
+    return FAILED(Result) ? 1 : 0;
+  }
+  if (RangeFlags) {
+    if (SUCCEEDED(Result))
+      Result = exerciseRangeFlags(Device.Get());
+    return FAILED(Result) ? 1 : 0;
+  }
+  if (StructuredAppend) {
+    if (SUCCEEDED(Result))
+      Result = exerciseStructuredAppendConsume(Device.Get());
     return FAILED(Result) ? 1 : 0;
   }
   if (MemoryAdmission) {

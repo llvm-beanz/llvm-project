@@ -794,6 +794,29 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
       --required "Video and depth views: 34 cases PASS"
       "$<TARGET_FILE:warp-compiler-harness>" --reference-video-depth-formats)
+  feme_add_probe_test(NAME os-routed-warp-compiler-owned-range-flags
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
+      --required "Range flags: 78 cases, 26 rejections PASS"
+      "$<TARGET_FILE:warp-compiler-harness>" --range-flags)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reference-range-flags
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
+      --required "Range flags: 78 cases, 26 rejections PASS"
+      "$<TARGET_FILE:warp-compiler-harness>" --reference-range-flags)
+  feme_add_probe_test(
+    NAME os-routed-warp-compiler-owned-structured-append-consume
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
+      --required "Structured append/consume: 20 cases PASS"
+      "$<TARGET_FILE:warp-compiler-harness>" --structured-append-consume)
+  feme_add_probe_test(
+    NAME os-routed-warp-compiler-reference-structured-append-consume
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
+      --required "Structured append/consume: 20 cases PASS"
+      "$<TARGET_FILE:warp-compiler-harness>"
+      --reference-structured-append-consume)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-invalid-memory-budget
     COMMAND warp-compiler-harness --reject-memory-budget 0)
   feme_add_probe_test(NAME os-routed-warp-compiler-reference-budgeted-residency
