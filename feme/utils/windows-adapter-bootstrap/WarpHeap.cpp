@@ -189,6 +189,14 @@ DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format) {
   case DXGI_FORMAT_B5G5R5A1_UNORM:
   case DXGI_FORMAT_B4G4R4A4_UNORM:
   case DXGI_FORMAT_A4B4G4R4_UNORM:
+  case DXGI_FORMAT_R8G8_B8G8_UNORM:
+  case DXGI_FORMAT_G8R8_G8B8_UNORM:
+  case DXGI_FORMAT_AYUV:
+  case DXGI_FORMAT_Y410:
+  case DXGI_FORMAT_Y416:
+  case DXGI_FORMAT_YUY2:
+  case DXGI_FORMAT_Y210:
+  case DXGI_FORMAT_Y216:
     return Format;
   case DXGI_FORMAT_R32_TYPELESS:
   case DXGI_FORMAT_R32_FLOAT:
@@ -198,9 +206,13 @@ DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format) {
     return DXGI_FORMAT_R32_TYPELESS;
   case DXGI_FORMAT_R24G8_TYPELESS:
   case DXGI_FORMAT_D24_UNORM_S8_UINT:
+  case DXGI_FORMAT_R24_UNORM_X8_TYPELESS:
+  case DXGI_FORMAT_X24_TYPELESS_G8_UINT:
     return DXGI_FORMAT_R24G8_TYPELESS;
   case DXGI_FORMAT_R32G8X24_TYPELESS:
   case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+  case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:
+  case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
     return DXGI_FORMAT_R32G8X24_TYPELESS;
   case DXGI_FORMAT_R32G32B32_TYPELESS:
   case DXGI_FORMAT_R32G32B32_FLOAT:
@@ -259,10 +271,19 @@ UINT warpTextureElementSize(DXGI_FORMAT Format) {
   case DXGI_FORMAT_R16G16_TYPELESS:
   case DXGI_FORMAT_R32_TYPELESS:
   case DXGI_FORMAT_R24G8_TYPELESS:
+  // Packed 4:2:2 formats store one 4-byte block per horizontal pixel pair.
+  case DXGI_FORMAT_R8G8_B8G8_UNORM:
+  case DXGI_FORMAT_G8R8_G8B8_UNORM:
+  case DXGI_FORMAT_YUY2:
+  case DXGI_FORMAT_AYUV:
+  case DXGI_FORMAT_Y410:
     return 4;
   case DXGI_FORMAT_R16G16B16A16_TYPELESS:
   case DXGI_FORMAT_R32G32_TYPELESS:
   case DXGI_FORMAT_R32G8X24_TYPELESS:
+  case DXGI_FORMAT_Y416:
+  case DXGI_FORMAT_Y210:
+  case DXGI_FORMAT_Y216:
     return 8;
   case DXGI_FORMAT_R32G32B32_TYPELESS:
     return 12;
@@ -288,9 +309,28 @@ UINT warpTextureBlockExtent(DXGI_FORMAT Format) {
   }
 }
 
+UINT warpTextureBlockWidth(DXGI_FORMAT Format) {
+  switch (Format) {
+  case DXGI_FORMAT_R8G8_B8G8_UNORM:
+  case DXGI_FORMAT_G8R8_G8B8_UNORM:
+  case DXGI_FORMAT_YUY2:
+  case DXGI_FORMAT_Y210:
+  case DXGI_FORMAT_Y216:
+    return 2;
+  default:
+    return warpTextureBlockExtent(Format);
+  }
+}
+
 // Formats that shaders read through SRVs but never write through typed UAVs.
 static bool isSampledOnlyFormat(DXGI_FORMAT Format) {
-  return Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
+  return Format == DXGI_FORMAT_R8G8_B8G8_UNORM ||
+         Format == DXGI_FORMAT_G8R8_G8B8_UNORM ||
+         Format == DXGI_FORMAT_R24_UNORM_X8_TYPELESS ||
+         Format == DXGI_FORMAT_X24_TYPELESS_G8_UINT ||
+         Format == DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS ||
+         Format == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT ||
+         Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
          Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
          Format == DXGI_FORMAT_B8G8R8X8_UNORM ||
          Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB ||
@@ -309,7 +349,36 @@ bool warpTextureViewFormatCompatible(DXGI_FORMAT Resource, DXGI_FORMAT View) {
       View != DXGI_FORMAT_BC6H_UF16 && View != DXGI_FORMAT_BC6H_SF16 &&
       View != DXGI_FORMAT_BC7_UNORM && View != DXGI_FORMAT_BC7_UNORM_SRGB)
     return false;
-  return Resource == View || (Resource == warpTextureFormatFamily(View));
+  if (Resource == View || Resource == warpTextureFormatFamily(View))
+    return true;
+  // Stock admits same-interpretation casts of fully typed depth formats, and
+  // video formats only through the stock RGBA alias of their packed texels.
+  switch (Resource) {
+  case DXGI_FORMAT_D32_FLOAT:
+    return View == DXGI_FORMAT_R32_FLOAT;
+  case DXGI_FORMAT_D16_UNORM:
+    return View == DXGI_FORMAT_R16_UNORM;
+  case DXGI_FORMAT_D24_UNORM_S8_UINT:
+    return View == DXGI_FORMAT_R24_UNORM_X8_TYPELESS ||
+           View == DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+  case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+    return View == DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS ||
+           View == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
+  case DXGI_FORMAT_AYUV:
+  case DXGI_FORMAT_YUY2:
+    return View == DXGI_FORMAT_R8G8B8A8_UNORM ||
+           View == DXGI_FORMAT_R8G8B8A8_UINT;
+  case DXGI_FORMAT_Y410:
+    return View == DXGI_FORMAT_R10G10B10A2_UNORM ||
+           View == DXGI_FORMAT_R10G10B10A2_UINT;
+  case DXGI_FORMAT_Y416:
+  case DXGI_FORMAT_Y210:
+  case DXGI_FORMAT_Y216:
+    return View == DXGI_FORMAT_R16G16B16A16_UNORM ||
+           View == DXGI_FORMAT_R16G16B16A16_UINT;
+  default:
+    return false;
+  }
 }
 
 bool warpTextureCopyFormatsCompatible(DXGI_FORMAT Source,
@@ -332,6 +401,8 @@ UINT warpFormatComponentType(DXGI_FORMAT Format) {
   case DXGI_FORMAT_R32G32B32_UINT:
   case DXGI_FORMAT_R32G32B32A32_UINT:
   case DXGI_FORMAT_R10G10B10A2_UINT:
+  case DXGI_FORMAT_X24_TYPELESS_G8_UINT:
+  case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
     return 2;
   case DXGI_FORMAT_R8_SINT:
   case DXGI_FORMAT_R8G8_SINT:
@@ -789,12 +860,17 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     UINT ElementSize =
         warpTextureElementSize(Planar ? LumaFormat : Args->Format);
     UINT Block = warpTextureBlockExtent(Args->Format);
+    UINT BlockWidth = warpTextureBlockWidth(Args->Format);
     if (!ElementSize)
       return E_NOTIMPL;
     if (Block > 1 &&
         (Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->Width % Block ||
          Args->Height % Block ||
          (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
+      return E_INVALIDARG;
+    // Packed 4:2:2 pixel pairs keep their stock row geometry in 2D only.
+    if (BlockWidth != Block &&
+        (Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->Width % 2))
       return E_INVALIDARG;
     if (isSampledOnlyFormat(Args->Format) &&
         (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
@@ -818,8 +894,7 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
       return E_INVALIDARG;
     if (Planar &&
         (Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->Width % 2 ||
-         Args->Height % 2 || Args->MipLevels != 1 || Args->pRowMajorLayout ||
-         (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
+         Args->Height % 2 || Args->MipLevels != 1 || Args->pRowMajorLayout))
       return E_INVALIDARG;
     // ROW_MAJOR without a required pitch still uses implicit stock storage.
     if (Planar) {
@@ -837,7 +912,7 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
       Result.ByteSize = feme::image::computeSubresourceLayouts(
           Result.Mips.data(), Is3D, static_cast<UINT>(Args->Width),
           Args->Height, Is3D ? Args->DepthOrArraySize : 1, Args->MipLevels,
-          Is3D ? 1 : Args->DepthOrArraySize, 1, Block, Block, ElementSize,
+          Is3D ? 1 : Args->DepthOrArraySize, 1, BlockWidth, Block, ElementSize,
           RowAlignment, Compact ? (Is3D ? 1 : 16) : 512, Compact ? 16 : 1);
     }
     if (Args->pRowMajorLayout) {
@@ -849,7 +924,8 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
       if (Required.RowPitch)
         Mip.RowPitch = Required.RowPitch;
       UINT64 Rows = (Args->Height + Block - 1) / Block;
-      UINT64 RowBytes = ((Args->Width + Block - 1) / Block) * ElementSize;
+      UINT64 RowBytes =
+          ((Args->Width + BlockWidth - 1) / BlockWidth) * ElementSize;
       // The runtime describes cross-adapter row-major storage with 128-byte
       // aligned rows.
       if (Mip.RowPitch % 128 || Mip.RowPitch < RowBytes)
@@ -1368,7 +1444,7 @@ void padOutputGeometry(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
                        ResourceGeometry &Geometry) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   if (Desc.ResourceType == D3D12DDI_RT_BUFFER ||
-      warpTextureBlockExtent(Desc.Format) > 1 ||
+      warpTextureBlockWidth(Desc.Format) > 1 ||
       planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN)
     return;
   bool Is3D = Desc.ResourceType == D3D12DDI_RT_TEXTURE3D;
@@ -1555,7 +1631,7 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
       (Desc.ResourceType != D3D12DDI_RT_TEXTURE3D && Info.Depth != 1) ||
       (CrossAdapter &&
        (Desc.ResourceType != D3D12DDI_RT_TEXTURE2D || Info.MipLevels != 1 ||
-        Info.ArraySize != 1 || warpTextureBlockExtent(Desc.Format) > 1 ||
+        Info.ArraySize != 1 || warpTextureBlockWidth(Desc.Format) > 1 ||
         planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN ||
         isInterleavedDepthStencil(Desc.Format))))
     return E_INVALIDARG;
@@ -1604,7 +1680,8 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
       return E_INVALIDARG;
     UINT Element = warpTextureElementSize(Desc.Format);
     UINT Block = warpTextureBlockExtent(Desc.Format);
-    UINT64 RowBytes = ((Desc.Width + Block - 1) / Block) * Element;
+    UINT BlockWidth = warpTextureBlockWidth(Desc.Format);
+    UINT64 RowBytes = ((Desc.Width + BlockWidth - 1) / BlockWidth) * Element;
     if (Info.Pitch < RowBytes || Info.Pitch % Element)
       return E_INVALIDARG;
     auto &Mip = Geometry.Mips.front();
@@ -1674,6 +1751,7 @@ HRESULT readSharedTextureLayout(HeapState &State,
     const auto &Mip = Layout.Mips[I];
     auto &Target = Geometry.Mips[I];
     UINT Block = warpTextureBlockExtent(Desc.Format);
+    UINT BlockWidth = warpTextureBlockWidth(Desc.Format);
     UINT Height = Planar ? Desc.Height >> I : std::max(1u, Desc.Height >> I);
     UINT Rows = (Height + Block - 1) / Block;
     UINT Slices = Is3D ? std::max(1u, UINT(Desc.DepthOrArraySize) >> I)
@@ -1682,10 +1760,9 @@ HRESULT readSharedTextureLayout(HeapState &State,
         Planar ? planeStorageFormat(Desc.Format, I) : Desc.Format);
     // Version1 metadata retains older byte-packed rows as explicit pitches.
     UINT64 MinimumRowPitch =
-        Planar || Block != 1
+        Planar || BlockWidth != 1
             ? Target.RowPitch
-            : ((std::max(UINT64(1), Desc.Width >> I) + Block - 1) / Block) *
-                  Target.SampleStride;
+            : std::max(UINT64(1), Desc.Width >> I) * Target.SampleStride;
     if (!Rows || !Element || Mip.Offset % Element ||
         Mip.RowPitch < MinimumRowPitch || Mip.RowPitch % Element ||
         Mip.SampleStride != Target.SampleStride ||
@@ -2486,10 +2563,11 @@ HRESULT WarpBufferAccess::subresource(
         Format = Desc.Format;
       UINT Shift = Mip + geometryPlane(Desc.Format, Plane);
       UINT Block = warpTextureBlockExtent(Format);
+      UINT BlockWidth = warpTextureBlockWidth(Format);
       UINT Width = std::max(1u, static_cast<UINT>(Desc.Width) >> Shift);
       UINT Height = std::max(1u, Desc.Height >> Shift);
       *Pitched = {Format,
-                  (Width + Block - 1) / Block * Block,
+                  (Width + BlockWidth - 1) / BlockWidth * BlockWidth,
                   (Height + Block - 1) / Block * Block,
                   Is3D ? std::max(1u, UINT(Desc.DepthOrArraySize) >> Mip) : 1,
                   static_cast<UINT>(MipLayout.RowPitch),
@@ -2541,11 +2619,13 @@ HRESULT WarpBufferAccess::imageView(
     LayerCount = View.Tex2D.ArraySize;
     Clamp = View.Tex2D.ResourceMinLODClamp;
     Plane = View.Tex2D.PlaneSlice;
-    if (Plane && (Plane != 1 || UnorderedAccess ||
-                  (View.Format != DXGI_FORMAT_R8G8_UNORM &&
-                   View.Format != DXGI_FORMAT_R8G8_UINT &&
-                   View.Format != DXGI_FORMAT_R16G16_UNORM &&
-                   View.Format != DXGI_FORMAT_R16G16_UINT)))
+    if (Plane &&
+        (Plane != 1 || (View.Format != DXGI_FORMAT_R8G8_UNORM &&
+                        View.Format != DXGI_FORMAT_R8G8_UINT &&
+                        View.Format != DXGI_FORMAT_R16G16_UNORM &&
+                        View.Format != DXGI_FORMAT_R16G16_UINT &&
+                        View.Format != DXGI_FORMAT_X24_TYPELESS_G8_UINT &&
+                        View.Format != DXGI_FORMAT_X32_TYPELESS_G8X24_UINT)))
       return E_NOTIMPL;
     Image.Dimension = LayerCount > 1 ? FeMeWarpImageDimension::Texture2DArray
                                      : FeMeWarpImageDimension::Texture2D;
@@ -2596,10 +2676,13 @@ HRESULT WarpBufferAccess::imageView(
     UINT Layers = Volume ? 1 : Desc.DepthOrArraySize;
     auto PlaneFormat = planeStorageFormat(Desc.Format, Plane);
     bool Planar = PlaneFormat != DXGI_FORMAT_UNKNOWN;
+    // Interleaved depth-stencil planes share one texel geometry; the view
+    // format selects the depth or stencil bytes.
+    bool StencilView = View.Format == DXGI_FORMAT_X24_TYPELESS_G8_UINT ||
+                       View.Format == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
     bool Compatible =
         Planar
-            ? !UnorderedAccess &&
-                  View.ResourceDimension == D3D12DDI_RD_TEXTURE2D &&
+            ? View.ResourceDimension == D3D12DDI_RD_TEXTURE2D &&
                   warpTextureViewFormatCompatible(PlaneFormat, View.Format) &&
                   (View.Format == DXGI_FORMAT_R8_UNORM ||
                    View.Format == DXGI_FORMAT_R8_UINT ||
@@ -2609,9 +2692,18 @@ HRESULT WarpBufferAccess::imageView(
                    View.Format == DXGI_FORMAT_R16_UINT ||
                    View.Format == DXGI_FORMAT_R16G16_UNORM ||
                    View.Format == DXGI_FORMAT_R16G16_UINT)
+        : isInterleavedDepthStencil(Desc.Format)
+            ? Plane == (StencilView ? 1u : 0u) &&
+                  warpTextureViewFormatCompatible(Desc.Format, View.Format)
             : !Plane &&
                   warpTextureViewFormatCompatible(Desc.Format, View.Format);
+    // Packed pixel-pair video views address one RGBA texel per pair.
+    bool PairAlias = warpTextureBlockWidth(Desc.Format) == 2 &&
+                     !isSampledOnlyFormat(Desc.Format);
     if (Desc.ResourceType != Type || !Compatible ||
+        (warpTextureBlockWidth(Desc.Format) == 2 &&
+         View.ResourceDimension != D3D12DDI_RD_TEXTURE2D) ||
+        (PairAlias && Desc.MipLevels != 1) ||
         !(Desc.Flags &
           (UnorderedAccess ? D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS
                            : D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE)) ||
@@ -2629,16 +2721,20 @@ HRESULT WarpBufferAccess::imageView(
     Image.Data =
         static_cast<unsigned char *>(Entry->Heap->Memory) + Entry->Offset;
     Image.SizeInBytes = Entry->Geometry.ByteSize;
-    Image.Width =
-        std::max(1u, static_cast<UINT>(Desc.Width) >> (FirstMip + Plane));
-    Image.Height = std::max(1u, Desc.Height >> (FirstMip + Plane));
+    UINT Shift = FirstMip + geometryPlane(Desc.Format, Plane);
+    Image.Width = std::max(1u, static_cast<UINT>(Desc.Width) >> Shift);
+    if (PairAlias)
+      Image.Width = (Image.Width + 1) / 2;
+    Image.Height = std::max(1u, Desc.Height >> Shift);
     Image.Depth =
         Volume ? std::max(1u, UINT(Desc.DepthOrArraySize) >> FirstMip) : 1;
     Image.ArrayLayers = LayerCount;
     Image.MipLevels = Image.MipLayoutCount = MipCount;
     for (UINT I = 0; I < MipCount; ++I) {
       const auto &Mip =
-          Entry->Geometry.Mips[Plane * Desc.MipLevels + FirstMip + I];
+          Entry->Geometry
+              .Mips[geometryPlane(Desc.Format, Plane) * Desc.MipLevels +
+                    FirstMip + I];
       Layouts[I] = {Mip.Offset + UINT64(FirstLayer) * Mip.SlicePitch,
                     Mip.RowPitch, Mip.SlicePitch};
     }

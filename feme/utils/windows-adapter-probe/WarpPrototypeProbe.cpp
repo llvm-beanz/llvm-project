@@ -14804,6 +14804,8 @@ void main(uint I : SV_GroupIndex) {
   return Good ? S_OK : report("Format round trip mismatch", E_FAIL);
 }
 
+void videoDepthCoverage(DXGI_FORMAT Format, bool &Sample, bool &UAV);
+
 // Queries format support for every DXGI format, then round-trips each format
 // FeMe reports through texture, buffer, typed UAV and sampler paths. Both
 // owned and stock WARP must report at least this table; the runtime adds the
@@ -14824,6 +14826,12 @@ HRESULT exerciseFormatSupport(ID3D12Device *Device) {
                   (Case && Case->Texture && !isIntegerFormatKind(Case->Kind));
     bool Buffer = Case && Case->Buffer;
     bool UAV = Case && Case->UAV;
+    // Video formats report only typed stores; their alias views carry loads.
+    bool VideoUAV = false;
+    videoDepthCoverage(Format, Sample, VideoUAV);
+    UAV |= VideoUAV;
+    const auto ExpectedUAVBits =
+        VideoUAV ? D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE : UAVBits;
     D3D12_FEATURE_DATA_FORMAT_SUPPORT Support{Format};
     if (FAILED(Device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT,
                                            &Support, sizeof(Support))))
@@ -14831,7 +14839,7 @@ HRESULT exerciseFormatSupport(ID3D12Device *Device) {
       Support.Support2 = D3D12_FORMAT_SUPPORT2_NONE;
     bool HasSample = Support.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE;
     bool HasBuffer = Support.Support1 & D3D12_FORMAT_SUPPORT1_BUFFER;
-    bool HasUAV = (Support.Support2 & UAVBits) == UAVBits;
+    bool HasUAV = (Support.Support2 & ExpectedUAVBits) == ExpectedUAVBits;
     if ((Sample && !HasSample) || (Buffer && !HasBuffer) || (UAV && !HasUAV)) {
       std::fprintf(stderr,
                    "Format %u support 0x%08x/0x%08x, expected sample %d "
@@ -15441,6 +15449,591 @@ HRESULT exerciseGather(ID3D12Device *Device) {
     std::printf("Gather: %u cases PASS\n", CaseCount);
   return Result;
 }
+
+// Stock WARP's shader views of video and depth formats: the RGBA alias views
+// of packed video texels (YUY2/Y210/Y216 address one view texel per pixel
+// pair), typed UAVs of video formats and NV12/P010/P016 planes, depth and
+// stencil plane SRVs of combined depth formats populated by plane copies, and
+// the packed 4:2:2 R8G8_B8G8/G8R8_G8B8 formats sampled natively.
+// FloatLoad cases skip sampling: stock WARP normalizes sample coordinates of
+// Y210/Y216 alias views by the resource's pixel width rather than the view's.
+enum class VideoDepthKind { Float, Uint, UAV, FloatLoad };
+
+struct VideoDepthCase {
+  const char *Name;
+  DXGI_FORMAT Resource;
+  DXGI_FORMAT View;
+  UINT Width, Height, MipLevels, Mip, Plane;
+  VideoDepthKind Kind;
+};
+
+const VideoDepthCase VideoDepthCases[] = {
+    {"AYUV unorm", DXGI_FORMAT_AYUV, DXGI_FORMAT_R8G8B8A8_UNORM, 4, 2, 1, 0, 0,
+     VideoDepthKind::Float},
+    {"AYUV uint", DXGI_FORMAT_AYUV, DXGI_FORMAT_R8G8B8A8_UINT, 4, 2, 1, 0, 0,
+     VideoDepthKind::Uint},
+    {"Y410 unorm", DXGI_FORMAT_Y410, DXGI_FORMAT_R10G10B10A2_UNORM, 4, 2, 1, 0,
+     0, VideoDepthKind::Float},
+    {"Y416 unorm", DXGI_FORMAT_Y416, DXGI_FORMAT_R16G16B16A16_UNORM, 4, 2, 1, 0,
+     0, VideoDepthKind::Float},
+    {"YUY2 unorm", DXGI_FORMAT_YUY2, DXGI_FORMAT_R8G8B8A8_UNORM, 8, 2, 1, 0, 0,
+     VideoDepthKind::Float},
+    {"Y210 unorm", DXGI_FORMAT_Y210, DXGI_FORMAT_R16G16B16A16_UNORM, 8, 2, 1, 0,
+     0, VideoDepthKind::FloatLoad},
+    {"Y216 uint", DXGI_FORMAT_Y216, DXGI_FORMAT_R16G16B16A16_UINT, 8, 2, 1, 0,
+     0, VideoDepthKind::Uint},
+    {"AYUV UAV", DXGI_FORMAT_AYUV, DXGI_FORMAT_R8G8B8A8_UINT, 4, 2, 1, 0, 0,
+     VideoDepthKind::UAV},
+    {"Y410 UAV", DXGI_FORMAT_Y410, DXGI_FORMAT_R10G10B10A2_UINT, 4, 2, 1, 0, 0,
+     VideoDepthKind::UAV},
+    {"Y416 UAV", DXGI_FORMAT_Y416, DXGI_FORMAT_R16G16B16A16_UINT, 4, 2, 1, 0, 0,
+     VideoDepthKind::UAV},
+    {"YUY2 UAV", DXGI_FORMAT_YUY2, DXGI_FORMAT_R8G8B8A8_UINT, 8, 2, 1, 0, 0,
+     VideoDepthKind::UAV},
+    {"Y210 UAV", DXGI_FORMAT_Y210, DXGI_FORMAT_R16G16B16A16_UINT, 8, 2, 1, 0, 0,
+     VideoDepthKind::UAV},
+    {"Y216 UAV", DXGI_FORMAT_Y216, DXGI_FORMAT_R16G16B16A16_UINT, 8, 2, 1, 0, 0,
+     VideoDepthKind::UAV},
+    {"NV12 luma", DXGI_FORMAT_NV12, DXGI_FORMAT_R8_UNORM, 4, 4, 1, 0, 0,
+     VideoDepthKind::Float},
+    {"NV12 chroma", DXGI_FORMAT_NV12, DXGI_FORMAT_R8G8_UNORM, 4, 4, 1, 0, 1,
+     VideoDepthKind::Float},
+    {"P010 luma", DXGI_FORMAT_P010, DXGI_FORMAT_R16_UNORM, 4, 4, 1, 0, 0,
+     VideoDepthKind::Float},
+    {"P016 chroma", DXGI_FORMAT_P016, DXGI_FORMAT_R16G16_UNORM, 4, 4, 1, 0, 1,
+     VideoDepthKind::Float},
+    {"NV12 luma UAV", DXGI_FORMAT_NV12, DXGI_FORMAT_R8_UINT, 4, 4, 1, 0, 0,
+     VideoDepthKind::UAV},
+    {"NV12 chroma UAV", DXGI_FORMAT_NV12, DXGI_FORMAT_R8G8_UINT, 4, 4, 1, 0, 1,
+     VideoDepthKind::UAV},
+    {"P010 chroma UAV", DXGI_FORMAT_P010, DXGI_FORMAT_R16G16_UINT, 4, 4, 1, 0,
+     1, VideoDepthKind::UAV},
+    {"P016 luma UAV", DXGI_FORMAT_P016, DXGI_FORMAT_R16_UINT, 4, 4, 1, 0, 0,
+     VideoDepthKind::UAV},
+    {"D24S8 depth", DXGI_FORMAT_D24_UNORM_S8_UINT,
+     DXGI_FORMAT_R24_UNORM_X8_TYPELESS, 4, 2, 1, 0, 0, VideoDepthKind::Float},
+    {"D24S8 stencil", DXGI_FORMAT_D24_UNORM_S8_UINT,
+     DXGI_FORMAT_X24_TYPELESS_G8_UINT, 4, 2, 1, 0, 1, VideoDepthKind::Uint},
+    {"R24G8 depth", DXGI_FORMAT_R24G8_TYPELESS,
+     DXGI_FORMAT_R24_UNORM_X8_TYPELESS, 4, 2, 1, 0, 0, VideoDepthKind::Float},
+    {"R24G8 stencil", DXGI_FORMAT_R24G8_TYPELESS,
+     DXGI_FORMAT_X24_TYPELESS_G8_UINT, 4, 2, 1, 0, 1, VideoDepthKind::Uint},
+    {"D32S8 depth", DXGI_FORMAT_D32_FLOAT_S8X24_UINT,
+     DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, 4, 2, 1, 0, 0,
+     VideoDepthKind::Float},
+    {"D32S8 stencil", DXGI_FORMAT_D32_FLOAT_S8X24_UINT,
+     DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, 4, 2, 1, 0, 1, VideoDepthKind::Uint},
+    {"R32G8X24 depth", DXGI_FORMAT_R32G8X24_TYPELESS,
+     DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, 4, 2, 1, 0, 0,
+     VideoDepthKind::Float},
+    {"D32 depth", DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32_FLOAT, 4, 2, 1, 0, 0,
+     VideoDepthKind::Float},
+    {"D16 depth", DXGI_FORMAT_D16_UNORM, DXGI_FORMAT_R16_UNORM, 4, 2, 1, 0, 0,
+     VideoDepthKind::Float},
+    {"R8G8_B8G8 mip 0", DXGI_FORMAT_R8G8_B8G8_UNORM,
+     DXGI_FORMAT_R8G8_B8G8_UNORM, 6, 2, 2, 0, 0, VideoDepthKind::Float},
+    {"R8G8_B8G8 mip 1", DXGI_FORMAT_R8G8_B8G8_UNORM,
+     DXGI_FORMAT_R8G8_B8G8_UNORM, 6, 2, 2, 1, 0, VideoDepthKind::Float},
+    {"G8R8_G8B8 mip 0", DXGI_FORMAT_G8R8_G8B8_UNORM,
+     DXGI_FORMAT_G8R8_G8B8_UNORM, 6, 2, 2, 0, 0, VideoDepthKind::Float},
+    {"G8R8_G8B8 mip 1", DXGI_FORMAT_G8R8_G8B8_UNORM,
+     DXGI_FORMAT_G8R8_G8B8_UNORM, 6, 2, 2, 1, 0, VideoDepthKind::Float},
+};
+
+bool isPixelPairVideoFormat(DXGI_FORMAT Format) {
+  return Format == DXGI_FORMAT_YUY2 || Format == DXGI_FORMAT_Y210 ||
+         Format == DXGI_FORMAT_Y216;
+}
+
+bool isStencilViewFormat(DXGI_FORMAT Format) {
+  return Format == DXGI_FORMAT_X24_TYPELESS_G8_UINT ||
+         Format == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
+}
+
+// Planes whose copy footprint holds 32-bit float depth.
+bool isFloatDepthPlane(DXGI_FORMAT Format, UINT Plane) {
+  return Plane == 0 && (Format == DXGI_FORMAT_D32_FLOAT ||
+                        Format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT ||
+                        Format == DXGI_FORMAT_R32G8X24_TYPELESS);
+}
+
+// Byte offset of view texel X within a row of the viewed plane.
+UINT videoDepthTexelOffset(DXGI_FORMAT View, UINT X) {
+  switch (View) {
+  case DXGI_FORMAT_R8_UNORM:
+  case DXGI_FORMAT_R8_UINT:
+  case DXGI_FORMAT_X24_TYPELESS_G8_UINT:
+  case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
+    return X;
+  case DXGI_FORMAT_R8G8_UNORM:
+  case DXGI_FORMAT_R8G8_UINT:
+  case DXGI_FORMAT_R16_UINT:
+  case DXGI_FORMAT_R16_UNORM:
+    return X * 2;
+  case DXGI_FORMAT_R16G16B16A16_UNORM:
+  case DXGI_FORMAT_R16G16B16A16_UINT:
+    return X * 8;
+  case DXGI_FORMAT_R8G8_B8G8_UNORM:
+  case DXGI_FORMAT_G8R8_G8B8_UNORM:
+    return X / 2 * 4;
+  default:
+    return X * 4;
+  }
+}
+
+// Decodes view texel X from Texel, the bytes videoDepthTexelOffset selects.
+// Stencil views read the stencil plane's byte in green.
+std::array<double, 4>
+decodeVideoDepthTexel(DXGI_FORMAT View, const unsigned char *Texel, UINT X) {
+  auto U16 = [&](UINT I) {
+    UINT16 Value;
+    std::memcpy(&Value, Texel + I * 2, sizeof(Value));
+    return double(Value);
+  };
+  UINT32 Word;
+  std::memcpy(&Word, Texel, sizeof(Word));
+  float Float;
+  std::memcpy(&Float, Texel, sizeof(Float));
+  switch (View) {
+  case DXGI_FORMAT_R8G8B8A8_UNORM:
+    return {Texel[0] / 255.0, Texel[1] / 255.0, Texel[2] / 255.0,
+            Texel[3] / 255.0};
+  case DXGI_FORMAT_R8G8B8A8_UINT:
+    return {double(Texel[0]), double(Texel[1]), double(Texel[2]),
+            double(Texel[3])};
+  case DXGI_FORMAT_R10G10B10A2_UNORM:
+    return {(Word & 1023) / 1023.0, ((Word >> 10) & 1023) / 1023.0,
+            ((Word >> 20) & 1023) / 1023.0, (Word >> 30) / 3.0};
+  case DXGI_FORMAT_R10G10B10A2_UINT:
+    return {double(Word & 1023), double((Word >> 10) & 1023),
+            double((Word >> 20) & 1023), double(Word >> 30)};
+  case DXGI_FORMAT_R16G16B16A16_UNORM:
+    return {U16(0) / 65535.0, U16(1) / 65535.0, U16(2) / 65535.0,
+            U16(3) / 65535.0};
+  case DXGI_FORMAT_R16G16B16A16_UINT:
+    return {U16(0), U16(1), U16(2), U16(3)};
+  case DXGI_FORMAT_R8_UNORM:
+    return {Texel[0] / 255.0, 0, 0, 1};
+  case DXGI_FORMAT_R8G8_UNORM:
+    return {Texel[0] / 255.0, Texel[1] / 255.0, 0, 1};
+  case DXGI_FORMAT_R16G16_UNORM:
+    return {U16(0) / 65535.0, U16(1) / 65535.0, 0, 1};
+  case DXGI_FORMAT_R8_UINT:
+    return {double(Texel[0]), 0, 0, 1};
+  case DXGI_FORMAT_R8G8_UINT:
+    return {double(Texel[0]), double(Texel[1]), 0, 1};
+  case DXGI_FORMAT_R16_UINT:
+    return {U16(0), 0, 0, 1};
+  case DXGI_FORMAT_R16G16_UINT:
+    return {U16(0), U16(1), 0, 1};
+  case DXGI_FORMAT_R16_UNORM:
+    return {U16(0) / 65535.0, 0, 0, 1};
+  case DXGI_FORMAT_R24_UNORM_X8_TYPELESS:
+    return {(Word & 0xffffff) / 16777215.0, 0, 0, 1};
+  case DXGI_FORMAT_X24_TYPELESS_G8_UINT:
+  case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
+    return {0, double(Texel[0]), 0, 1};
+  case DXGI_FORMAT_R32_FLOAT:
+  case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:
+    return {double(Float), 0, 0, 1};
+  case DXGI_FORMAT_R8G8_B8G8_UNORM:
+    return {Texel[0] / 255.0, Texel[X & 1 ? 3 : 1] / 255.0, Texel[2] / 255.0,
+            1};
+  case DXGI_FORMAT_G8R8_G8B8_UNORM:
+    return {Texel[1] / 255.0, Texel[X & 1 ? 2 : 0] / 255.0, Texel[3] / 255.0,
+            1};
+  default:
+    return {};
+  }
+}
+
+UINT videoDepthChannels(DXGI_FORMAT View) {
+  switch (View) {
+  case DXGI_FORMAT_R8_UINT:
+  case DXGI_FORMAT_R16_UINT:
+    return 1;
+  case DXGI_FORMAT_R8G8_UINT:
+  case DXGI_FORMAT_R16G16_UINT:
+    return 2;
+  default:
+    return 4;
+  }
+}
+
+// Marks the format-support bits the video/depth view probe exercises: sampled
+// view formats, and video formats sampled through alias views or written
+// through typed UAVs.
+void videoDepthCoverage(DXGI_FORMAT Format, bool &Sample, bool &UAV) {
+  for (const VideoDepthCase &Case : VideoDepthCases) {
+    bool Video = Case.Resource >= DXGI_FORMAT_AYUV &&
+                 Case.Resource <= DXGI_FORMAT_Y216 && Case.Resource == Format;
+    if (Case.Kind == VideoDepthKind::Float && (Case.View == Format || Video))
+      Sample = true;
+    if (Case.Kind == VideoDepthKind::UAV && Video)
+      UAV = true;
+  }
+}
+
+HRESULT exerciseVideoDepthViews(ID3D12Device *Device) {
+  constexpr char ShaderSource[] = R"(
+cbuffer Dims : register(b0) { uint W; uint H; uint Mip; uint W0; uint H0; };
+#if MODE_UAV
+RWTexture2D<uint4> Tex : register(u1);
+#elif MODE_UINT
+Texture2D<uint4> Tex : register(t0);
+#else
+Texture2D<float4> Tex : register(t0);
+SamplerState Point : register(s0);
+#endif
+#if MODE_FLOAT
+RWStructuredBuffer<float4> Out : register(u0);
+#else
+RWStructuredBuffer<uint4> Out : register(u0);
+#endif
+[numthreads(1, 1, 1)]
+void main(uint3 Id : SV_DispatchThreadID) {
+  uint I = (Id.y * W + Id.x) * 3;
+#if MODE_UAV
+  Out[I] = Tex[Id.xy];
+  Tex[Id.xy] = uint4(Id.x * 16 + Id.y + 1, Id.x + 2, Id.y + 3, 1);
+#else
+  Out[I] = Tex.Load(int3(Id.xy, Mip));
+#endif
+#if MODE_FLOAT
+  Out[I + 1] =
+      Tex.SampleLevel(Point, (float2(Id.xy) + 0.5) / float2(W, H), Mip);
+  Out[I + 2] = Tex.GatherRed(Point, (float2(Id.xy) + 1.0) / float2(W0, H0));
+#endif
+}
+)";
+  D3D12_DESCRIPTOR_RANGE SRVRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
+  D3D12_DESCRIPTOR_RANGE UAVRange{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 1, 0, 0};
+  D3D12_STATIC_SAMPLER_DESC Sampler{};
+  Sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+  Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
+      D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+  Sampler.MaxLOD = D3D12_FLOAT32_MAX;
+  ComPtr<ID3D12RootSignature> Roots[3];
+  ComPtr<ID3D12PipelineState> Pipelines[3];
+  HRESULT Result = S_OK;
+  for (UINT Mode = 0; Mode < 3 && SUCCEEDED(Result); ++Mode) {
+    D3D12_ROOT_PARAMETER Parameters[3]{};
+    Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    Parameters[0].Constants.Num32BitValues = 5;
+    Parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    Parameters[1].DescriptorTable = {1, Mode == 2 ? &UAVRange : &SRVRange};
+    Parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    D3D12_ROOT_SIGNATURE_DESC RootDesc{};
+    RootDesc.NumParameters = UINT(std::size(Parameters));
+    RootDesc.pParameters = Parameters;
+    RootDesc.NumStaticSamplers = Mode == 0;
+    RootDesc.pStaticSamplers = &Sampler;
+    const D3D_SHADER_MACRO Defines[] = {{"MODE_FLOAT", Mode == 0 ? "1" : "0"},
+                                        {"MODE_UINT", Mode == 1 ? "1" : "0"},
+                                        {"MODE_UAV", Mode == 2 ? "1" : "0"},
+                                        {nullptr, nullptr}};
+    Result = createComputePipeline(
+        Device, ShaderSource, sizeof(ShaderSource) - 1, RootDesc, Roots[Mode],
+        Pipelines[Mode], nullptr, "cs_5_0", Defines);
+  }
+  if (FAILED(Result))
+    return Result;
+
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  ComPtr<ID3D12Fence> Fence;
+  D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{
+      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1,
+      D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  ComPtr<ID3D12DescriptorHeap> Views;
+  Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandAllocator(QueueDesc.Type,
+                                            IID_PPV_ARGS(&Allocator));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                       nullptr, IID_PPV_ARGS(&List));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Views));
+  if (FAILED(Result))
+    return report("Create video/depth view command objects", Result);
+
+  UINT64 FenceValue = 0;
+  bool Good = true;
+  for (const VideoDepthCase &Case : VideoDepthCases) {
+    const bool UAV = Case.Kind == VideoDepthKind::UAV;
+    D3D12_FEATURE_DATA_FORMAT_INFO Info{Case.Resource};
+    if (FAILED(Device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_INFO, &Info,
+                                           sizeof(Info))))
+      Info.PlaneCount = 1;
+    D3D12_RESOURCE_DESC TextureDesc{};
+    TextureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    TextureDesc.Width = Case.Width;
+    TextureDesc.Height = Case.Height;
+    TextureDesc.DepthOrArraySize = 1;
+    TextureDesc.MipLevels = UINT16(Case.MipLevels);
+    TextureDesc.Format = Case.Resource;
+    TextureDesc.SampleDesc.Count = 1;
+    TextureDesc.Flags = UAV ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                            : D3D12_RESOURCE_FLAG_NONE;
+    const UINT Subresources = Case.MipLevels * Info.PlaneCount;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT Footprints[4]{};
+    UINT Rows[4]{};
+    UINT64 RowBytes[4]{}, UploadBytes = 0;
+    Device->GetCopyableFootprints(&TextureDesc, 0, Subresources, 0, Footprints,
+                                  Rows, RowBytes, &UploadBytes);
+    const UINT Viewed = Case.Mip + Case.Plane * Case.MipLevels;
+    // Pixel-pair alias views hold one texel per pair; NV12-style chroma
+    // planes are subsampled in both directions.
+    UINT BaseWidth = Case.Width, BaseHeight = Case.Height;
+    if (isPixelPairVideoFormat(Case.Resource))
+      BaseWidth /= 2;
+    if (Case.Plane && Info.PlaneCount == 2 && !isStencilViewFormat(Case.View)) {
+      BaseWidth /= 2;
+      BaseHeight /= 2;
+    }
+    const UINT ViewWidth = std::max(1u, BaseWidth >> Case.Mip);
+    const UINT ViewHeight = std::max(1u, BaseHeight >> Case.Mip);
+    const UINT OutCount = ViewWidth * ViewHeight * 3;
+    const UINT OutBytes = OutCount * 16;
+    const UINT64 TextureOut =
+        (OutBytes + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) /
+        D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT *
+        D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+
+    D3D12_HEAP_PROPERTIES Heap{};
+    D3D12_RESOURCE_DESC BufferDesc{};
+    BufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    BufferDesc.Width = UploadBytes;
+    BufferDesc.Height = BufferDesc.DepthOrArraySize = BufferDesc.MipLevels = 1;
+    BufferDesc.SampleDesc.Count = 1;
+    BufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ComPtr<ID3D12Resource> Upload, Readback, Out, Texture;
+    Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+    Result = Device->CreateCommittedResource(
+        &Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+        D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&Upload));
+    BufferDesc.Width = TextureOut + UploadBytes;
+    Heap.Type = D3D12_HEAP_TYPE_READBACK;
+    if (SUCCEEDED(Result))
+      Result = Device->CreateCommittedResource(
+          &Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+          D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&Readback));
+    BufferDesc.Width = OutBytes;
+    BufferDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    if (SUCCEEDED(Result))
+      Result = Device->CreateCommittedResource(
+          &Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+          D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&Out));
+    if (SUCCEEDED(Result))
+      Result = Device->CreateCommittedResource(
+          &Heap, D3D12_HEAP_FLAG_NONE, &TextureDesc,
+          D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&Texture));
+    if (FAILED(Result)) {
+      std::fprintf(stderr, "Video/depth case %s: create 0x%08lx\n", Case.Name,
+                   static_cast<unsigned long>(Result));
+      return report("Create video/depth view resources", Result);
+    }
+
+    // Deterministic bytes per subresource; float depth planes hold depths in
+    // [0, 1] so the copy stores them unchanged.
+    std::vector<unsigned char> Data(static_cast<size_t>(UploadBytes));
+    for (UINT S = 0; S < Subresources; ++S) {
+      const auto &Footprint = Footprints[S];
+      for (UINT Y = 0; Y < Rows[S]; ++Y) {
+        unsigned char *Row = Data.data() + Footprint.Offset +
+                             UINT64(Y) * Footprint.Footprint.RowPitch;
+        for (UINT64 B = 0; B < RowBytes[S]; ++B)
+          Row[B] = static_cast<unsigned char>(B * 37 + Y * 101 + S * 59 + 11 +
+                                              UINT(Case.Resource) * 7);
+        if (isFloatDepthPlane(Case.Resource, S / Case.MipLevels))
+          for (UINT X = 0; X < Footprint.Footprint.Width; ++X) {
+            float Depth = float(X + Y * 8 + S * 3 + 1) / 64.0f;
+            std::memcpy(Row + X * 4, &Depth, sizeof(Depth));
+          }
+      }
+    }
+    void *Mapped = nullptr;
+    D3D12_RANGE NoRead{};
+    Result = report("Map video/depth upload", Upload->Map(0, &NoRead, &Mapped));
+    if (FAILED(Result))
+      return Result;
+    std::memcpy(Mapped, Data.data(), Data.size());
+    Upload->Unmap(0, nullptr);
+
+    D3D12_CPU_DESCRIPTOR_HANDLE Slot =
+        Views->GetCPUDescriptorHandleForHeapStart();
+    if (UAV) {
+      D3D12_UNORDERED_ACCESS_VIEW_DESC UAVDesc{};
+      UAVDesc.Format = Case.View;
+      UAVDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+      UAVDesc.Texture2D.PlaneSlice = Case.Plane;
+      Device->CreateUnorderedAccessView(Texture.Get(), nullptr, &UAVDesc, Slot);
+    } else {
+      D3D12_SHADER_RESOURCE_VIEW_DESC SRV{};
+      SRV.Format = Case.View;
+      SRV.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+      SRV.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+      SRV.Texture2D.MipLevels = Case.MipLevels;
+      SRV.Texture2D.PlaneSlice = Case.Plane;
+      Device->CreateShaderResourceView(Texture.Get(), &SRV, Slot);
+    }
+
+    D3D12_TEXTURE_COPY_LOCATION From{}, To{};
+    From.pResource = Upload.Get();
+    From.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    To.pResource = Texture.Get();
+    To.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    for (UINT S = 0; S < Subresources; ++S) {
+      From.PlacedFootprint = Footprints[S];
+      To.SubresourceIndex = S;
+      List->CopyTextureRegion(&To, 0, 0, 0, &From, nullptr);
+    }
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Transition = {Texture.Get(),
+                          D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                          D3D12_RESOURCE_STATE_COPY_DEST,
+                          UAV ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS
+                              : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
+    List->ResourceBarrier(1, &Barrier);
+    const UINT Mode =
+        Case.Kind == VideoDepthKind::FloatLoad ? 0 : UINT(Case.Kind);
+    ID3D12DescriptorHeap *Heaps[] = {Views.Get()};
+    List->SetDescriptorHeaps(1, Heaps);
+    List->SetComputeRootSignature(Roots[Mode].Get());
+    List->SetPipelineState(Pipelines[Mode].Get());
+    const UINT Constants[] = {ViewWidth, ViewHeight, Case.Mip, BaseWidth,
+                              BaseHeight};
+    List->SetComputeRoot32BitConstants(0, 5, Constants, 0);
+    List->SetComputeRootDescriptorTable(
+        1, Views->GetGPUDescriptorHandleForHeapStart());
+    List->SetComputeRootUnorderedAccessView(2, Out->GetGPUVirtualAddress());
+    List->Dispatch(ViewWidth, ViewHeight, 1);
+    D3D12_RESOURCE_BARRIER After[2]{};
+    After[0].Type = After[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    After[0].Transition = {Out.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                           D3D12_RESOURCE_STATE_COPY_SOURCE};
+    After[1].Transition = {Texture.Get(),
+                           D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                           D3D12_RESOURCE_STATE_COPY_SOURCE};
+    List->ResourceBarrier(UAV ? 2 : 1, After);
+    List->CopyBufferRegion(Readback.Get(), 0, Out.Get(), 0, OutBytes);
+    if (UAV) {
+      From.pResource = Texture.Get();
+      From.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+      From.SubresourceIndex = Viewed;
+      To.pResource = Readback.Get();
+      To.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+      To.PlacedFootprint = Footprints[Viewed];
+      To.PlacedFootprint.Offset = TextureOut;
+      List->CopyTextureRegion(&To, 0, 0, 0, &From, nullptr);
+    }
+    Result = report("Close video/depth list", List->Close());
+    if (FAILED(Result))
+      return Result;
+    ID3D12CommandList *Lists[] = {List.Get()};
+    Queue->ExecuteCommandLists(1, Lists);
+    Result = waitQueue(Queue.Get(), Fence.Get(), ++FenceValue);
+    if (SUCCEEDED(Result))
+      Result = report("Reset video/depth allocator", Allocator->Reset());
+    if (SUCCEEDED(Result))
+      Result = report("Reset video/depth list",
+                      List->Reset(Allocator.Get(), nullptr));
+    if (FAILED(Result))
+      return Result;
+
+    D3D12_RANGE Read{0, SIZE_T(TextureOut + UploadBytes)};
+    Result =
+        report("Map video/depth readback", Readback->Map(0, &Read, &Mapped));
+    if (FAILED(Result))
+      return Result;
+    const auto *Results = static_cast<const unsigned char *>(Mapped);
+    // The expected value of view texel (X, Y), clamped like the sampler.
+    auto Expected = [&](UINT Mip, UINT X, UINT Y) {
+      X = std::min(X, std::max(1u, BaseWidth >> Mip) - 1);
+      Y = std::min(Y, std::max(1u, BaseHeight >> Mip) - 1);
+      const auto &Footprint = Footprints[Mip + Case.Plane * Case.MipLevels];
+      return decodeVideoDepthTexel(Case.View,
+                                   Data.data() + Footprint.Offset +
+                                       UINT64(Y) *
+                                           Footprint.Footprint.RowPitch +
+                                       videoDepthTexelOffset(Case.View, X),
+                                   X);
+    };
+    auto Got = [&](UINT Index) {
+      std::array<double, 4> Value;
+      for (UINT C = 0; C < 4; ++C) {
+        UINT32 Bits;
+        std::memcpy(&Bits, Results + Index * 16 + C * 4, sizeof(Bits));
+        float Float;
+        std::memcpy(&Float, &Bits, sizeof(Float));
+        Value[C] = Case.Kind == VideoDepthKind::Float ||
+                           Case.Kind == VideoDepthKind::FloatLoad
+                       ? double(Float)
+                       : double(Bits);
+      }
+      return Value;
+    };
+    auto Check = [&](const char *What, UINT X, UINT Y,
+                     const std::array<double, 4> &Value,
+                     const std::array<double, 4> &Want, UINT Channels) {
+      bool Match = true;
+      for (UINT C = 0; C < Channels; ++C)
+        Match &= std::fabs(Value[C] - Want[C]) <= 1e-6;
+      if (Match)
+        return;
+      Good = false;
+      std::fprintf(stderr,
+                   "Video/depth %s %s (%u, %u): got (%.9g, %.9g, %.9g, "
+                   "%.9g), expected (%.9g, %.9g, %.9g, %.9g)\n",
+                   Case.Name, What, X, Y, Value[0], Value[1], Value[2],
+                   Value[3], Want[0], Want[1], Want[2], Want[3]);
+    };
+    const UINT Channels = UAV ? videoDepthChannels(Case.View) : 4;
+    for (UINT Y = 0; Y < ViewHeight; ++Y)
+      for (UINT X = 0; X < ViewWidth; ++X) {
+        UINT Index = (Y * ViewWidth + X) * 3;
+        Check("load", X, Y, Got(Index), Expected(Case.Mip, X, Y), Channels);
+        if (Case.Kind == VideoDepthKind::Float) {
+          Check("sample", X, Y, Got(Index + 1), Expected(Case.Mip, X, Y), 4);
+          Check("gather", X, Y, Got(Index + 2),
+                {Expected(0, X, Y + 1)[0], Expected(0, X + 1, Y + 1)[0],
+                 Expected(0, X + 1, Y)[0], Expected(0, X, Y)[0]},
+                4);
+        }
+        if (UAV) {
+          std::array<double, 4> Stored{double(X * 16 + Y + 1), double(X + 2),
+                                       double(Y + 3), 1};
+          Check("store", X, Y,
+                decodeVideoDepthTexel(
+                    Case.View,
+                    Results + TextureOut +
+                        UINT64(Y) * Footprints[Viewed].Footprint.RowPitch +
+                        videoDepthTexelOffset(Case.View, X),
+                    X),
+                Stored, Channels);
+        }
+      }
+    D3D12_RANGE NoWrite{};
+    Readback->Unmap(0, &NoWrite);
+  }
+  Result = report("Video and depth view results", Good ? S_OK : E_FAIL);
+  if (SUCCEEDED(Result))
+    std::printf("Video and depth views: %zu cases PASS\n",
+                std::size(VideoDepthCases));
+  return Result;
+}
+
 int wmain(int Argc, wchar_t **Argv) {
   bool SubmissionAdmission =
       Argc == 2 && std::wcscmp(Argv[1], L"--submission-admission") == 0;
@@ -15453,6 +16046,12 @@ int wmain(int Argc, wchar_t **Argv) {
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-gather") == 0;
   bool Gather =
       ReferenceGather || (Argc == 2 && std::wcscmp(Argv[1], L"--gather") == 0);
+  bool ReferenceVideoDepth =
+      Argc == 2 &&
+      std::wcscmp(Argv[1], L"--reference-video-depth-formats") == 0;
+  bool VideoDepth =
+      ReferenceVideoDepth ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--video-depth-formats") == 0);
   bool ReferenceDuplicates =
       Argc == 2 &&
       std::wcscmp(Argv[1], L"--reference-duplicate-submissions") == 0;
@@ -17254,7 +17853,7 @@ int wmain(int Argc, wchar_t **Argv) {
       ReferenceComputeRootValidation || ReferenceSharedBuffer ||
       ReferenceSharedTexture || ReferenceSharedTextureLayout ||
       ReferenceSharedProcess || ReferenceFormatSupport || ReferenceGather ||
-      (ReferenceUAVClear && UAVClear) ||
+      ReferenceVideoDepth || (ReferenceUAVClear && UAVClear) ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
       OrderedViews || OrderedTables || OrderedConstants || OrderedCBV ||
@@ -17287,13 +17886,14 @@ int wmain(int Argc, wchar_t **Argv) {
       !UAVHistory && !MemoryAdmission && !ServiceCompilerAdmission &&
       !ServiceDispatchAdmission && !RejectMemoryBudget &&
       !DuplicateSubmissions && !SubmissionAdmission && !FormatSupport &&
-      !Gather) {
+      !Gather && !VideoDepth) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
         "[--reference|--expect-shader-rejection|--commands|"
         "--[reference-]duplicate-submissions|--submission-admission|"
         "--[reference-]format-support|--[reference-]gather|"
+        "--[reference-]video-depth-formats|"
         "--buffer-commands|--dxil-commands FILE|"
         "--dxil-buffer-commands FILE|--[reference-]fences|"
         "--[reference-]explicit-removal|"
@@ -17571,6 +18171,11 @@ int wmain(int Argc, wchar_t **Argv) {
   if (Gather) {
     if (SUCCEEDED(Result))
       Result = exerciseGather(Device.Get());
+    return FAILED(Result) ? 1 : 0;
+  }
+  if (VideoDepth) {
+    if (SUCCEEDED(Result))
+      Result = exerciseVideoDepthViews(Device.Get());
     return FAILED(Result) ? 1 : 0;
   }
   if (MemoryAdmission) {

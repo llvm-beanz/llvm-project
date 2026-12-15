@@ -4252,7 +4252,17 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
              {DXGI_FORMAT_B8G8R8X8_UNORM,
               Filtered | D3D12DDI_FORMAT_SUPPORT_BUFFER},
              {DXGI_FORMAT_B8G8R8X8_UNORM_SRGB, Filtered},
-             {DXGI_FORMAT_R8G8_B8G8_UNORM, 0u}}) {
+             {DXGI_FORMAT_R8G8_B8G8_UNORM, Filtered},
+             {DXGI_FORMAT_G8R8_G8B8_UNORM, Filtered},
+             {DXGI_FORMAT_R24_UNORM_X8_TYPELESS, Filtered},
+             {DXGI_FORMAT_X24_TYPELESS_G8_UINT, 0u},
+             {DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, Filtered},
+             {DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, 0u},
+             {DXGI_FORMAT_YUY2, 0u},
+             {DXGI_FORMAT_NV11, D3D12DDI_FORMAT_SUPPORT_NOT_SUPPORTED},
+             {DXGI_FORMAT_P208, D3D12DDI_FORMAT_SUPPORT_NOT_SUPPORTED},
+             {DXGI_FORMAT_V208, D3D12DDI_FORMAT_SUPPORT_NOT_SUPPORTED},
+             {DXGI_FORMAT_V408, D3D12DDI_FORMAT_SUPPORT_NOT_SUPPORTED}}) {
       UINT Support = ~0u;
       Core.pfnCheckFormatSupport(Device, Format, &Support);
       Good &= Support == ExpectedSupport;

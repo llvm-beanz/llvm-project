@@ -211,6 +211,13 @@ void APIENTRY checkFormat(D3D12DDI_HDEVICE Device, DXGI_FORMAT Format,
   }
   *Support = 0;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  // Like stock, planar formats WARP cannot create report no support at all so
+  // the runtime does not derive view bits from their plane formats.
+  if (Format == DXGI_FORMAT_NV11 || Format == DXGI_FORMAT_P208 ||
+      Format == DXGI_FORMAT_V208 || Format == DXGI_FORMAT_V408) {
+    *Support = D3D12DDI_FORMAT_SUPPORT_NOT_SUPPORTED;
+    return;
+  }
   // Report only capabilities this driver executes; render-target, blend,
   // multisample, vertex-buffer and display bits stay clear. Like stock, gather
   // follows filtered sampling: integer formats keep it clear.
@@ -4554,6 +4561,7 @@ HRESULT normalizeCopyLayout(D3D12DDIARG_PLACED_RESOURCE Placed,
     return E_NOTIMPL;
   UINT ElementSize = warpTextureElementSize(Layout.Format);
   UINT Block = warpTextureBlockExtent(Layout.Format);
+  UINT BlockWidth = feme::probe::warpTextureBlockWidth(Layout.Format);
   if (!ElementSize)
     return E_NOTIMPL;
   Layout.Selected = IsSelected;
@@ -4568,7 +4576,7 @@ HRESULT normalizeCopyLayout(D3D12DDIARG_PLACED_RESOURCE Placed,
       Layout.Width > static_cast<UINT>(std::numeric_limits<LONG>::max()) ||
       Layout.Height > static_cast<UINT>(std::numeric_limits<LONG>::max()) ||
       Layout.Depth > static_cast<UINT>(std::numeric_limits<LONG>::max()) ||
-      ((UINT64(Layout.Width) + Block - 1) / Block) * ElementSize >
+      ((UINT64(Layout.Width) + BlockWidth - 1) / BlockWidth) * ElementSize >
           Layout.RowPitch ||
       ((UINT64(Layout.Height) + Block - 1) / Block) * Layout.RowPitch >
           Layout.SlicePitch)
@@ -4626,17 +4634,18 @@ HRESULT prepareTextureCopy(feme::probe::WarpBufferAccess &Access,
       static_cast<UINT>(Region.Back - Region.Front) > Dst.Depth - Z)
     return E_INVALIDARG;
   UINT Block = warpTextureBlockExtent(Src.Format);
+  UINT BlockWidth = feme::probe::warpTextureBlockWidth(Src.Format);
   UINT Width = static_cast<UINT>(Region.Right - Region.Left);
   UINT Height = static_cast<UINT>(Region.Bottom - Region.Top);
-  if (static_cast<UINT>(Region.Left) % Block ||
-      static_cast<UINT>(Region.Top) % Block || X % Block || Y % Block ||
-      (Width % Block && (static_cast<UINT>(Region.Right) != Src.Width ||
-                         X + Width != Dst.Width)) ||
+  if (static_cast<UINT>(Region.Left) % BlockWidth ||
+      static_cast<UINT>(Region.Top) % Block || X % BlockWidth || Y % Block ||
+      (Width % BlockWidth && (static_cast<UINT>(Region.Right) != Src.Width ||
+                              X + Width != Dst.Width)) ||
       (Height % Block && (static_cast<UINT>(Region.Bottom) != Src.Height ||
                           Y + Height != Dst.Height)))
     return E_INVALIDARG;
   auto Walk = feme::image::computeImageCopyRegionWalk(
-      Block, Block, Block, Block, Src.Texel.Stride, 1, true, true,
+      BlockWidth, Block, BlockWidth, Block, Src.Texel.Stride, 1, true, true,
       static_cast<UINT>(Region.Right - Region.Left),
       static_cast<UINT>(Region.Bottom - Region.Top),
       static_cast<UINT>(Region.Back - Region.Front),
@@ -4647,7 +4656,7 @@ HRESULT prepareTextureCopy(feme::probe::WarpBufferAccess &Access,
       SrcPlacement.BaseAddress.UMD.Offset,
       UINT64(Src.Depth - 1) * Src.SlicePitch +
           UINT64((Src.Height + Block - 1) / Block - 1) * Src.RowPitch +
-          UINT64((Src.Width + Block - 1) / Block) * Src.Texel.Stride,
+          UINT64((Src.Width + BlockWidth - 1) / BlockWidth) * Src.Texel.Stride,
       Data);
   if (SUCCEEDED(Result))
     Result = Access.resourceRange(
@@ -4655,7 +4664,8 @@ HRESULT prepareTextureCopy(feme::probe::WarpBufferAccess &Access,
         DstPlacement.BaseAddress.UMD.Offset,
         UINT64(Dst.Depth - 1) * Dst.SlicePitch +
             UINT64((Dst.Height + Block - 1) / Block - 1) * Dst.RowPitch +
-            UINT64((Dst.Width + Block - 1) / Block) * Dst.Texel.Stride,
+            UINT64((Dst.Width + BlockWidth - 1) / BlockWidth) *
+                Dst.Texel.Stride,
         Data);
   if (FAILED(Result))
     return Result;

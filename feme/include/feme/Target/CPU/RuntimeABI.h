@@ -357,6 +357,10 @@ enum class ResourceFormat : uint32_t {
   X8_D24_UNORM,
   G8_B8R8_2PLANE_420_UNORM,
   G8_B8_R8_3PLANE_420_UNORM,
+  // D3D packed 4:2:2 pixel pairs: one 4-byte block holds two texels that share
+  // red and blue. R8G8_B8G8 stores R, G0, B, G1; G8R8_G8B8 stores G0, R, G1, B.
+  R8G8_B8G8_UNORM,
+  G8R8_G8B8_UNORM,
   // Appended at the tail so existing hard-coded numeric values hold.
 };
 

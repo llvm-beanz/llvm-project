@@ -2338,6 +2338,11 @@ femeRTImageFormatElementSize(uint32_t Format) {
     return 4;
   case 34: // D32_FLOAT_S8X24_UINT
     return 8;
+  // Packed 4:2:2 pixel pairs: the size of the 4-byte block holding two
+  // texels. `femeRTFetchTexel2D` halves X before stepping by it.
+  case 136: // R8G8_B8G8_UNORM
+  case 137: // G8R8_G8B8_UNORM
+    return 4;
   case 35: // S8_UINT
     return 1;
   // (Roadmap H19j) `R8_{UNORM,SNORM,UINT,SINT}`: a single byte each.
@@ -4711,6 +4716,8 @@ femeRTImageFormatComponentMask(uint32_t Format) {
   case 80:  // R5G6B5_UNORM
   case 81:  // B5G6R5_UNORM
   case 131: // E5B9G9R9_UFLOAT
+  case 136: // R8G8_B8G8_UNORM
+  case 137: // G8R8_G8B8_UNORM
     return 0x7u; // R, G, B.
   case 27: // A8_UNORM
     return 0x8u; // A only.
@@ -4872,6 +4879,20 @@ femeRTImageOOBValueI32(const FemeRTImageDescriptor *Img) {
              : Zero;
 }
 
+// Decodes texel \p Odd of a packed 4:2:2 pixel-pair block: both texels share
+// the block's red and blue bytes, each has its own green, and alpha is one.
+__attribute__((always_inline)) static FemeRTv4f32
+femeRTUnpackPairTexel(uint32_t Format, const unsigned char *Ptr, uint32_t Odd) {
+  // R8G8_B8G8 stores R, G0, B, G1; G8R8_G8B8 stores G0, R, G1, B.
+  _Bool GreenFirst = Format == 137;
+  unsigned R = Ptr[GreenFirst ? 1 : 0];
+  unsigned B = Ptr[GreenFirst ? 3 : 2];
+  unsigned G = Ptr[(GreenFirst ? 0 : 1) + (Odd ? 2 : 0)];
+  FemeRTv4f32 V = {(float)R / 255.0f, (float)G / 255.0f, (float)B / 255.0f,
+                   1.0f};
+  return V;
+}
+
 // Reads one texel at integer coordinates `(X, Y)`, array layer `Layer`,
 // sample `Sample`, of mip level `Level` of `Img`, or `BorderColor` if
 // `UseBorder` is set (a `ClampToBorder` axis resolved out of range), or
@@ -4935,6 +4956,12 @@ femeRTFetchTexel2D(const FemeRTImageDescriptor *Img, uint32_t Level,
   uint64_t TexelStride = Layout->SampleStride != 0
                              ? (uint64_t)Img->SampleCount * Layout->SampleStride
                              : ElemSize;
+  _Bool Pair = Img->Format == 136 || Img->Format == 137;
+  uint32_t PairOdd = 0;
+  if (Pair) {
+    PairOdd = (uint32_t)X & 1u;
+    X >>= 1;
+  }
   uint64_t SampleOffset = (uint64_t)Sample * Layout->SampleStride;
   uint64_t Offset = Layout->Offset + (uint64_t)Layer * Layout->SlicePitch +
                     (uint64_t)Y * Layout->RowPitch +
@@ -4947,7 +4974,8 @@ femeRTFetchTexel2D(const FemeRTImageDescriptor *Img, uint32_t Level,
       femeRTReadImageTexel(Img, Offset, ElemSize, Scratch);
   if (!Ptr)
     return Zero;
-  FemeRTv4f32 Texel = femeRTUnpackImageTexel(Img->Format, Ptr);
+  FemeRTv4f32 Texel = Pair ? femeRTUnpackPairTexel(Img->Format, Ptr, PairOdd)
+                           : femeRTUnpackImageTexel(Img->Format, Ptr);
   return ApplySwizzle ? femeRTApplyImageSwizzle(Texel, Img->Swizzle) : Texel;
 }
 

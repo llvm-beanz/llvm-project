@@ -177,6 +177,10 @@ uint32_t feme::image::formatElementSize(ResourceFormat Format) {
   case ResourceFormat::EAC_R11G11_UNORM:
   case ResourceFormat::EAC_R11G11_SNORM:
     return 0;
+  // Packed 4:2:2 pixel pairs have no single-texel size either.
+  case ResourceFormat::R8G8_B8G8_UNORM:
+  case ResourceFormat::G8R8_G8B8_UNORM:
+    return 0;
   }
   llvm_unreachable("unhandled ResourceFormat");
 }
@@ -295,6 +299,9 @@ BlockShape blockShape(ResourceFormat Format) {
   case ResourceFormat::EAC_R11G11_UNORM:
   case ResourceFormat::EAC_R11G11_SNORM:
     return {4, 4};
+  case ResourceFormat::R8G8_B8G8_UNORM:
+  case ResourceFormat::G8R8_G8B8_UNORM:
+    return {2, 1};
   default:
     return {1, 1};
   }
@@ -325,6 +332,9 @@ uint32_t feme::image::bytesPerBlock(ResourceFormat Format) {
   case ResourceFormat::EAC_R11_UNORM:
   case ResourceFormat::EAC_R11_SNORM:
     return 8;
+  case ResourceFormat::R8G8_B8G8_UNORM:
+  case ResourceFormat::G8R8_G8B8_UNORM:
+    return 4;
   case ResourceFormat::BC2_UNORM:
   case ResourceFormat::BC2_SRGB:
   case ResourceFormat::BC3_UNORM:

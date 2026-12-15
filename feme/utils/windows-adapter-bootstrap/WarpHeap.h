@@ -31,9 +31,12 @@ UINT warpFormatComponentType(DXGI_FORMAT Format);
 UINT warpTextureElementSize(DXGI_FORMAT Format);
 /// Square block extent; one for uncompressed or unknown formats.
 UINT warpTextureBlockExtent(DXGI_FORMAT Format);
+/// Block width in texels; two for packed 4:2:2 pixel-pair formats.
+UINT warpTextureBlockWidth(DXGI_FORMAT Format);
 /// Typeless family of a mapped texture format, or UNKNOWN.
 DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format);
-/// Typed views may reinterpret only a matching typeless resource family.
+/// Typed views may reinterpret a matching typeless resource family, a fully
+/// typed depth format's same-interpretation view or a video format's alias.
 bool warpTextureViewFormatCompatible(DXGI_FORMAT Resource, DXGI_FORMAT View);
 /// Texture copies preserve bits within a mapped typeless format family.
 bool warpTextureCopyFormatsCompatible(DXGI_FORMAT Source,

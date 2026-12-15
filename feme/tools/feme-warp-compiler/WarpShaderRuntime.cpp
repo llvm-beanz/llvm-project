@@ -221,19 +221,47 @@ std::uint32_t componentSwizzle(std::uint32_t Mapping) {
 }
 
 // X8 formats store B8G8R8A8 texels whose alpha byte is undefined; views read
-// alpha as one regardless of the component mapping.
+// alpha as one regardless of the component mapping. Stencil views read the
+// combined depth-stencil texel, whose integer decode returns stencil in red,
+// while D3D exposes it in green with red and blue absent.
 std::uint32_t viewSwizzle(std::uint32_t Format, std::uint32_t Mapping) {
   if (Format == DXGI_FORMAT_B8G8R8X8_UNORM ||
       Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB)
     for (unsigned I = 0; I != 4; ++I)
       if (((Mapping >> (I * 3)) & 7) == 3)
         Mapping = (Mapping & ~(7u << (I * 3))) | 5u << (I * 3);
+  if (Format == DXGI_FORMAT_X24_TYPELESS_G8_UINT ||
+      Format == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT) {
+    static constexpr std::uint32_t StencilSource[8] = {4, 0, 4, 5, 4, 5, 6, 7};
+    std::uint32_t Remapped = Mapping & ~0xfffu;
+    for (unsigned I = 0; I != 4; ++I)
+      Remapped |= StencilSource[(Mapping >> (I * 3)) & 7] << (I * 3);
+    Mapping = Remapped;
+  }
   return componentSwizzle(Mapping);
 }
+
+static_assert(static_cast<std::uint32_t>(
+                  feme::cpu::ResourceFormat::D24_UNORM_S8_UINT) == 33 &&
+                  static_cast<std::uint32_t>(
+                      feme::cpu::ResourceFormat::R8G8_B8G8_UNORM) == 136 &&
+                  static_cast<std::uint32_t>(
+                      feme::cpu::ResourceFormat::G8R8_G8B8_UNORM) == 137,
+              "FeMeRuntimeCPU.c decodes these ordinals");
 
 feme::cpu::ResourceFormat sampledImageFormat(std::uint32_t Format) {
   using F = feme::cpu::ResourceFormat;
   switch (Format) {
+  case DXGI_FORMAT_R24_UNORM_X8_TYPELESS:
+  case DXGI_FORMAT_X24_TYPELESS_G8_UINT:
+    return F::D24_UNORM_S8_UINT;
+  case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:
+  case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
+    return F::D32_FLOAT_S8X24_UINT;
+  case DXGI_FORMAT_R8G8_B8G8_UNORM:
+    return F::R8G8_B8G8_UNORM;
+  case DXGI_FORMAT_G8R8_G8B8_UNORM:
+    return F::G8R8_G8B8_UNORM;
   case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
     return F::R8G8B8A8_UNORM_SRGB;
   case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
@@ -409,14 +437,21 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
   auto Dimension = imageDimension(Image.Dimension);
   auto Format = sampledImageFormat(Image.Format);
   bool Compressed = feme::cpu::isBCFormat(Format);
-  bool SampledOnly = Compressed ||
+  bool Pair = Format == feme::cpu::ResourceFormat::R8G8_B8G8_UNORM ||
+              Format == feme::cpu::ResourceFormat::G8R8_G8B8_UNORM;
+  bool SampledOnly = Compressed || Pair ||
                      Image.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
                      Image.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
                      Image.Format == DXGI_FORMAT_B8G8R8X8_UNORM ||
-                     Image.Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB;
+                     Image.Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB ||
+                     Image.Format == DXGI_FORMAT_R24_UNORM_X8_TYPELESS ||
+                     Image.Format == DXGI_FORMAT_X24_TYPELESS_G8_UINT ||
+                     Image.Format == DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS ||
+                     Image.Format == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
   auto ElementSize = SampledOnly ? feme::image::bytesPerBlock(Format)
                                  : typedBufferElementSize(Format);
-  auto Block = Compressed ? 4u : 1u;
+  auto BlockWidth = feme::image::blockWidth(Format);
+  auto Block = feme::image::blockHeight(Format);
   bool Multisample =
       Image.Dimension == FeMeWarpImageDimension::Texture2DMS ||
       Image.Dimension == FeMeWarpImageDimension::Texture2DMSArray;
@@ -443,7 +478,7 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
   bool Array = *Dimension == D::Texture1DArray ||
                *Dimension == D::Texture2DArray ||
                *Dimension == D::Texture2DMSArray || Cube;
-  if (Compressed && (Volume || OneDimensional))
+  if ((Compressed || Pair) && (Volume || OneDimensional))
     return false;
   if (!ElementSize || !Image.Width || !Image.Height || !Image.Depth ||
       Image.Width > (Volume ? 2048u : 16384u) ||
@@ -473,8 +508,9 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
     auto Width = std::max(1u, Image.Width >> I);
     auto Height = (std::max(1u, Image.Height >> I) + Block - 1) / Block;
     auto Slices = Volume ? std::max(1u, Image.Depth >> I) : Image.ArrayLayers;
-    std::uint64_t RowBytes = ((std::uint64_t(Width) + Block - 1) / Block) *
-                             ElementSize * Image.SampleCount;
+    std::uint64_t RowBytes =
+        ((std::uint64_t(Width) + BlockWidth - 1) / BlockWidth) * ElementSize *
+        Image.SampleCount;
     if (Layout.Offset >= Image.SizeInBytes || Layout.RowPitch < RowBytes ||
         Layout.RowPitch > Image.SizeInBytes ||
         Layout.SlicePitch > Image.SizeInBytes)
