@@ -201,6 +201,24 @@ using feme::probe::warpTextureElementSize;
 bool typedBufferUAVSupported(DXGI_FORMAT Format) {
   return feme::probe::warpTypedUAVFormat(Format);
 }
+
+// Formats the conventional graphics path renders and fetches, matching the
+// compiler runtime's admitted sets.
+bool renderTargetFormat(DXGI_FORMAT Format) {
+  return Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
+         Format == DXGI_FORMAT_B8G8R8A8_UNORM ||
+         Format == DXGI_FORMAT_R16G16B16A16_FLOAT ||
+         Format == DXGI_FORMAT_R32G32B32A32_FLOAT;
+}
+
+bool vertexBufferFormat(DXGI_FORMAT Format) {
+  return Format == DXGI_FORMAT_R32G32B32A32_FLOAT ||
+         Format == DXGI_FORMAT_R32G32B32_FLOAT ||
+         Format == DXGI_FORMAT_R32G32_FLOAT ||
+         Format == DXGI_FORMAT_R8G8B8A8_UNORM;
+}
+
+constexpr UINT MaxViewports = 16;
 #endif
 
 void APIENTRY checkFormat(D3D12DDI_HDEVICE Device, DXGI_FORMAT Format,
@@ -218,8 +236,9 @@ void APIENTRY checkFormat(D3D12DDI_HDEVICE Device, DXGI_FORMAT Format,
     *Support = D3D12DDI_FORMAT_SUPPORT_NOT_SUPPORTED;
     return;
   }
-  // Report only capabilities this driver executes; render-target, blend,
-  // multisample, vertex-buffer and display bits stay clear. Like stock, gather
+  // Report only capabilities this driver executes; blend, multisample and
+  // display bits stay clear, and render-target and vertex-buffer bits cover
+  // only the formats conventional draws write and fetch. Like stock, gather
   // follows filtered sampling: integer formats keep it clear.
   if (Format == DXGI_FORMAT_UNKNOWN || warpFormatElementSize(Format))
     *Support = D3D12DDI_FORMAT_SUPPORT_BUFFER;
@@ -230,6 +249,10 @@ void APIENTRY checkFormat(D3D12DDI_HDEVICE Device, DXGI_FORMAT Format,
       feme::probe::warpFormatComponentType(Format) == 1)
     *Support |= D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE |
                 D3D12DDI_FORMAT_SUPPORT_SHADER_GATHER;
+  if (renderTargetFormat(Format))
+    *Support |= D3D12DDI_FORMAT_SUPPORT_RENDERTARGET;
+  if (vertexBufferFormat(Format))
+    *Support |= D3D12DDI_FORMAT_SUPPORT_VERTEX_BUFFER;
 #else
   (void)Format;
 #endif
@@ -511,7 +534,7 @@ FeMeWarpRootSignatureView rootView(const RootSignature &Root) {
 }
 #endif
 
-enum class ImmutableStateKind { Blend, Depth, Raster };
+enum class ImmutableStateKind { Blend, Depth, Raster, ElementLayout };
 
 struct ImmutableStateEntry {
   ImmutableStateEntry *Next;
@@ -610,6 +633,124 @@ using DepthState =
 using RasterState =
     ImmutableState<D3D12DDI_RASTERIZER_DESC_0010, D3D12DDI_HRASTERIZERSTATE,
                    ImmutableStateKind::Raster>;
+
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+/// An input layout copied out of the runtime's transient element array, with
+/// D3D12_APPEND_ALIGNED_ELEMENT offsets resolved per slot in element order.
+struct ElementLayoutState : ImmutableStateEntry {
+  UINT Count = 0;
+  std::array<FeMeWarpInputElement, FeMeWarpMaxInputElements> Elements{};
+
+  static const ElementLayoutState *
+  find(const feme::probe::WarpDeviceState *Owner,
+       D3D12DDI_HELEMENTLAYOUT Object) {
+    auto *Entry = *findImmutableState(Object.pDrvPrivate);
+    if (!Entry || Entry->Owner != Owner ||
+        Entry->Type != ImmutableStateKind::ElementLayout)
+      return nullptr;
+    return static_cast<const ElementLayoutState *>(Entry);
+  }
+
+  static HRESULT resolve(const D3D12DDIARG_CREATEELEMENTLAYOUT_0010 *Args,
+                         ElementLayoutState *Output) {
+    if (!Args || (Args->NumElements && !Args->pVertexElements))
+      return E_INVALIDARG;
+    if (Args->LibraryReference.hLibrary.pDrvPrivate ||
+        Args->LibraryReference.PipelineIndex ||
+        Args->NumElements > FeMeWarpMaxInputElements)
+      return E_NOTIMPL;
+    std::array<UINT64, FeMeWarpMaxVertexBuffers> Next{};
+    for (UINT I = 0; I < Args->NumElements; ++I) {
+      const auto &Element = Args->pVertexElements[I];
+      UINT Size = warpFormatElementSize(Element.Format);
+      if (Element.InputSlot >= FeMeWarpMaxVertexBuffers ||
+          (Element.InputSlotClass !=
+               D3D12DDI_INPUT_CLASSIFICIATION_PER_VERTEX_DATA &&
+           Element.InputSlotClass !=
+               D3D12DDI_INPUT_CLASSIFICIATION_PER_INSTANCE_DATA))
+        return E_INVALIDARG;
+      if (!Size)
+        return E_NOTIMPL;
+      UINT64 Offset = Element.AlignedByteOffset;
+      if (Offset == D3D12_APPEND_ALIGNED_ELEMENT)
+        Offset = (Next[Element.InputSlot] + 3) & ~UINT64(3);
+      if (Offset + Size > 2048)
+        return E_INVALIDARG;
+      Next[Element.InputSlot] = Offset + Size;
+      if (Output)
+        Output->Elements[I] = {
+            Element.InputRegister,
+            static_cast<std::uint32_t>(Element.Format),
+            Element.InputSlot,
+            static_cast<std::uint32_t>(Offset),
+            Element.InputSlotClass ==
+                D3D12DDI_INPUT_CLASSIFICIATION_PER_INSTANCE_DATA,
+            Element.InstanceDataStepRate};
+    }
+    if (Output)
+      Output->Count = Args->NumElements;
+    return S_OK;
+  }
+
+  static SIZE_T APIENTRY
+  size(D3D12DDI_HDEVICE Device,
+       const D3D12DDIARG_CREATEELEMENTLAYOUT_0010 *Args) {
+    HRESULT Result = resolve(Args, nullptr);
+    if (FAILED(Result)) {
+      reportError(Device, Result);
+      return 0;
+    }
+    return sizeof(ElementLayoutState);
+  }
+
+  static void APIENTRY create(D3D12DDI_HDEVICE Device,
+                              const D3D12DDIARG_CREATEELEMENTLAYOUT_0010 *Args,
+                              D3D12DDI_HELEMENTLAYOUT Object) {
+    auto *Owner =
+        static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+    ElementLayoutState Layout;
+    HRESULT Result = resolve(Args, &Layout);
+    if (SUCCEEDED(Result) && (!Owner || !Object.pDrvPrivate))
+      Result = E_INVALIDARG;
+    if (FAILED(Result)) {
+      reportError(Device, Result);
+      return;
+    }
+    AcquireSRWLockExclusive(&ImmutableStateLock);
+    if (*findImmutableState(Object.pDrvPrivate)) {
+      ReleaseSRWLockExclusive(&ImmutableStateLock);
+      reportError(Device, E_INVALIDARG);
+      return;
+    }
+    auto *State = new (Object.pDrvPrivate) ElementLayoutState(Layout);
+    *static_cast<ImmutableStateEntry *>(State) = {
+        ImmutableStates, Object.pDrvPrivate, Owner,
+        ImmutableStateKind::ElementLayout};
+    ImmutableStates = State;
+    ++Owner->LiveImmutableStates;
+    ReleaseSRWLockExclusive(&ImmutableStateLock);
+  }
+
+  static void APIENTRY destroy(D3D12DDI_HDEVICE Device,
+                               D3D12DDI_HELEMENTLAYOUT Object) {
+    auto *Owner =
+        static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+    AcquireSRWLockExclusive(&ImmutableStateLock);
+    auto **Entry = findImmutableState(Object.pDrvPrivate);
+    auto *State = *Entry;
+    if (!Owner || !State || State->Owner != Owner ||
+        State->Type != ImmutableStateKind::ElementLayout) {
+      ReleaseSRWLockExclusive(&ImmutableStateLock);
+      reportError(Device, E_INVALIDARG);
+      return;
+    }
+    *Entry = State->Next;
+    static_cast<ElementLayoutState *>(State)->~ElementLayoutState();
+    --Owner->LiveImmutableStates;
+    ReleaseSRWLockExclusive(&ImmutableStateLock);
+  }
+};
+#endif
 
 HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
   if (!Args || !Args->pRootSignature_1_1 || Args->NodeMask != 1)
@@ -1482,9 +1623,13 @@ struct DescriptorSlot {
   UINT64 CounterOffset = 0;
   UINT Shader4ComponentMapping = FeMeWarpDefaultComponentMapping;
   bool Image = false;
+  // Render-target views: the selected subresource's texel extent.
+  UINT TargetWidth = 0;
+  UINT TargetHeight = 0;
   union {
     D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 ImageView{};
     D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 UAVImageView;
+    D3D12DDIARG_CREATE_RENDER_TARGET_VIEW_0002 TargetView;
   };
   FeMeWarpSamplerBinding Sampler{};
 };
@@ -1589,6 +1734,10 @@ validateDescriptorHeap(const D3D12DDIARG_CREATE_DESCRIPTOR_HEAP_0001 *Args) {
       return E_INVALIDARG;
     return S_OK;
   }
+  if (Args->Type == D3D12DDI_DESCRIPTOR_HEAP_TYPE_RTV)
+    return Args->Flags & D3D12DDI_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
+               ? E_INVALIDARG
+               : S_OK;
   return Args->Type == D3D12DDI_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ? S_OK
                                                                  : E_NOTIMPL;
 }
@@ -1905,6 +2054,75 @@ void APIENTRY createSampler(D3D12DDI_HDEVICE Device,
   *Slot = Value;
 }
 
+// Render-target views snapshot one tightly pitched 2D subresource. The view is
+// consumed by OMSetRenderTargets and ClearRenderTargetView at record time.
+HRESULT renderTargetSlot(feme::probe::WarpDeviceState *Owner,
+                         const D3D12DDIARG_CREATE_RENDER_TARGET_VIEW_0002 &Desc,
+                         DescriptorSlot &Value) {
+  Value.Namespace = 5;
+  Value.Image = true;
+  Value.TargetView = Desc;
+  Value.Resource = Desc.hDrvResource;
+  Value.Format = Desc.Format;
+  if (!Desc.hDrvResource.pDrvPrivate)
+    return renderTargetFormat(Desc.Format) ? S_OK : E_NOTIMPL;
+  if (Desc.ResourceDimension != D3D12DDI_RD_TEXTURE2D ||
+      Desc.Tex2D.PlaneSlice || Desc.Tex2D.FirstArraySlice ||
+      Desc.Tex2D.ArraySize > 1)
+    return E_NOTIMPL;
+  feme::probe::WarpBufferAccess Access(Owner);
+  D3D12DDI_SUBRESOURCE_INFO Info{};
+  D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT Layout{};
+  HRESULT Result =
+      Access.subresource(Desc.hDrvResource, Desc.Tex2D.MipSlice, Info, &Layout);
+  if (FAILED(Result))
+    return Result;
+  DXGI_FORMAT Format =
+      Desc.Format == DXGI_FORMAT_UNKNOWN ? Layout.Format : Desc.Format;
+  if (!feme::probe::warpTextureViewFormatCompatible(Layout.Format, Format))
+    return E_INVALIDARG;
+  if (!renderTargetFormat(Format) ||
+      Layout.Pitch != Layout.PhysicalWidth * warpTextureElementSize(Format))
+    return E_NOTIMPL;
+  Value.Format = Format;
+  Value.TargetView.Format = Format;
+  Value.ByteOffset = Info.Offset;
+  Value.ByteSize = UINT64(Layout.Pitch) * Layout.PhysicalHeight;
+  Value.Stride = Layout.Pitch;
+  Value.TargetWidth = Layout.PhysicalWidth;
+  Value.TargetHeight = Layout.PhysicalHeight;
+  return S_OK;
+}
+
+void APIENTRY createRTV(D3D12DDI_HDEVICE Device,
+                        const D3D12DDIARG_CREATE_RENDER_TARGET_VIEW_0002 *Desc,
+                        D3D12DDI_CPU_DESCRIPTOR_HANDLE Destination) {
+  auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  if (!Owner || !Desc) {
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
+  DescriptorSlot Value;
+  HRESULT Result = renderTargetSlot(Owner, *Desc, Value);
+  if (FAILED(Result)) {
+    std::fprintf(stderr,
+                 "FeMe render-target view rejected: format=%u dimension=%u "
+                 "result=0x%08lx\n",
+                 Desc->Format, Desc->ResourceDimension,
+                 static_cast<unsigned long>(Result));
+    reportError(Device, Result);
+    return;
+  }
+  DescriptorAccess Access;
+  auto *Slot = descriptorRange(Owner, Destination.ptr, 1, false,
+                               D3D12DDI_DESCRIPTOR_HEAP_TYPE_RTV);
+  if (!Slot) {
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
+  *Slot = Value;
+}
+
 void APIENTRY
 copyDescriptors(D3D12DDI_HDEVICE Device, UINT DestinationCount,
                 const D3D12DDI_CPU_DESCRIPTOR_HANDLE *Destinations,
@@ -1914,7 +2132,8 @@ copyDescriptors(D3D12DDI_HDEVICE Device, UINT DestinationCount,
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   if (!Owner ||
       (Type != D3D12DDI_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV &&
-       Type != D3D12DDI_DESCRIPTOR_HEAP_TYPE_SAMPLER) ||
+       Type != D3D12DDI_DESCRIPTOR_HEAP_TYPE_SAMPLER &&
+       Type != D3D12DDI_DESCRIPTOR_HEAP_TYPE_RTV) ||
       (DestinationCount && !Destinations) || (SourceCount && !Sources)) {
     reportError(Device, E_INVALIDARG);
     return;
@@ -1996,23 +2215,34 @@ struct PipelineObject {
   void *Compiled;
   bool Compute;
   UINT64 ThreadsPerGroup;
+  bool Graphics = false;
   feme::probe::WarpMemoryReservation Charge{};
 };
 
 PipelineObject *Pipelines = nullptr;
 
-void releaseCompiledPipeline(void *Compiled, bool Compute) {
+void releaseCompiledPipeline(void *Compiled, bool Compute, bool Graphics) {
   if (Compute)
     FeMeWarpDestroyComputePipeline(Compiled);
+  else if (Graphics)
+    FeMeWarpDestroyGraphicsPipeline(Compiled);
   else
     FeMeWarpDestroyVertexPipeline(Compiled);
 }
+
+/// The vertex plus pixel half of a conventional pipeline request.
+struct GraphicsPipelineRequest {
+  const ShaderObject *Pixel = nullptr;
+  FeMeWarpGraphicsPipelineDesc Desc;
+  std::array<FeMeWarpInputElement, FeMeWarpMaxInputElements> Elements{};
+};
 
 // The caller holds ShaderLock through validation and pipeline acquisition.
 HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
                      const D3D12DDIARG_CREATE_PIPELINE_STATE_0033 *Args,
                      FeMeWarpVertexPipelineDesc &Desc,
-                     const ShaderObject *&Stage, bool &Compute) {
+                     const ShaderObject *&Stage, bool &Compute,
+                     GraphicsPipelineRequest *Graphics = nullptr) {
   if (!Args || Args->NodeMask != 1)
     return E_INVALIDARG;
   std::fprintf(stderr,
@@ -2022,10 +2252,9 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
                Args->SampleDesc.Quality, Args->PrimitiveTopologyType,
                Args->ViewInstancingDesc.ViewInstanceCount);
   if (Args->LibraryReference.hLibrary.pDrvPrivate ||
-      Args->LibraryReference.PipelineIndex || Args->NumRenderTargets ||
+      Args->LibraryReference.PipelineIndex || Args->NumRenderTargets > 1 ||
       Args->DSVFormat != DXGI_FORMAT_UNKNOWN || Args->SampleDesc.Count != 1 ||
-      Args->SampleDesc.Quality || Args->ViewInstancingDesc.ViewInstanceCount ||
-      Args->hElementLayout.pDrvPrivate)
+      Args->SampleDesc.Quality || Args->ViewInstancingDesc.ViewInstanceCount)
     return E_NOTIMPL;
   RegistryReadAccess Access(Owner.RootSignatureLock);
   auto *Root = findRoot(Owner, Args->hRootSignature);
@@ -2033,12 +2262,16 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
     return E_INVALIDARG;
   const auto *ComputeShader = findOwnedShader(Owner, Args->hComputeShader);
   const auto *Vertex = findOwnedShader(Owner, Args->hVertexShader);
+  const auto *Pixel = findOwnedShader(Owner, Args->hPixelShader);
   if ((Args->hComputeShader.pDrvPrivate && !ComputeShader) ||
-      (Args->hVertexShader.pDrvPrivate && !Vertex))
+      (Args->hVertexShader.pDrvPrivate && !Vertex) ||
+      (Args->hPixelShader.pDrvPrivate && !Pixel))
     return E_INVALIDARG;
+  if (Pixel && !Pixel->Compiled)
+    Pixel = nullptr;
   bool OtherGraphics = false;
-  for (auto Shader : {Args->hPixelShader, Args->hDomainShader,
-                      Args->hHullShader, Args->hGeometryShader}) {
+  for (auto Shader :
+       {Args->hDomainShader, Args->hHullShader, Args->hGeometryShader}) {
     if (!Shader.pDrvPrivate)
       continue;
     const auto *State = findOwnedShader(Owner, Shader);
@@ -2047,7 +2280,7 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
     OtherGraphics |= State->Compiled != nullptr;
   }
   if (ComputeShader && ComputeShader->Compiled) {
-    if (ComputeShader->Info.Stage != 5 || OtherGraphics ||
+    if (ComputeShader->Info.Stage != 5 || OtherGraphics || Pixel ||
         (Vertex && Vertex->Compiled))
       return E_INVALIDARG;
     Stage = ComputeShader;
@@ -2058,13 +2291,21 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   }
   if (OtherGraphics)
     return E_NOTIMPL;
+  // A vertex-only pipeline has no attachment; a pixel stage writes exactly
+  // one render target.
+  if ((Pixel != nullptr) != (Args->NumRenderTargets == 1))
+    return E_NOTIMPL;
   RegistryReadAccess ImmutableAccess(ImmutableStateLock);
   auto *Raster = RasterState::find(&Owner, Args->hRasterizerState);
   auto *Depth = DepthState::find(&Owner, Args->hDepthStencilState);
   auto *Blend = BlendState::find(&Owner, Args->hBlendState);
+  auto *Layout = ElementLayoutState::find(&Owner, Args->hElementLayout);
   if (!Vertex || !Vertex->Compiled || Vertex->Info.Stage != 0 || !Raster ||
-      !Depth || !Blend)
+      !Depth || !Blend || (Args->hElementLayout.pDrvPrivate && !Layout) ||
+      (Pixel && Pixel->Info.Stage != 4))
     return E_INVALIDARG;
+  if (Layout && Layout->Count && !Pixel)
+    return E_NOTIMPL;
   if (Depth->Desc.DepthEnable || Depth->Desc.StencilEnable ||
       Depth->Desc.DepthBoundsTestEnable || Blend->Desc.AlphaToCoverageEnable ||
       Raster->Desc.DepthBias || Raster->Desc.DepthBiasClamp ||
@@ -2108,6 +2349,27 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   Desc.DepthClamp = Raster->Desc.DepthClipEnable == FALSE;
   Desc.SampleMask = Args->SampleMask;
   Stage = Vertex;
+  if (!Pixel)
+    return S_OK;
+  // Blending, logic ops and partial write masks are later W3 slices.
+  const auto &Target = Blend->Desc.RenderTarget[0];
+  if (Desc.Wireframe ||
+      Args->PrimitiveTopologyType !=
+          D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE ||
+      !renderTargetFormat(Args->RTVFormats[0]) || Target.BlendEnable ||
+      Target.LogicOpEnable ||
+      (Target.RenderTargetWriteMask & 0xf) != D3D12DDI_COLOR_WRITE_ENABLE_ALL)
+    return E_NOTIMPL;
+  if (Graphics) {
+    Graphics->Pixel = Pixel;
+    Graphics->Desc.Raster = Desc;
+    Graphics->Desc.RenderTargetFormat = Args->RTVFormats[0];
+    Graphics->Desc.StripCut = Args->IBStripCutValue;
+    Graphics->Desc.ElementCount = Layout ? Layout->Count : 0;
+    if (Layout)
+      Graphics->Elements = Layout->Elements;
+    Graphics->Desc.Elements = Graphics->Elements.data();
+  }
   return S_OK;
 }
 
@@ -2145,22 +2407,28 @@ HRESULT APIENTRY createPipeline(
       return E_INVALIDARG;
   }
   feme::probe::WarpMemoryReservation Charge;
-  bool Compute = false;
+  bool Compute = false, Graphics = false;
   void *Compiled = nullptr;
   UINT64 ThreadsPerGroup = 0;
   {
     RegistryReadAccess Access(ShaderLock);
     FeMeWarpVertexPipelineDesc Desc;
+    GraphicsPipelineRequest Request;
     const ShaderObject *Stage = nullptr;
-    HRESULT Result = pipelineDesc(*Owner, Args, Desc, Stage, Compute);
+    HRESULT Result = pipelineDesc(*Owner, Args, Desc, Stage, Compute, &Request);
     if (FAILED(Result))
       return Result;
+    Graphics = Request.Pixel != nullptr;
     Result = Charge.reserve(sizeof(PipelineObject));
     if (FAILED(Result))
       return Result;
-    Result = Compute ? FeMeWarpCreateComputePipeline(Stage->Compiled, &Compiled)
-                     : FeMeWarpCreateVertexPipeline(Stage->Compiled, &Desc,
-                                                    &Compiled);
+    Result =
+        Compute ? FeMeWarpCreateComputePipeline(Stage->Compiled, &Compiled)
+        : Graphics
+            ? FeMeWarpCreateGraphicsPipeline(Stage->Compiled,
+                                             Request.Pixel->Compiled,
+                                             &Request.Desc, &Compiled)
+            : FeMeWarpCreateVertexPipeline(Stage->Compiled, &Desc, &Compiled);
     if (FAILED(Result))
       return Result;
     if (Compute)
@@ -2170,11 +2438,11 @@ HRESULT APIENTRY createPipeline(
   CommandObjectAccess Access;
   if (*findCommandObject(Pipelines, Pipeline.pDrvPrivate)) {
     Access.unlock();
-    releaseCompiledPipeline(Compiled, Compute);
+    releaseCompiledPipeline(Compiled, Compute, Graphics);
     return E_INVALIDARG;
   }
-  Pipelines = new (Pipeline.pDrvPrivate)
-      PipelineObject{Pipelines, Owner, Compiled, Compute, ThreadsPerGroup};
+  Pipelines = new (Pipeline.pDrvPrivate) PipelineObject{
+      Pipelines, Owner, Compiled, Compute, ThreadsPerGroup, Graphics};
   Pipelines->Charge.swap(Charge);
   ++Owner->LivePipelines;
   ++PipelinesCreated;
@@ -2195,11 +2463,12 @@ void APIENTRY destroyPipeline(D3D12DDI_HDEVICE Device,
   *Entry = State->Next;
   void *Compiled = State->Compiled;
   bool Compute = State->Compute;
+  bool Graphics = State->Graphics;
   State->~PipelineObject();
   --Owner->LivePipelines;
   ++PipelinesDestroyed;
   Access.unlock();
-  releaseCompiledPipeline(Compiled, Compute);
+  releaseCompiledPipeline(Compiled, Compute, Graphics);
 }
 
 HRESULT validateFence(const D3D12DDIARG_CREATE_FENCE *Args) {
@@ -2564,6 +2833,50 @@ HRESULT clearPayloadBytes(std::size_t Count, UINT64 &Bytes) {
   return S_OK;
 }
 
+/// One tightly pitched 2D render-target subresource, snapshotted from an RTV.
+struct RenderTargetBinding {
+  D3D12DDI_HRESOURCE Resource{};
+  DXGI_FORMAT Format = DXGI_FORMAT_UNKNOWN;
+  UINT Width = 0;
+  UINT Height = 0;
+  UINT RowPitch = 0;
+  UINT64 Offset = 0;
+};
+
+/// Conventional-draw state captured at record time.
+struct GraphicsBindings {
+  D3D12DDI_PRIMITIVE_TOPOLOGY Topology = D3D12DDI_PRIMITIVE_TOPOLOGY_UNDEFINED;
+  std::array<D3D12DDI_VERTEX_BUFFER_VIEW, FeMeWarpMaxVertexBuffers>
+      VertexBuffers{};
+  D3D12DDI_INDEX_BUFFER_VIEW IndexBuffer{};
+  UINT ViewportCount = 0;
+  D3D12DDI_VIEWPORT Viewport{};
+  UINT ScissorCount = 0;
+  D3D12DDI_RECT Scissor{};
+  bool HasTarget = false;
+  RenderTargetBinding Target{};
+};
+
+/// A recorded draw or render-target clear. Draws retain their pipeline.
+struct GraphicsCommand {
+  GraphicsBindings Bindings{};
+  void *Pipeline = nullptr;
+  bool Indexed = false;
+  UINT CountPerInstance = 0;
+  UINT InstanceCount = 0;
+  UINT StartVertexOrIndex = 0;
+  INT BaseVertex = 0;
+  UINT StartInstance = 0;
+  std::array<std::uint8_t, 16> Value{};
+  UINT ElementSize = 0;
+  FeMeWarpBindingStorage<D3D12DDI_RECT> Rects;
+
+  ~GraphicsCommand() {
+    if (Pipeline)
+      FeMeWarpDestroyGraphicsPipeline(Pipeline);
+  }
+};
+
 struct RecordedCommandData {
   enum class Kind {
     Dispatch,
@@ -2577,7 +2890,9 @@ struct RecordedCommandData {
     Timestamp,
     BeginQuery,
     EndQuery,
-    ResolveQueries
+    ResolveQueries,
+    Draw,
+    TargetClear
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
   void *Pipeline = nullptr;
@@ -2634,6 +2949,7 @@ struct RecordedCommand : RecordedCommandData {
   FeMeWarpBindingStorage<FeMeWarpRuntimeBindingExtent> RuntimeExtents;
   FeMeWarpBindingStorage<FeMeWarpSamplerBinding> StaticSamplers{};
   std::unique_ptr<UAVClear> Clear;
+  std::unique_ptr<GraphicsCommand> Graphics;
 
   ~RecordedCommand() {
     releaseDispatchWorkspace(Workspace);
@@ -2879,6 +3195,8 @@ struct CommandList {
   bool Open = false;
   void *Pipeline = nullptr;
   UINT64 ThreadsPerGroup = 0;
+  void *GraphicsPipeline = nullptr;
+  GraphicsBindings Graphics{};
   UINT ActiveQueries = 0;
   UINT64 RootIdentity = 0;
   UINT RootCount = 0;
@@ -2903,6 +3221,10 @@ struct CommandList {
     if (Pipeline)
       FeMeWarpDestroyComputePipeline(Pipeline);
     Pipeline = nullptr;
+    if (GraphicsPipeline)
+      FeMeWarpDestroyGraphicsPipeline(GraphicsPipeline);
+    GraphicsPipeline = nullptr;
+    Graphics = {};
     ThreadsPerGroup = 0;
     ActiveQueries = 0;
     RecordingError = S_OK;
@@ -3714,11 +4036,39 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
     return;
   }
   if (!Object->Compute) {
+    if (!Object->Graphics || State->Type == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
+      // Bundles keep the neutral vertex-only behaviour; draws are recorded
+      // only on direct lists.
+      bool Unsupported = Object->Graphics;
+      Access.unlock();
+      if (Unsupported) {
+        reportObjectError(List, E_NOTIMPL);
+        return;
+      }
+      if (State->Pipeline)
+        FeMeWarpDestroyComputePipeline(State->Pipeline);
+      State->Pipeline = nullptr;
+      State->ThreadsPerGroup = 0;
+      if (State->GraphicsPipeline)
+        FeMeWarpDestroyGraphicsPipeline(State->GraphicsPipeline);
+      State->GraphicsPipeline = nullptr;
+      return;
+    }
+    void *Retained = nullptr;
+    HRESULT Result =
+        FeMeWarpRetainGraphicsPipeline(Object->Compiled, &Retained);
     Access.unlock();
+    if (FAILED(Result)) {
+      reportObjectError(List, Result);
+      return;
+    }
     if (State->Pipeline)
       FeMeWarpDestroyComputePipeline(State->Pipeline);
     State->Pipeline = nullptr;
     State->ThreadsPerGroup = 0;
+    if (State->GraphicsPipeline)
+      FeMeWarpDestroyGraphicsPipeline(State->GraphicsPipeline);
+    State->GraphicsPipeline = Retained;
     return;
   }
   if (State->Type == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
@@ -3738,6 +4088,9 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
     FeMeWarpDestroyComputePipeline(State->Pipeline);
   State->Pipeline = Retained;
   State->ThreadsPerGroup = ThreadsPerGroup;
+  if (State->GraphicsPipeline)
+    FeMeWarpDestroyGraphicsPipeline(State->GraphicsPipeline);
+  State->GraphicsPipeline = nullptr;
 }
 
 HRESULT bindComputeRoot(CommandList &State, D3D12DDI_HROOTSIGNATURE Root) {
@@ -3791,6 +4144,22 @@ void APIENTRY setComputeRoot(D3D12DDI_HCOMMANDLIST List,
     if (FAILED(Result))
       reportRecordingError(State, Result);
   }
+}
+
+// Graphics pipelines bind no root parameters yet, so the graphics root
+// signature is validated but carries no state.
+void APIENTRY setGraphicsRoot(D3D12DDI_HCOMMANDLIST List,
+                              D3D12DDI_HROOTSIGNATURE Root) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  bool Known = true;
+  {
+    RegistryReadAccess Access(State->Owner->RootSignatureLock);
+    Known = !Root.pDrvPrivate || findRoot(*State->Owner, Root);
+  }
+  if (!Known)
+    reportObjectError(List, E_INVALIDARG);
 }
 
 void setRootBuffer(D3D12DDI_HCOMMANDLIST List, UINT Index, UINT64 Address,
@@ -4271,6 +4640,9 @@ void APIENTRY writeBufferImmediate(
 }
 
 HRESULT copyCommand(const RecordedCommand *Command, CommandChain &Prepared) {
+  // Bundles record no conventional draws or render-target clears.
+  if (Command->Graphics)
+    return E_NOTIMPL;
   std::unique_ptr<RecordedCommand> Owned;
   UINT64 ExtraBytes = 0;
   HRESULT Result =
@@ -5021,9 +5393,25 @@ void validateNeutralState(D3D12DDI_HCOMMANDLIST List, bool Neutral) {
     reportObjectError(List, E_NOTIMPL);
 }
 
+// Direct lists record conventional input-assembler, rasterizer and output
+// state. Bundles still admit only the runtime's neutral initialization.
+CommandList *graphicsList(D3D12DDI_HCOMMANDLIST List, bool Neutral) {
+  auto *State = recordingList(List);
+  if (!State)
+    return nullptr;
+  if (State->Type == D3D12DDI_COMMAND_LIST_TYPE_DIRECT &&
+      (State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D))
+    return State;
+  if (!Neutral)
+    reportObjectError(List, E_NOTIMPL);
+  return nullptr;
+}
+
 void APIENTRY setTopology(D3D12DDI_HCOMMANDLIST List,
                           D3D12DDI_PRIMITIVE_TOPOLOGY Topology) {
-  validateNeutralState(List, Topology == D3D12DDI_PRIMITIVE_TOPOLOGY_UNDEFINED);
+  if (auto *State =
+          graphicsList(List, Topology == D3D12DDI_PRIMITIVE_TOPOLOGY_UNDEFINED))
+    State->Graphics.Topology = Topology;
 }
 
 void APIENTRY setDescriptorHeaps(D3D12DDI_HCOMMANDLIST List, UINT Count,
@@ -5069,13 +5457,30 @@ void APIENTRY setDescriptorHeaps(D3D12DDI_HCOMMANDLIST List, UINT Count,
 }
 
 void APIENTRY setViewports(D3D12DDI_HCOMMANDLIST List, UINT Count,
-                           const D3D12DDI_VIEWPORT *) {
-  validateNeutralState(List, Count == 0);
+                           const D3D12DDI_VIEWPORT *Viewports) {
+  auto *State = graphicsList(List, Count == 0);
+  if (!State)
+    return;
+  if (Count > MaxViewports || (Count && !Viewports)) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  // Only viewport zero is consumed until SV_ViewportArrayIndex is supported.
+  State->Graphics.ViewportCount = Count;
+  State->Graphics.Viewport = Count ? Viewports[0] : D3D12DDI_VIEWPORT{};
 }
 
 void APIENTRY setScissors(D3D12DDI_HCOMMANDLIST List, UINT Count,
-                          const D3D12DDI_RECT *) {
-  validateNeutralState(List, Count == 0);
+                          const D3D12DDI_RECT *Rects) {
+  auto *State = graphicsList(List, Count == 0);
+  if (!State)
+    return;
+  if (Count > MaxViewports || (Count && !Rects)) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  State->Graphics.ScissorCount = Count;
+  State->Graphics.Scissor = Count ? Rects[0] : D3D12DDI_RECT{};
 }
 
 void APIENTRY setBlend(D3D12DDI_HCOMMANDLIST List, const FLOAT Factor[4]) {
@@ -5089,19 +5494,38 @@ void APIENTRY setStencil(D3D12DDI_HCOMMANDLIST List, UINT Reference) {
 
 void APIENTRY setIndexBuffer(D3D12DDI_HCOMMANDLIST List,
                              const D3D12DDI_INDEX_BUFFER_VIEW *View) {
-  validateNeutralState(List,
-                       !View || (!View->BufferLocation && !View->SizeInBytes &&
-                                 View->Format == DXGI_FORMAT_UNKNOWN));
+  auto *State = graphicsList(
+      List, !View || (!View->BufferLocation && !View->SizeInBytes &&
+                      View->Format == DXGI_FORMAT_UNKNOWN));
+  if (!State)
+    return;
+  if (View && View->BufferLocation && View->Format != DXGI_FORMAT_R16_UINT &&
+      View->Format != DXGI_FORMAT_R32_UINT) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  State->Graphics.IndexBuffer = View ? *View : D3D12DDI_INDEX_BUFFER_VIEW{};
 }
 
 void APIENTRY setVertexBuffers(D3D12DDI_HCOMMANDLIST List, UINT Start,
                                UINT Count,
                                const D3D12DDI_VERTEX_BUFFER_VIEW *Views) {
-  bool Neutral = Start <= 32 && Count <= 32 - Start;
+  bool InRange = Start <= FeMeWarpMaxVertexBuffers &&
+                 Count <= FeMeWarpMaxVertexBuffers - Start;
+  bool Neutral = InRange;
   for (UINT I = 0; Neutral && Views && I < Count; ++I)
     Neutral = !Views[I].BufferLocation && !Views[I].SizeInBytes &&
               !Views[I].StrideInBytes;
-  validateNeutralState(List, Neutral);
+  auto *State = graphicsList(List, Neutral);
+  if (!State)
+    return;
+  if (!InRange) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  for (UINT I = 0; I < Count; ++I)
+    State->Graphics.VertexBuffers[Start + I] =
+        Views ? Views[I] : D3D12DDI_VERTEX_BUFFER_VIEW{};
 }
 
 void APIENTRY setStreamOutput(D3D12DDI_HCOMMANDLIST List, UINT Start,
@@ -5115,9 +5539,167 @@ void APIENTRY setStreamOutput(D3D12DDI_HCOMMANDLIST List, UINT Start,
 }
 
 void APIENTRY setRenderTargets(D3D12DDI_HCOMMANDLIST List, UINT Count,
-                               const D3D12DDI_CPU_DESCRIPTOR_HANDLE *, BOOL,
+                               const D3D12DDI_CPU_DESCRIPTOR_HANDLE *Targets,
+                               BOOL,
                                const D3D12DDI_CPU_DESCRIPTOR_HANDLE *Depth) {
-  validateNeutralState(List, !Count && !Depth);
+  auto *State = graphicsList(List, !Count && !Depth);
+  if (!State)
+    return;
+  // Multiple render targets and depth-stencil views are later W3 slices.
+  if (Count > 1 || Depth) {
+    reportObjectError(List, E_NOTIMPL);
+    return;
+  }
+  if (Count && !Targets) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  RenderTargetBinding Target{};
+  bool Valid = true;
+  if (Count) {
+    DescriptorAccess Access;
+    auto *Slot = descriptorRange(State->Owner, Targets[0].ptr, 1, false,
+                                 D3D12DDI_DESCRIPTOR_HEAP_TYPE_RTV);
+    Valid = Slot && Slot->Namespace == 5;
+    if (Valid)
+      Target = {Slot->Resource,     Slot->Format, Slot->TargetWidth,
+                Slot->TargetHeight, Slot->Stride, Slot->ByteOffset};
+  }
+  if (!Valid) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  State->Graphics.HasTarget = Count != 0;
+  State->Graphics.Target = Target;
+}
+
+// Snapshot the bound conventional state into an admitted command node.
+HRESULT recordGraphicsCommand(CommandList &State, UINT64 RectCount,
+                              std::unique_ptr<RecordedCommand> &Command) {
+  if (RectCount >
+      (std::numeric_limits<SIZE_T>::max() - sizeof(GraphicsCommand)) /
+          sizeof(D3D12DDI_RECT))
+    return E_OUTOFMEMORY;
+  HRESULT Result = allocateRecordedCommand(
+      Command, sizeof(GraphicsCommand) + RectCount * sizeof(D3D12DDI_RECT));
+  if (FAILED(Result))
+    return Result;
+  Command->Graphics.reset(new (std::nothrow) GraphicsCommand);
+  if (!Command->Graphics ||
+      !Command->Graphics->Rects.allocate(static_cast<std::size_t>(RectCount)))
+    return E_OUTOFMEMORY;
+  Command->Graphics->Bindings = State.Graphics;
+  return S_OK;
+}
+
+void recordDraw(D3D12DDI_HCOMMANDLIST List, bool Indexed, UINT Count,
+                UINT Instances, UINT Start, INT BaseVertex,
+                UINT StartInstance) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  if (State->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
+      !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D) ||
+      !State->GraphicsPipeline) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  // Point, line, adjacency and patch topologies and negative base vertices
+  // are later W3 slices.
+  if ((State->Graphics.Topology != D3D12DDI_PRIMITIVE_TOPOLOGY_TRIANGLELIST &&
+       State->Graphics.Topology != D3D12DDI_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP) ||
+      BaseVertex < 0) {
+    reportObjectError(List, E_NOTIMPL);
+    return;
+  }
+  std::unique_ptr<RecordedCommand> Command;
+  HRESULT Result = recordGraphicsCommand(*State, 0, Command);
+  if (SUCCEEDED(Result))
+    Result = FeMeWarpRetainGraphicsPipeline(State->GraphicsPipeline,
+                                            &Command->Graphics->Pipeline);
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
+    return;
+  }
+  auto &Draw = *Command->Graphics;
+  Command->Type = RecordedCommand::Kind::Draw;
+  Draw.Indexed = Indexed;
+  Draw.CountPerInstance = Count;
+  Draw.InstanceCount = Instances;
+  Draw.StartVertexOrIndex = Start;
+  Draw.BaseVertex = BaseVertex;
+  Draw.StartInstance = StartInstance;
+  State->append(Command.release());
+}
+
+void APIENTRY drawInstanced(D3D12DDI_HCOMMANDLIST List, UINT VertexCount,
+                            UINT InstanceCount, UINT StartVertex,
+                            UINT StartInstance) {
+  recordDraw(List, false, VertexCount, InstanceCount, StartVertex, 0,
+             StartInstance);
+}
+
+void APIENTRY drawIndexedInstanced(D3D12DDI_HCOMMANDLIST List, UINT IndexCount,
+                                   UINT InstanceCount, UINT StartIndex,
+                                   INT BaseVertex, UINT StartInstance) {
+  recordDraw(List, true, IndexCount, InstanceCount, StartIndex, BaseVertex,
+             StartInstance);
+}
+
+void APIENTRY clearRTV(D3D12DDI_HCOMMANDLIST List,
+                       D3D12DDI_CPU_DESCRIPTOR_HANDLE View,
+                       const FLOAT Color[4], UINT Count,
+                       const D3D12DDI_RECT *Rects) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  if (State->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
+      !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D) || !Color ||
+      (Count && !Rects)) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  RenderTargetBinding Target{};
+  bool Valid = true;
+  {
+    DescriptorAccess Access;
+    auto *Slot = descriptorRange(State->Owner, View.ptr, 1, false,
+                                 D3D12DDI_DESCRIPTOR_HEAP_TYPE_RTV);
+    Valid = Slot && Slot->Namespace == 5;
+    if (Valid)
+      Target = {Slot->Resource,     Slot->Format, Slot->TargetWidth,
+                Slot->TargetHeight, Slot->Stride, Slot->ByteOffset};
+  }
+  if (!Valid) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  // Clearing a null view writes nothing.
+  if (!Target.Resource.pDrvPrivate)
+    return;
+  std::array<std::uint8_t, 16> Value{};
+  std::uint32_t ElementSize = 0;
+  HRESULT Result =
+      FeMeWarpPackUAVClear(Target.Format, 1, Color, Value.data(), &ElementSize);
+  if (FAILED(Result)) {
+    reportObjectError(List, Result);
+    return;
+  }
+  std::unique_ptr<RecordedCommand> Command;
+  Result = recordGraphicsCommand(*State, Count, Command);
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
+    return;
+  }
+  auto &Clear = *Command->Graphics;
+  Command->Type = RecordedCommand::Kind::TargetClear;
+  Clear.Bindings.HasTarget = true;
+  Clear.Bindings.Target = Target;
+  Clear.Value = Value;
+  Clear.ElementSize = ElementSize;
+  if (Count)
+    std::copy_n(Rects, Count, Clear.Rects.data());
+  State->append(Command.release());
 }
 
 void APIENTRY setPredication(D3D12DDI_HCOMMANDLIST List,
@@ -5450,6 +6032,129 @@ HRESULT executeUAVClear(feme::probe::WarpBufferAccess &Access,
   return S_OK;
 }
 
+// Resolve the bound render-target subresource for a data access.
+HRESULT targetStorage(feme::probe::WarpBufferAccess &Access,
+                      const RenderTargetBinding &Target, void *&Data) {
+  return Access.resourceRange(Target.Resource, Target.Offset,
+                              UINT64(Target.RowPitch) * Target.Height, Data,
+                              true, D3D12DDI_RESOURCE_STATE_RENDER_TARGET);
+}
+
+HRESULT executeTargetClear(feme::probe::WarpBufferAccess &Access,
+                           const GraphicsCommand &Clear) {
+  const auto &Target = Clear.Bindings.Target;
+  void *Data = nullptr;
+  HRESULT Result = targetStorage(Access, Target, Data);
+  if (FAILED(Result))
+    return Result;
+  auto ClearRect = [&](const D3D12DDI_RECT &Rect) {
+    LONG Left = std::max(0L, Rect.left), Top = std::max(0L, Rect.top);
+    LONG Right = std::min<LONG>(Target.Width, Rect.right);
+    LONG Bottom = std::min<LONG>(Target.Height, Rect.bottom);
+    for (LONG Y = Top; Y < Bottom; ++Y) {
+      auto *Row = static_cast<unsigned char *>(Data) + Y * Target.RowPitch;
+      for (LONG X = Left; X < Right; ++X)
+        std::memcpy(Row + X * Clear.ElementSize, Clear.Value.data(),
+                    Clear.ElementSize);
+    }
+  };
+  if (Clear.Rects.size())
+    for (size_t I = 0; I < Clear.Rects.size(); ++I)
+      ClearRect(Clear.Rects[I]);
+  else
+    ClearRect({0, 0, static_cast<LONG>(Target.Width),
+               static_cast<LONG>(Target.Height)});
+  return S_OK;
+}
+
+// Borrow a GPU-VA range clipped to its live buffer, as fetched by the input
+// assembler. Out-of-range fetches read zero in the executor.
+HRESULT vertexInputRange(feme::probe::WarpBufferAccess &Access, UINT64 Address,
+                         UINT64 ViewSize, D3D12DDI_RESOURCE_STATES Usage,
+                         const void *&Data, UINT64 &Size) {
+  Data = nullptr;
+  Size = 0;
+  if (!Address || !ViewSize)
+    return S_OK;
+  void *Mapped = nullptr;
+  UINT64 Extent = 0;
+  HRESULT Result = Access.address(Address, Mapped, Extent);
+  if (FAILED(Result))
+    return Result;
+  Size = std::min(Extent, ViewSize);
+  Result = Access.address(Address, Mapped, Extent, false, Size, Usage);
+  Data = Mapped;
+  return Result;
+}
+
+HRESULT executeDraw(feme::probe::WarpBufferAccess &Access,
+                    const GraphicsCommand &Draw) {
+  const auto &Bindings = Draw.Bindings;
+  // Drawing with no render target, a null view or an empty viewport writes
+  // nothing.
+  if (!Bindings.HasTarget || !Bindings.Target.Resource.pDrvPrivate ||
+      !Bindings.ViewportCount)
+    return S_OK;
+  FeMeWarpDrawDesc Desc;
+  std::array<FeMeWarpVertexBufferView, FeMeWarpMaxVertexBuffers> Views{};
+  for (UINT I = 0; I < FeMeWarpMaxVertexBuffers; ++I) {
+    const auto &View = Bindings.VertexBuffers[I];
+    UINT64 Size = 0;
+    HRESULT Result =
+        vertexInputRange(Access, View.BufferLocation, View.SizeInBytes,
+                         D3D12DDI_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                         Views[I].Data, Size);
+    if (FAILED(Result))
+      return Result;
+    Views[I].SizeInBytes = Size;
+    Views[I].Stride = View.StrideInBytes;
+  }
+  Desc.Topology = Bindings.Topology;
+  Desc.VertexBufferCount = FeMeWarpMaxVertexBuffers;
+  Desc.VertexBuffers = Views.data();
+  if (Draw.Indexed) {
+    HRESULT Result = vertexInputRange(
+        Access, Bindings.IndexBuffer.BufferLocation,
+        Bindings.IndexBuffer.SizeInBytes, D3D12DDI_RESOURCE_STATE_INDEX_BUFFER,
+        Desc.IndexData, Desc.IndexSizeInBytes);
+    if (FAILED(Result))
+      return Result;
+    Desc.IndexFormat = Bindings.IndexBuffer.Format;
+  }
+  const auto &Viewport = Bindings.Viewport;
+  Desc.Viewport[0] = Viewport.TopLeftX;
+  Desc.Viewport[1] = Viewport.TopLeftY;
+  Desc.Viewport[2] = Viewport.Width;
+  Desc.Viewport[3] = Viewport.Height;
+  Desc.Viewport[4] = Viewport.MinDepth;
+  Desc.Viewport[5] = Viewport.MaxDepth;
+  // The scissor test is always enabled in D3D12; an unset scissor is empty.
+  if (Bindings.ScissorCount) {
+    Desc.Scissor[0] = Bindings.Scissor.left;
+    Desc.Scissor[1] = Bindings.Scissor.top;
+    Desc.Scissor[2] = Bindings.Scissor.right;
+    Desc.Scissor[3] = Bindings.Scissor.bottom;
+  }
+  const auto &Target = Bindings.Target;
+  void *Data = nullptr;
+  HRESULT Result = targetStorage(Access, Target, Data);
+  if (FAILED(Result))
+    return Result;
+  Desc.RenderTarget = Data;
+  Desc.RenderTargetSizeInBytes = UINT64(Target.RowPitch) * Target.Height;
+  Desc.RenderTargetFormat = Target.Format;
+  Desc.RenderTargetWidth = Target.Width;
+  Desc.RenderTargetHeight = Target.Height;
+  Desc.RenderTargetRowPitch = Target.RowPitch;
+  Desc.Indexed = Draw.Indexed;
+  Desc.CountPerInstance = Draw.CountPerInstance;
+  Desc.InstanceCount = Draw.InstanceCount;
+  Desc.StartVertexOrIndex = Draw.StartVertexOrIndex;
+  Desc.BaseVertex = Draw.BaseVertex;
+  Desc.StartInstance = Draw.StartInstance;
+  return FeMeWarpDrawGraphics(Draw.Pipeline, &Desc);
+}
+
 HRESULT executeRecording(CommandQueue *State,
                          const ImmutableRecording *Recording,
                          feme::probe::WarpExecutionBatch &Batch) {
@@ -5575,6 +6280,14 @@ HRESULT executeRecording(CommandQueue *State,
       continue;
     if (Command->Type == RecordedCommand::Kind::UAVClear) {
       Result = executeUAVClear(Access, *Command->Clear);
+      continue;
+    }
+    if (Command->Type == RecordedCommand::Kind::TargetClear) {
+      Result = executeTargetClear(Access, *Command->Graphics);
+      continue;
+    }
+    if (Command->Type == RecordedCommand::Kind::Draw) {
+      Result = executeDraw(Access, *Command->Graphics);
       continue;
     }
     if (Command->Type == RecordedCommand::Kind::ImmediateWrite) {
@@ -6058,6 +6771,10 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnCreateShaderResourceView = createSRV;
     Table.pfnCreateUnorderedAccessView = createUAV;
     Table.pfnCreateSampler = createSampler;
+    Table.pfnCreateRenderTargetView = createRTV;
+    Table.pfnCalcPrivateElementLayoutSize = ElementLayoutState::size;
+    Table.pfnCreateElementLayout = ElementLayoutState::create;
+    Table.pfnDestroyElementLayout = ElementLayoutState::destroy;
     Table.pfnCopyDescriptors = copyDescriptors;
     Table.pfnCopyDescriptorsSimple = copyDescriptorsSimple;
     Table.pfnCalcPrivatePipelineStateSize = pipelineSize;
@@ -6127,6 +6844,10 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnSetComputeRoot32BitConstants = setRootConstants;
     Table.pfnSetComputeRootDescriptorTable = setRootTable;
     Table.pfnDispatch = dispatch;
+    Table.pfnSetGraphicsRootSignature = setGraphicsRoot;
+    Table.pfnDrawInstanced = drawInstanced;
+    Table.pfnDrawIndexedInstanced = drawIndexedInstanced;
+    Table.pfnClearRenderTargetView = clearRTV;
     Table.pfnClearUnorderedAccessViewFloat = clearUAVFloat;
     Table.pfnClearUnorderedAccessViewUint = clearUAVUint;
     Table.pfnExecuteIndirect = executeIndirect;

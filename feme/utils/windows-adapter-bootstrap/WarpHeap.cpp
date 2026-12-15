@@ -599,9 +599,9 @@ HRESULT validateResourceState(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
       D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
       D3D12DDI_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
       D3D12DDI_RESOURCE_STATE_INDIRECT_ARGUMENT |
-      D3D12DDI_RESOURCE_STATE_COPY_DEST | D3D12DDI_RESOURCE_STATE_COPY_SOURCE;
+      D3D12DDI_RESOURCE_STATE_COPY_DEST | D3D12DDI_RESOURCE_STATE_COPY_SOURCE |
+      D3D12DDI_RESOURCE_STATE_RENDER_TARGET;
   constexpr UINT Unsupported =
-      D3D12DDI_RESOURCE_STATE_RENDER_TARGET |
       D3D12DDI_RESOURCE_STATE_DEPTH_WRITE | D3D12DDI_RESOURCE_STATE_DEPTH_READ |
       D3D12DDI_RESOURCE_STATE_STREAM_OUT |
       D3D12DDI_RESOURCE_STATE_RESOLVE_DEST |
@@ -632,6 +632,9 @@ HRESULT validateResourceState(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
     return E_NOTIMPL;
   if ((Bits & D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS) &&
       !(Desc.Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
+    return E_INVALIDARG;
+  if ((Bits & D3D12DDI_RESOURCE_STATE_RENDER_TARGET) &&
+      !(Desc.Flags & D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET))
     return E_INVALIDARG;
   return S_OK;
 }
@@ -828,7 +831,11 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
   constexpr UINT AllowedFlags =
       D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE |
       D3D12DDI_RESOURCE_FLAG_0003_SIMULTANEOUS_ACCESS |
-      D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
+      D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+      | D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET
+#endif
+      ;
   if (static_cast<UINT>(Args->Flags) & ~AllowedFlags)
     return E_NOTIMPL;
   HRESULT StateResult =
@@ -878,6 +885,12 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     if (isInterleavedDepthStencil(Args->Format) &&
         (Is3D || (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
       return E_INVALIDARG;
+    // Conventional draws write only linear, single-plane 2D color storage.
+    if ((Args->Flags & D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET) &&
+        (Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Planar || Block > 1 ||
+         BlockWidth > 1 || isInterleavedDepthStencil(Args->Format) ||
+         isSampledOnlyFormat(Args->Format)))
+      return E_NOTIMPL;
     UINT DimensionLimit = Is3D ? 2048 : 16384;
     if (!Args->Height || !Args->DepthOrArraySize || !Args->MipLevels ||
         Args->Width > DimensionLimit || Args->Height > DimensionLimit ||
@@ -954,7 +967,7 @@ HRESULT validateHeap(const D3D12DDIARG_CREATEHEAP_0001 *Args) {
   if (!Args)
     return E_NOTIMPL;
   // Tier 2 heaps arrive with every attribution flag; resource validation
-  // still rejects render-target and depth-stencil resources.
+  // still rejects depth-stencil and unsupported render-target resources.
   constexpr UINT AllowedFlags = D3D12DDI_HEAP_FLAG_BUFFERS
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
                                 | D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES |
@@ -1979,11 +1992,12 @@ void APIENTRY checkAllocationInfo(
   UINT64 Size = 0;
   ResourceGeometry Geometry;
   // Opening a stock render-target/depth-stencil or cross-adapter share queries
-  // its runtime description first. Storage does not depend on those bits;
-  // owned creation still refuses them.
+  // its runtime description first. Storage depends on neither those bits nor
+  // the initial state; owned creation validates them separately.
   D3D12DDIARG_CREATERESOURCE_0003 Storage{};
   if (Args) {
     Storage = *Args;
+    Storage.InitialResourceState = D3D12DDI_RESOURCE_STATE_COMMON;
     Storage.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(
         Storage.Flags & ~(D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET |
                           D3D12DDI_RESOURCE_FLAG_0003_DEPTH_STENCIL |

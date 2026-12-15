@@ -3187,8 +3187,16 @@ bool outputSharedTextureImport(DXGI_FORMAT Format, bool Array) {
   Valid &= check(Errors.Calls == Calls && Allocated.ResourceDataSize,
                  "opened output resources report allocation info");
   F.ResourceArgs = Output;
-  Valid &= check(FAILED(F.create()) && !F.State.LiveResources,
-                 "owned output resources remain unsupported");
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  // Conventional draws own 2D color render targets; only depth-stencil output
+  // remains import-only.
+  bool OwnedRefused = Depth;
+#else
+  bool OwnedRefused = true;
+#endif
+  if (OwnedRefused)
+    Valid &= check(FAILED(F.create()) && !F.State.LiveResources,
+                   "owned output resources outside W3 remain unsupported");
 
   feme::probe::WarpKmdAllocationInfo Info{};
   Info.ResourceDimension = D3D10DDIRESOURCE_TEXTURE2D;

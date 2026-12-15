@@ -4223,6 +4223,15 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       if (feme::probe::warpFormatComponentType(Format) == 1)
         ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE |
                            D3D12DDI_FORMAT_SUPPORT_SHADER_GATHER;
+      if (Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
+          Format == DXGI_FORMAT_B8G8R8A8_UNORM ||
+          Format == DXGI_FORMAT_R16G16B16A16_FLOAT ||
+          Format == DXGI_FORMAT_R32G32B32A32_FLOAT)
+        ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_RENDERTARGET;
+      if (Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
+          Format == DXGI_FORMAT_R32G32_FLOAT ||
+          Format == DXGI_FORMAT_R32G32B32A32_FLOAT)
+        ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_VERTEX_BUFFER;
       Good &= Support == ExpectedSupport;
       SRV.Format = UAV.Format = Format;
       UAV.Buffer.Flags = D3D12DDI_BUFFER_UAV_FLAG_NONE;
@@ -4242,7 +4251,8 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
                                         D3D12DDI_FORMAT_SUPPORT_UAV_READS |
                                         D3D12DDI_FORMAT_SUPPORT_UAV_WRITES},
              {DXGI_FORMAT_R32G32B32_FLOAT,
-              Filtered | D3D12DDI_FORMAT_SUPPORT_BUFFER},
+              Filtered | D3D12DDI_FORMAT_SUPPORT_BUFFER |
+                  D3D12DDI_FORMAT_SUPPORT_VERTEX_BUFFER},
              {DXGI_FORMAT_R32G32B32_UINT, D3D12DDI_FORMAT_SUPPORT_BUFFER},
              {DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, Filtered},
              {DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, Filtered},
