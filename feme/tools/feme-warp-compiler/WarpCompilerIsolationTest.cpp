@@ -5124,7 +5124,7 @@ bool testRuntimeStageAdoption() {
         void *Pipeline = reinterpret_cast<void *>(1);
         Passed &=
             FeMeWarpCreateComputePipeline(Shader, &Pipeline) == E_INVALIDARG &&
-            !Pipeline && !Retained->HasBindings;
+            !Pipeline && Retained->HasBindings;
         FeMeWarpVertexPipelineDesc PipelineDesc;
         PipelineDesc.Topology = 3;
         auto Calls = State.Calls;
@@ -5205,7 +5205,7 @@ bool invokeTransportedVertex(void *Shader) {
   std::array<feme::SignatureElementView, 2> Scratch;
   llvm::ArrayRef<feme::SignatureElementView> Elements;
   if (!feme::readSignatureView(Stage.getSignature(), Scratch, Elements) ||
-      Elements.size() != 2 || Retained->HasBindings ||
+      Elements.size() != 2 || !Retained->HasBindings ||
       Stage.SupportsExecutionGuard || Stage.SupportsRuntimeBindings ||
       Stage.ReferenceInvocationMutex)
     return false;

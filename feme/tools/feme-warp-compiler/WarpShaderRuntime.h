@@ -25,6 +25,12 @@
 
 namespace feme::warp {
 
+/// Stages whose resource bindings the runtime admits against a root signature.
+inline bool stageHasBindings(ShaderStage Stage) {
+  return Stage == ShaderStage::Compute || Stage == ShaderStage::Vertex ||
+         Stage == ShaderStage::Fragment;
+}
+
 struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
   CompilerMemoryLease Charge;
   CompilerMemoryLease ReflectionCharge;
@@ -43,7 +49,7 @@ struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
                ComputeBindingRequirementsView Requirements,
                bool NativeImageHeap, ShaderStage Stage)
       : Charge(std::move(Charge)), ImportedBindings(Requirements),
-        HasBindings(Stage == ShaderStage::Compute),
+        HasBindings(stageHasBindings(Stage)),
         UsesNativeImageOrSamplerHeap(NativeImageHeap) {}
 
   feme::warp::ComputeBindingRequirementsView getBindings() const {
@@ -86,8 +92,9 @@ struct RuntimeShaderDesc {
 
 /// Consumes the admitted transport owner, including on failure. Requires
 /// retained memory callbacks; failure leaves a null shader and unchanged Info.
-/// Conventional stages retain their identity; binding requirements are compute-
-/// only, matching the public frontend. This does not validate serialized I/O.
+/// Conventional stages retain their identity; binding requirements are limited
+/// to compute, vertex and pixel stages, matching the public frontend. This does
+/// not validate serialized I/O.
 std::int32_t adoptShader(RuntimeShaderDesc Desc, void **Compiled,
                          FeMeWarpCompiledShaderInfo *Info);
 

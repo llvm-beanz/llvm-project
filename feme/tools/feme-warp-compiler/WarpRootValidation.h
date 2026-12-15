@@ -36,16 +36,21 @@ struct ComputeBindingRequirementsView {
                                          std::uint32_t Space,
                                          std::uint32_t Register,
                                          std::uint64_t Address) const;
-  std::int32_t validateRoot(const FeMeWarpRootSignatureView *Root) const;
+  std::int32_t validateRoot(const FeMeWarpRootSignatureView *Root,
+                            llvm::dxbc::ShaderVisibility Stage =
+                                llvm::dxbc::ShaderVisibility::All) const;
 };
 
 bool isValidNormalizedRootInput(const FeMeWarpRootSignatureView *Root);
 
 /// Borrows unchanged normalized root records and original shader requirements.
 /// Readers and validation must not allocate or retain any input storage.
+/// Stage All admits compute; Vertex and Pixel honour per-parameter visibility
+/// and the root flags denying that stage's root access.
 std::int32_t validateNormalizedComputeRoot(
     const FeMeWarpRootSignatureView *Root, size_t RequirementCount,
-    llvm::function_ref<dxil::ShaderRootBinding(size_t)> GetRequirement);
+    llvm::function_ref<dxil::ShaderRootBinding(size_t)> GetRequirement,
+    llvm::dxbc::ShaderVisibility Stage = llvm::dxbc::ShaderVisibility::All);
 
 } // namespace feme::warp
 

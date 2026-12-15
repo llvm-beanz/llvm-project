@@ -68,8 +68,11 @@ bool feme::warp::transport::validStageReflection(
            Span.Size <= R.MetadataSize - Span.Offset;
   };
   bool Compute = R.Stage == unsigned(feme::ShaderStage::Compute);
+  bool Bindings = R.Stage == unsigned(feme::ShaderStage::Compute) ||
+                  R.Stage == unsigned(feme::ShaderStage::Vertex) ||
+                  R.Stage == unsigned(feme::ShaderStage::Fragment);
   if (R.Stage > unsigned(feme::ShaderStage::Compute) ||
-      R.RequiresInvocationMutex || (!Compute && R.RequirementCount) ||
+      R.RequiresInvocationMutex || (!Bindings && R.RequirementCount) ||
       R.RangeCount != R.Ranges.size() ||
       R.RequirementCount != R.Requirements.size() ||
       R.StaticHeapIndexCount != R.StaticHeapIndices.size() ||
@@ -151,7 +154,7 @@ bool feme::warp::transport::validStageReflection(
       Matched |= !Q.RequiredRootFlags && Q.HeapClass == Range.Class &&
                  Q.Count == Range.Count;
     }
-    if (Compute && !Matched)
+    if (Bindings && !Matched)
       return false;
   }
   return std::equal(HeapEnds.begin(), HeapEnds.end(), R.HeapSize);

@@ -1242,7 +1242,7 @@ std::int32_t feme::warp::adoptShader(RuntimeShaderDesc Desc, void **Compiled,
       unsigned(Desc.Stage) > unsigned(ShaderStage::Compute) || !Desc.WaveSize ||
       (Compute &&
        (!Desc.GroupSize[0] || !Desc.GroupSize[1] || !Desc.GroupSize[2])) ||
-      (!Compute && Desc.Requirements.Count) ||
+      (!stageHasBindings(Desc.Stage) && Desc.Requirements.Count) ||
       (Desc.Requirements.Count && !Desc.Requirements.Get)) {
     llvm::errs() << "FeMe WARP runtime: invalid shader adoption input\n";
     return InvalidArgument;
@@ -1572,7 +1572,16 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
                     "and pixel stages\n";
     return InvalidArgument;
   }
-  if (Vertex->HasBindings || Pixel->HasBindings ||
+  // Graphics stages bind through materialized heaps only: no inline root
+  // constants, native heap indexing or runtime-sized ranges yet.
+  auto BindingsSupported = [](const SharedShader &Shader) {
+    const auto &Info = Shader.Stage->getResourceInfo();
+    return !Info.RootConstantSize && !Shader.UsesNativeImageOrSamplerHeap &&
+           llvm::none_of(Info.BoundRanges, [](const auto &Range) {
+             return Range.RangeSize == UINT32_MAX;
+           });
+  };
+  if (!BindingsSupported(*Vertex) || !BindingsSupported(*Pixel) ||
       !isGraphicsTargetFormat(Desc->RenderTargetFormat) ||
       Desc->Raster.Wireframe) {
     llvm::errs() << "FeMe WARP compiler: graphics pipeline shape is not "
@@ -1663,6 +1672,45 @@ void FeMeWarpDestroyGraphicsPipeline(void *Pipeline) {
   delete Object;
 }
 
+static SharedShader *graphicsStage(void *Pipeline, std::uint32_t Stage) {
+  if (!Pipeline || Stage > 1)
+    return nullptr;
+  auto &Object = *static_cast<GraphicsPipelineObject *>(Pipeline);
+  return Stage ? Object.Pixel.get() : Object.Vertex.get();
+}
+
+std::int32_t
+FeMeWarpGetGraphicsBindingRequirement(void *Pipeline, std::uint32_t Stage,
+                                      std::uint32_t Index,
+                                      FeMeWarpBindingRequirement *Requirement) {
+  auto *Shader = graphicsStage(Pipeline, Stage);
+  if (!Shader || !Requirement || Requirement->Size != sizeof(*Requirement)) {
+    llvm::errs() << "FeMe WARP graphics bindings: invalid input\n";
+    return InvalidArgument;
+  }
+  return Shader->getBindings().getRequirement(Index, Requirement);
+}
+
+std::int32_t FeMeWarpValidateGraphicsRootBufferAddress(
+    void *Pipeline, std::uint32_t Stage, std::uint32_t Namespace,
+    std::uint32_t Space, std::uint32_t Register, std::uint64_t Address) {
+  auto *Shader = graphicsStage(Pipeline, Stage);
+  if (!Shader || Namespace < 1 || Namespace > 3 ||
+      Address % (Namespace == 3 ? 256 : 4)) {
+    llvm::errs() << "FeMe WARP graphics root buffer: invalid input\n";
+    return InvalidArgument;
+  }
+  return Shader->getBindings().validateRootBufferAddress(Namespace, Space,
+                                                         Register, Address);
+}
+
+static bool validDispatchInputs(const FeMeWarpDispatchDesc *Desc);
+static std::int32_t prepareStageBindings(
+    const feme::cpu::ResourceInfoView &Info, const FeMeWarpDispatchDesc *Desc,
+    CompilerDispatchWorkspace *Workspace, CompilerDispatchWorkspace &Storage,
+    std::atomic<std::int32_t> &AccessFailure,
+    feme::cpu::DispatchResources &Resources);
+
 std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
                                   const FeMeWarpDrawDesc *Desc) {
   if (!Pipeline || !Desc || Desc->Size != sizeof(*Desc) ||
@@ -1673,6 +1721,12 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     llvm::errs() << "FeMe WARP graphics draw: invalid descriptor\n";
     return InvalidArgument;
   }
+  for (const auto *Stage : {Desc->VertexBindings, Desc->PixelBindings})
+    if (Stage && (!validDispatchInputs(Stage) || Stage->ExecutionFlags ||
+                  Stage->ValidateDescriptorBinding)) {
+      llvm::errs() << "FeMe WARP graphics draw: invalid stage bindings\n";
+      return InvalidArgument;
+    }
   const auto &Object = *static_cast<GraphicsPipelineObject *>(Pipeline);
   if (!Desc->CountPerInstance || !Desc->InstanceCount)
     return 0;
@@ -1826,12 +1880,47 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   Draw.IndexBuffer = Index;
   Draw.CutIndex = CutIndex;
   Draw.Draws = llvm::ArrayRef(Command);
+  // Each stage materializes its own heaps from the shared binding preparation;
+  // an absent descriptor binds nothing.
+  const FeMeWarpDispatchDesc Unbound;
+  CompilerDispatchWorkspace VertexStorage, PixelStorage;
+  std::atomic<std::int32_t> AccessFailure{0};
+  feme::cpu::DispatchResources PixelResources;
+  if (auto Result = prepareStageBindings(
+          Object.Vertex->Stage->getResourceInfo(),
+          Desc->VertexBindings ? Desc->VertexBindings : &Unbound, nullptr,
+          VertexStorage, AccessFailure, Draw.Resources))
+    return Result;
+  if (auto Result = prepareStageBindings(
+          Object.Pixel->Stage->getResourceInfo(),
+          Desc->PixelBindings ? Desc->PixelBindings : &Unbound, nullptr,
+          PixelStorage, AccessFailure, PixelResources))
+    return Result;
+  Draw.FragmentResources = &PixelResources;
+  auto ExecutionStatus = [&]() -> std::int32_t {
+    for (const auto *Stage : {Desc->VertexBindings, Desc->PixelBindings})
+      if (Stage && Stage->ValidateExecutionState) {
+        auto Result =
+            Stage->ValidateExecutionState(Stage->ExecutionStateContext);
+        if (Result)
+          return Result > 0 ? Unexpected : Result;
+      }
+    return 0;
+  };
+  if (auto Result = ExecutionStatus())
+    return Result;
   if (auto Error = executeDraws(Graphics, Draw)) {
     llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
                                 "FeMe WARP graphics draw: ");
     return CompileFailure;
   }
-  return 0;
+  if (auto Result = AccessFailure.load()) {
+    llvm::errs() << "FeMe WARP graphics draw: executed shader validation "
+                    "failed: "
+                 << Result << '\n';
+    return Result;
+  }
+  return ExecutionStatus();
 }
 
 std::int32_t FeMeWarpCreateComputePipeline(void *Shader, void **Pipeline) {
@@ -1873,12 +1962,17 @@ FeMeWarpValidateNormalizedComputeRoot(void *Shader,
     return InvalidArgument;
   }
   auto *Object = static_cast<CompiledShader *>(Shader)->Storage.get();
-  if (Object->Stage->getStage() != feme::ShaderStage::Compute ||
-      !Object->HasBindings) {
-    llvm::errs() << "FeMe WARP root signature: missing compute requirements\n";
+  if (!Object->HasBindings) {
+    llvm::errs() << "FeMe WARP root signature: missing stage requirements\n";
     return InvalidArgument;
   }
-  return Object->getBindings().validateRoot(Root);
+  auto Stage = Object->Stage->getStage();
+  return Object->getBindings().validateRoot(
+      Root, Stage == feme::ShaderStage::Vertex
+                ? llvm::dxbc::ShaderVisibility::Vertex
+            : Stage == feme::ShaderStage::Fragment
+                ? llvm::dxbc::ShaderVisibility::Pixel
+                : llvm::dxbc::ShaderVisibility::All);
 }
 
 std::int32_t FeMeWarpRetainComputePipeline(void *Pipeline, void **Retained) {
@@ -1903,9 +1997,8 @@ FeMeWarpGetComputeBindingRequirement(void *Shader, std::uint32_t Index,
     return InvalidArgument;
   }
   auto *Object = static_cast<CompiledShader *>(Shader)->Storage.get();
-  if (Object->Stage->getStage() != feme::ShaderStage::Compute ||
-      !Object->HasBindings) {
-    llvm::errs() << "FeMe WARP bindings: missing compute requirements\n";
+  if (!Object->HasBindings) {
+    llvm::errs() << "FeMe WARP bindings: missing stage requirements\n";
     return InvalidArgument;
   }
   return Object->getBindings().getRequirement(Index, Requirement);
@@ -1921,8 +2014,7 @@ std::int32_t FeMeWarpValidateComputeRootBufferAddress(void *Shader,
     return InvalidArgument;
   }
   auto *Object = static_cast<CompiledShader *>(Shader)->Storage.get();
-  if (Object->Stage->getStage() != feme::ShaderStage::Compute ||
-      !Object->HasBindings || Address % (Namespace == 3 ? 256 : 4)) {
+  if (!Object->HasBindings || Address % (Namespace == 3 ? 256 : 4)) {
     llvm::errs() << "FeMe WARP root buffer: invalid stage or base alignment\n";
     return InvalidArgument;
   }
@@ -1960,70 +2052,32 @@ void FeMeWarpDestroyComputeDispatchWorkspace(void *Workspace) {
         static_cast<CompilerDispatchWorkspace *>(Workspace));
 }
 
-static std::int32_t dispatchCompute(void *Pipeline,
-                                    const FeMeWarpDispatchDesc *Desc,
-                                    CompilerDispatchWorkspace *Workspace,
-                                    bool RequireWorkspace) {
-  if (!Pipeline || !Desc || Desc->Size != sizeof(*Desc) ||
-      Desc->Version != FeMeWarpCompilerBridgeVersion ||
-      (Desc->BufferCount && !Desc->Buffers) ||
-      (Desc->ImageCount && !Desc->Images) ||
-      (Desc->SamplerCount && !Desc->Samplers) ||
-      (Desc->RuntimeExtentCount && !Desc->RuntimeExtents) ||
-      (Desc->BufferAccessContext && !Desc->ValidateBufferAccess) ||
-      (Desc->ImageAccessContext && !Desc->ValidateImageAccess) ||
-      (Desc->ExecutionStateContext && !Desc->ValidateExecutionState) ||
-      (Desc->DescriptorBindingContext && !Desc->ValidateDescriptorBinding) ||
-      (Desc->ValidateDescriptorBinding &&
-       !(Desc->ExecutionFlags & FeMeWarpDispatchCooperativeExecution)) ||
-      (Desc->ExecutionFlags & ~FeMeWarpDispatchCooperativeExecution) ||
-      (Desc->ExecutionFlags && !Desc->ValidateExecutionState)) {
-    llvm::errs() << "FeMe WARP dispatch: invalid descriptor or ABI\n";
-    return InvalidArgument;
-  }
-  auto *PipelineObject = static_cast<CompiledShader *>(Pipeline);
-  auto *Object = PipelineObject->Storage.get();
-  auto &Stage = *Object->Stage;
-  const auto &Info = Stage.getResourceInfo();
-  if (Stage.getStage() != feme::ShaderStage::Compute || Info.RootConstantSize ||
-      Object->UsesNativeImageOrSamplerHeap) {
-    llvm::errs() << "FeMe WARP dispatch: unsupported stage or bindings\n";
-    return InvalidArgument;
-  }
+static bool validDispatchInputs(const FeMeWarpDispatchDesc *Desc) {
+  return Desc && Desc->Size == sizeof(*Desc) &&
+         Desc->Version == FeMeWarpCompilerBridgeVersion &&
+         (!Desc->BufferCount || Desc->Buffers) &&
+         (!Desc->ImageCount || Desc->Images) &&
+         (!Desc->SamplerCount || Desc->Samplers) &&
+         (!Desc->RuntimeExtentCount || Desc->RuntimeExtents) &&
+         (!Desc->BufferAccessContext || Desc->ValidateBufferAccess) &&
+         (!Desc->ImageAccessContext || Desc->ValidateImageAccess) &&
+         (!Desc->ExecutionStateContext || Desc->ValidateExecutionState) &&
+         (!Desc->DescriptorBindingContext || Desc->ValidateDescriptorBinding) &&
+         (!Desc->ValidateDescriptorBinding ||
+          (Desc->ExecutionFlags & FeMeWarpDispatchCooperativeExecution)) &&
+         !(Desc->ExecutionFlags & ~FeMeWarpDispatchCooperativeExecution) &&
+         (!Desc->ExecutionFlags || Desc->ValidateExecutionState);
+}
+
+// Bind one stage's descriptors to its declared ranges. Workspace, when set,
+// is Storage with preallocated arrays; otherwise Storage allocates them.
+static std::int32_t prepareStageBindings(
+    const feme::cpu::ResourceInfoView &Info, const FeMeWarpDispatchDesc *Desc,
+    CompilerDispatchWorkspace *Workspace, CompilerDispatchWorkspace &Storage,
+    std::atomic<std::int32_t> &AccessFailure,
+    feme::cpu::DispatchResources &Resources) {
   const std::array<std::uint32_t, 3> InputCounts{
       Desc->BufferCount, Desc->ImageCount, Desc->SamplerCount};
-  if ((Workspace && (Workspace->Pipeline.get() != PipelineObject ||
-                     Workspace->InputCounts != InputCounts ||
-                     (Desc->ImageCount && !Desc->ValidateImageAccess))) ||
-      (!Workspace && RequireWorkspace &&
-       (InputCounts != std::array<std::uint32_t, 3>{} ||
-        !Info.BoundRanges.empty()))) {
-    llvm::errs() << "FeMe WARP dispatch: incompatible prepared workspace\n";
-    return InvalidArgument;
-  }
-  std::unique_lock<std::mutex> WorkspaceLock;
-  if (Workspace)
-    WorkspaceLock = std::unique_lock<std::mutex>(Workspace->Mutex);
-  CompilerDispatchWorkspace LocalWorkspace;
-  auto &Storage = Workspace ? *Workspace : LocalWorkspace;
-  Storage.reset();
-  feme::direct3d::ComputeDispatchPlan Plan;
-  Plan.GroupSize = Stage.getGroupSize();
-  Plan.GroupCount = {Desc->GroupCount[0], Desc->GroupCount[1],
-                     Desc->GroupCount[2]};
-  Plan.WaveSize = Stage.getWaveSize();
-  bool Empty = false;
-  for (auto Count : Plan.GroupCount) {
-    if (Count > 65535) {
-      llvm::errs() << "FeMe WARP dispatch: group count exceeds D3D12 limit\n";
-      return InvalidArgument;
-    }
-    Empty |= Count == 0;
-  }
-  if (!Empty)
-    if (auto Error = feme::direct3d::validateComputeDispatchPlan(Plan))
-      return report(std::move(Error));
-
   auto &RangeSizes = Storage.RangeSizes;
   if (!Workspace && !RangeSizes.allocate(Info.BoundRanges.size())) {
     llvm::errs() << "FeMe WARP dispatch: range extent allocation failed\n";
@@ -2073,7 +2127,6 @@ static std::int32_t dispatchCompute(void *Pipeline,
   auto &InputDescriptors = Storage.InputDescriptors;
   auto &Descriptors = Storage.Descriptors;
   auto &Bindings = Storage.Bindings;
-  std::atomic<std::int32_t> AccessFailure{0};
   auto &AccessContexts = Storage.AccessContexts;
   auto &AccessGuards = Storage.AccessGuards;
   if (!Workspace && !Storage.allocateBufferArrays(Info.BoundRanges.size(),
@@ -2210,20 +2263,80 @@ static std::int32_t dispatchCompute(void *Pipeline,
                   SamplerInputs, SamplerOrder, InputSamplers, Samplers,
                   SamplerBindings, SamplerBindingCount))
     return InvalidArgument;
-  llvm::ArrayRef<feme::cpu::BoundResourceBinding> Bound(Bindings.data(),
-                                                        BindingCount);
-  if (auto Error = feme::cpu::validateBoundResourceBindings(Info, Bound))
+  Resources.BoundResources = {Bindings.data(), BindingCount};
+  if (auto Error = feme::cpu::validateBoundResourceBindings(
+          Info, Resources.BoundResources))
     return report(std::move(Error));
-  llvm::ArrayRef<feme::cpu::BoundImageBinding> BoundImages(ImageBindings.data(),
-                                                           ImageBindingCount);
-  if (auto Error = feme::cpu::validateBoundImageBindings(Info, BoundImages))
+  Resources.BoundImages = {ImageBindings.data(), ImageBindingCount};
+  if (auto Error =
+          feme::cpu::validateBoundImageBindings(Info, Resources.BoundImages))
     return report(std::move(Error));
+  Resources.BoundSamplers = {SamplerBindings.data(), SamplerBindingCount};
   for (auto Index : Info.StaticHeapIndices)
     if (Index >= Info.ReservedResourceHeapSize) {
       llvm::errs()
           << "FeMe WARP dispatch: dynamic descriptor heap unsupported\n";
       return InvalidArgument;
     }
+  return 0;
+}
+
+static std::int32_t dispatchCompute(void *Pipeline,
+                                    const FeMeWarpDispatchDesc *Desc,
+                                    CompilerDispatchWorkspace *Workspace,
+                                    bool RequireWorkspace) {
+  if (!Pipeline || !validDispatchInputs(Desc)) {
+    llvm::errs() << "FeMe WARP dispatch: invalid descriptor or ABI\n";
+    return InvalidArgument;
+  }
+  auto *PipelineObject = static_cast<CompiledShader *>(Pipeline);
+  auto *Object = PipelineObject->Storage.get();
+  auto &Stage = *Object->Stage;
+  const auto &Info = Stage.getResourceInfo();
+  if (Stage.getStage() != feme::ShaderStage::Compute || Info.RootConstantSize ||
+      Object->UsesNativeImageOrSamplerHeap) {
+    llvm::errs() << "FeMe WARP dispatch: unsupported stage or bindings\n";
+    return InvalidArgument;
+  }
+  const std::array<std::uint32_t, 3> InputCounts{
+      Desc->BufferCount, Desc->ImageCount, Desc->SamplerCount};
+  if ((Workspace && (Workspace->Pipeline.get() != PipelineObject ||
+                     Workspace->InputCounts != InputCounts ||
+                     (Desc->ImageCount && !Desc->ValidateImageAccess))) ||
+      (!Workspace && RequireWorkspace &&
+       (InputCounts != std::array<std::uint32_t, 3>{} ||
+        !Info.BoundRanges.empty()))) {
+    llvm::errs() << "FeMe WARP dispatch: incompatible prepared workspace\n";
+    return InvalidArgument;
+  }
+  std::unique_lock<std::mutex> WorkspaceLock;
+  if (Workspace)
+    WorkspaceLock = std::unique_lock<std::mutex>(Workspace->Mutex);
+  CompilerDispatchWorkspace LocalWorkspace;
+  auto &Storage = Workspace ? *Workspace : LocalWorkspace;
+  Storage.reset();
+  feme::direct3d::ComputeDispatchPlan Plan;
+  Plan.GroupSize = Stage.getGroupSize();
+  Plan.GroupCount = {Desc->GroupCount[0], Desc->GroupCount[1],
+                     Desc->GroupCount[2]};
+  Plan.WaveSize = Stage.getWaveSize();
+  bool Empty = false;
+  for (auto Count : Plan.GroupCount) {
+    if (Count > 65535) {
+      llvm::errs() << "FeMe WARP dispatch: group count exceeds D3D12 limit\n";
+      return InvalidArgument;
+    }
+    Empty |= Count == 0;
+  }
+  if (!Empty)
+    if (auto Error = feme::direct3d::validateComputeDispatchPlan(Plan))
+      return report(std::move(Error));
+
+  std::atomic<std::int32_t> AccessFailure{0};
+  feme::cpu::DispatchResources Resources;
+  if (auto Result = prepareStageBindings(Info, Desc, Workspace, Storage,
+                                         AccessFailure, Resources))
+    return Result;
   if (Empty)
     return 0;
 
@@ -2254,10 +2367,6 @@ static std::int32_t dispatchCompute(void *Pipeline,
       return InvalidArgument;
     }
   }
-  feme::cpu::DispatchResources Resources;
-  Resources.BoundResources = Bound;
-  Resources.BoundImages = BoundImages;
-  Resources.BoundSamplers = {SamplerBindings.data(), SamplerBindingCount};
   struct ExecutionContext {
     const FeMeWarpDispatchDesc *Desc;
     std::atomic<std::int32_t> *Failure;
@@ -2269,10 +2378,10 @@ static std::int32_t dispatchCompute(void *Pipeline,
               &AccessFailure,
               &Info,
               {},
-              {RangeSizes.data(), RangeSizes.size()},
-              {{{BufferOrder.data(), BufferOrder.size()},
-                {ImageOrder.data(), ImageOrder.size()},
-                {SamplerOrder.data(), SamplerOrder.size()}}}};
+              {Storage.RangeSizes.data(), Storage.RangeSizes.size()},
+              {{{Storage.BufferOrder.data(), Storage.BufferOrder.size()},
+                {Storage.ImageOrder.data(), Storage.ImageOrder.size()},
+                {Storage.SamplerOrder.data(), Storage.SamplerOrder.size()}}}};
   feme::cpu::FemeExecutionGuard Guard{};
   Guard.Context = &Execution;
   Guard.Validate = [](void *Context) -> std::int32_t {

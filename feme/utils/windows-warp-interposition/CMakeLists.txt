@@ -1545,7 +1545,10 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_pipeline_linkage_source GraphicsLinkage.hlsl)
     set(graphics_pipeline_linkage_entries SubsetVS SubsetPS PositionVS
       SystemPS WideVS NarrowPS PackedVS PackedPS MissingPS)
-    foreach(pipeline_mode IN ITEMS topologies linkage)
+    set(graphics_pipeline_bindings_source GraphicsBindings.hlsl)
+    set(graphics_pipeline_bindings_entries TransformVS ConstantPS QuadVS
+      BufferVS ColorPS LoadPS StaticSamplePS HeapSamplePS SamplePS WritePS)
+    foreach(pipeline_mode IN ITEMS topologies linkage bindings)
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")

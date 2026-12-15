@@ -2353,6 +2353,14 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   Desc.DepthClamp = Raster->Desc.DepthClipEnable == FALSE;
   Desc.SampleMask = Args->SampleMask;
   Stage = Vertex;
+  // Each stage must find its bindings among the parameters visible to it.
+  auto View = rootView(*Root);
+  for (const auto *Shader : {Vertex, Pixel})
+    if (Shader)
+      if (HRESULT Result =
+              FeMeWarpValidateNormalizedComputeRoot(Shader->Compiled, &View);
+          FAILED(Result))
+        return Result;
   if (!Pixel)
     return S_OK;
   // Blending, logic ops and partial write masks are later W3 slices.
@@ -2621,6 +2629,8 @@ struct DispatchBindings {
   std::array<UINT, MaxRootDwords> RootConstants{};
   feme::probe::WarpBufferAccess *Access = nullptr;
   feme::probe::WarpDeviceState *Owner = nullptr;
+  // Pixel-shader reads require PIXEL_SHADER_RESOURCE instead.
+  bool PixelStage = false;
   FeMeWarpBindingStorage<BufferAccessSpan> BufferAccess;
   FeMeWarpBindingStorage<
       std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels>>
@@ -2646,6 +2656,7 @@ struct DispatchBindings {
     RootConstants = {};
     Access = nullptr;
     Owner = nullptr;
+    PixelStage = false;
   }
 
   static std::int32_t validateExecutionState(void *Context) {
@@ -2681,6 +2692,8 @@ struct DispatchBindings {
                      ? D3D12DDI_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
                  : Prepared.Buffers[Index].Namespace == 2
                      ? D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS
+                 : Prepared.PixelStage
+                     ? D3D12DDI_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
                      : D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     void *Data = nullptr;
     if (Flags & 1u) {
@@ -2722,6 +2735,8 @@ struct DispatchBindings {
         Prepared.ImageResources[Index], Offset, Size, Data, true,
         Prepared.Images[Index].Namespace == 2
             ? D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS
+        : Prepared.PixelStage
+            ? D3D12DDI_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
             : D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
   }
 };
@@ -2898,6 +2913,9 @@ struct RecordedCommandData {
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
   void *Pipeline = nullptr;
+  // Graphics stage bindings: the borrowed draw pipeline and 0 VS, 1 PS.
+  void *GraphicsPipeline = nullptr;
+  UINT Stage = 0;
   UINT64 ThreadsPerGroup = 0;
   FeMeWarpDispatchDesc Dispatch;
   UINT BindingCount = 0;
@@ -2952,6 +2970,8 @@ struct RecordedCommand : RecordedCommandData {
   FeMeWarpBindingStorage<FeMeWarpSamplerBinding> StaticSamplers{};
   std::unique_ptr<UAVClear> Clear;
   std::unique_ptr<GraphicsCommand> Graphics;
+  // Draws snapshot root bindings per graphics stage.
+  std::array<std::unique_ptr<RecordedCommand>, 2> StageBindings;
 
   ~RecordedCommand() {
     releaseDispatchWorkspace(Workspace);
@@ -3033,10 +3053,13 @@ HRESULT allocateDispatchWorkspace(RecordedCommand *Command) {
   Desc.SamplerCount = static_cast<UINT>(Counts[2]);
   Desc.RuntimeExtentCount = Command->RuntimeExtentCount;
   Desc.RuntimeExtents = Command->RuntimeExtents.data();
-  Result = FeMeWarpCreateComputeDispatchWorkspace(Command->Pipeline, &Desc,
-                                                  &Pending->CompilerWorkspace);
-  if (FAILED(Result))
-    return Result;
+  // Graphics stages bind fixed extents without a compiler workspace.
+  if (!Command->GraphicsPipeline) {
+    Result = FeMeWarpCreateComputeDispatchWorkspace(
+        Command->Pipeline, &Desc, &Pending->CompilerWorkspace);
+    if (FAILED(Result))
+      return Result;
+  }
   Command->Workspace = Pending.release();
   return S_OK;
 }
@@ -3183,13 +3206,39 @@ void destroyQueueCells(CommandQueue *Queue) {
     destroySubmissionCell(Queue->Cells);
 }
 
+/// The root signature and arguments bound for the compute or graphics slot.
+struct RootBindingState {
+  feme::probe::WarpMemoryReservation RangesCharge{}, SamplersCharge{};
+  UINT64 RootIdentity = 0;
+  UINT RootCount = 0;
+  std::array<BufferRootParameter, MaxRootParameters> RootParameters{};
+  std::array<UINT64, MaxRootParameters> RootAddresses{};
+  std::array<UINT, MaxRootDwords> RootConstants{};
+  FeMeWarpBindingStorage<BufferTableRange> RootRanges{};
+  UINT StaticSamplerCount = 0;
+  FeMeWarpBindingStorage<StaticSamplerState> StaticSamplers{};
+  std::array<UINT64, MaxRootParameters> RootTables{};
+
+  void clearArguments() {
+    RootAddresses.fill(0);
+    RootConstants.fill(0);
+    RootTables.fill(0);
+  }
+
+  void reset() {
+    RootIdentity = 0;
+    RootCount = 0;
+    StaticSamplerCount = 0;
+    clearArguments();
+  }
+};
+
 struct CommandList {
   feme::probe::WarpDeviceState *Owner;
   D3D12DDI_COMMAND_QUEUE_FLAGS Flags;
   D3D12DDI_COMMAND_LIST_TYPE Type = D3D12DDI_COMMAND_LIST_TYPE_DIRECT;
   D3D12DDI_HRTCOMMANDLIST Runtime{};
   HRESULT RecordingError = S_OK;
-  feme::probe::WarpMemoryReservation RangesCharge{}, SamplersCharge{};
   CommandList *Next = nullptr;
   CommandRecorder *Recorder = nullptr;
   PoolEpoch *Epoch = nullptr;
@@ -3200,15 +3249,7 @@ struct CommandList {
   void *GraphicsPipeline = nullptr;
   GraphicsBindings Graphics{};
   UINT ActiveQueries = 0;
-  UINT64 RootIdentity = 0;
-  UINT RootCount = 0;
-  std::array<BufferRootParameter, MaxRootParameters> RootParameters{};
-  std::array<UINT64, MaxRootParameters> RootAddresses{};
-  std::array<UINT, MaxRootDwords> RootConstants{};
-  FeMeWarpBindingStorage<BufferTableRange> RootRanges{};
-  UINT StaticSamplerCount = 0;
-  FeMeWarpBindingStorage<StaticSamplerState> StaticSamplers{};
-  std::array<UINT64, MaxRootParameters> RootTables{};
+  RootBindingState ComputeRoot{}, GraphicsRoot{};
   D3D12DDI_HDESCRIPTORHEAP DescriptorHeap{};
   D3D12DDI_HDESCRIPTORHEAP SamplerHeap{};
   UINT64 Marker = 0;
@@ -3969,12 +4010,8 @@ void APIENTRY resetList(D3D12DDI_HCOMMANDLIST List,
   Recorder->InUse = true;
   ++State->Epoch->Recording;
   State->Open = true;
-  State->RootIdentity = 0;
-  State->RootCount = 0;
-  State->StaticSamplerCount = 0;
-  State->RootAddresses.fill(0);
-  State->RootConstants.fill(0);
-  State->RootTables.fill(0);
+  State->ComputeRoot.reset();
+  State->GraphicsRoot.reset();
   State->DescriptorHeap = {};
   State->SamplerHeap = {};
 }
@@ -4095,13 +4132,14 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
   State->GraphicsPipeline = nullptr;
 }
 
-HRESULT bindComputeRoot(CommandList &State, D3D12DDI_HROOTSIGNATURE Root) {
+HRESULT bindRoot(CommandList &State, RootBindingState &Bound,
+                 D3D12DDI_HROOTSIGNATURE Root) {
   RegistryReadAccess Access(State.Owner->RootSignatureLock);
   auto *Signature = findRoot(*State.Owner, Root);
   if (!Signature && Root.pDrvPrivate)
     return E_INVALIDARG;
   UINT64 Identity = Signature ? Signature->Identity : 0;
-  if (State.RootIdentity == Identity)
+  if (Bound.RootIdentity == Identity)
     return S_OK;
   feme::probe::WarpMemoryReservation RangesCharge;
   FeMeWarpBindingStorage<BufferTableRange> Ranges;
@@ -4124,56 +4162,48 @@ HRESULT bindComputeRoot(CommandList &State, D3D12DDI_HROOTSIGNATURE Root) {
   if (Signature && Signature->StaticSamplerCount)
     std::copy_n(Signature->StaticSamplers.data(), Signature->StaticSamplerCount,
                 Samplers.data());
-  State.RootRanges = std::move(Ranges);
-  State.RangesCharge.swap(RangesCharge);
-  State.StaticSamplers = std::move(Samplers);
-  State.SamplersCharge.swap(SamplersCharge);
-  State.RootIdentity = Identity;
-  State.RootCount = Signature ? Signature->Count : 0;
-  State.StaticSamplerCount = Signature ? Signature->StaticSamplerCount : 0;
+  Bound.RootRanges = std::move(Ranges);
+  Bound.RangesCharge.swap(RangesCharge);
+  Bound.StaticSamplers = std::move(Samplers);
+  Bound.SamplersCharge.swap(SamplersCharge);
+  Bound.RootIdentity = Identity;
+  Bound.RootCount = Signature ? Signature->Count : 0;
+  Bound.StaticSamplerCount = Signature ? Signature->StaticSamplerCount : 0;
   if (Signature)
-    State.RootParameters = Signature->Parameters;
-  State.RootAddresses.fill(0);
-  State.RootConstants.fill(0);
-  State.RootTables.fill(0);
+    Bound.RootParameters = Signature->Parameters;
+  Bound.clearArguments();
   return S_OK;
 }
 
 void APIENTRY setComputeRoot(D3D12DDI_HCOMMANDLIST List,
                              D3D12DDI_HROOTSIGNATURE Root) {
   if (auto *State = recordingList(List)) {
-    HRESULT Result = bindComputeRoot(*State, Root);
+    HRESULT Result = bindRoot(*State, State->ComputeRoot, Root);
     if (FAILED(Result))
       reportRecordingError(State, Result);
   }
 }
 
-// Graphics pipelines bind no root parameters yet, so the graphics root
-// signature is validated but carries no state.
 void APIENTRY setGraphicsRoot(D3D12DDI_HCOMMANDLIST List,
                               D3D12DDI_HROOTSIGNATURE Root) {
-  auto *State = recordingList(List);
-  if (!State)
-    return;
-  bool Known = true;
-  {
-    RegistryReadAccess Access(State->Owner->RootSignatureLock);
-    Known = !Root.pDrvPrivate || findRoot(*State->Owner, Root);
+  if (auto *State = recordingList(List)) {
+    HRESULT Result = bindRoot(*State, State->GraphicsRoot, Root);
+    if (FAILED(Result))
+      reportRecordingError(State, Result);
   }
-  if (!Known)
-    reportObjectError(List, E_INVALIDARG);
 }
 
-void setRootBuffer(D3D12DDI_HCOMMANDLIST List, UINT Index, UINT64 Address,
-                   UINT Namespace) {
-  auto *State = recordingList(List);
-  if (!State)
+void setRootBuffer(D3D12DDI_HCOMMANDLIST List, bool Graphics, UINT Index,
+                   UINT64 Address, UINT Namespace) {
+  auto *Recording = recordingList(List);
+  if (!Recording)
     return;
+  auto *State = Graphics ? &Recording->GraphicsRoot : &Recording->ComputeRoot;
   void *Data = nullptr;
   UINT64 Size = 0;
   HRESULT Result =
-      Address ? feme::probe::getWarpBufferAddress(State->Owner, Address, Data,
-                                                  Size, Namespace == 2)
+      Address ? feme::probe::getWarpBufferAddress(Recording->Owner, Address,
+                                                  Data, Size, Namespace == 2)
               : S_OK;
   if (Index >= State->RootCount || Address % (Namespace == 3 ? 256 : 4) ||
       State->RootParameters[Index].Namespace != Namespace ||
@@ -4185,26 +4215,18 @@ void setRootBuffer(D3D12DDI_HCOMMANDLIST List, UINT Index, UINT64 Address,
   State->RootAddresses[Index] = Address;
 }
 
-void APIENTRY setRootUAV(D3D12DDI_HCOMMANDLIST List, UINT Index,
-                         D3D12DDI_GPU_VIRTUAL_ADDRESS Address) {
-  setRootBuffer(List, Index, Address, 2);
+template <bool Graphics, UINT Namespace>
+void APIENTRY setRootView(D3D12DDI_HCOMMANDLIST List, UINT Index,
+                          D3D12DDI_GPU_VIRTUAL_ADDRESS Address) {
+  setRootBuffer(List, Graphics, Index, Address, Namespace);
 }
 
-void APIENTRY setRootSRV(D3D12DDI_HCOMMANDLIST List, UINT Index,
-                         D3D12DDI_GPU_VIRTUAL_ADDRESS Address) {
-  setRootBuffer(List, Index, Address, 1);
-}
-
-void APIENTRY setRootCBV(D3D12DDI_HCOMMANDLIST List, UINT Index,
-                         D3D12DDI_GPU_VIRTUAL_ADDRESS Address) {
-  setRootBuffer(List, Index, Address, 3);
-}
-
-void APIENTRY setRootConstants(D3D12DDI_HCOMMANDLIST List, UINT Index,
-                               UINT Count, const void *Data, UINT Offset) {
-  auto *State = recordingList(List);
-  if (!State)
+void setRootConstants(D3D12DDI_HCOMMANDLIST List, bool Graphics, UINT Index,
+                      UINT Count, const void *Data, UINT Offset) {
+  auto *Recording = recordingList(List);
+  if (!Recording)
     return;
+  auto *State = Graphics ? &Recording->GraphicsRoot : &Recording->ComputeRoot;
   if (Index >= State->RootCount ||
       !State->RootParameters[Index].ConstantCount || (Count && !Data)) {
     reportObjectError(List, E_INVALIDARG);
@@ -4221,25 +4243,34 @@ void APIENTRY setRootConstants(D3D12DDI_HCOMMANDLIST List, UINT Index,
                 Data, Count * sizeof(UINT));
 }
 
-void APIENTRY setRootConstant(D3D12DDI_HCOMMANDLIST List, UINT Index, UINT Data,
-                              UINT Offset) {
-  setRootConstants(List, Index, 1, &Data, Offset);
+template <bool Graphics>
+void APIENTRY setRootConstantsFor(D3D12DDI_HCOMMANDLIST List, UINT Index,
+                                  UINT Count, const void *Data, UINT Offset) {
+  setRootConstants(List, Graphics, Index, Count, Data, Offset);
 }
 
+template <bool Graphics>
+void APIENTRY setRootConstant(D3D12DDI_HCOMMANDLIST List, UINT Index, UINT Data,
+                              UINT Offset) {
+  setRootConstants(List, Graphics, Index, 1, &Data, Offset);
+}
+
+template <bool Graphics>
 void APIENTRY setRootTable(D3D12DDI_HCOMMANDLIST List, UINT Index,
                            D3D12DDI_GPU_DESCRIPTOR_HANDLE Address) {
-  auto *State = recordingList(List);
-  if (!State)
+  auto *Recording = recordingList(List);
+  if (!Recording)
     return;
+  auto *State = Graphics ? &Recording->GraphicsRoot : &Recording->ComputeRoot;
   DescriptorAccess Access;
   if (Index >= State->RootCount || !State->RootParameters[Index].RangeCount) {
     reportObjectError(List, E_INVALIDARG);
     return;
   }
   auto *Heap = *findDescriptorHeap(State->RootParameters[Index].Namespace == 4
-                                       ? State->SamplerHeap
-                                       : State->DescriptorHeap);
-  if (!Heap || Heap->Owner != State->Owner ||
+                                       ? Recording->SamplerHeap
+                                       : Recording->DescriptorHeap);
+  if (!Heap || Heap->Owner != Recording->Owner ||
       !descriptorTableSlot(Heap, Address.ptr, 0)) {
     reportObjectError(List, E_INVALIDARG);
     return;
@@ -4247,40 +4278,62 @@ void APIENTRY setRootTable(D3D12DDI_HCOMMANDLIST List, UINT Index,
   State->RootTables[Index] = Address.ptr;
 }
 
-HRESULT prepareDispatch(CommandList *State,
-                        std::unique_ptr<RecordedCommand> &Command,
-                        const IndirectDispatchLayout *Indirect = nullptr) {
-  if (!State->Pipeline)
-    return E_INVALIDARG;
-  HRESULT Result = allocateRecordedCommand(Command);
-  if (FAILED(Result))
-    return Result;
-  Result = FeMeWarpRetainComputePipeline(State->Pipeline, &Command->Pipeline);
-  if (FAILED(Result))
-    return Result;
-  Command->RootConstants = State->RootConstants;
-  Command->ThreadsPerGroup = State->ThreadsPerGroup;
-  Command->DescriptorHeap = State->DescriptorHeap;
-  Command->SamplerHeap = State->SamplerHeap;
-  for (UINT I = 0; I < State->RootCount; ++I) {
-    const auto &Parameter = State->RootParameters[I];
-    if (Parameter.Visibility != D3D12DDI_SHADER_VISIBILITY_ALL)
+// Root parameters reach compute shaders only with ALL visibility; a graphics
+// stage also sees its own VERTEX or PIXEL parameters.
+bool visibleTo(const RecordedCommand &Command,
+               D3D12DDI_SHADER_VISIBILITY Visibility) {
+  if (Visibility == D3D12DDI_SHADER_VISIBILITY_ALL)
+    return true;
+  if (!Command.GraphicsPipeline)
+    return false;
+  return Visibility == (Command.Stage ? D3D12DDI_SHADER_VISIBILITY_PIXEL
+                                      : D3D12DDI_SHADER_VISIBILITY_VERTEX);
+}
+
+HRESULT bindingRequirement(const RecordedCommand &Command, UINT Index,
+                           FeMeWarpBindingRequirement &Requirement) {
+  return Command.GraphicsPipeline
+             ? FeMeWarpGetGraphicsBindingRequirement(
+                   Command.GraphicsPipeline, Command.Stage, Index, &Requirement)
+             : FeMeWarpGetComputeBindingRequirement(Command.Pipeline, Index,
+                                                    &Requirement);
+}
+
+HRESULT validateRootAddress(const RecordedCommand &Command, UINT Namespace,
+                            UINT Space, UINT Register, UINT64 Address) {
+  return Command.GraphicsPipeline
+             ? FeMeWarpValidateGraphicsRootBufferAddress(
+                   Command.GraphicsPipeline, Command.Stage, Namespace, Space,
+                   Register, Address)
+             : FeMeWarpValidateComputeRootBufferAddress(
+                   Command.Pipeline, Namespace, Space, Register, Address);
+}
+
+// Snapshot the root arguments visible to the command's shader stage.
+HRESULT prepareBindings(const CommandList &List, const RootBindingState &Root,
+                        RecordedCommand *Command,
+                        const IndirectDispatchLayout *Indirect) {
+  HRESULT Result = S_OK;
+  Command->RootConstants = Root.RootConstants;
+  Command->DescriptorHeap = List.DescriptorHeap;
+  Command->SamplerHeap = List.SamplerHeap;
+  for (UINT I = 0; I < Root.RootCount; ++I) {
+    const auto &Parameter = Root.RootParameters[I];
+    if (!visibleTo(*Command, Parameter.Visibility))
       continue;
     if (Parameter.RangeCount) {
-      if (!State->RootTables[I])
+      if (!Root.RootTables[I])
         continue;
       DescriptorAccess Access;
-      auto *Heap =
-          *findDescriptorHeap(Parameter.Namespace == 4 ? State->SamplerHeap
-                                                       : State->DescriptorHeap);
-      if (!Heap || Heap->Owner != State->Owner)
+      auto *Heap = *findDescriptorHeap(
+          Parameter.Namespace == 4 ? List.SamplerHeap : List.DescriptorHeap);
+      if (!Heap || Heap->Owner != List.Owner)
         return E_INVALIDARG;
       for (UINT J = 0; J < Parameter.RangeCount; ++J) {
-        const auto &Range = State->RootRanges[Parameter.RangeBase + J];
+        const auto &Range = Root.RootRanges[Parameter.RangeBase + J];
         for (UINT RequirementIndex = 0;; ++RequirementIndex) {
           FeMeWarpBindingRequirement Requirement;
-          Result = FeMeWarpGetComputeBindingRequirement(
-              State->Pipeline, RequirementIndex, &Requirement);
+          Result = bindingRequirement(*Command, RequirementIndex, Requirement);
           if (Result == S_FALSE)
             break;
           if (FAILED(Result))
@@ -4298,7 +4351,7 @@ HRESULT prepareDispatch(CommandList *State,
             continue;
           UINT Count = Requirement.Count;
           if (Runtime) {
-            auto *Base = descriptorTableSlot(Heap, State->RootTables[I], 0);
+            auto *Base = descriptorTableSlot(Heap, Root.RootTables[I], 0);
             UINT64 Offset =
                 UINT64{Range.Offset} + Requirement.Register - Range.Register;
             if (!Base || Requirement.Class > 2)
@@ -4341,7 +4394,7 @@ HRESULT prepareDispatch(CommandList *State,
             UINT64 Offset = UINT64{Range.Offset} + Register - Range.Register;
             if (Offset > std::numeric_limits<UINT>::max())
               return E_INVALIDARG;
-            auto *Slot = descriptorTableSlot(Heap, State->RootTables[I],
+            auto *Slot = descriptorTableSlot(Heap, Root.RootTables[I],
                                              static_cast<UINT>(Offset));
             if (!Slot)
               return E_INVALIDARG;
@@ -4376,7 +4429,7 @@ HRESULT prepareDispatch(CommandList *State,
       for (UINT J = 0; J < Indirect->BufferArgumentCount; ++J)
         if (Indirect->Buffers[J].RootParameterIndex == I)
           IndirectBuffer = &Indirect->Buffers[J];
-    if (!Parameter.ConstantCount && !State->RootAddresses[I] && !IndirectBuffer)
+    if (!Parameter.ConstantCount && !Root.RootAddresses[I] && !IndirectBuffer)
       continue;
     if (Command->BindingCount == std::numeric_limits<UINT>::max())
       return E_INVALIDARG;
@@ -4396,17 +4449,17 @@ HRESULT prepareDispatch(CommandList *State,
     } else {
       void *Data = nullptr;
       UINT64 Size = 0;
-      Result = FeMeWarpValidateComputeRootBufferAddress(
-          State->Pipeline, Parameter.Namespace, Parameter.Space,
-          Parameter.Register, State->RootAddresses[I]);
+      Result =
+          validateRootAddress(*Command, Parameter.Namespace, Parameter.Space,
+                              Parameter.Register, Root.RootAddresses[I]);
       if (FAILED(Result))
         return Result;
       Result = feme::probe::getWarpBufferAddress(
-          State->Owner, State->RootAddresses[I], Data, Size,
+          List.Owner, Root.RootAddresses[I], Data, Size,
           Parameter.Namespace == 2);
       if (FAILED(Result))
         return Result;
-      Binding.Address = State->RootAddresses[I];
+      Binding.Address = Root.RootAddresses[I];
     }
     Binding.Namespace = Parameter.Namespace;
     Binding.Space = Parameter.Space;
@@ -4414,12 +4467,12 @@ HRESULT prepareDispatch(CommandList *State,
   }
   Result =
       allocateBindingStorage(Command->StaticSamplers, Command->SamplersCharge,
-                             State->StaticSamplerCount);
+                             Root.StaticSamplerCount);
   if (FAILED(Result))
     return Result;
-  for (UINT I = 0; I < State->StaticSamplerCount; ++I) {
-    const auto &Sampler = State->StaticSamplers[I];
-    if (Sampler.Visibility != D3D12DDI_SHADER_VISIBILITY_ALL)
+  for (UINT I = 0; I < Root.StaticSamplerCount; ++I) {
+    const auto &Sampler = Root.StaticSamplers[I];
+    if (!visibleTo(*Command, Sampler.Visibility))
       continue;
     Command->StaticSamplers[Command->StaticSamplerCount++] = Sampler.Sampler;
   }
@@ -4458,6 +4511,39 @@ HRESULT prepareDispatch(CommandList *State,
                                       }) -
                           First);
   }
+  return S_OK;
+}
+
+HRESULT prepareDispatch(CommandList *State,
+                        std::unique_ptr<RecordedCommand> &Command,
+                        const IndirectDispatchLayout *Indirect = nullptr) {
+  if (!State->Pipeline)
+    return E_INVALIDARG;
+  HRESULT Result = allocateRecordedCommand(Command);
+  if (FAILED(Result))
+    return Result;
+  Result = FeMeWarpRetainComputePipeline(State->Pipeline, &Command->Pipeline);
+  if (FAILED(Result))
+    return Result;
+  Command->ThreadsPerGroup = State->ThreadsPerGroup;
+  Result = prepareBindings(*State, State->ComputeRoot, Command.get(), Indirect);
+  if (FAILED(Result))
+    return Result;
+  return allocateDispatchWorkspace(Command.get());
+}
+
+// Graphics stage bindings borrow the draw's retained pipeline.
+HRESULT prepareGraphicsStage(CommandList &State, RecordedCommand &Draw,
+                             UINT Stage) {
+  auto &Command = Draw.StageBindings[Stage];
+  HRESULT Result = allocateRecordedCommand(Command);
+  if (FAILED(Result))
+    return Result;
+  Command->GraphicsPipeline = Draw.Graphics->Pipeline;
+  Command->Stage = Stage;
+  Result = prepareBindings(State, State.GraphicsRoot, Command.get(), nullptr);
+  if (FAILED(Result))
+    return Result;
   return allocateDispatchWorkspace(Command.get());
 }
 
@@ -4498,7 +4584,8 @@ void APIENTRY executeIndirect(D3D12DDI_HCOMMANDLIST List,
     }
   }
   if (!ByteStride ||
-      (Layout.RootIdentity && Layout.RootIdentity != State->RootIdentity) ||
+      (Layout.RootIdentity &&
+       Layout.RootIdentity != State->ComputeRoot.RootIdentity) ||
       ArgumentBuffer.BaseAddress.UMD.Offset % sizeof(UINT) ||
       CountBuffer.BaseAddress.UMD.Offset % sizeof(UINT) ||
       (!CountBuffer.BaseAddress.UMD.hResource.pDrvPrivate &&
@@ -4531,11 +4618,12 @@ void APIENTRY executeIndirect(D3D12DDI_HCOMMANDLIST List,
   State->append(Command.release());
   for (UINT I = 0; I < Layout.ConstantArgumentCount; ++I) {
     const auto &Constant = Layout.Constants[I];
-    std::fill_n(State->RootConstants.data() + Constant.ConstantOffset,
+    std::fill_n(State->ComputeRoot.RootConstants.data() +
+                    Constant.ConstantOffset,
                 Constant.ConstantCount, 0);
   }
   for (UINT I = 0; I < Layout.BufferArgumentCount; ++I)
-    State->RootAddresses[Layout.Buffers[I].RootParameterIndex] = 0;
+    State->ComputeRoot.RootAddresses[Layout.Buffers[I].RootParameterIndex] = 0;
 }
 
 void recordBufferCopy(D3D12DDI_HCOMMANDLIST List, CommandList &State,
@@ -5381,9 +5469,8 @@ void APIENTRY discardResource(D3D12DDI_HCOMMANDLIST, D3D10DDI_HRESOURCE,
 
 void APIENTRY clearRootArguments(D3D12DDI_HCOMMANDLIST List) {
   if (auto *State = recordingList(List)) {
-    State->RootAddresses.fill(0);
-    State->RootConstants.fill(0);
-    State->RootTables.fill(0);
+    State->ComputeRoot.clearArguments();
+    State->GraphicsRoot.clearArguments();
   }
 }
 
@@ -5452,8 +5539,10 @@ void APIENTRY setDescriptorHeaps(D3D12DDI_HCOMMANDLIST List, UINT Count,
   bool ResourcesChanged =
       State->DescriptorHeap.pDrvPrivate != Selected.pDrvPrivate;
   bool SamplersChanged = State->SamplerHeap.pDrvPrivate != Samplers.pDrvPrivate;
-  if (ResourcesChanged || SamplersChanged)
-    State->RootTables.fill(0);
+  if (ResourcesChanged || SamplersChanged) {
+    State->ComputeRoot.RootTables.fill(0);
+    State->GraphicsRoot.RootTables.fill(0);
+  }
   State->DescriptorHeap = Selected;
   State->SamplerHeap = Samplers;
 }
@@ -5639,6 +5728,12 @@ void recordDraw(D3D12DDI_HCOMMANDLIST List, bool Indexed, UINT Count,
   Draw.StartVertexOrIndex = Start;
   Draw.BaseVertex = BaseVertex;
   Draw.StartInstance = StartInstance;
+  for (UINT Stage = 0; Stage != 2 && SUCCEEDED(Result); ++Stage)
+    Result = prepareGraphicsStage(*State, *Command, Stage);
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
+    return;
+  }
   State->append(Command.release());
 }
 
@@ -5802,6 +5897,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
       Prepared.Dispatch.SamplerCount = 0;
   Prepared.Access = &Buffers;
   Prepared.Owner = State->Owner;
+  Prepared.PixelStage = Command->GraphicsPipeline && Command->Stage == 1;
   Prepared.Dispatch.ValidateExecutionState =
       DispatchBindings::validateExecutionState;
   Prepared.Dispatch.ExecutionStateContext = &Prepared;
@@ -5954,9 +6050,8 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
       std::memcpy(&Address, Arguments + Binding.IndirectOffset,
                   sizeof(Address));
     }
-    HRESULT Alignment = FeMeWarpValidateComputeRootBufferAddress(
-        Command->Pipeline, Buffer.Namespace, Buffer.Space, Buffer.Register,
-        Address);
+    HRESULT Alignment = validateRootAddress(
+        *Command, Buffer.Namespace, Buffer.Space, Buffer.Register, Address);
     if (FAILED(Alignment))
       return Alignment;
     HRESULT Result = Buffers.address(Address, Buffer.Data, Buffer.SizeInBytes,
@@ -6097,8 +6192,9 @@ HRESULT vertexInputRange(feme::probe::WarpBufferAccess &Access, UINT64 Address,
   return Result;
 }
 
-HRESULT executeDraw(feme::probe::WarpBufferAccess &Access,
-                    const GraphicsCommand &Draw) {
+HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
+                    const RecordedCommand &Command) {
+  const auto &Draw = *Command.Graphics;
   const auto &Bindings = Draw.Bindings;
   // Drawing with no render target, a null view or an empty viewport writes
   // nothing.
@@ -6162,6 +6258,30 @@ HRESULT executeDraw(feme::probe::WarpBufferAccess &Access,
   Desc.StartVertexOrIndex = Draw.StartVertexOrIndex;
   Desc.BaseVertex = Draw.BaseVertex;
   Desc.StartInstance = Draw.StartInstance;
+  const auto *Vertex = Command.StageBindings[0].get();
+  const auto *Pixel = Command.StageBindings[1].get();
+  if (!Vertex || !Pixel)
+    return E_INVALIDARG;
+  DispatchWorkspaceAccess VertexAccess(Vertex->Workspace),
+      PixelAccess(Pixel->Workspace);
+  std::array<DispatchBindings, 2> Local;
+  std::array<const FeMeWarpDispatchDesc *, 2> Stages{};
+  for (UINT Stage = 0; Stage != 2; ++Stage) {
+    const auto *Stored = Command.StageBindings[Stage].get();
+    auto &Prepared =
+        Stored->Workspace ? Stored->Workspace->Prepared : Local[Stage];
+    Result = resolveDispatchBindings(Queue, Stored, Access, Prepared, nullptr);
+    if (FAILED(Result))
+      return Result;
+    // Draws run on the calling thread, and a mismatched table descriptor
+    // binds no data instead of faulting the access.
+    Prepared.Dispatch.ExecutionFlags = 0;
+    Prepared.Dispatch.ValidateDescriptorBinding = nullptr;
+    Prepared.Dispatch.DescriptorBindingContext = nullptr;
+    Stages[Stage] = &Prepared.Dispatch;
+  }
+  Desc.VertexBindings = Stages[0];
+  Desc.PixelBindings = Stages[1];
   return FeMeWarpDrawGraphics(Draw.Pipeline, &Desc);
 }
 
@@ -6297,7 +6417,7 @@ HRESULT executeRecording(CommandQueue *State,
       continue;
     }
     if (Command->Type == RecordedCommand::Kind::Draw) {
-      Result = executeDraw(Access, *Command->Graphics);
+      Result = executeDraw(State, Access, *Command);
       continue;
     }
     if (Command->Type == RecordedCommand::Kind::ImmediateWrite) {
@@ -6847,12 +6967,18 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnResetCommandList = resetList;
     Table.pfnSetPipelineState = setPipeline;
     Table.pfnSetComputeRootSignature = setComputeRoot;
-    Table.pfnSetComputeRootUnorderedAccessView = setRootUAV;
-    Table.pfnSetComputeRootShaderResourceView = setRootSRV;
-    Table.pfnSetComputeRootConstantBufferView = setRootCBV;
-    Table.pfnSetComputeRoot32BitConstant = setRootConstant;
-    Table.pfnSetComputeRoot32BitConstants = setRootConstants;
-    Table.pfnSetComputeRootDescriptorTable = setRootTable;
+    Table.pfnSetComputeRootUnorderedAccessView = setRootView<false, 2>;
+    Table.pfnSetComputeRootShaderResourceView = setRootView<false, 1>;
+    Table.pfnSetComputeRootConstantBufferView = setRootView<false, 3>;
+    Table.pfnSetComputeRoot32BitConstant = setRootConstant<false>;
+    Table.pfnSetComputeRoot32BitConstants = setRootConstantsFor<false>;
+    Table.pfnSetComputeRootDescriptorTable = setRootTable<false>;
+    Table.pfnSetGraphicsRootUnorderedAccessView = setRootView<true, 2>;
+    Table.pfnSetGraphicsRootShaderResourceView = setRootView<true, 1>;
+    Table.pfnSetGraphicsRootConstantBufferView = setRootView<true, 3>;
+    Table.pfnSetGraphicsRoot32BitConstant = setRootConstant<true>;
+    Table.pfnSetGraphicsRoot32BitConstants = setRootConstantsFor<true>;
+    Table.pfnSetGraphicsRootDescriptorTable = setRootTable<true>;
     Table.pfnDispatch = dispatch;
     Table.pfnSetGraphicsRootSignature = setGraphicsRoot;
     Table.pfnDrawInstanced = drawInstanced;

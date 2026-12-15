@@ -208,7 +208,9 @@ constexpr const char *CompilerExports[] = {
     "FeMeWarpCreateComputePipeline",
     "FeMeWarpCreateComputeDispatchWorkspace",
     "FeMeWarpGetComputeBindingRequirement",
+    "FeMeWarpGetGraphicsBindingRequirement",
     "FeMeWarpValidateComputeRootBufferAddress",
+    "FeMeWarpValidateGraphicsRootBufferAddress",
 #ifndef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
     "FeMeWarpValidateComputeRootSignature",
 #endif

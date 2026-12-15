@@ -205,19 +205,19 @@ compileStage(feme::Context &Context, feme::Module Module,
   feme::dxil::OpRaisingPass().run(Module.getLLVMModule(), Analyses);
   feme::dxil::MetadataRaisingPass().run(Module.getLLVMModule(), Analyses);
   feme::dxil::ShaderBindingRequirements Bindings;
-  if (Stage == feme::ShaderStage::Compute) {
+  bool HasBindings = feme::warp::stageHasBindings(Stage);
+  if (HasBindings) {
     const llvm::Function *Entry = nullptr;
     for (const auto &F : Module.getLLVMModule())
       if (feme::getShaderStage(F) == Stage) {
         if (Entry) {
-          llvm::errs()
-              << "FeMe WARP shader compiler: ambiguous compute entry\n";
+          llvm::errs() << "FeMe WARP shader compiler: ambiguous entry\n";
           return CompileFailure;
         }
         Entry = &F;
       }
     if (!Entry) {
-      llvm::errs() << "FeMe WARP shader compiler: missing compute entry\n";
+      llvm::errs() << "FeMe WARP shader compiler: missing entry\n";
       return CompileFailure;
     }
     auto Requirements = feme::dxil::getShaderBindingRequirements(*Entry);
@@ -283,9 +283,8 @@ compileStage(feme::Context &Context, feme::Module Module,
   if (Admitted)
     return Admitted;
   llvm::IntrusiveRefCntPtr<SharedShader> Storage(
-      new (std::nothrow)
-          SharedShader(std::move(Charge), std::move(Bindings),
-                       Stage == feme::ShaderStage::Compute, NativeImageHeap));
+      new (std::nothrow) SharedShader(std::move(Charge), std::move(Bindings),
+                                      HasBindings, NativeImageHeap));
   if (!Storage) {
     llvm::errs() << "FeMe WARP compiler: shared shader allocation failed\n";
     return OutOfMemory;

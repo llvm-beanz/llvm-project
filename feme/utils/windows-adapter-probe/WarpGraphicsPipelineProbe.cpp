@@ -7,9 +7,10 @@
 //===----------------------------------------------------------------------===//
 //
 // Public-API checks of primitive topologies, index-buffer strip cuts, vertex
-// numbering and vertex-to-pixel stage linkage, shared by the owned and stock
-// WARP probes. Every expected image comes from an analytic model of D3D
-// rasterization, so the same oracle runs against both drivers.
+// numbering, vertex-to-pixel stage linkage and graphics resource bindings,
+// shared by the owned and stock WARP probes. Every expected image comes from an
+// analytic model of D3D rasterization, so the same oracle runs against both
+// drivers.
 //
 //===----------------------------------------------------------------------===//
 
@@ -18,6 +19,7 @@
 #include <d3d12.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -934,10 +936,445 @@ HRESULT exerciseLinkage(Context &Ctx) {
   }
   return Result;
 }
+
+//===----------------------------------------------------------------------===//
+// Graphics resource bindings
+//===----------------------------------------------------------------------===//
+
+HRESULT createRoot(Context &Ctx, const D3D12_ROOT_SIGNATURE_DESC &Desc,
+                   ComPtr<ID3D12RootSignature> &Root) {
+  ComPtr<ID3DBlob> Blob, Error;
+  HRESULT Result =
+      check("Serialize bindings root",
+            D3D12SerializeRootSignature(&Desc, D3D_ROOT_SIGNATURE_VERSION_1,
+                                        &Blob, &Error));
+  if (SUCCEEDED(Result))
+    Result = check("CreateRootSignature(bindings)",
+                   Ctx.Device->CreateRootSignature(0, Blob->GetBufferPointer(),
+                                                   Blob->GetBufferSize(),
+                                                   IID_PPV_ARGS(&Root)));
+  return Result;
+}
+
+D3D12_ROOT_PARAMETER rootView(D3D12_ROOT_PARAMETER_TYPE Type, UINT Register,
+                              D3D12_SHADER_VISIBILITY Visibility) {
+  D3D12_ROOT_PARAMETER Parameter{Type};
+  Parameter.Descriptor.ShaderRegister = Register;
+  Parameter.ShaderVisibility = Visibility;
+  return Parameter;
+}
+
+D3D12_ROOT_PARAMETER rootTable(const D3D12_DESCRIPTOR_RANGE &Range,
+                               D3D12_SHADER_VISIBILITY Visibility) {
+  D3D12_ROOT_PARAMETER Parameter{D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE};
+  Parameter.DescriptorTable = {1, &Range};
+  Parameter.ShaderVisibility = Visibility;
+  return Parameter;
+}
+
+D3D12_STATIC_SAMPLER_DESC pointSampler(UINT Register,
+                                       D3D12_TEXTURE_ADDRESS_MODE Mode) {
+  D3D12_STATIC_SAMPLER_DESC Sampler{D3D12_FILTER_MIN_MAG_MIP_POINT, Mode, Mode,
+                                    Mode};
+  Sampler.MaxAnisotropy = 1;
+  Sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+  Sampler.MaxLOD = D3D12_FLOAT32_MAX;
+  Sampler.ShaderRegister = Register;
+  Sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+  return Sampler;
+}
+
+HRESULT bindingPipeline(Context &Ctx, const wchar_t *VS, const wchar_t *PS,
+                        ID3D12RootSignature *Root,
+                        ComPtr<ID3D12PipelineState> &Pipeline,
+                        bool Expected = true) {
+  PipelineShape Shape;
+  Shape.Root = Root;
+  HRESULT Result = Ctx.shader(VS, Shape.VS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(PS, Shape.PS);
+  if (FAILED(Result))
+    return Result;
+  Result = createPipeline(Ctx, Shape, Pipeline);
+  return Expected ? check("CreateGraphicsPipelineState(bindings)", Result)
+                  : Result;
+}
+
+// The texture has an 8x8 level 0 with texel (i, j) = (i / 8, j / 8, 0, 1)
+// and a 4x4 level 1 with texel (i, j) = (i / 4, j / 4, 1, 1).
+Color texel(UINT Level, UINT I, UINT J) {
+  return Level ? Color{I / 4.0f, J / 4.0f, 1, 1}
+               : Color{I / 8.0f, J / 8.0f, 0, 1};
+}
+
+HRESULT createTexture(Context &Ctx, ComPtr<ID3D12Resource> &Texture) {
+  ID3D12Device *Device = Ctx.Device;
+  D3D12_HEAP_PROPERTIES Default{D3D12_HEAP_TYPE_DEFAULT};
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  Desc.Width = 8;
+  Desc.Height = 8;
+  Desc.DepthOrArraySize = 1;
+  Desc.MipLevels = 2;
+  Desc.Format = TargetFormat;
+  Desc.SampleDesc.Count = 1;
+  HRESULT Result = check(
+      "Create bindings texture",
+      Device->CreateCommittedResource(&Default, D3D12_HEAP_FLAG_NONE, &Desc,
+                                      D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                      IID_PPV_ARGS(&Texture)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_PLACED_SUBRESOURCE_FOOTPRINT Footprints[2];
+  UINT64 Size = 0;
+  Device->GetCopyableFootprints(&Desc, 0, 2, 0, Footprints, nullptr, nullptr,
+                                &Size);
+  ComPtr<ID3D12Resource> Upload;
+  Result = check("Create texture upload",
+                 createBuffer(Device, D3D12_HEAP_TYPE_UPLOAD, Size,
+                              D3D12_RESOURCE_STATE_GENERIC_READ, Upload));
+  unsigned char *Mapped = nullptr;
+  if (SUCCEEDED(Result))
+    Result = check("Map texture upload",
+                   Upload->Map(0, nullptr, reinterpret_cast<void **>(&Mapped)));
+  if (FAILED(Result))
+    return Result;
+  for (UINT Level = 0; Level < 2; ++Level) {
+    const auto &Footprint = Footprints[Level];
+    for (UINT J = 0; J < Footprint.Footprint.Height; ++J)
+      for (UINT I = 0; I < Footprint.Footprint.Width; ++I) {
+        Color Value = texel(Level, I, J);
+        std::memcpy(Mapped + Footprint.Offset +
+                        J * Footprint.Footprint.RowPitch + I * sizeof(Color),
+                    &Value, sizeof(Color));
+      }
+  }
+  Upload->Unmap(0, nullptr);
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  Result = check("CreateCommandAllocator(texture)",
+                 Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                IID_PPV_ARGS(&Allocator)));
+  if (SUCCEEDED(Result))
+    Result = check("CreateCommandList(texture)",
+                   Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                             Allocator.Get(), nullptr,
+                                             IID_PPV_ARGS(&List)));
+  if (FAILED(Result))
+    return Result;
+  for (UINT Level = 0; Level < 2; ++Level) {
+    D3D12_TEXTURE_COPY_LOCATION Dst{Texture.Get(),
+                                    D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+    Dst.SubresourceIndex = Level;
+    D3D12_TEXTURE_COPY_LOCATION Src{Upload.Get(),
+                                    D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+    Src.PlacedFootprint = Footprints[Level];
+    List->CopyTextureRegion(&Dst, 0, 0, 0, &Src, nullptr);
+  }
+  D3D12_RESOURCE_BARRIER Barrier{};
+  Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  Barrier.Transition.pResource = Texture.Get();
+  Barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+  Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+  Barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+  List->ResourceBarrier(1, &Barrier);
+  Result = check("Close texture list", List->Close());
+  if (FAILED(Result))
+    return Result;
+  ID3D12CommandList *Lists[] = {List.Get()};
+  Ctx.Queue->ExecuteCommandLists(1, Lists);
+  return waitForQueue(Device, Ctx.Queue.Get());
+}
+
+template <typename Fn> Image pattern(Fn &&Value) {
+  Image Result;
+  for (UINT Y = 0; Y < TargetSize; ++Y)
+    for (UINT X = 0; X < TargetSize; ++X)
+      Result.set(LONG(X), LONG(Y), Value(X, Y));
+  return Result;
+}
+
+void drawQuad(ID3D12GraphicsCommandList *List) {
+  List->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+  List->DrawInstanced(4, 1, 0, 0);
+}
+
+// Root CBV and root constants share b0, visible to the vertex and pixel
+// stages respectively, and a root SRV feeds the vertex shader.
+HRESULT rootArgumentCases(Context &Ctx) {
+  D3D12_ROOT_PARAMETER Parameters[3] = {
+      rootView(D3D12_ROOT_PARAMETER_TYPE_CBV, 0,
+               D3D12_SHADER_VISIBILITY_VERTEX),
+      {D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS},
+      rootView(D3D12_ROOT_PARAMETER_TYPE_SRV, 1,
+               D3D12_SHADER_VISIBILITY_VERTEX)};
+  Parameters[1].Constants = {0, 0, 4};
+  Parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+  D3D12_ROOT_SIGNATURE_DESC Desc{3, Parameters};
+  ComPtr<ID3D12RootSignature> Root;
+  ComPtr<ID3D12PipelineState> Transform, Buffer;
+  HRESULT Result = createRoot(Ctx, Desc, Root);
+  if (SUCCEEDED(Result))
+    Result = bindingPipeline(Ctx, L"TransformVS", L"ConstantPS", Root.Get(),
+                             Transform);
+  if (SUCCEEDED(Result))
+    Result = bindingPipeline(Ctx, L"BufferVS", L"ColorPS", Root.Get(), Buffer);
+  if (FAILED(Result))
+    return Result;
+  // The CBV maps the quad to clip x in [0, 0.5] and y in [-0.75, 0.25];
+  // the SRV's second float4 is the vertex color.
+  std::vector<unsigned char> Upload(512);
+  const float ScaleOffset[4] = {0.25f, 0.5f, 0.25f, -0.25f};
+  const Color Vertex{0.125f, 0.25f, 0.375f, 0.5f};
+  std::memcpy(Upload.data(), ScaleOffset, sizeof(ScaleOffset));
+  std::memcpy(Upload.data() + 256 + sizeof(Color), &Vertex, sizeof(Vertex));
+  const Color Pixel{0.75f, 0.5f, 0.25f, 1.0f};
+  Image Rect = pattern([&](UINT X, UINT Y) {
+    return X >= 16 && X < 24 && Y >= 12 && Y < 28 ? Pixel : Color{};
+  });
+  HRESULT Status = S_OK;
+  auto Run = [&](HRESULT Case) {
+    if (FAILED(Case))
+      Status = E_FAIL;
+  };
+  Run(renderAndCompare(
+      Ctx, "bindings root CBV and constants", Transform.Get(), Upload,
+      [&](ID3D12GraphicsCommandList *List, D3D12_GPU_VIRTUAL_ADDRESS Base) {
+        List->SetGraphicsRootSignature(Root.Get());
+        List->SetGraphicsRootConstantBufferView(0, Base);
+        List->SetGraphicsRoot32BitConstants(1, 4, Pixel.data(), 0);
+        drawQuad(List);
+      },
+      Rect));
+  // Constants written one at a time replace the previous draw's values.
+  Run(renderAndCompare(
+      Ctx, "bindings root constant", Transform.Get(), Upload,
+      [&](ID3D12GraphicsCommandList *List, D3D12_GPU_VIRTUAL_ADDRESS Base) {
+        List->SetGraphicsRootSignature(Root.Get());
+        List->SetGraphicsRootConstantBufferView(0, Base);
+        List->SetGraphicsRoot32BitConstants(1, 4, Vertex.data(), 0);
+        drawQuad(List);
+        for (UINT I = 0; I < 4; ++I)
+          List->SetGraphicsRoot32BitConstant(
+              1, *reinterpret_cast<const UINT *>(&Pixel[I]), I);
+        drawQuad(List);
+      },
+      Rect));
+  Run(renderAndCompare(
+      Ctx, "bindings root SRV", Buffer.Get(), Upload,
+      [&](ID3D12GraphicsCommandList *List, D3D12_GPU_VIRTUAL_ADDRESS Base) {
+        List->SetGraphicsRootSignature(Root.Get());
+        List->SetGraphicsRootShaderResourceView(2, Base + 256);
+        drawQuad(List);
+      },
+      uniform(Vertex)));
+  return Status;
+}
+
+// A PIXEL-visible SRV table over a two-level texture, a static clamping
+// sampler at s0 and a wrapping heap sampler at s1.
+HRESULT textureCases(Context &Ctx) {
+  D3D12_DESCRIPTOR_RANGE Textures{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0};
+  D3D12_DESCRIPTOR_RANGE Samplers{D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 1, 1};
+  D3D12_ROOT_PARAMETER Parameters[2] = {
+      rootTable(Textures, D3D12_SHADER_VISIBILITY_PIXEL),
+      rootTable(Samplers, D3D12_SHADER_VISIBILITY_PIXEL)};
+  D3D12_STATIC_SAMPLER_DESC Static =
+      pointSampler(0, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
+  D3D12_ROOT_SIGNATURE_DESC Desc{2, Parameters, 1, &Static};
+  ComPtr<ID3D12RootSignature> Root;
+  ComPtr<ID3D12Resource> Texture;
+  ComPtr<ID3D12DescriptorHeap> Views, SamplerHeap;
+  HRESULT Result = createRoot(Ctx, Desc, Root);
+  if (SUCCEEDED(Result))
+    Result = createTexture(Ctx, Texture);
+  D3D12_DESCRIPTOR_HEAP_DESC ViewDesc{
+      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1,
+      D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  D3D12_DESCRIPTOR_HEAP_DESC SamplerDesc{
+      D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 1,
+      D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  if (SUCCEEDED(Result))
+    Result = check("Create SRV heap", Ctx.Device->CreateDescriptorHeap(
+                                          &ViewDesc, IID_PPV_ARGS(&Views)));
+  if (SUCCEEDED(Result))
+    Result = check("Create sampler heap",
+                   Ctx.Device->CreateDescriptorHeap(
+                       &SamplerDesc, IID_PPV_ARGS(&SamplerHeap)));
+  if (FAILED(Result))
+    return Result;
+  Ctx.Device->CreateShaderResourceView(
+      Texture.Get(), nullptr, Views->GetCPUDescriptorHandleForHeapStart());
+  D3D12_SAMPLER_DESC Wrap{
+      D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_WRAP,
+      D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP};
+  Wrap.MaxAnisotropy = 1;
+  Wrap.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+  Wrap.MaxLOD = D3D12_FLOAT32_MAX;
+  Ctx.Device->CreateSampler(&Wrap,
+                            SamplerHeap->GetCPUDescriptorHandleForHeapStart());
+  auto Bind = [&](ID3D12GraphicsCommandList *List) {
+    ID3D12DescriptorHeap *Heaps[] = {Views.Get(), SamplerHeap.Get()};
+    List->SetDescriptorHeaps(2, Heaps);
+    List->SetGraphicsRootSignature(Root.Get());
+    List->SetGraphicsRootDescriptorTable(
+        0, Views->GetGPUDescriptorHandleForHeapStart());
+    List->SetGraphicsRootDescriptorTable(
+        1, SamplerHeap->GetGPUDescriptorHandleForHeapStart());
+    drawQuad(List);
+  };
+  HRESULT Status = S_OK;
+  // Pixel (x, y) reads level-0 coordinates (x + 0.5) / 4 for Load,
+  // (x + 0.5) / 2 for the samplers and level-1 coordinates (x + 0.5) / 4
+  // for the implicit-derivative Sample, whose gradient selects level 1.
+  struct Case {
+    const char *Name;
+    const wchar_t *PS;
+    std::function<Color(UINT, UINT)> Expected;
+  } Cases[] = {
+      {"bindings texture Load", L"LoadPS",
+       [](UINT X, UINT Y) { return texel(0, X / 4, Y / 4); }},
+      {"bindings static sampler", L"StaticSamplePS",
+       [](UINT X, UINT Y) {
+         return texel(0, std::min(X / 2, 7u), std::min(Y / 2, 7u));
+       }},
+      {"bindings heap sampler", L"HeapSamplePS",
+       [](UINT X, UINT Y) { return texel(0, X / 2 % 8, Y / 2 % 8); }},
+      {"bindings implicit-derivative Sample", L"SamplePS",
+       [](UINT X, UINT Y) {
+         return texel(1, std::min(X, 3u), std::min(Y, 3u));
+       }},
+  };
+  for (const auto &C : Cases) {
+    ComPtr<ID3D12PipelineState> Pipeline;
+    Result = bindingPipeline(Ctx, L"QuadVS", C.PS, Root.Get(), Pipeline);
+    if (SUCCEEDED(Result))
+      Result = renderAndCompare(
+          Ctx, C.Name, Pipeline.Get(), {},
+          [&](ID3D12GraphicsCommandList *List, D3D12_GPU_VIRTUAL_ADDRESS) {
+            Bind(List);
+          },
+          pattern(C.Expected));
+    if (FAILED(Result))
+      Status = E_FAIL;
+  }
+  return Status;
+}
+
+// A PIXEL-visible root UAV receives one write per covered pixel.
+HRESULT pixelWriteCase(Context &Ctx) {
+  D3D12_ROOT_PARAMETER Parameter =
+      rootView(D3D12_ROOT_PARAMETER_TYPE_UAV, 1, D3D12_SHADER_VISIBILITY_PIXEL);
+  D3D12_ROOT_SIGNATURE_DESC Desc{1, &Parameter};
+  constexpr UINT64 Bytes = TargetSize * TargetSize * sizeof(UINT);
+  ComPtr<ID3D12RootSignature> Root;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  ComPtr<ID3D12Resource> Written, Readback;
+  HRESULT Result = createRoot(Ctx, Desc, Root);
+  if (SUCCEEDED(Result))
+    Result = bindingPipeline(Ctx, L"QuadVS", L"WritePS", Root.Get(), Pipeline);
+  if (SUCCEEDED(Result))
+    Result = check("Create UAV buffer",
+                   createBuffer(Ctx.Device, D3D12_HEAP_TYPE_DEFAULT, Bytes,
+                                D3D12_RESOURCE_STATE_UNORDERED_ACCESS, Written,
+                                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS));
+  if (SUCCEEDED(Result))
+    Result = check("Create UAV readback",
+                   createBuffer(Ctx.Device, D3D12_HEAP_TYPE_READBACK, Bytes,
+                                D3D12_RESOURCE_STATE_COPY_DEST, Readback));
+  if (FAILED(Result))
+    return Result;
+  Result = renderAndCompare(
+      Ctx, "bindings pixel UAV target", Pipeline.Get(), {},
+      [&](ID3D12GraphicsCommandList *List, D3D12_GPU_VIRTUAL_ADDRESS) {
+        List->SetGraphicsRootSignature(Root.Get());
+        List->SetGraphicsRootUnorderedAccessView(
+            0, Written->GetGPUVirtualAddress());
+        drawQuad(List);
+        D3D12_RESOURCE_BARRIER Barrier{};
+        Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        Barrier.Transition.pResource = Written.Get();
+        Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        Barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        List->ResourceBarrier(1, &Barrier);
+        List->CopyBufferRegion(Readback.Get(), 0, Written.Get(), 0, Bytes);
+      },
+      uniform({1.0f, 0.5f, 0.25f, 1.0f}));
+  if (FAILED(Result))
+    return Result;
+  const UINT *Values = nullptr;
+  D3D12_RANGE Range{0, SIZE_T(Bytes)};
+  Result =
+      check("Map UAV readback", Readback->Map(0, &Range, (void **)&Values));
+  if (FAILED(Result))
+    return Result;
+  unsigned Mismatches = 0;
+  for (UINT Y = 0; Y < TargetSize; ++Y)
+    for (UINT X = 0; X < TargetSize; ++X) {
+      UINT Got = Values[Y * TargetSize + X], Want = X + 100 * Y;
+      if (Got != Want && ++Mismatches <= 12)
+        std::fprintf(stderr, "pixel UAV (%u,%u): got %u expected %u\n", X, Y,
+                     Got, Want);
+    }
+  D3D12_RANGE Unwritten{0, 0};
+  Readback->Unmap(0, &Unwritten);
+  if (Mismatches) {
+    std::fprintf(stderr, "bindings pixel UAV: %u mismatched values\n",
+                 Mismatches);
+    return E_FAIL;
+  }
+  std::printf("Graphics bindings pixel UAV PASS\n");
+  return S_OK;
+}
+
+// Pipeline creation rejects a stage whose bindings the root signature does
+// not make visible to it.
+HRESULT rejectionCases(Context &Ctx) {
+  D3D12_ROOT_PARAMETER Vertex = rootView(D3D12_ROOT_PARAMETER_TYPE_CBV, 0,
+                                         D3D12_SHADER_VISIBILITY_VERTEX);
+  D3D12_ROOT_PARAMETER All =
+      rootView(D3D12_ROOT_PARAMETER_TYPE_CBV, 0, D3D12_SHADER_VISIBILITY_ALL);
+  struct Case {
+    const char *Name;
+    D3D12_ROOT_SIGNATURE_DESC Desc;
+  } Cases[] = {
+      {"vertex-only visibility", {1, &Vertex}},
+      {"pixel root access denied",
+       {1, &All, 0, nullptr,
+        D3D12_ROOT_SIGNATURE_FLAG_DENY_PIXEL_SHADER_ROOT_ACCESS}},
+  };
+  HRESULT Status = S_OK;
+  for (const auto &C : Cases) {
+    ComPtr<ID3D12RootSignature> Root;
+    ComPtr<ID3D12PipelineState> Pipeline;
+    HRESULT Result = createRoot(Ctx, C.Desc, Root);
+    if (FAILED(Result))
+      return Result;
+    Result = bindingPipeline(Ctx, L"TransformVS", L"ConstantPS", Root.Get(),
+                             Pipeline, false);
+    if (SUCCEEDED(Result)) {
+      std::fprintf(stderr, "bindings %s: pipeline was created\n", C.Name);
+      Status = E_FAIL;
+      continue;
+    }
+    std::printf("Graphics bindings %s rejected (0x%08lx) PASS\n", C.Name,
+                static_cast<unsigned long>(Result));
+  }
+  return Status;
+}
+
+HRESULT exerciseBindings(Context &Ctx) {
+  HRESULT Result = S_OK;
+  for (auto Case :
+       {rootArgumentCases, textureCases, pixelWriteCase, rejectionCases})
+    if (FAILED(Case(Ctx)))
+      Result = E_FAIL;
+  return Result;
+}
 } // namespace
 
-// --[reference-]graphics-pipeline MODE PREFIX, where MODE is topologies or
-// linkage and PREFIX-<Entry>.dxil holds each fixture entry point.
+// --[reference-]graphics-pipeline MODE PREFIX, where MODE is topologies,
+// linkage or bindings and PREFIX-<Entry>.dxil holds each fixture entry point.
 HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
                                  const wchar_t *Prefix) {
   Context Ctx;
@@ -966,6 +1403,8 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
     Result = exerciseTopologies(Ctx);
   else if (std::wcscmp(Mode, L"linkage") == 0)
     Result = exerciseLinkage(Ctx);
+  else if (std::wcscmp(Mode, L"bindings") == 0)
+    Result = exerciseBindings(Ctx);
   else
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))

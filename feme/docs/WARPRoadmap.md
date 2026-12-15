@@ -5322,8 +5322,9 @@ already drives; it adds no new rasterizer.
 
 Slice 1b widens the first-triangle path to every non-patch topology and to
 the VS/PS linkage the D3D12 runtime accepts. Tests:
-`os-routed-warp-compiler-owned-graphics-topologies` and
-`os-routed-warp-compiler-owned-graphics-linkage`, each with a `-reference-`
+`os-routed-warp-compiler-owned-graphics-topologies`,
+`os-routed-warp-compiler-owned-graphics-linkage` and
+`os-routed-warp-compiler-owned-graphics-bindings`, each with a `-reference-`
 control that runs the same analytic oracles against stock WARP
 (`--[reference-]graphics-pipeline MODE PREFIX`).
 
@@ -5360,6 +5361,22 @@ control that runs the same analytic oracles against stock WARP
   relative to the element, so the shared canonicalizer now adds the
   element's start column. Before this, any element starting past column 0
   failed stage validation.
+- **Resource bindings (A1).** VS and PS read graphics root signatures:
+  `SetGraphicsRootSignature`, root 32-bit constants, root CBV/SRV/UAV
+  addresses and descriptor tables, plus static samplers. Each stage prepares
+  only the parameters whose visibility is ALL or its own stage (VERTEX or
+  PIXEL), and the same register may be bound separately per stage. Graphics
+  PSO creation validates each shader's requirements against the root
+  signature, so a missing or wrongly-visible binding, or a root signature
+  that denies the stage's root access, fails with E_INVALIDARG, as on stock.
+  Covered: a CBV-driven VS transform, pixel root constants, a VS root SRV,
+  PS texture `Load`, `SampleLevel` through static and heap samplers,
+  `Sample` with implicit quad derivatives (mip selection), and PS writes to a
+  root UAV. Test: `os-routed-warp-compiler-owned-graphics-bindings` with a
+  `-reference-` control. Graphics stages still reject native root-constant
+  or heap-indexed layouts and unbounded descriptor ranges with E_NOTIMPL.
+  Invalid descriptors in a graphics table bind null data instead of
+  removing the device.
 
 ### W3 finite acceptance list (from stock WARP)
 
@@ -5376,7 +5393,7 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 
 | ID | Stock WARP behavior (citation) | Status |
 |---|---|---|
-| A1 | Graphics PSOs with VS and PS (DeviceFunctions.cpp:4258-4350) | Gap. Partially covered (slice 1, [W3 first triangle](#w3-first-triangle)): DXIL and SM5 DXBC VS plus PS PSOs compile through the production worker and draw (`os-routed-warp-compiler-owned-graphics-first-triangle` and `-dxbc`, with `-reference-` controls; native `Tools/warp-compiler-graphics.hlsl`). Remaining: shaders with resource bindings or root parameters, GS/HS/DS, input layouts without a PS, and graphics PSOs on bundles (all rejected with E_NOTIMPL) |
+| A1 | Graphics PSOs with VS and PS (DeviceFunctions.cpp:4258-4350) | Gap. Partially covered (slice 1, [W3 first triangle](#w3-first-triangle)): DXIL and SM5 DXBC VS plus PS PSOs compile through the production worker and draw (`os-routed-warp-compiler-owned-graphics-first-triangle` and `-dxbc`, with `-reference-` controls; native `Tools/warp-compiler-graphics.hlsl`). Slice 1b adds VS/PS resource bindings through graphics root signatures with per-stage visibility ([W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage), `os-routed-warp-compiler-owned-graphics-bindings` with a `-reference-` control). Remaining: native root-constant or heap-indexed layouts and unbounded ranges in graphics stages, GS/HS/DS, input layouts without a PS, and graphics PSOs on bundles (all rejected with E_NOTIMPL) |
 | A2 | Input layouts: element formats, slots, offsets, APPEND_ALIGNED, per-instance data and step rates (Context.cpp:1208-1234; DeviceFunctions.cpp:4290-4305) | Gap. Partially covered (slice 1, same tests): R32G32, R32G32B32 and R32G32B32A32 FLOAT and R8G8B8A8_UNORM elements in three slots, explicit and APPEND_ALIGNED offsets, per-vertex data and per-instance data at step rate 1. Remaining: other element formats, exercised step rates other than 1, and slots that mix per-vertex and per-instance rates (E_NOTIMPL) |
 | A3 | Blend state: independent blend, all factors and ops, dual-source, write masks, sample mask, alpha-to-coverage (DeviceFunctions.cpp:4280-4290; Device.cpp:3153-3161) | Gap |
 | A4 | Output-merger logic ops (`OutputMergerLogicOp`, Adapter.cpp:3730-3740) | Gap |

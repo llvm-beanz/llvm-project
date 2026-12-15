@@ -69,13 +69,15 @@ feme::warp::ComputeBindingRequirementsView::validateRootBufferAddress(
 }
 
 std::int32_t feme::warp::ComputeBindingRequirementsView::validateRoot(
-    const FeMeWarpRootSignatureView *Root) const {
+    const FeMeWarpRootSignatureView *Root,
+    llvm::dxbc::ShaderVisibility Stage) const {
   if (Count && !Get) {
     llvm::errs() << "FeMe WARP root signature: invalid requirement reader\n";
     return InvalidArgument;
   }
   return validateNormalizedComputeRoot(
-      Root, Count, [this](size_t Index) { return Get(Context, Index).Root; });
+      Root, Count, [this](size_t Index) { return Get(Context, Index).Root; },
+      Stage);
 }
 
 bool feme::warp::isValidNormalizedRootInput(
@@ -90,11 +92,25 @@ bool feme::warp::isValidNormalizedRootInput(
 
 std::int32_t feme::warp::validateNormalizedComputeRoot(
     const FeMeWarpRootSignatureView *Root, size_t RequirementCount,
-    llvm::function_ref<dxil::ShaderRootBinding(size_t)> GetRequirement) {
+    llvm::function_ref<dxil::ShaderRootBinding(size_t)> GetRequirement,
+    llvm::dxbc::ShaderVisibility Stage) {
   constexpr std::int32_t InvalidArgument =
       static_cast<std::int32_t>(0x80070057u);
-  if (!isValidNormalizedRootInput(Root)) {
+  if (!isValidNormalizedRootInput(Root) ||
+      (Stage != llvm::dxbc::ShaderVisibility::All &&
+       Stage != llvm::dxbc::ShaderVisibility::Vertex &&
+       Stage != llvm::dxbc::ShaderVisibility::Pixel)) {
     llvm::errs() << "FeMe WARP root signature: invalid normalized input\n";
+    return InvalidArgument;
+  }
+  std::uint32_t Deny =
+      Stage == llvm::dxbc::ShaderVisibility::Vertex
+          ? uint32_t(llvm::dxbc::RootFlags::DenyVertexShaderRootAccess)
+      : Stage == llvm::dxbc::ShaderVisibility::Pixel
+          ? uint32_t(llvm::dxbc::RootFlags::DenyPixelShaderRootAccess)
+          : 0;
+  if (RequirementCount && (Root->Flags & Deny)) {
+    llvm::errs() << "FeMe WARP root signature: stage root access denied\n";
     return InvalidArgument;
   }
   using namespace feme::dxil;
@@ -178,8 +194,7 @@ std::int32_t feme::warp::validateNormalizedComputeRoot(
     if (State.Result)
       break;
     const auto Requirement = GetRequirement(Index);
-    auto Failure =
-        View.checkShaderBinding(Requirement, llvm::dxbc::ShaderVisibility::All);
+    auto Failure = View.checkShaderBinding(Requirement, Stage);
     if (State.Result)
       break;
     if (Failure) {

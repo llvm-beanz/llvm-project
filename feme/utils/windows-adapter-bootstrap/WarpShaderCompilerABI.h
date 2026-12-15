@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 26;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 27;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -202,6 +202,11 @@ struct FeMeWarpDrawDesc {
   std::uint32_t StartVertexOrIndex = 0;
   std::int32_t BaseVertex = 0;
   std::uint32_t StartInstance = 0;
+  /// Optional borrowed per-stage bindings shaped like a compute dispatch.
+  /// GroupCount is ignored; ExecutionFlags must be zero and the descriptor
+  /// callback null. Execution state is polled before and after the draw.
+  const struct FeMeWarpDispatchDesc *VertexBindings = nullptr;
+  const struct FeMeWarpDispatchDesc *PixelBindings = nullptr;
 };
 /// Borrowed buffer storage; namespaces 1/2/3 are SRV/UAV/CBV.
 /// Kind 0 is raw, kind 1 is structured and kind 2 is typed.
@@ -392,6 +397,16 @@ FeMeWarpRetainGraphicsPipeline(void *Pipeline, void **Retained);
 FEME_WARP_COMPILER_API void FeMeWarpDestroyGraphicsPipeline(void *Pipeline);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpDrawGraphics(void *Pipeline, const FeMeWarpDrawDesc *Desc);
+/// Stage 0 is the vertex shader and 1 the pixel shader of a graphics
+/// pipeline. Return S_FALSE at the end.
+FEME_WARP_COMPILER_API std::int32_t
+FeMeWarpGetGraphicsBindingRequirement(void *Pipeline, std::uint32_t Stage,
+                                      std::uint32_t Index,
+                                      FeMeWarpBindingRequirement *Requirement);
+/// The graphics-stage counterpart of FeMeWarpValidateComputeRootBufferAddress.
+FEME_WARP_COMPILER_API std::int32_t FeMeWarpValidateGraphicsRootBufferAddress(
+    void *Pipeline, std::uint32_t Stage, std::uint32_t Namespace,
+    std::uint32_t Space, std::uint32_t Register, std::uint64_t Address);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpCreateComputePipeline(void *CompiledShader, void **Pipeline);
 /// Validate a serialized Root Signature 1.0/1.1 against captured declarations.
@@ -402,6 +417,9 @@ FeMeWarpValidateComputeRootSignature(void *CompiledShader,
                                      std::uint32_t RootSize);
 /// Validate existing normalized owner records against complete captured shader
 /// declarations. Additive interface; existing serialized-root API remains.
+/// The normalized-root, requirement and root-address entry points also accept
+/// compiled vertex and pixel shaders; those honour their own stage visibility
+/// and the root flags denying that stage's access.
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpValidateNormalizedComputeRoot(void *CompiledShader,
                                       const FeMeWarpRootSignatureView *Root);
