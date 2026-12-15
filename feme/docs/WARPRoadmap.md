@@ -1750,6 +1750,34 @@ complete construction/lifetime admission and
 production routing, unknown foreign layout handling, and the remaining W2
 operation matrices are still open.
 
+### W2 CPU dispatch heap quota boundary
+
+The public memory-admission and service dispatch-admission gates stopped
+reaching the CPU dispatch heap denial on both compiler routes. The runtime
+still reserves the heap correctly; the fixture's fixed 335-slot query slack
+had drifted. Close admits the runtime workspace (856 bytes here), compiler
+workspace (616), compiler dispatch arrays (512), CPU dispatch heap (120) and
+then two immutable recording cells (40 and 56). Each timestamp slot is 16
+bytes. Slack 335 left 504 bytes after the two workspaces, 8 bytes short of
+the arrays charge, so the third case repeated the array denial. The same
+`dispatch workspace admission failed` text hid the miss.
+
+The CPU heap case no longer uses a fixed slack. With the device under the
+same holders, it scans down from 64 slots above the compiler-workspace
+slack. Each attempt records a dispatch, closes the list, and rebuilds the
+allocator and list. The first clean `E_OUTOFMEMORY` marks the boundary;
+these attempts fail only on the trailing recording cells, never the heap.
+The final case removes ten slots below the last admitted Close, inside the
+7-13 slot heap window. Its only possible denial is the heap reservation, so
+earlier charges can grow without breaking the case. Each attempt still
+requires a healthy device and clean OOM or success.
+
+Both service-package gates now pass, as does the in-process
+`owned-memory-admission` gate. The final denial reports `request=120`, prints
+`CPU dispatch heap admission failed` once, and the existing allocator/list
+recovery and held replays still pass. Driver and runtime admission code are
+unchanged. This closes finite-list row c12.
+
 ### W2 public parent reflection/adoption quotas (checkpoint308)
 
 Commit61d72409a502 extends the separate service compiler quota control,
@@ -5161,9 +5189,9 @@ acceptance list (from stock WARP)" below bounds each row:
 | W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed and placed-array NV12, P010 and P016 pass plane copies, normalized/integer SRVs, independent plane/layer state histories, fresh replay and queue-held teardown; other admitted plane/state/lifetime combinations still need coverage. Sharing covers committed default-heap buffers, buffer-only default heaps, single-mip nonarray 1D/2D textures and FeMe-created mip chains, arrays, volumes and NV12/P010/P016 planes with versioned private layout storage. Profile229 adds both cross-UMD directions for R32_UINT mip chains, 1D/2D arrays and volumes to the five prior single-subresource shapes; all four owned/stock combinations pass guarded replay after exporter retirement. Owned planar imports pass in the same and separate processes; stock source-copy oracles do not establish stock planar import parity. Finish other format/plane cross-UMD acceptance; unknown foreign layouts need a verified contract or rejection without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Implement and validate the selected conservative residency admission contract above; passing budgeted upload-buffer and bounded reservation controls alone do not establish its accounting, public denial or KMD protocol acceptance. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups beyond explicit device removal and the descriptor-fault paths. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |
 
-Status: bounded by the finite list below, gates W2(a)-W2(d) are met except
-row c12 (residency pressure), which needs isolated-host evidence before W2 can
-be struck through.
+Status: bounded by the finite list below, gates W2(a)-W2(d) are met. Every
+row is now Covered or Deferred, including c12 (bounded residency admission),
+so W2 can be struck through.
 
 ### W2 finite acceptance list (from stock WARP)
 
@@ -5173,7 +5201,7 @@ source (`src\warp\warp10\UMDriver`, `HW\misc.cpp`, `ShaderBinary\FormatDesc.cpp`
 citations are file:line in that tree) under the accepted rule that FeMe
 matches stock WARP behavior. W2 closes when every **Gap** row passes owned
 stock-runtime execution with reference/scalar controls and the residency
-row's isolated-host evidence exists. **Covered** rows cite existing gates;
+row's bounded-admission quota gate passes. **Covered** rows cite existing gates;
 **Deferred** rows move to the named milestone and FeMe keeps rejecting them
 without device removal until then. Anything stock WARP neither implements
 nor reports is out of W2 scope.
@@ -5228,7 +5256,7 @@ Scoping rules applied:
 | c9 | Sampler: point/linear min/mag/mip, anisotropic, comparison, min/max reduction, all address modes, border colors, LOD bias/clamp, Gather (point mip, mip 0) (SamplerJIT.cpp:488-871) | Covered (`gather_scope`, `sampler_scope`). Point/linear, anisotropic, comparison, all address modes, borders and LOD pass. Gather, GatherRed/Green/Blue/Alpha, GatherCmp and GatherCmpRed run on Texture2D, Texture2DArray, TextureCube and TextureCubeArray with float, uint and R32 sources. They cover wrap/clamp/mirror/border addressing, border colors, comparison, and immediate plus programmable offsets (low six bits, like stock), all from mip 0. Probes: `os-routed-warp-compiler-owned-gather` and `os-routed-warp-compiler-reference-gather` (31 cases), plus the format-support gather checks. Lit: warp-compiler-gather.hlsl, dxil-raise-gather.ll, dxil-resource-lowering-gather.ll. Min/max reduction is deferred to W4: the runtime admits MIN/MAX samplers only with tiled-resources tier 2 (`native_anisotropic_sampler_scope`) |
 | c10 | Planar NV12/P010/P016 (ResourceClear.cpp:1122-1205; ResourceShape.cpp:1279) | Covered |
 | c11 | Shared resources: stock-created exports open per the slice 7/8 contract | Covered |
-| c12 | `MakeResident` returns the paging-fence value (Device.cpp:9258-9290); evict/priority | **Gap (blocked)**: isolated-host pressure evidence |
+| c12 | `MakeResident` returns the paging-fence value (Device.cpp:9258-9290); evict/priority | Covered: per the 2026-12-07 decision ([conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract)), W2 proves bounded admission plus correct stock-runtime/KMD residency protocol, not priority ordering under global pressure; no isolated-host or shared-host pressure tests. Checkpoint300 passed the eleven quota phases plus runtime-owned fence and residency operations at the metadata limit, and routing decision A moves compiler construction into the job-limited worker. The [CPU dispatch heap quota boundary](#w2-cpu-dispatch-heap-quota-boundary) repair makes `os-routed-warp-compiler-owned-memory-admission` (service and in-process packages) and `os-routed-warp-compiler-owned-service-dispatch-admission` reach a genuine clean CPU dispatch heap denial with recovery |
 | c13 | MSAA resources, `ResolveSubresource(Region)` | Deferred: W3 |
 | c14 | 64KB swizzle, reserved resources, `CopyTiles`, tile mappings | Deferred: W4 |
 | d1 | Transition, aliasing and UAV barriers, plus split begin/end pairs, order and flush work; ranged barriers order everything (CommandList.cpp:680-780) | Covered (ordered copies/dispatch, ranged cache barriers) |
@@ -5240,10 +5268,9 @@ Scoping rules applied:
 | d7 | Fence create/signal/wait on queues and CPU; shared and native fences (Device.cpp:7704-7925; CommandQueue.cpp:1587-1605) | Covered. CPU/queue waits, ANY/ALL and same-process sharing (`public_fence_event_scope`); cross-process `SHARED` and `SHARED_CROSS_ADAPTER` fences on owned, stock and mixed routes with exact monotonic values, queue and CPU signal/wait both ways, ANY/ALL, 100 ms wait timeouts, a guarded copy held behind an unreached value, and child removal driving the shared fence to UINT64_MAX while the parent stays live (`public_shared_fence_scope`, `*-shared-fence-process-*`); removal wakes CPU-only fence events, then fences stay UINT64_MAX, Signal/Wait return S_OK, new registrations complete at once and `CreateFence` returns `DXGI_ERROR_DEVICE_REMOVED`, matching stock (`public_explicit_removal_scope`) |
 | d8 | Graphics queries/statistics and draw indirect arguments | Deferred: W3 |
 
-**Remaining work:** every implementation row is Covered or Deferred. The
-only open row is c12, which is blocked on isolated-host residency-pressure
-evidence. The DDI-gated items (a2, a7, and the R9G9B9E5/A4B4G4R4 part of
-b5) move to the W6/W7 DDI migration.
+**Remaining work:** none for W2. Every row, including c12, is Covered or
+Deferred, so W2 can close. The DDI-gated items (a2, a7, and the
+R9G9B9E5/A4B4G4R4 part of b5) move to the W6/W7 DDI migration.
 
 Root-signature lifecycle, pipeline admission, indirect signature admission
 and compute root binding check the live root registry. Shader creation and
