@@ -876,13 +876,18 @@ static bool testRootStride(const std::vector<std::uint32_t> &Tokens,
     return false;
   unsigned Register = Namespace == 1 ? 3 : 7;
   UINT64 Address = UINT64{Stride} * 65536;
+  // Like stock WARP, any four-byte-aligned base is legal for any stride.
   bool Good =
       FeMeWarpValidateComputeRootBufferAddress(Pipeline, Namespace, 0, Register,
                                                Address) == S_OK &&
       FeMeWarpValidateComputeRootBufferAddress(Pipeline, Namespace, 0, Register,
-                                               Address + 4) == E_INVALIDARG &&
+                                               Address + 4) == S_OK &&
+      FeMeWarpValidateComputeRootBufferAddress(Pipeline, Namespace, 0, Register,
+                                               Address + Stride - 4) == S_OK &&
       FeMeWarpValidateComputeRootBufferAddress(Pipeline, Namespace, 0, Register,
                                                Address + 1) == E_INVALIDARG &&
+      FeMeWarpValidateComputeRootBufferAddress(Pipeline, Namespace, 0, Register,
+                                               Address + 6) == E_INVALIDARG &&
       FeMeWarpValidateComputeRootBufferAddress(Pipeline, Namespace, 0, Register,
                                                0) == S_OK &&
       FeMeWarpValidateComputeRootBufferAddress(nullptr, Namespace, 0, Register,
@@ -1017,7 +1022,8 @@ int main(int Argc, char **Argv) {
     unsigned Namespace = std::strcmp(Argv[3], "srv") == 0   ? 1
                          : std::strcmp(Argv[3], "uav") == 0 ? 2
                                                             : 0;
-    unsigned Stride = std::strcmp(Argv[4], "20") == 0     ? 20
+    unsigned Stride = std::strcmp(Argv[4], "12") == 0     ? 12
+                      : std::strcmp(Argv[4], "20") == 0   ? 20
                       : std::strcmp(Argv[4], "32") == 0   ? 32
                       : std::strcmp(Argv[4], "2048") == 0 ? 2048
                                                           : 0;

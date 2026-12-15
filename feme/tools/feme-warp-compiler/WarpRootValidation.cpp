@@ -56,11 +56,12 @@ feme::warp::ComputeBindingRequirementsView::validateRootBufferAddress(
         std::uint64_t{Register} >=
             std::uint64_t{Binding.Root.Register} + Binding.Root.Count)
       continue;
+    // Root descriptors are raw GPUVAs: like stock WARP, a structured root
+    // view addresses element I at Address + I * Stride with no requirement
+    // that Address itself be a multiple of the stride.
     std::uint32_t Alignment = Binding.RootBufferAlignment;
-    if (!Alignment || (Namespace != 3 && (Alignment % 4 || Alignment > 2048)) ||
-        Address % Alignment) {
-      llvm::errs() << "FeMe WARP root buffer: incompatible element stride or "
-                      "GPUVA alignment\n";
+    if (!Alignment || (Namespace != 3 && (Alignment % 4 || Alignment > 2048))) {
+      llvm::errs() << "FeMe WARP root buffer: incompatible element stride\n";
       return InvalidArgument;
     }
   }

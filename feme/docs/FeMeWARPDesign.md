@@ -4236,11 +4236,13 @@ Captured reachable root-buffer requirements also retain structured element
 byte strides from the original module's data layout. No LLVM types or context
 are borrowed by compiled shader/pipeline wrappers. A private bridge validation
 entry point checks every matching declaration before direct recording and at
-direct/indirect execution: CBVs require 256-byte alignment, raw SRV/UAVs four
-bytes, and structured SRV/UAVs their declared stride. This includes non-power-
-of-two strides; aligning an offset relative to an allocation is insufficient.
+direct/indirect execution: CBVs require 256-byte alignment and raw and
+structured SRV/UAVs four bytes. Structured strides must be valid, but as in
+stock WARP, which treats a root view as a raw base address, a structured base
+need not be a stride multiple; element I is at base + I * stride.
 Null clearing remains valid. Owned/reference original-DXIL SRV/UAV controls at
-strides 20, 32 and 2048 preserve full source records/padding and output guards
+strides 20, 32 and 2048 place records four bytes past a stride multiple and
+preserve full source records/padding and output guards
 through replay and held definition teardown. The full root volatility matrix
 remains open.
 

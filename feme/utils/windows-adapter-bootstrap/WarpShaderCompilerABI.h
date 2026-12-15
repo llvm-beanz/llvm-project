@@ -337,7 +337,8 @@ FeMeWarpValidateNormalizedComputeRoot(void *CompiledShader,
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpGetComputeBindingRequirement(void *CompiledShader, std::uint32_t Index,
                                      FeMeWarpBindingRequirement *Requirement);
-/// Check root GPUVA alignment against retained shader element strides.
+/// Check root GPUVA base alignment (four bytes, 256 for CBVs) and retained
+/// shader element strides. Structured addresses need not be stride multiples.
 FEME_WARP_COMPILER_API std::int32_t FeMeWarpValidateComputeRootBufferAddress(
     void *CompiledShader, std::uint32_t Namespace, std::uint32_t Space,
     std::uint32_t Register, std::uint64_t Address);

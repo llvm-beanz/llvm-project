@@ -9001,11 +9001,13 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
   UINT FirstDataOffset = 512 + RawOffset;
   UINT DirectDataOffset = 1024 + RawOffset;
   if (StructuredStride) {
+    // Root descriptors are raw GPUVAs; keep every structured base four bytes
+    // past a stride multiple so element addressing never relies on it.
     UINT64 Base = RootData->GetGPUVirtualAddress();
     FirstDataOffset = static_cast<UINT>(
         ((Base + 1024 + StructuredStride - 1) / StructuredStride) *
             StructuredStride -
-        Base);
+        Base + RawOffset);
     DirectDataOffset = FirstDataOffset + 3 * StructuredStride;
   }
   D3D12_RESOURCE_STATES RootState =
@@ -17090,9 +17092,11 @@ RWStructuredBuffer<Record> Out : register(u1);
         ID3D12Resource *CounterResource =
             SharedCounter ? Payload.Get() : Counter.Get();
         const UINT Offset = SharedCounter ? SharedCounterOffset : CounterOffset;
-        // FeMe requires structured root UAV addresses aligned to the stride.
-        const UINT OutShift =
-            UINT((Stride - Out->GetGPUVirtualAddress() % Stride) % Stride);
+        // Root UAVs are raw GPUVAs: start the output four or eight bytes off
+        // a record-stride multiple, as stock WARP allows.
+        UINT OutShift = SharedCounter ? 8 : 4;
+        if ((Out->GetGPUVirtualAddress() + OutShift) % Stride == 0)
+          OutShift += 4;
         const D3D12_GPU_VIRTUAL_ADDRESS OutAddress =
             Out->GetGPUVirtualAddress() + OutShift;
 
@@ -17259,6 +17263,204 @@ RWStructuredBuffer<Record> Out : register(u1);
   Result = report("Structured append/consume results", Good ? S_OK : E_FAIL);
   if (SUCCEEDED(Result))
     std::printf("Structured append/consume: %u cases PASS\n", CaseCount);
+  return Result;
+}
+
+// Root SRV/UAV descriptors are raw GPUVAs. Structured views read and write
+// record I at Base + I * Stride even when Base is not a stride multiple.
+HRESULT exerciseUnalignedStructuredRoots(ID3D12Device *Device) {
+  constexpr char ShaderSource[] = R"(
+struct Record { uint W[STRIDE / 4]; };
+StructuredBuffer<Record> In : register(t0);
+RWStructuredBuffer<Record> Out : register(u0);
+[numthreads(8, 1, 1)] void main(uint3 Id : SV_DispatchThreadID) {
+  Record A = In[Id.x];
+  Record B = Out[Id.x];
+  [unroll] for (uint W = 0; W < STRIDE / 4; ++W)
+    B.W[W] = A.W[W] * 3u + B.W[W];
+  Out[Id.x] = B;
+}
+)";
+  constexpr UINT Strides[] = {12, 20, 36, 64};
+  constexpr UINT Records = 16, Slack = 64;
+  constexpr unsigned char Guard = 0xee;
+  D3D12_ROOT_PARAMETER Parameters[2]{};
+  Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+  Parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{};
+  RootDesc.NumParameters = 2;
+  RootDesc.pParameters = Parameters;
+
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  ComPtr<ID3D12Fence> Fence;
+  HRESULT Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandAllocator(QueueDesc.Type,
+                                            IID_PPV_ARGS(&Allocator));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                       nullptr, IID_PPV_ARGS(&List));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+  if (FAILED(Result))
+    return report("Create unaligned root command objects", Result);
+
+  UINT64 FenceValue = 0;
+  UINT CaseCount = 0;
+  bool Good = true;
+  for (UINT Stride : Strides) {
+    ComPtr<ID3D12RootSignature> Root;
+    ComPtr<ID3D12PipelineState> Pipeline;
+    std::string StrideText = std::to_string(Stride);
+    const D3D_SHADER_MACRO Defines[] = {{"STRIDE", StrideText.c_str()},
+                                        {nullptr, nullptr}};
+    Result = createComputePipeline(Device, ShaderSource,
+                                   sizeof(ShaderSource) - 1, RootDesc, Root,
+                                   Pipeline, nullptr, "cs_5_0", Defines);
+    if (FAILED(Result))
+      return Result;
+    const UINT Words = Stride / 4, Bytes = Records * Stride + Slack;
+    auto InWord = [&](UINT E, UINT W) { return (E << 16) + W * 7 + Stride; };
+    auto OutWord = [&](UINT E, UINT W) { return 0xA0000000u | (E << 8) | W; };
+    for (UINT FirstShift : {4u, 8u}) {
+      ++CaseCount;
+      D3D12_HEAP_PROPERTIES Heap{};
+      D3D12_RESOURCE_DESC Desc{};
+      Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+      Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+      Desc.SampleDesc.Count = 1;
+      Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+      auto CreateBuffer = [&](D3D12_HEAP_TYPE Type, UINT Size,
+                              D3D12_RESOURCE_STATES State,
+                              ComPtr<ID3D12Resource> &Buffer) {
+        Heap.Type = Type;
+        Desc.Width = Size;
+        Desc.Flags = Type == D3D12_HEAP_TYPE_DEFAULT
+                         ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                         : D3D12_RESOURCE_FLAG_NONE;
+        return Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE,
+                                               &Desc, State, nullptr,
+                                               IID_PPV_ARGS(&Buffer));
+      };
+      ComPtr<ID3D12Resource> Upload, Source, Out, Readback;
+      Result = CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, 2 * Bytes,
+                            D3D12_RESOURCE_STATE_GENERIC_READ, Upload);
+      if (SUCCEEDED(Result))
+        Result = CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, Bytes,
+                              D3D12_RESOURCE_STATE_COPY_DEST, Source);
+      if (SUCCEEDED(Result))
+        Result = CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, Bytes,
+                              D3D12_RESOURCE_STATE_COPY_DEST, Out);
+      if (SUCCEEDED(Result))
+        Result = CreateBuffer(D3D12_HEAP_TYPE_READBACK, Bytes,
+                              D3D12_RESOURCE_STATE_COPY_DEST, Readback);
+      if (FAILED(Result))
+        return report("Create unaligned root resources", Result);
+      // Four or eight bytes past the base, and never a stride multiple.
+      auto Misalign = [&](ID3D12Resource *Buffer, UINT Shift) {
+        return (Buffer->GetGPUVirtualAddress() + Shift) % Stride ? Shift
+                                                                 : Shift + 4;
+      };
+      const UINT InShift = Misalign(Source.Get(), FirstShift);
+      const UINT OutShift = Misalign(Out.Get(), 12 - FirstShift);
+      auto Fail = [&](const char *What) {
+        Good = false;
+        std::fprintf(stderr,
+                     "Unaligned structured roots stride %u (SRV +%u, UAV "
+                     "+%u): %s\n",
+                     Stride, InShift, OutShift, What);
+      };
+
+      std::vector<unsigned char> Seed(2 * Bytes, Guard);
+      for (UINT E = 0; E < Records; ++E)
+        for (UINT W = 0; W < Words; ++W) {
+          UINT In = InWord(E, W), Init = OutWord(E, W);
+          std::memcpy(Seed.data() + InShift + E * Stride + W * 4, &In, 4);
+          std::memcpy(Seed.data() + Bytes + OutShift + E * Stride + W * 4,
+                      &Init, 4);
+        }
+      void *Mapped = nullptr;
+      D3D12_RANGE NoRead{};
+      Result =
+          report("Map unaligned root seed", Upload->Map(0, &NoRead, &Mapped));
+      if (FAILED(Result) || !Mapped)
+        return FAILED(Result) ? Result : E_FAIL;
+      std::memcpy(Mapped, Seed.data(), Seed.size());
+      Upload->Unmap(0, nullptr);
+
+      auto Transition = [&](ID3D12Resource *Resource,
+                            D3D12_RESOURCE_STATES Before,
+                            D3D12_RESOURCE_STATES After) {
+        D3D12_RESOURCE_BARRIER Barrier{};
+        Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        Barrier.Transition = {Resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                              Before, After};
+        List->ResourceBarrier(1, &Barrier);
+      };
+      List->CopyBufferRegion(Source.Get(), 0, Upload.Get(), 0, Bytes);
+      List->CopyBufferRegion(Out.Get(), 0, Upload.Get(), Bytes, Bytes);
+      Transition(Source.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+      Transition(Out.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+      List->SetComputeRootSignature(Root.Get());
+      List->SetPipelineState(Pipeline.Get());
+      List->SetComputeRootShaderResourceView(0, Source->GetGPUVirtualAddress() +
+                                                    InShift);
+      List->SetComputeRootUnorderedAccessView(1, Out->GetGPUVirtualAddress() +
+                                                     OutShift);
+      List->Dispatch(Records / 8, 1, 1);
+      Transition(Out.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_COPY_SOURCE);
+      List->CopyBufferRegion(Readback.Get(), 0, Out.Get(), 0, Bytes);
+      Result = report("Close unaligned root list", List->Close());
+      if (FAILED(Result))
+        return Result;
+      ID3D12CommandList *Lists[] = {List.Get()};
+      Queue->ExecuteCommandLists(1, Lists);
+      Result = waitQueue(Queue.Get(), Fence.Get(), ++FenceValue);
+      if (SUCCEEDED(Result))
+        Result = Allocator->Reset();
+      if (SUCCEEDED(Result))
+        Result = List->Reset(Allocator.Get(), nullptr);
+      if (FAILED(Result))
+        return report("Execute unaligned root list", Result);
+
+      D3D12_RANGE Read{0, Bytes};
+      Result = report("Map unaligned root readback",
+                      Readback->Map(0, &Read, &Mapped));
+      if (FAILED(Result) || !Mapped)
+        return FAILED(Result) ? Result : E_FAIL;
+      const auto *Output = static_cast<const unsigned char *>(Mapped);
+      bool Match = true;
+      for (UINT E = 0; E < Records && Match; ++E)
+        for (UINT W = 0; W < Words && Match; ++W) {
+          UINT Got;
+          std::memcpy(&Got, Output + OutShift + E * Stride + W * 4, 4);
+          Match = Got == InWord(E, W) * 3u + OutWord(E, W);
+        }
+      if (!Match)
+        Fail("record word differs");
+      for (UINT B = 0; B < Bytes; ++B) {
+        if (B >= OutShift && B < OutShift + Records * Stride)
+          continue;
+        if (Output[B] != Guard) {
+          Fail("output guard byte changed");
+          break;
+        }
+      }
+      D3D12_RANGE NoWrite{};
+      Readback->Unmap(0, &NoWrite);
+    }
+  }
+  Result = report("Unaligned structured root results", Good ? S_OK : E_FAIL);
+  if (SUCCEEDED(Result))
+    std::printf("Unaligned structured roots: %u cases PASS\n", CaseCount);
   return Result;
 }
 
@@ -19426,6 +19628,8 @@ int wmain(int Argc, wchar_t **Argv) {
   if (StructuredAppend) {
     if (SUCCEEDED(Result))
       Result = exerciseStructuredAppendConsume(Device.Get());
+    if (SUCCEEDED(Result))
+      Result = exerciseUnalignedStructuredRoots(Device.Get());
     return FAILED(Result) ? 1 : 0;
   }
   if (MemoryAdmission) {

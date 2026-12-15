@@ -2174,9 +2174,12 @@ struct ExecutableArtifact : CompilerArtifact {
               Output.SamplerMode == R.SamplerMode &&
               Output.ComponentType == R.ComponentType;
       if (R.Class < 3 && R.RootBufferAlignment) {
-        Good &= Address(R, 0) == S_OK;
-        if (R.RootBufferAlignment > 4)
-          Good &= Address(R, 4) == E_INVALIDARG;
+        // CBVs keep 256-byte bases; structured SRV/UAV bases need only four.
+        std::uint64_t Base = R.Class == 2 ? 256 : 4;
+        Good &= Address(R, 0) == S_OK && Address(R, Base) == S_OK &&
+                Address(R, Base / 2) == E_INVALIDARG;
+        if (R.Class != 2 && R.RootBufferAlignment > 4)
+          Good &= Address(R, R.RootBufferAlignment + 4) == S_OK;
       }
     }
     FeMeWarpBindingRequirement Output;
@@ -3746,9 +3749,16 @@ bool testMetadataStorage() {
                 Bindings.validateRootBufferAddress(2, 64, UINT32_MAX, 12) ==
                     S_OK &&
                 Bindings.validateRootBufferAddress(2, 64, UINT32_MAX, 16) ==
+                    S_OK &&
+                Bindings.validateRootBufferAddress(2, 64, UINT32_MAX, 20) ==
+                    S_OK &&
+                Bindings.validateRootBufferAddress(2, 64, UINT32_MAX, 18) ==
                     E_INVALIDARG &&
                 Bindings.validateRootBufferAddress(2, 64, UINT32_MAX - 2, 16) ==
                     S_OK;
+            Last.RootBufferAlignment = 14;
+            CaseGood &= Bindings.validateRootBufferAddress(2, 64, UINT32_MAX,
+                                                           28) == E_INVALIDARG;
             Last.Class = 2;
             Last.RootBufferAlignment = 256;
             CaseGood &=

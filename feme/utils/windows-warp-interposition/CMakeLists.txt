@@ -809,12 +809,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
       --required "Structured append/consume: 20 cases PASS"
+      --required "Unaligned structured roots: 8 cases PASS"
       "$<TARGET_FILE:warp-compiler-harness>" --structured-append-consume)
   feme_add_probe_test(
     NAME os-routed-warp-compiler-reference-structured-append-consume
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
       --required "Structured append/consume: 20 cases PASS"
+      --required "Unaligned structured roots: 8 cases PASS"
       "$<TARGET_FILE:warp-compiler-harness>"
       --reference-structured-append-consume)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-invalid-memory-budget
