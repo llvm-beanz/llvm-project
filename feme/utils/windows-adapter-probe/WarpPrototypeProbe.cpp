@@ -214,13 +214,17 @@ constexpr const char *CompilerExports[] = {
 #endif
     "FeMeWarpValidateNormalizedComputeRoot",
     "FeMeWarpCreateVertexPipeline",
+    "FeMeWarpCreateGraphicsPipeline",
     "FeMeWarpDestroyCompiledShader",
     "FeMeWarpDestroyComputePipeline",
     "FeMeWarpDestroyComputeDispatchWorkspace",
+    "FeMeWarpDestroyGraphicsPipeline",
     "FeMeWarpDestroyVertexPipeline",
     "FeMeWarpDispatchCompute",
     "FeMeWarpDispatchComputeWithWorkspace",
+    "FeMeWarpDrawGraphics",
     "FeMeWarpRetainComputePipeline",
+    "FeMeWarpRetainGraphicsPipeline",
 #ifndef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
     "__jit_debug_descriptor",
     "__jit_debug_register_code",
@@ -17892,6 +17896,15 @@ RWStructuredBuffer<Record> Out : register(u0);
   return Result;
 }
 
+HRESULT
+exerciseGraphicsFirstTriangle(ID3D12Device *Device,
+                              const D3D12_SHADER_BYTECODE (&Shaders)[4]);
+HRESULT exerciseGraphicsFormatSupport(ID3D12Device *Device);
+HRESULT
+compileGraphicsFirstTriangleDXBC(const wchar_t *Path,
+                                 std::vector<unsigned char> (&Storage)[4],
+                                 D3D12_SHADER_BYTECODE (&Shaders)[4]);
+
 int wmain(int Argc, wchar_t **Argv) {
   bool SubmissionAdmission =
       Argc == 2 && std::wcscmp(Argv[1], L"--submission-admission") == 0;
@@ -17900,6 +17913,23 @@ int wmain(int Argc, wchar_t **Argv) {
   bool FormatSupport =
       ReferenceFormatSupport ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--format-support") == 0);
+  bool ReferenceGraphicsFormats =
+      Argc == 2 &&
+      std::wcscmp(Argv[1], L"--reference-graphics-format-support") == 0;
+  bool GraphicsFormats =
+      ReferenceGraphicsFormats ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--graphics-format-support") == 0);
+  // --[reference-]graphics-first-triangle VS PS IDSVS IDSPS, or
+  // --[reference-]graphics-first-triangle SOURCE.hlsl legacy.
+  bool ReferenceFirstTriangle =
+      (Argc == 6 || Argc == 4) &&
+      std::wcscmp(Argv[1], L"--reference-graphics-first-triangle") == 0;
+  bool FirstTriangle =
+      ReferenceFirstTriangle ||
+      ((Argc == 6 || Argc == 4) &&
+       std::wcscmp(Argv[1], L"--graphics-first-triangle") == 0);
+  if (FirstTriangle && Argc == 4 && std::wcscmp(Argv[3], L"legacy") != 0)
+    FirstTriangle = ReferenceFirstTriangle = false;
   bool ReferenceGather =
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-gather") == 0;
   bool Gather =
@@ -19740,6 +19770,7 @@ int wmain(int Argc, wchar_t **Argv) {
       ReferenceSharedTexture || ReferenceSharedTextureLayout ||
       ReferenceSharedProcess || ReferenceFormatSupport || ReferenceGather ||
       ReferenceVideoDepth || ReferenceRangeFlags || ReferenceStructuredAppend ||
+      ReferenceGraphicsFormats || ReferenceFirstTriangle ||
       (ReferenceUAVClear && UAVClear) ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
@@ -19774,11 +19805,15 @@ int wmain(int Argc, wchar_t **Argv) {
       !MemoryAdmission && !ServiceCompilerAdmission &&
       !ServiceDispatchAdmission && !RejectMemoryBudget &&
       !DuplicateSubmissions && !SubmissionAdmission && !FormatSupport &&
-      !Gather && !VideoDepth && !RangeFlags && !StructuredAppend) {
+      !Gather && !VideoDepth && !RangeFlags && !StructuredAppend &&
+      !GraphicsFormats && !FirstTriangle) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
         "[--reference|--expect-shader-rejection|--commands|"
+        "--[reference-]graphics-format-support|"
+        "--[reference-]graphics-first-triangle {VS PS IDSVS IDSPS|"
+        "SOURCE legacy}|"
         "--[reference-]duplicate-submissions|--submission-admission|"
         "--[reference-]format-support|--[reference-]gather|"
         "--[reference-]video-depth-formats|--[reference-]range-flags|"
@@ -19950,6 +19985,20 @@ int wmain(int Argc, wchar_t **Argv) {
   D3D12_SHADER_BYTECODE DXIL{};
   std::vector<unsigned char> RecordConsumeBytes;
   D3D12_SHADER_BYTECODE RecordDXIL[2]{};
+  std::vector<unsigned char> GraphicsBytes[4];
+  D3D12_SHADER_BYTECODE GraphicsShaders[4]{};
+  if (FirstTriangle) {
+    if (Argc == 4) {
+      if (FAILED(compileGraphicsFirstTriangleDXBC(Argv[2], GraphicsBytes,
+                                                  GraphicsShaders)))
+        return 1;
+    } else {
+      for (unsigned I = 0; I < 4; ++I)
+        if (FAILED(readOriginalShader(Argv[2 + I], GraphicsBytes[I],
+                                      GraphicsShaders[I])))
+          return 1;
+    }
+  }
 #ifdef FEME_WARP_COEXIST
   if (Coexist) {
     if (FAILED(Coexistence.initialize(Argv[2], Argv[3])))
@@ -20053,6 +20102,16 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SubmissionAdmission) {
     if (SUCCEEDED(Result))
       Result = exerciseSubmissionAdmission(Device.Get());
+    return FAILED(Result) ? 1 : 0;
+  }
+  if (GraphicsFormats) {
+    if (SUCCEEDED(Result))
+      Result = exerciseGraphicsFormatSupport(Device.Get());
+    return FAILED(Result) ? 1 : 0;
+  }
+  if (FirstTriangle) {
+    if (SUCCEEDED(Result))
+      Result = exerciseGraphicsFirstTriangle(Device.Get(), GraphicsShaders);
     return FAILED(Result) ? 1 : 0;
   }
   if (FormatSupport) {

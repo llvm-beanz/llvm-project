@@ -463,7 +463,8 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/RecordCounters.hlsl"
 configure_file(RecordCounterShader.h.in
   "${CMAKE_CURRENT_BINARY_DIR}/RecordCounterShader.h" @ONLY)
 add_executable(warp-prototype-harness
-  ../windows-adapter-probe/WarpPrototypeProbe.cpp)
+  ../windows-adapter-probe/WarpPrototypeProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsProbe.cpp)
 target_include_directories(warp-prototype-harness PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}")
 set_target_properties(warp-prototype-harness PROPERTIES
@@ -545,7 +546,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FEME_WARP_COMPILER_WORKER}"
       "${WARP_COMPILER_OUTPUT_DIR}/feme-warp-compiler-worker.exe")
   add_executable(warp-compiler-harness
-    ../windows-adapter-probe/WarpPrototypeProbe.cpp)
+    ../windows-adapter-probe/WarpPrototypeProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsProbe.cpp)
   target_include_directories(warp-compiler-harness PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}")
   set_target_properties(warp-compiler-harness PROPERTIES
@@ -774,6 +776,19 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
       --required "Format support: 79 formats, 52 round trips PASS"
       "$<TARGET_FILE:warp-compiler-harness>" --reference-format-support)
+  foreach(owner IN ITEMS owned reference)
+    set(mode "")
+    if(owner STREQUAL "reference")
+      set(mode "reference-")
+    endif()
+    feme_add_probe_test(
+      NAME os-routed-warp-compiler-${owner}-graphics-format-support
+      COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
+        --required "Graphics format support: 8 claimed formats PASS"
+        "$<TARGET_FILE:warp-compiler-harness>"
+        "--${mode}graphics-format-support")
+  endforeach()
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-gather
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
@@ -1489,6 +1504,39 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     add_custom_target(warp-dxil-record-counter-fixtures
       DEPENDS ${record_fixtures})
     add_dependencies(warp-compiler-harness warp-dxil-record-counter-fixtures)
+    set(graphics_source "${CMAKE_CURRENT_SOURCE_DIR}/GraphicsFirstTriangle.hlsl")
+    set(graphics_fixtures)
+    foreach(entry IN ITEMS VSMain PSMain IdsVSMain IdsPSMain)
+      set(profile vs_6_0)
+      if(entry MATCHES "PSMain$")
+        set(profile ps_6_0)
+      endif()
+      set(fixture "${WARP_COMPILER_OUTPUT_DIR}/graphics-first-triangle-${entry}.dxil")
+      add_custom_command(OUTPUT "${fixture}"
+        COMMAND "${FEME_DXC_EXECUTABLE}" -T ${profile} -E ${entry}
+          -Fo "${fixture}" "${graphics_source}"
+        DEPENDS "${graphics_source}"
+        VERBATIM)
+      list(APPEND graphics_fixtures "${fixture}")
+    endforeach()
+    add_custom_target(warp-graphics-first-triangle-fixtures
+      DEPENDS ${graphics_fixtures})
+    add_dependencies(warp-compiler-harness
+      warp-graphics-first-triangle-fixtures)
+    foreach(owner IN ITEMS owned reference)
+      set(mode "")
+      if(owner STREQUAL "reference")
+        set(mode "reference-")
+      endif()
+      feme_add_probe_test(
+        NAME os-routed-warp-compiler-${owner}-graphics-first-triangle
+        COMMAND warp-compiler-harness "--${mode}graphics-first-triangle"
+          ${graphics_fixtures})
+      feme_add_probe_test(
+        NAME os-routed-warp-compiler-${owner}-graphics-first-triangle-dxbc
+        COMMAND warp-compiler-harness "--${mode}graphics-first-triangle"
+          "${graphics_source}" legacy)
+    endforeach()
     set(uav_history_source "${CMAKE_CURRENT_SOURCE_DIR}/UAVAliasHistory.hlsl")
     set(uav_history_fixture "${WARP_COMPILER_OUTPUT_DIR}/uav-alias-history.dxil")
     set(texture_history_fixture "${WARP_COMPILER_OUTPUT_DIR}/texture-uav-history.dxil")

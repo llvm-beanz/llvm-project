@@ -5541,6 +5541,13 @@ recorded identities; static sampler state has no borrowed creation/root pointers
 - Render the graphics corpus off-screen and compare against analytic
   references, WARP, and the Vulkan frontend over the shared graphics core.
 
+Slice 1 ("first triangle") is in place on the production service package. It
+covers DXIL/DXBC VS+PS PSOs, basic input layouts, one 2D RTV, triangle lists
+and strips, viewport/scissor, render-target clears and instanced/indexed draws.
+These drive `feme::graphics::executeDraws` from the out-of-process compiled
+stages. See [W3 first triangle](WARPRoadmap.md#w3-first-triangle) for the
+design and the finite list for what remains.
+
 ### W4: Feature level 12_2 advanced graphics and resources
 
 - Implement mesh and amplification shaders on the shared G6 stage model.
