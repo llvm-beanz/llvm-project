@@ -510,7 +510,7 @@ exceptions.
 |---|---|---|
 | ~~W0 — Integration feasibility~~ | **Complete** | Supported 0072 boundary, genuine FeMe initialization shaders/pipelines, owned device/build provenance, application KMD buffer lifecycle, and corpus audit are proven. |
 | ~~W1 — Device and headless compute~~ | **Complete** | Owned queues/lists/PSOs, grouped DXBC/DXIL dispatch, raw root buffers, copy/readback, monitored fences, pending teardown, exact exports and DXC/Vulkan coexistence; versioned internal capability inventory. |
-| W2 — Binding, resources, synchronization | **In progress** | Owned compute, binding, image, copy, barrier, query and cross-queue slices pass focused controls. Public binding/volatility admission, complete resource/view/format and residency coverage, state/queue/removal contracts and other indirect signatures remain. |
+| ~~W2 — Binding, resources, synchronization~~ | **Complete** | Closed 2026-12-15 against the [finite acceptance list](#w2-finite-acceptance-list-from-stock-warp) derived from stock WARP: binding, resources/views/formats, bounded residency admission, synchronization, queries, predication and indirect dispatch are Covered with owned and stock-reference controls. DDI-gated items (a2, a7, R9G9B9E5/A4B4G4R4 typed UAVs) move to W6/W7; graphics, tiled and presentation items move to W3, W4 and W6. |
 | W3 — Conventional graphics | **Open** | Portable graphics-state and draw plans exist; no D3D12 graphics execution or end-to-end rendering. |
 | W4 — FL 12_2 advanced graphics/resources | **Open** | Portable capability and mesh-dispatch plans exist; no advanced-feature implementation or conformance evidence. |
 | W5 — DXR 1.1 | **Open** | Portable acceleration-structure planning exists; no BVH/ray execution, DXR objects, or ray conformance evidence. |
@@ -5157,7 +5157,7 @@ transport/lifetime admission remain unimplemented; the table's compiler-
 construction and unknown-layout prerequisites remain open.
 
 Further passing profile controls cannot substitute for these prerequisites.
-W2 remains in progress; the static-sampler option2 decision remains the only
+W2 is now complete (see the finite list below); the static-sampler option2 decision remains the only
 authorized clean-refusal exception. The selected residency constraint changes
 the W2 pressure acceptance path, not the clean-refusal guarantee or the product's
 feature-level obligations.
@@ -5191,7 +5191,7 @@ acceptance list (from stock WARP)" below bounds each row:
 
 Status: bounded by the finite list below, gates W2(a)-W2(d) are met. Every
 row is now Covered or Deferred, including c12 (bounded residency admission),
-so W2 can be struck through.
+and W2 is closed (2026-12-15).
 
 ### W2 finite acceptance list (from stock WARP)
 
@@ -5269,7 +5269,7 @@ Scoping rules applied:
 | d8 | Graphics queries/statistics and draw indirect arguments | Deferred: W3 |
 
 **Remaining work:** none for W2. Every row, including c12, is Covered or
-Deferred, so W2 can close. The DDI-gated items (a2, a7, and the
+Deferred, and W2 is closed (2026-12-15). The DDI-gated items (a2, a7, and the
 R9G9B9E5/A4B4G4R4 part of b5) move to the W6/W7 DDI migration.
 
 Root-signature lifecycle, pipeline admission, indirect signature admission
