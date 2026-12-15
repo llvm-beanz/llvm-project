@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 24;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 25;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -142,6 +142,67 @@ struct FeMeWarpVertexPipelineDesc {
   std::uint32_t SampleMask = 0xffffffffu;
 };
 
+/// One D3D12 DDI input-layout element. InputRegister names the vertex shader
+/// input register the runtime matched by semantic; AlignedByteOffset is
+/// already resolved (no D3D12_APPEND_ALIGNED_ELEMENT); Format is a DXGI
+/// format.
+struct FeMeWarpInputElement {
+  std::uint32_t InputRegister = 0;
+  std::uint32_t Format = 0;
+  std::uint32_t InputSlot = 0;
+  std::uint32_t AlignedByteOffset = 0;
+  std::uint32_t PerInstance = 0;
+  std::uint32_t InstanceDataStepRate = 0;
+};
+
+inline constexpr std::uint32_t FeMeWarpMaxInputElements = 32;
+inline constexpr std::uint32_t FeMeWarpMaxVertexBuffers = 32;
+
+/// Vertex plus pixel pipeline writing one render target. Raster.Topology is
+/// ignored: draws supply the D3D primitive topology.
+struct FeMeWarpGraphicsPipelineDesc {
+  std::uint32_t Size = sizeof(FeMeWarpGraphicsPipelineDesc);
+  FeMeWarpVertexPipelineDesc Raster;
+  std::uint32_t RenderTargetFormat = 0;
+  std::uint32_t StripCut = 0; // D3D12_INDEX_BUFFER_STRIP_CUT_VALUE.
+  std::uint32_t ElementCount = 0;
+  const FeMeWarpInputElement *Elements = nullptr;
+};
+
+/// Borrowed vertex buffer storage, already clipped to the bound view size.
+struct FeMeWarpVertexBufferView {
+  const void *Data = nullptr;
+  std::uint64_t SizeInBytes = 0;
+  std::uint32_t Stride = 0;
+};
+
+/// One conventional draw into a borrowed render target subresource.
+/// Topology is a D3D_PRIMITIVE_TOPOLOGY; Scissor is left, top, right, bottom;
+/// Viewport is TopLeftX, TopLeftY, Width, Height, MinDepth, MaxDepth.
+struct FeMeWarpDrawDesc {
+  std::uint32_t Size = sizeof(FeMeWarpDrawDesc);
+  std::uint32_t Version = FeMeWarpCompilerBridgeVersion;
+  std::uint32_t Topology = 0;
+  std::uint32_t VertexBufferCount = 0;
+  const FeMeWarpVertexBufferView *VertexBuffers = nullptr;
+  const void *IndexData = nullptr;
+  std::uint64_t IndexSizeInBytes = 0;
+  std::uint32_t IndexFormat = 0;
+  float Viewport[6] = {};
+  std::int32_t Scissor[4] = {};
+  void *RenderTarget = nullptr;
+  std::uint64_t RenderTargetSizeInBytes = 0;
+  std::uint32_t RenderTargetFormat = 0;
+  std::uint32_t RenderTargetWidth = 0;
+  std::uint32_t RenderTargetHeight = 0;
+  std::uint32_t RenderTargetRowPitch = 0;
+  std::uint32_t Indexed = 0;
+  std::uint32_t CountPerInstance = 0;
+  std::uint32_t InstanceCount = 0;
+  std::uint32_t StartVertexOrIndex = 0;
+  std::int32_t BaseVertex = 0;
+  std::uint32_t StartInstance = 0;
+};
 /// Borrowed buffer storage; namespaces 1/2/3 are SRV/UAV/CBV.
 /// Kind 0 is raw, kind 1 is structured and kind 2 is typed.
 /// Storage must outlive dispatch. Format is a DXGI format for typed buffers,
@@ -320,6 +381,17 @@ FeMeWarpCreateVertexPipeline(void *CompiledShader,
                              const FeMeWarpVertexPipelineDesc *Desc,
                              void **Pipeline);
 FEME_WARP_COMPILER_API void FeMeWarpDestroyVertexPipeline(void *Pipeline);
+/// Create a vertex plus pixel pipeline; S_OK, E_INVALIDARG, E_OUTOFMEMORY, or
+/// E_NOTIMPL for valid shapes outside the conventional subset.
+FEME_WARP_COMPILER_API std::int32_t
+FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
+                               const FeMeWarpGraphicsPipelineDesc *Desc,
+                               void **Pipeline);
+FEME_WARP_COMPILER_API std::int32_t
+FeMeWarpRetainGraphicsPipeline(void *Pipeline, void **Retained);
+FEME_WARP_COMPILER_API void FeMeWarpDestroyGraphicsPipeline(void *Pipeline);
+FEME_WARP_COMPILER_API std::int32_t
+FeMeWarpDrawGraphics(void *Pipeline, const FeMeWarpDrawDesc *Desc);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpCreateComputePipeline(void *CompiledShader, void **Pipeline);
 /// Validate a serialized Root Signature 1.0/1.1 against captured declarations.

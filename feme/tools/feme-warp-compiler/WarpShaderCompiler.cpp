@@ -445,8 +445,9 @@ std::int32_t feme::warp::compileDXILProgram(
       offsetof(llvm::dxbc::ProgramHeader, Bitcode);
   std::size_t Bytes = static_cast<std::size_t>(Count) * sizeof(*Program);
   if (Header.Size != Count || Header.getMajorVersion() != 6 ||
-      (Header.ShaderKind != 1 && Header.ShaderKind != 5) || Header.Unused ||
-      std::memcmp(Header.Bitcode.Magic, "DXIL", 4) ||
+      (Header.ShaderKind != 0 && Header.ShaderKind != 1 &&
+       Header.ShaderKind != 5) ||
+      Header.Unused || std::memcmp(Header.Bitcode.Magic, "DXIL", 4) ||
       Header.Bitcode.MajorVersion != 1 || Header.Bitcode.Unused ||
       Header.Bitcode.Offset < sizeof(Header.Bitcode) ||
       Header.Bitcode.Offset > Bytes - BitcodeBase || !Header.Bitcode.Size ||
@@ -477,8 +478,12 @@ std::int32_t feme::warp::compileDXILProgram(
   auto *Minor = Kind ? llvm::mdconst::dyn_extract<llvm::ConstantInt>(
                            Description->getOperand(2))
                      : nullptr;
-  bool Vertex = Header.ShaderKind == 1;
-  if (!Kind || Kind->getString() != (Vertex ? "vs" : "cs") || !Major ||
+  constexpr llvm::StringLiteral KindNames[] = {"ps", "vs", "", "", "", "cs"};
+  constexpr feme::ShaderStage KindStages[] = {
+      feme::ShaderStage::Fragment, feme::ShaderStage::Vertex,
+      feme::ShaderStage::Fragment, feme::ShaderStage::Fragment,
+      feme::ShaderStage::Fragment, feme::ShaderStage::Compute};
+  if (!Kind || Kind->getString() != KindNames[Header.ShaderKind] || !Major ||
       !Minor || !Major->getType()->isIntegerTy(32) ||
       !Minor->getType()->isIntegerTy(32) ||
       Major->getZExtValue() != Header.getMajorVersion() ||
@@ -488,10 +493,9 @@ std::int32_t feme::warp::compileDXILProgram(
     return InvalidArgument;
   }
   return compileStage(Context, std::move(*Module),
-                      Vertex ? feme::ShaderStage::Vertex
-                             : feme::ShaderStage::Compute,
-                      Compiled, Info, std::move(CreateMemoryManager),
-                      std::move(NotifyLoaded), std::move(LookupSymbol));
+                      KindStages[Header.ShaderKind], Compiled, Info,
+                      std::move(CreateMemoryManager), std::move(NotifyLoaded),
+                      std::move(LookupSymbol));
 }
 
 const feme::cpu::ExecutableStage &

@@ -59,7 +59,7 @@ std::optional<feme::ShaderStage>
 feme::warp::transport::compilerProgramStage(std::uint32_t FirstWord,
                                             bool DXIL) {
   auto Kind = FirstWord >> 16;
-  if (Kind > 5 || (DXIL && Kind != 1 && Kind != 5))
+  if (Kind > 5 || (DXIL && Kind != 0 && Kind != 1 && Kind != 5))
     return std::nullopt;
   constexpr std::array Stages{
       feme::ShaderStage::Fragment, feme::ShaderStage::Vertex,

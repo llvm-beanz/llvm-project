@@ -54,7 +54,7 @@ add_feme_library(FeMeWarpShaderRuntime STATIC PARTIAL_SOURCES_INTENDED
   WarpShaderRuntime.cpp
   DISABLE_INSTALL
   LINK_LIBS PRIVATE FeMeTargetCPURuntime FeMeWarpRootValidation FeMeImage
-    FeMeGraphicsRuntime
+    FeMeGraphicsRuntime FeMeGraphics
     FeMeDirect3D FeMeWarpRuntimeStageOwnership FeMeWarpCompilerMemory
   LINK_COMPONENTS Support)
 target_compile_definitions(FeMeWarpShaderRuntime PRIVATE

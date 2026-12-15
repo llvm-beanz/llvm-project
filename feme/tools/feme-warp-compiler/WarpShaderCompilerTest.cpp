@@ -967,7 +967,137 @@ static bool testUAVClearPacking() {
          !Size && Output == Unchanged;
 }
 
+static bool readDXILProgram(const char *Path,
+                            std::vector<std::uint32_t> &Program) {
+  FILE *Input = nullptr;
+  if (fopen_s(&Input, Path, "rb") || !Input)
+    return false;
+  std::vector<char> Bytes;
+  char Buffer[4096];
+  std::size_t Read;
+  while ((Read = std::fread(Buffer, 1, sizeof(Buffer), Input)))
+    Bytes.insert(Bytes.end(), Buffer, Buffer + Read);
+  std::fclose(Input);
+  auto Container = llvm::object::DXContainer::create(llvm::MemoryBufferRef(
+      llvm::StringRef(Bytes.data(), Bytes.size()), "DXC fixture"));
+  if (!Container) {
+    llvm::consumeError(Container.takeError());
+    return false;
+  }
+  for (const auto &Part : *Container) {
+    if (std::memcmp(Part.Part.Name, "DXIL", 4) ||
+        Part.Data.size() % sizeof(std::uint32_t))
+      continue;
+    Program.resize(Part.Data.size() / sizeof(std::uint32_t));
+    std::memcpy(Program.data(), Part.Data.data(), Part.Data.size());
+    return Program.size() >= 6;
+  }
+  return false;
+}
+
+// Draws one constant-color triangle covering the pixels with x + y < 7 of an
+// 8x8 RGBA8 target, then the same triangle wound counterclockwise, which
+// the default back-face culling discards.
+static bool testGraphicsDraw(const std::vector<std::uint32_t> &Vertex,
+                             const std::vector<std::uint32_t> &Pixel) {
+  void *VS = nullptr, *PS = nullptr;
+  FeMeWarpCompiledShaderInfo Info;
+  if (FeMeWarpCompileDXILProgram(Vertex.data(),
+                                 static_cast<std::uint32_t>(Vertex.size()), &VS,
+                                 &Info) ||
+      FeMeWarpCompileDXILProgram(
+          Pixel.data(), static_cast<std::uint32_t>(Pixel.size()), &PS, &Info)) {
+    std::fprintf(stderr, "graphics stages did not compile\n");
+    return false;
+  }
+  std::printf("pixel stage=%u\n", Info.Stage);
+  FeMeWarpInputElement Elements[2];
+  Elements[0].Format = DXGI_FORMAT_R32G32_FLOAT;
+  Elements[1].InputRegister = 1;
+  Elements[1].Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+  Elements[1].AlignedByteOffset = 8;
+  FeMeWarpGraphicsPipelineDesc Desc;
+  Desc.Raster.Cull = 2;
+  Desc.RenderTargetFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+  Desc.ElementCount = 2;
+  Desc.Elements = Elements;
+  void *Pipeline = nullptr;
+  bool Passed = true;
+  // A missing input-layout element, a swapped stage pair and an
+  // unimplemented target format are all refused without a pipeline.
+  Desc.ElementCount = 1;
+  Passed &= FeMeWarpCreateGraphicsPipeline(VS, PS, &Desc, &Pipeline) ==
+                E_INVALIDARG &&
+            !Pipeline;
+  Desc.ElementCount = 2;
+  Passed &= FeMeWarpCreateGraphicsPipeline(PS, VS, &Desc, &Pipeline) ==
+                E_INVALIDARG &&
+            !Pipeline;
+  Desc.RenderTargetFormat = DXGI_FORMAT_R10G10B10A2_UNORM;
+  Passed &=
+      FeMeWarpCreateGraphicsPipeline(VS, PS, &Desc, &Pipeline) == E_NOTIMPL &&
+      !Pipeline;
+  Desc.RenderTargetFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+  if (!Passed || FeMeWarpCreateGraphicsPipeline(VS, PS, &Desc, &Pipeline) ||
+      !Pipeline) {
+    std::fprintf(stderr, "graphics pipeline validation failure\n");
+    return false;
+  }
+  FeMeWarpDestroyCompiledShader(VS);
+  FeMeWarpDestroyCompiledShader(PS);
+  const float Vertices[] = {-1, 1, 1, 0,  0,  1, 1, 1, 1,
+                            0,  0, 1, -1, -1, 1, 0, 0, 1};
+  const float Reversed[] = {1, 1, 0, 1,  0,  1, -1, 1, 0,
+                            1, 0, 1, -1, -1, 0, 1,  0, 1};
+  std::array<std::uint32_t, 64> Target;
+  Target.fill(0x11111111u);
+  FeMeWarpVertexBufferView View{Vertices, 3 * 6 * sizeof(float),
+                                6 * sizeof(float)};
+  FeMeWarpDrawDesc Draw;
+  Draw.Topology = 4; // D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
+  Draw.VertexBufferCount = 1;
+  Draw.VertexBuffers = &View;
+  float Viewport[6] = {0, 0, 8, 8, 0, 1};
+  std::memcpy(Draw.Viewport, Viewport, sizeof(Viewport));
+  Draw.Scissor[2] = Draw.Scissor[3] = 8;
+  Draw.RenderTarget = Target.data();
+  Draw.RenderTargetSizeInBytes = sizeof(Target);
+  Draw.RenderTargetFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+  Draw.RenderTargetWidth = Draw.RenderTargetHeight = 8;
+  Draw.RenderTargetRowPitch = 8 * 4;
+  Draw.CountPerInstance = 3;
+  Draw.InstanceCount = 1;
+  if (FeMeWarpDrawGraphics(Pipeline, &Draw))
+    Passed = false;
+  View.Data = Reversed;
+  if (FeMeWarpDrawGraphics(Pipeline, &Draw))
+    Passed = false;
+  for (unsigned Y = 0; Y != 8; ++Y)
+    for (unsigned X = 0; X != 8; ++X) {
+      std::uint32_t Want = X + Y < 7 ? 0xff0000ffu : 0x11111111u;
+      if (Target[Y * 8 + X] != Want) {
+        std::fprintf(stderr, "pixel %u,%u = 0x%08x, want 0x%08x\n", X, Y,
+                     Target[Y * 8 + X], Want);
+        Passed = false;
+      }
+    }
+  void *Retained = nullptr;
+  Passed &= !FeMeWarpRetainGraphicsPipeline(Pipeline, &Retained) &&
+            Retained == Pipeline;
+  FeMeWarpDestroyGraphicsPipeline(Pipeline);
+  FeMeWarpDestroyGraphicsPipeline(Retained);
+  return Passed;
+}
+
 int main(int Argc, char **Argv) {
+  if (Argc == 4 && std::strcmp(Argv[2], "--dxil-graphics") == 0) {
+    std::vector<std::uint32_t> Vertex, Pixel;
+    if (!readDXILProgram(Argv[1], Vertex) || !readDXILProgram(Argv[3], Pixel) ||
+        !testGraphicsDraw(Vertex, Pixel))
+      return 1;
+    std::puts("graphics draw passed");
+    return 0;
+  }
   if (Argc < 2 ||
       (Argc > 3 &&
        !(Argc == 5 && std::strcmp(Argv[2], "--dxil-root-stride") == 0)))

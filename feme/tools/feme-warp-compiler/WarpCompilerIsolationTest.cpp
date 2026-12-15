@@ -205,7 +205,7 @@ bool testCompilerComputeInfo() {
     auto Stage = Stages[Kind];
     Good &= compilerProgramStage(Kind << 16, false) == Stage;
     Good &= compilerProgramStage(Kind << 16, true) ==
-            ((Kind == 1 || Kind == 5) ? std::optional(Stage) : std::nullopt);
+            ((Kind <= 1 || Kind == 5) ? std::optional(Stage) : std::nullopt);
     Info = Valid;
     Info.Stage = unsigned(Stage);
     std::fill(std::begin(Info.GroupSize), std::end(Info.GroupSize),
