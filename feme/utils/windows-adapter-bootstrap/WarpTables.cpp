@@ -199,7 +199,7 @@ using feme::probe::warpTextureBlockExtent;
 using feme::probe::warpTextureElementSize;
 
 bool typedBufferUAVSupported(DXGI_FORMAT Format) {
-  return warpFormatElementSize(Format) != 0;
+  return feme::probe::warpTypedUAVFormat(Format);
 }
 #endif
 
@@ -211,12 +211,16 @@ void APIENTRY checkFormat(D3D12DDI_HDEVICE Device, DXGI_FORMAT Format,
   }
   *Support = 0;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  UINT ElementSize = warpFormatElementSize(Format);
-  if (ElementSize)
+  // Report only capabilities this driver executes; render-target, blend,
+  // multisample, vertex-buffer, gather and display bits stay clear.
+  if (Format == DXGI_FORMAT_UNKNOWN || warpFormatElementSize(Format))
     *Support = D3D12DDI_FORMAT_SUPPORT_BUFFER;
   if (typedBufferUAVSupported(Format))
     *Support |=
         D3D12DDI_FORMAT_SUPPORT_UAV_READS | D3D12DDI_FORMAT_SUPPORT_UAV_WRITES;
+  if (feme::probe::warpTextureViewFormatCompatible(Format, Format) &&
+      feme::probe::warpFormatComponentType(Format) == 1)
+    *Support |= D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE;
 #else
   (void)Format;
 #endif

@@ -764,6 +764,16 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       --required "FeMe WARP queue recording cell admission failed"
       --required "Submission admission: owner Close denial and queue-cell denial/recovery PASS"
       "$<TARGET_FILE:warp-compiler-harness>" --submission-admission)
+  feme_add_probe_test(NAME os-routed-warp-compiler-owned-format-support
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
+      --required "Format support: 64 formats, 50 round trips PASS"
+      "$<TARGET_FILE:warp-compiler-harness>" --format-support)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reference-format-support
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
+      --required "Format support: 64 formats, 50 round trips PASS"
+      "$<TARGET_FILE:warp-compiler-harness>" --reference-format-support)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-invalid-memory-budget
     COMMAND warp-compiler-harness --reject-memory-budget 0)
   feme_add_probe_test(NAME os-routed-warp-compiler-reference-budgeted-residency

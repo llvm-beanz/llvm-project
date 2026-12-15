@@ -215,7 +215,7 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   Buffer.Kind = 2;
   Buffer.Format = DXGI_FORMAT_R32_TYPELESS;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
-  Buffer.Format = DXGI_FORMAT_R32G32B32_FLOAT;
+  Buffer.Format = DXGI_FORMAT_B8G8R8X8_UNORM;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
   Buffer.Kind = Buffer.Format = 0;
   Bad = Desc;
@@ -922,6 +922,32 @@ static bool testUAVClearPacking() {
   if (FeMeWarpPackUAVClear(DXGI_FORMAT_R8_UNORM, 1, NaN, Output.data() + 1,
                            &Size) != S_OK ||
       Size != 1 || Output[1])
+    return false;
+  Output.fill(0xad);
+  if (FeMeWarpPackUAVClear(DXGI_FORMAT_R8G8B8A8_SNORM, 1, NaN,
+                           Output.data() + 1, &Size) != S_OK ||
+      Size != 4 || Output[1])
+    return false;
+  // Integer clears keep only each packed channel's low bits.
+  const std::uint32_t Packed1010102 = 0xedcf3567;
+  if (FeMeWarpPackUAVClear(DXGI_FORMAT_R10G10B10A2_UINT, 0, Uint,
+                           Output.data() + 1, &Size) != S_OK ||
+      Size != 4 || std::memcmp(Output.data() + 1, &Packed1010102, 4))
+    return false;
+  const std::uint8_t Swizzled[] = {255, 64, 0, 128};
+  if (FeMeWarpPackUAVClear(DXGI_FORMAT_B8G8R8A8_UNORM, 1, Float,
+                           Output.data() + 1, &Size) != S_OK ||
+      Size != sizeof(Swizzled) ||
+      std::memcmp(Output.data() + 1, Swizzled, sizeof(Swizzled)))
+    return false;
+  if (FeMeWarpPackUAVClear(DXGI_FORMAT_A8_UNORM, 1, Float, Output.data() + 1,
+                           &Size) != S_OK ||
+      Size != 1 || Output[1] != 128)
+    return false;
+  const std::uint16_t Packed565 = 0x021f;
+  if (FeMeWarpPackUAVClear(DXGI_FORMAT_B5G6R5_UNORM, 1, Float,
+                           Output.data() + 1, &Size) != S_OK ||
+      Size != 2 || std::memcmp(Output.data() + 1, &Packed565, 2))
     return false;
   const auto Unchanged = Output;
   for (auto Format : {DXGI_FORMAT_R32_UINT, DXGI_FORMAT_UNKNOWN}) {

@@ -20,9 +20,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <thread>
+#include <utility>
 #include <vector>
 
 bool testWarpHeapRangeBounds();
@@ -534,7 +536,17 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
       feme::probe::warpTextureCopyFormatsCompatible(DXGI_FORMAT_R32_UINT,
                                                     DXGI_FORMAT_R32_FLOAT) &&
       !feme::probe::warpTextureCopyFormatsCompatible(DXGI_FORMAT_R16_FLOAT,
-                                                     DXGI_FORMAT_R8G8_UINT);
+                                                     DXGI_FORMAT_R8G8_UINT) &&
+      feme::probe::warpTextureViewFormatCompatible(
+          DXGI_FORMAT_R10G10B10A2_TYPELESS, DXGI_FORMAT_R10G10B10A2_UINT) &&
+      feme::probe::warpTextureViewFormatCompatible(
+          DXGI_FORMAT_B8G8R8A8_TYPELESS, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) &&
+      feme::probe::warpTextureViewFormatCompatible(
+          DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT) &&
+      !feme::probe::warpTextureCopyFormatsCompatible(
+          DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R32_FLOAT) &&
+      !feme::probe::warpTextureViewFormatCompatible(
+          DXGI_FORMAT_R32G32B32_FLOAT, DXGI_FORMAT_R32G32B32_FLOAT);
   Desc.Format = DXGI_FORMAT_R8G8B8A8_UINT;
   Desc.pRowMajorLayout = &Required;
   Desc.Layout = D3D12DDI_TL_ROW_MAJOR;
@@ -4190,12 +4202,19 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
           DXGI_FORMAT_R32_UINT,          DXGI_FORMAT_R32_SINT,
           DXGI_FORMAT_R32G32_FLOAT,      DXGI_FORMAT_R32G32_UINT,
           DXGI_FORMAT_R32G32_SINT,       DXGI_FORMAT_R32G32B32A32_FLOAT,
-          DXGI_FORMAT_R32G32B32A32_UINT, DXGI_FORMAT_R32G32B32A32_SINT}) {
+          DXGI_FORMAT_R32G32B32A32_UINT, DXGI_FORMAT_R32G32B32A32_SINT,
+          DXGI_FORMAT_R8G8B8A8_SNORM,    DXGI_FORMAT_R16G16B16A16_UNORM,
+          DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R10G10B10A2_UINT,
+          DXGI_FORMAT_R11G11B10_FLOAT,   DXGI_FORMAT_R9G9B9E5_SHAREDEXP,
+          DXGI_FORMAT_B8G8R8A8_UNORM,    DXGI_FORMAT_B5G6R5_UNORM,
+          DXGI_FORMAT_A4B4G4R4_UNORM}) {
       UINT Support = 0;
       Core.pfnCheckFormatSupport(Device, Format, &Support);
       UINT ExpectedSupport = D3D12DDI_FORMAT_SUPPORT_BUFFER;
       ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_UAV_READS |
                          D3D12DDI_FORMAT_SUPPORT_UAV_WRITES;
+      if (feme::probe::warpFormatComponentType(Format) == 1)
+        ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE;
       Good &= Support == ExpectedSupport;
       SRV.Format = UAV.Format = Format;
       UAV.Buffer.Flags = D3D12DDI_BUFFER_UAV_FLAG_NONE;
@@ -4205,6 +4224,26 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       std::memcpy(Before.data(), reinterpret_cast<void *>(Fourth.ptr), Stride);
       Core.pfnCreateUnorderedAccessView(Device, &UAV, Fourth);
       Good &= LastError == S_OK;
+    }
+    for (auto [Format, ExpectedSupport] :
+         std::initializer_list<std::pair<DXGI_FORMAT, UINT>>{
+             {DXGI_FORMAT_UNKNOWN, D3D12DDI_FORMAT_SUPPORT_BUFFER},
+             {DXGI_FORMAT_A8_UNORM, D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE |
+                                        D3D12DDI_FORMAT_SUPPORT_UAV_READS |
+                                        D3D12DDI_FORMAT_SUPPORT_UAV_WRITES},
+             {DXGI_FORMAT_R32G32B32_FLOAT, D3D12DDI_FORMAT_SUPPORT_BUFFER},
+             {DXGI_FORMAT_R32G32B32_UINT, D3D12DDI_FORMAT_SUPPORT_BUFFER},
+             {DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+              D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE},
+             {DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
+              D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE},
+             {DXGI_FORMAT_BC7_UNORM, D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE},
+             {DXGI_FORMAT_R8G8B8A8_TYPELESS, 0u},
+             {DXGI_FORMAT_D32_FLOAT, 0u},
+             {DXGI_FORMAT_B8G8R8X8_UNORM, 0u}}) {
+      UINT Support = ~0u;
+      Core.pfnCheckFormatSupport(Device, Format, &Support);
+      Good &= Support == ExpectedSupport;
     }
     for (UINT Mapping : {0x168du, 0x1684u, 0x1680u}) {
       SRV.Shader4ComponentMapping = Mapping;
@@ -4246,7 +4285,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
                         Stride) == 0;
     SRV.Buffer.FirstElement = 0;
     std::memcpy(Before.data(), reinterpret_cast<void *>(Third.ptr), Stride);
-    SRV.Format = DXGI_FORMAT_R32G32B32_FLOAT;
+    SRV.Format = DXGI_FORMAT_B8G8R8X8_UNORM;
     Core.pfnCreateShaderResourceView(Device, &SRV, Third);
     Good &= LastError == E_NOTIMPL &&
             std::memcmp(Before.data(), reinterpret_cast<void *>(Third.ptr),

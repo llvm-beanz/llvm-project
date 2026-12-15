@@ -223,14 +223,10 @@ std::uint32_t componentSwizzle(std::uint32_t Mapping) {
 feme::cpu::ResourceFormat sampledImageFormat(std::uint32_t Format) {
   using F = feme::cpu::ResourceFormat;
   switch (Format) {
-  case DXGI_FORMAT_R8G8_UNORM:
-    return F::R8G8_UNORM;
-  case DXGI_FORMAT_R16_UNORM:
-    return F::R16_UNORM;
-  case DXGI_FORMAT_R16G16_UNORM:
-    return F::R16G16_UNORM;
   case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
     return F::R8G8B8A8_UNORM_SRGB;
+  case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+    return F::B8G8R8A8_UNORM_SRGB;
   case DXGI_FORMAT_BC1_UNORM:
     return F::BC1_RGBA_UNORM;
   case DXGI_FORMAT_BC1_UNORM_SRGB:
@@ -262,6 +258,110 @@ feme::cpu::ResourceFormat sampledImageFormat(std::uint32_t Format) {
   default:
     return typedBufferFormat(Format);
   }
+}
+
+bool isNormalizedFormat(feme::cpu::ResourceFormat Format) {
+  using F = feme::cpu::ResourceFormat;
+  switch (Format) {
+  case F::R8_UNORM:
+  case F::R8_SNORM:
+  case F::R8G8_UNORM:
+  case F::R8G8_SNORM:
+  case F::R8G8B8A8_UNORM:
+  case F::R8G8B8A8_SNORM:
+  case F::B8G8R8A8_UNORM:
+  case F::A8_UNORM:
+  case F::R16_UNORM:
+  case F::R16_SNORM:
+  case F::R16G16_UNORM:
+  case F::R16G16_SNORM:
+  case F::R16G16B16A16_UNORM:
+  case F::R16G16B16A16_SNORM:
+  case F::R10G10B10A2_UNORM:
+  case F::R5G6B5_UNORM:
+  case F::A1R5G5B5_UNORM:
+  case F::A4R4G4B4_UNORM:
+  case F::R4G4B4A4_UNORM:
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// Returns the bit offset and width of the R, G, B and A channels of a typed
+/// UAV format whose texel is \p Size bytes; absent channels have width 0.
+std::array<std::pair<std::uint32_t, std::uint32_t>, 4>
+clearChannelLayout(feme::cpu::ResourceFormat Format, std::uint32_t Size) {
+  using F = feme::cpu::ResourceFormat;
+  auto Fields = [](std::uint32_t R, std::uint32_t RW, std::uint32_t G,
+                   std::uint32_t GW, std::uint32_t B, std::uint32_t BW,
+                   std::uint32_t A, std::uint32_t AW) {
+    return std::array<std::pair<std::uint32_t, std::uint32_t>, 4>{
+        {{R, RW}, {G, GW}, {B, BW}, {A, AW}}};
+  };
+  switch (Format) {
+  case F::R10G10B10A2_UNORM:
+  case F::R10G10B10A2_UINT:
+    return Fields(0, 10, 10, 10, 20, 10, 30, 2);
+  case F::R11G11B10_FLOAT:
+    return Fields(0, 11, 11, 11, 22, 10, 0, 0);
+  case F::E5B9G9R9_UFLOAT:
+    return Fields(0, 9, 9, 9, 18, 9, 27, 5);
+  case F::B8G8R8A8_UNORM:
+    return Fields(16, 8, 8, 8, 0, 8, 24, 8);
+  case F::A8_UNORM:
+    return Fields(0, 0, 0, 0, 0, 0, 0, 8);
+  case F::R5G6B5_UNORM:
+    return Fields(11, 5, 5, 6, 0, 5, 0, 0);
+  case F::A1R5G5B5_UNORM:
+    return Fields(10, 5, 5, 5, 0, 5, 15, 1);
+  case F::A4R4G4B4_UNORM:
+    return Fields(8, 4, 4, 4, 0, 4, 12, 4);
+  case F::R4G4B4A4_UNORM:
+    return Fields(12, 4, 8, 4, 4, 4, 0, 4);
+  default:
+    break;
+  }
+  std::uint32_t Width = 32;
+  switch (Format) {
+  case F::R8_UNORM:
+  case F::R8_SNORM:
+  case F::R8_UINT:
+  case F::R8_SINT:
+  case F::R8G8_UNORM:
+  case F::R8G8_SNORM:
+  case F::R8G8_UINT:
+  case F::R8G8_SINT:
+  case F::R8G8B8A8_UNORM:
+  case F::R8G8B8A8_SNORM:
+  case F::R8G8B8A8_UINT:
+  case F::R8G8B8A8_SINT:
+    Width = 8;
+    break;
+  case F::R16_FLOAT:
+  case F::R16_UNORM:
+  case F::R16_SNORM:
+  case F::R16_UINT:
+  case F::R16_SINT:
+  case F::R16G16_FLOAT:
+  case F::R16G16_UNORM:
+  case F::R16G16_SNORM:
+  case F::R16G16_UINT:
+  case F::R16G16_SINT:
+  case F::R16G16B16A16_FLOAT:
+  case F::R16G16B16A16_UNORM:
+  case F::R16G16B16A16_SNORM:
+  case F::R16G16B16A16_UINT:
+  case F::R16G16B16A16_SINT:
+    Width = 16;
+    break;
+  default:
+    break;
+  }
+  std::array<std::pair<std::uint32_t, std::uint32_t>, 4> Layout{};
+  for (std::uint32_t I = 0; I < 4 && I < Size * 8 / Width; ++I)
+    Layout[I] = {I * Width, Width};
+  return Layout;
 }
 
 std::optional<feme::cpu::ImageDimension>
@@ -297,10 +397,9 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
   auto Dimension = imageDimension(Image.Dimension);
   auto Format = sampledImageFormat(Image.Format);
   bool Compressed = feme::cpu::isBCFormat(Format);
-  bool SampledOnly = Compressed || Image.Format == DXGI_FORMAT_R8G8_UNORM ||
-                     Image.Format == DXGI_FORMAT_R16_UNORM ||
-                     Image.Format == DXGI_FORMAT_R16G16_UNORM ||
-                     Image.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  bool SampledOnly = Compressed ||
+                     Image.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
+                     Image.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
   auto ElementSize = SampledOnly ? feme::image::bytesPerBlock(Format)
                                  : typedBufferElementSize(Format);
   auto Block = Compressed ? 4u : 1u;
@@ -955,6 +1054,54 @@ feme::cpu::ResourceFormat feme::warp::typedBufferFormat(std::uint32_t Format) {
     return feme::cpu::ResourceFormat::R16G16B16A16_UINT;
   case DXGI_FORMAT_R16G16B16A16_SINT:
     return feme::cpu::ResourceFormat::R16G16B16A16_SINT;
+  case DXGI_FORMAT_R32G32B32_FLOAT:
+    return feme::cpu::ResourceFormat::R32G32B32_FLOAT;
+  case DXGI_FORMAT_R32G32B32_UINT:
+    return feme::cpu::ResourceFormat::R32G32B32_UINT;
+  case DXGI_FORMAT_R32G32B32_SINT:
+    return feme::cpu::ResourceFormat::R32G32B32_SINT;
+  case DXGI_FORMAT_R8_SNORM:
+    return feme::cpu::ResourceFormat::R8_SNORM;
+  case DXGI_FORMAT_R8G8_UNORM:
+    return feme::cpu::ResourceFormat::R8G8_UNORM;
+  case DXGI_FORMAT_R8G8_SNORM:
+    return feme::cpu::ResourceFormat::R8G8_SNORM;
+  case DXGI_FORMAT_R16_UNORM:
+    return feme::cpu::ResourceFormat::R16_UNORM;
+  case DXGI_FORMAT_R16_SNORM:
+    return feme::cpu::ResourceFormat::R16_SNORM;
+  case DXGI_FORMAT_R16G16_UNORM:
+    return feme::cpu::ResourceFormat::R16G16_UNORM;
+  case DXGI_FORMAT_R16G16_SNORM:
+    return feme::cpu::ResourceFormat::R16G16_SNORM;
+  case DXGI_FORMAT_R8G8B8A8_SNORM:
+    return feme::cpu::ResourceFormat::R8G8B8A8_SNORM;
+  case DXGI_FORMAT_R16G16B16A16_UNORM:
+    return feme::cpu::ResourceFormat::R16G16B16A16_UNORM;
+  case DXGI_FORMAT_R16G16B16A16_SNORM:
+    return feme::cpu::ResourceFormat::R16G16B16A16_SNORM;
+  case DXGI_FORMAT_R10G10B10A2_UNORM:
+    return feme::cpu::ResourceFormat::R10G10B10A2_UNORM;
+  case DXGI_FORMAT_R10G10B10A2_UINT:
+    return feme::cpu::ResourceFormat::R10G10B10A2_UINT;
+  case DXGI_FORMAT_R11G11B10_FLOAT:
+    return feme::cpu::ResourceFormat::R11G11B10_FLOAT;
+  case DXGI_FORMAT_R9G9B9E5_SHAREDEXP:
+    return feme::cpu::ResourceFormat::E5B9G9R9_UFLOAT;
+  case DXGI_FORMAT_A8_UNORM:
+    return feme::cpu::ResourceFormat::A8_UNORM;
+  case DXGI_FORMAT_B8G8R8A8_UNORM:
+    return feme::cpu::ResourceFormat::B8G8R8A8_UNORM;
+  // DXGI names packed fields from the least significant bit, the runtime's
+  // Vulkan-style names from the most significant one.
+  case DXGI_FORMAT_B5G6R5_UNORM:
+    return feme::cpu::ResourceFormat::R5G6B5_UNORM;
+  case DXGI_FORMAT_B5G5R5A1_UNORM:
+    return feme::cpu::ResourceFormat::A1R5G5B5_UNORM;
+  case DXGI_FORMAT_B4G4R4A4_UNORM:
+    return feme::cpu::ResourceFormat::A4R4G4B4_UNORM;
+  case DXGI_FORMAT_A4B4G4R4_UNORM:
+    return feme::cpu::ResourceFormat::R4G4B4A4_UNORM;
   default:
     return feme::cpu::ResourceFormat::Unknown;
   }
@@ -965,32 +1112,56 @@ feme::warp::typedBufferElementSize(feme::cpu::ResourceFormat Format) {
   using feme::cpu::ResourceFormat;
   switch (Format) {
   case ResourceFormat::R8_UNORM:
+  case ResourceFormat::R8_SNORM:
   case ResourceFormat::R8_UINT:
   case ResourceFormat::R8_SINT:
+  case ResourceFormat::A8_UNORM:
     return 1;
   case ResourceFormat::R16_FLOAT:
+  case ResourceFormat::R16_UNORM:
+  case ResourceFormat::R16_SNORM:
   case ResourceFormat::R16_UINT:
   case ResourceFormat::R16_SINT:
+  case ResourceFormat::R8G8_UNORM:
+  case ResourceFormat::R8G8_SNORM:
   case ResourceFormat::R8G8_UINT:
   case ResourceFormat::R8G8_SINT:
+  case ResourceFormat::R5G6B5_UNORM:
+  case ResourceFormat::A1R5G5B5_UNORM:
+  case ResourceFormat::A4R4G4B4_UNORM:
+  case ResourceFormat::R4G4B4A4_UNORM:
     return 2;
   case ResourceFormat::R8G8B8A8_UNORM:
+  case ResourceFormat::R8G8B8A8_SNORM:
   case ResourceFormat::R8G8B8A8_UINT:
   case ResourceFormat::R8G8B8A8_SINT:
+  case ResourceFormat::B8G8R8A8_UNORM:
   case ResourceFormat::R32_FLOAT:
   case ResourceFormat::R32_UINT:
   case ResourceFormat::R32_SINT:
+  case ResourceFormat::R16G16_UNORM:
+  case ResourceFormat::R16G16_SNORM:
   case ResourceFormat::R16G16_UINT:
   case ResourceFormat::R16G16_SINT:
   case ResourceFormat::R16G16_FLOAT:
+  case ResourceFormat::R10G10B10A2_UNORM:
+  case ResourceFormat::R10G10B10A2_UINT:
+  case ResourceFormat::R11G11B10_FLOAT:
+  case ResourceFormat::E5B9G9R9_UFLOAT:
     return 4;
   case ResourceFormat::R32G32_FLOAT:
   case ResourceFormat::R32G32_UINT:
   case ResourceFormat::R32G32_SINT:
   case ResourceFormat::R16G16B16A16_FLOAT:
+  case ResourceFormat::R16G16B16A16_UNORM:
+  case ResourceFormat::R16G16B16A16_SNORM:
   case ResourceFormat::R16G16B16A16_UINT:
   case ResourceFormat::R16G16B16A16_SINT:
     return 8;
+  case ResourceFormat::R32G32B32_FLOAT:
+  case ResourceFormat::R32G32B32_UINT:
+  case ResourceFormat::R32G32B32_SINT:
+    return 12;
   case ResourceFormat::R32G32B32A32_FLOAT:
   case ResourceFormat::R32G32B32A32_UINT:
   case ResourceFormat::R32G32B32A32_SINT:
@@ -1114,8 +1285,7 @@ std::int32_t FeMeWarpPackUAVClear(std::uint32_t Format,
     std::array<float, 4> Input;
     std::memcpy(Input.data(), Values, sizeof(Input));
     std::array<double, 4> Color;
-    const bool Normalized = Typed == feme::cpu::ResourceFormat::R8_UNORM ||
-                            Typed == feme::cpu::ResourceFormat::R8G8B8A8_UNORM;
+    const bool Normalized = isNormalizedFormat(Typed);
     for (std::uint32_t I = 0; I < Color.size(); ++I)
       Color[I] = Normalized && std::isnan(Input[I]) ? 0.0 : Input[I];
     if (auto Error = feme::graphics::packClearColor(
@@ -1125,37 +1295,18 @@ std::int32_t FeMeWarpPackUAVClear(std::uint32_t Format,
       return InvalidArgument;
     }
   } else {
-    std::uint32_t ChannelBytes = 4;
-    switch (Typed) {
-    case feme::cpu::ResourceFormat::R8_UNORM:
-    case feme::cpu::ResourceFormat::R8_UINT:
-    case feme::cpu::ResourceFormat::R8_SINT:
-    case feme::cpu::ResourceFormat::R8G8_UINT:
-    case feme::cpu::ResourceFormat::R8G8_SINT:
-    case feme::cpu::ResourceFormat::R8G8B8A8_UNORM:
-    case feme::cpu::ResourceFormat::R8G8B8A8_UINT:
-    case feme::cpu::ResourceFormat::R8G8B8A8_SINT:
-      ChannelBytes = 1;
-      break;
-    case feme::cpu::ResourceFormat::R16_FLOAT:
-    case feme::cpu::ResourceFormat::R16_UINT:
-    case feme::cpu::ResourceFormat::R16_SINT:
-    case feme::cpu::ResourceFormat::R16G16_UINT:
-    case feme::cpu::ResourceFormat::R16G16_SINT:
-    case feme::cpu::ResourceFormat::R16G16_FLOAT:
-    case feme::cpu::ResourceFormat::R16G16B16A16_FLOAT:
-    case feme::cpu::ResourceFormat::R16G16B16A16_UINT:
-    case feme::cpu::ResourceFormat::R16G16B16A16_SINT:
-      ChannelBytes = 2;
-      break;
-    default:
-      break;
+    // An integer clear copies the low bits of each value into the
+    // corresponding channel, whatever the channel's numeric type.
+    std::array<std::uint32_t, 4> Input;
+    std::memcpy(Input.data(), Values, sizeof(Input));
+    auto Layout = clearChannelLayout(Typed, Size);
+    for (std::uint32_t I = 0; I < 4; ++I) {
+      auto [Offset, Width] = Layout[I];
+      for (std::uint32_t Bit = 0; Bit < Width; ++Bit)
+        if ((Input[I] >> Bit) & 1u)
+          Packed[(Offset + Bit) / 8] |=
+              static_cast<std::uint8_t>(1u << ((Offset + Bit) % 8));
     }
-    for (std::uint32_t I = 0; I < Size / ChannelBytes; ++I)
-      std::memcpy(Packed.data() + I * ChannelBytes,
-                  static_cast<const std::uint8_t *>(Values) +
-                      I * sizeof(std::uint32_t),
-                  ChannelBytes);
   }
   std::copy(Packed.begin(), Packed.end(), Texel);
   *TexelSize = Size;

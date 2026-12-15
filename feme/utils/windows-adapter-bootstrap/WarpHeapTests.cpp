@@ -2932,10 +2932,8 @@ bool sharedTextureLayoutImport(
   std::memcpy(&Original, Bytes.data() + Producer.Errors.ExpectedSize,
               sizeof(Original));
   Producer.destroy();
-  bool SampledOnly = Planar || Block > 1 || Format == DXGI_FORMAT_R8G8_UNORM ||
-                     Format == DXGI_FORMAT_R16_UNORM ||
-                     Format == DXGI_FORMAT_R16G16_UNORM ||
-                     Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  bool SampledOnly =
+      Planar || Block > 1 || Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
   if (SampledOnly)
     Info.BindFlags |= D3D11_DDI_BIND_UNORDERED_ACCESS;
   if (Kind == SharedTextureLayoutKind::Legacy ||

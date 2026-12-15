@@ -33,6 +33,7 @@
 #include <cwchar>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -13789,9 +13790,1079 @@ RWByteAddressBuffer output : register(u0);
   return Result;
 }
 
+enum class FormatKind : UINT8 { Unorm, Snorm, Uint, Sint, Float, Srgb, Rgb9e5 };
+
+struct FormatChannel {
+  UINT8 Offset = 0, Width = 0;
+};
+
+// An independent bit-level description of each format the format-support
+// probe round-trips; channels are R, G, B, A and width zero means absent.
+struct FormatCase {
+  const char *Name;
+  DXGI_FORMAT Format;
+  FormatKind Kind;
+  UINT Bytes;
+  FormatChannel Channels[4];
+  bool Texture, Buffer, UAV;
+};
+
+constexpr FormatChannel C8x4[] = {{0, 8}, {8, 8}, {16, 8}, {24, 8}};
+
+constexpr FormatCase FormatCases[] = {
+    {"R32G32B32A32_FLOAT",
+     DXGI_FORMAT_R32G32B32A32_FLOAT,
+     FormatKind::Float,
+     16,
+     {{0, 32}, {32, 32}, {64, 32}, {96, 32}},
+     true,
+     true,
+     true},
+    {"R32G32B32A32_UINT",
+     DXGI_FORMAT_R32G32B32A32_UINT,
+     FormatKind::Uint,
+     16,
+     {{0, 32}, {32, 32}, {64, 32}, {96, 32}},
+     true,
+     true,
+     true},
+    {"R32G32B32A32_SINT",
+     DXGI_FORMAT_R32G32B32A32_SINT,
+     FormatKind::Sint,
+     16,
+     {{0, 32}, {32, 32}, {64, 32}, {96, 32}},
+     true,
+     true,
+     true},
+    {"R32G32B32_FLOAT",
+     DXGI_FORMAT_R32G32B32_FLOAT,
+     FormatKind::Float,
+     12,
+     {{0, 32}, {32, 32}, {64, 32}},
+     false,
+     true,
+     false},
+    {"R32G32B32_UINT",
+     DXGI_FORMAT_R32G32B32_UINT,
+     FormatKind::Uint,
+     12,
+     {{0, 32}, {32, 32}, {64, 32}},
+     false,
+     true,
+     false},
+    {"R32G32B32_SINT",
+     DXGI_FORMAT_R32G32B32_SINT,
+     FormatKind::Sint,
+     12,
+     {{0, 32}, {32, 32}, {64, 32}},
+     false,
+     true,
+     false},
+    {"R16G16B16A16_FLOAT",
+     DXGI_FORMAT_R16G16B16A16_FLOAT,
+     FormatKind::Float,
+     8,
+     {{0, 16}, {16, 16}, {32, 16}, {48, 16}},
+     true,
+     true,
+     true},
+    {"R16G16B16A16_UNORM",
+     DXGI_FORMAT_R16G16B16A16_UNORM,
+     FormatKind::Unorm,
+     8,
+     {{0, 16}, {16, 16}, {32, 16}, {48, 16}},
+     true,
+     true,
+     true},
+    {"R16G16B16A16_UINT",
+     DXGI_FORMAT_R16G16B16A16_UINT,
+     FormatKind::Uint,
+     8,
+     {{0, 16}, {16, 16}, {32, 16}, {48, 16}},
+     true,
+     true,
+     true},
+    {"R16G16B16A16_SNORM",
+     DXGI_FORMAT_R16G16B16A16_SNORM,
+     FormatKind::Snorm,
+     8,
+     {{0, 16}, {16, 16}, {32, 16}, {48, 16}},
+     true,
+     true,
+     true},
+    {"R16G16B16A16_SINT",
+     DXGI_FORMAT_R16G16B16A16_SINT,
+     FormatKind::Sint,
+     8,
+     {{0, 16}, {16, 16}, {32, 16}, {48, 16}},
+     true,
+     true,
+     true},
+    {"R32G32_FLOAT",
+     DXGI_FORMAT_R32G32_FLOAT,
+     FormatKind::Float,
+     8,
+     {{0, 32}, {32, 32}},
+     true,
+     true,
+     true},
+    {"R32G32_UINT",
+     DXGI_FORMAT_R32G32_UINT,
+     FormatKind::Uint,
+     8,
+     {{0, 32}, {32, 32}},
+     true,
+     true,
+     true},
+    {"R32G32_SINT",
+     DXGI_FORMAT_R32G32_SINT,
+     FormatKind::Sint,
+     8,
+     {{0, 32}, {32, 32}},
+     true,
+     true,
+     true},
+    {"R10G10B10A2_UNORM",
+     DXGI_FORMAT_R10G10B10A2_UNORM,
+     FormatKind::Unorm,
+     4,
+     {{0, 10}, {10, 10}, {20, 10}, {30, 2}},
+     true,
+     true,
+     true},
+    {"R10G10B10A2_UINT",
+     DXGI_FORMAT_R10G10B10A2_UINT,
+     FormatKind::Uint,
+     4,
+     {{0, 10}, {10, 10}, {20, 10}, {30, 2}},
+     true,
+     true,
+     true},
+    {"R11G11B10_FLOAT",
+     DXGI_FORMAT_R11G11B10_FLOAT,
+     FormatKind::Float,
+     4,
+     {{0, 11}, {11, 11}, {22, 10}},
+     true,
+     true,
+     true},
+    {"R8G8B8A8_UNORM",
+     DXGI_FORMAT_R8G8B8A8_UNORM,
+     FormatKind::Unorm,
+     4,
+     {C8x4[0], C8x4[1], C8x4[2], C8x4[3]},
+     true,
+     true,
+     true},
+    {"R8G8B8A8_UNORM_SRGB",
+     DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+     FormatKind::Srgb,
+     4,
+     {C8x4[0], C8x4[1], C8x4[2], C8x4[3]},
+     true,
+     false,
+     false},
+    {"R8G8B8A8_UINT",
+     DXGI_FORMAT_R8G8B8A8_UINT,
+     FormatKind::Uint,
+     4,
+     {C8x4[0], C8x4[1], C8x4[2], C8x4[3]},
+     true,
+     true,
+     true},
+    {"R8G8B8A8_SNORM",
+     DXGI_FORMAT_R8G8B8A8_SNORM,
+     FormatKind::Snorm,
+     4,
+     {C8x4[0], C8x4[1], C8x4[2], C8x4[3]},
+     true,
+     true,
+     true},
+    {"R8G8B8A8_SINT",
+     DXGI_FORMAT_R8G8B8A8_SINT,
+     FormatKind::Sint,
+     4,
+     {C8x4[0], C8x4[1], C8x4[2], C8x4[3]},
+     true,
+     true,
+     true},
+    {"R16G16_FLOAT",
+     DXGI_FORMAT_R16G16_FLOAT,
+     FormatKind::Float,
+     4,
+     {{0, 16}, {16, 16}},
+     true,
+     true,
+     true},
+    {"R16G16_UNORM",
+     DXGI_FORMAT_R16G16_UNORM,
+     FormatKind::Unorm,
+     4,
+     {{0, 16}, {16, 16}},
+     true,
+     true,
+     true},
+    {"R16G16_UINT",
+     DXGI_FORMAT_R16G16_UINT,
+     FormatKind::Uint,
+     4,
+     {{0, 16}, {16, 16}},
+     true,
+     true,
+     true},
+    {"R16G16_SNORM",
+     DXGI_FORMAT_R16G16_SNORM,
+     FormatKind::Snorm,
+     4,
+     {{0, 16}, {16, 16}},
+     true,
+     true,
+     true},
+    {"R16G16_SINT",
+     DXGI_FORMAT_R16G16_SINT,
+     FormatKind::Sint,
+     4,
+     {{0, 16}, {16, 16}},
+     true,
+     true,
+     true},
+    {"R32_FLOAT",
+     DXGI_FORMAT_R32_FLOAT,
+     FormatKind::Float,
+     4,
+     {{0, 32}},
+     true,
+     true,
+     true},
+    {"R32_UINT",
+     DXGI_FORMAT_R32_UINT,
+     FormatKind::Uint,
+     4,
+     {{0, 32}},
+     true,
+     true,
+     true},
+    {"R32_SINT",
+     DXGI_FORMAT_R32_SINT,
+     FormatKind::Sint,
+     4,
+     {{0, 32}},
+     true,
+     true,
+     true},
+    {"R8G8_UNORM",
+     DXGI_FORMAT_R8G8_UNORM,
+     FormatKind::Unorm,
+     2,
+     {{0, 8}, {8, 8}},
+     true,
+     true,
+     true},
+    {"R8G8_UINT",
+     DXGI_FORMAT_R8G8_UINT,
+     FormatKind::Uint,
+     2,
+     {{0, 8}, {8, 8}},
+     true,
+     true,
+     true},
+    {"R8G8_SNORM",
+     DXGI_FORMAT_R8G8_SNORM,
+     FormatKind::Snorm,
+     2,
+     {{0, 8}, {8, 8}},
+     true,
+     true,
+     true},
+    {"R8G8_SINT",
+     DXGI_FORMAT_R8G8_SINT,
+     FormatKind::Sint,
+     2,
+     {{0, 8}, {8, 8}},
+     true,
+     true,
+     true},
+    {"R16_FLOAT",
+     DXGI_FORMAT_R16_FLOAT,
+     FormatKind::Float,
+     2,
+     {{0, 16}},
+     true,
+     true,
+     true},
+    {"R16_UNORM",
+     DXGI_FORMAT_R16_UNORM,
+     FormatKind::Unorm,
+     2,
+     {{0, 16}},
+     true,
+     true,
+     true},
+    {"R16_UINT",
+     DXGI_FORMAT_R16_UINT,
+     FormatKind::Uint,
+     2,
+     {{0, 16}},
+     true,
+     true,
+     true},
+    {"R16_SNORM",
+     DXGI_FORMAT_R16_SNORM,
+     FormatKind::Snorm,
+     2,
+     {{0, 16}},
+     true,
+     true,
+     true},
+    {"R16_SINT",
+     DXGI_FORMAT_R16_SINT,
+     FormatKind::Sint,
+     2,
+     {{0, 16}},
+     true,
+     true,
+     true},
+    {"R8_UNORM",
+     DXGI_FORMAT_R8_UNORM,
+     FormatKind::Unorm,
+     1,
+     {{0, 8}},
+     true,
+     true,
+     true},
+    {"R8_UINT",
+     DXGI_FORMAT_R8_UINT,
+     FormatKind::Uint,
+     1,
+     {{0, 8}},
+     true,
+     true,
+     true},
+    {"R8_SNORM",
+     DXGI_FORMAT_R8_SNORM,
+     FormatKind::Snorm,
+     1,
+     {{0, 8}},
+     true,
+     true,
+     true},
+    {"R8_SINT",
+     DXGI_FORMAT_R8_SINT,
+     FormatKind::Sint,
+     1,
+     {{0, 8}},
+     true,
+     true,
+     true},
+    {"A8_UNORM",
+     DXGI_FORMAT_A8_UNORM,
+     FormatKind::Unorm,
+     1,
+     {{}, {}, {}, {0, 8}},
+     true,
+     false,
+     true},
+    // The D3D12 runtime does not surface driver-reported R9G9B9E5 buffer or
+    // typed UAV support, so only its texture paths are reachable.
+    {"R9G9B9E5_SHAREDEXP",
+     DXGI_FORMAT_R9G9B9E5_SHAREDEXP,
+     FormatKind::Rgb9e5,
+     4,
+     {{0, 9}, {9, 9}, {18, 9}},
+     true,
+     false,
+     false},
+    {"B5G6R5_UNORM",
+     DXGI_FORMAT_B5G6R5_UNORM,
+     FormatKind::Unorm,
+     2,
+     {{11, 5}, {5, 6}, {0, 5}},
+     true,
+     true,
+     true},
+    {"B5G5R5A1_UNORM",
+     DXGI_FORMAT_B5G5R5A1_UNORM,
+     FormatKind::Unorm,
+     2,
+     {{10, 5}, {5, 5}, {0, 5}, {15, 1}},
+     true,
+     true,
+     true},
+    {"B8G8R8A8_UNORM",
+     DXGI_FORMAT_B8G8R8A8_UNORM,
+     FormatKind::Unorm,
+     4,
+     {C8x4[2], C8x4[1], C8x4[0], C8x4[3]},
+     true,
+     true,
+     true},
+    {"B8G8R8A8_UNORM_SRGB",
+     DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
+     FormatKind::Srgb,
+     4,
+     {C8x4[2], C8x4[1], C8x4[0], C8x4[3]},
+     true,
+     false,
+     false},
+    {"B4G4R4A4_UNORM",
+     DXGI_FORMAT_B4G4R4A4_UNORM,
+     FormatKind::Unorm,
+     2,
+     {{8, 4}, {4, 4}, {0, 4}, {12, 4}},
+     true,
+     true,
+     true}};
+
+bool isIntegerFormatKind(FormatKind Kind) {
+  return Kind == FormatKind::Uint || Kind == FormatKind::Sint;
+}
+
+bool isSampledBCFormat(DXGI_FORMAT Format) {
+  switch (Format) {
+  case DXGI_FORMAT_BC1_UNORM:
+  case DXGI_FORMAT_BC1_UNORM_SRGB:
+  case DXGI_FORMAT_BC2_UNORM:
+  case DXGI_FORMAT_BC2_UNORM_SRGB:
+  case DXGI_FORMAT_BC3_UNORM:
+  case DXGI_FORMAT_BC3_UNORM_SRGB:
+  case DXGI_FORMAT_BC4_UNORM:
+  case DXGI_FORMAT_BC4_SNORM:
+  case DXGI_FORMAT_BC5_UNORM:
+  case DXGI_FORMAT_BC5_SNORM:
+  case DXGI_FORMAT_BC6H_UF16:
+  case DXGI_FORMAT_BC6H_SF16:
+  case DXGI_FORMAT_BC7_UNORM:
+  case DXGI_FORMAT_BC7_UNORM_SRGB:
+    return true;
+  default:
+    return false;
+  }
+}
+
+UINT32 readTexelBits(const unsigned char *Texel, UINT Offset, UINT Width) {
+  UINT64 Bits = 0;
+  for (UINT Byte = Offset / 8; Byte <= (Offset + Width - 1) / 8; ++Byte)
+    Bits |= UINT64(Texel[Byte]) << (8 * (Byte - Offset / 8));
+  Bits >>= Offset % 8;
+  return static_cast<UINT32>(Width == 32 ? Bits : Bits & ((1ull << Width) - 1));
+}
+
+void writeTexelBits(unsigned char *Texel, UINT Offset, UINT Width,
+                    UINT32 Code) {
+  for (UINT Bit = 0; Bit < Width; ++Bit)
+    if ((Code >> Bit) & 1)
+      Texel[(Offset + Bit) / 8] |=
+          static_cast<unsigned char>(1u << ((Offset + Bit) % 8));
+}
+
+// Decodes an unsigned or signed float with a five-bit biased exponent.
+double decodeMiniFloat(UINT32 Code, UINT MantissaBits, bool Signed) {
+  UINT32 Exponent = (Code >> MantissaBits) & 31;
+  double Mantissa = Code & ((1u << MantissaBits) - 1);
+  double Value =
+      Exponent ? std::ldexp(1.0 + std::ldexp(Mantissa, -int(MantissaBits)),
+                            int(Exponent) - 15)
+               : std::ldexp(Mantissa, -14 - int(MantissaBits));
+  return Signed && ((Code >> (MantissaBits + 5)) & 1) ? -Value : Value;
+}
+
+double decodeFormatChannel(FormatKind Kind, UINT Width, UINT Channel,
+                           UINT32 Code) {
+  double Max = std::ldexp(1.0, int(Width)) - 1;
+  INT32 Signed = Width == 32
+                     ? static_cast<INT32>(Code)
+                     : static_cast<INT32>(Code << (32 - Width)) >> (32 - Width);
+  switch (Kind) {
+  case FormatKind::Unorm:
+    return Code / Max;
+  case FormatKind::Srgb: {
+    double Value = Code / Max;
+    if (Channel == 3)
+      return Value;
+    return Value <= 0.04045 ? Value / 12.92
+                            : std::pow((Value + 0.055) / 1.055, 2.4);
+  }
+  case FormatKind::Snorm:
+    return std::max(Signed / (std::ldexp(1.0, int(Width) - 1) - 1), -1.0);
+  case FormatKind::Uint:
+    return Code;
+  case FormatKind::Sint:
+    return Signed;
+  case FormatKind::Float:
+    if (Width == 32) {
+      float Value;
+      std::memcpy(&Value, &Code, sizeof(Value));
+      return Value;
+    }
+    return decodeMiniFloat(Code, Width == 16 ? 10 : Width - 5, Width == 16);
+  case FormatKind::Rgb9e5:
+    break;
+  }
+  return 0;
+}
+
+std::array<double, 4> decodeFormatTexel(const FormatCase &Case,
+                                        const unsigned char *Texel) {
+  std::array<double, 4> Value{0, 0, 0, 1};
+  if (Case.Kind == FormatKind::Rgb9e5) {
+    int Exponent = int(readTexelBits(Texel, 27, 5)) - 15 - 9;
+    for (UINT C = 0; C < 3; ++C)
+      Value[C] = std::ldexp(double(readTexelBits(Texel, 9 * C, 9)), Exponent);
+    return Value;
+  }
+  for (UINT C = 0; C < 4; ++C)
+    if (Case.Channels[C].Width)
+      Value[C] =
+          decodeFormatChannel(Case.Kind, Case.Channels[C].Width, C,
+                              readTexelBits(Texel, Case.Channels[C].Offset,
+                                            Case.Channels[C].Width));
+  return Value;
+}
+
+// Fills a texel with pseudo-random channel codes that decode to finite,
+// exactly representable values.
+void generateFormatTexel(const FormatCase &Case, UINT32 &Seed,
+                         unsigned char *Texel) {
+  auto Next = [&Seed] {
+    Seed = Seed * 1664525u + 1013904223u;
+    return Seed ^ (Seed >> 15);
+  };
+  std::memset(Texel, 0, Case.Bytes);
+  if (Case.Kind == FormatKind::Rgb9e5) {
+    UINT32 Code = Next();
+    std::memcpy(Texel, &Code, sizeof(Code));
+    return;
+  }
+  for (UINT C = 0; C < 4; ++C) {
+    UINT Width = Case.Channels[C].Width;
+    if (!Width)
+      continue;
+    UINT32 Code = Next();
+    if (Case.Kind == FormatKind::Float) {
+      if (Width == 32)
+        Code = (Code & 0x807fffffu) | ((100u + Next() % 55) << 23);
+      else {
+        UINT Mantissa = Width == 16 ? 10 : Width - 5;
+        Code = (Code & ((1u << Mantissa) - 1)) |
+               ((1u + Next() % 30) << Mantissa) |
+               (Width == 16 ? Code & 0x8000u : 0);
+      }
+    }
+    if (Width < 32)
+      Code &= (1u << Width) - 1;
+    writeTexelBits(Texel, Case.Channels[C].Offset, Width, Code);
+  }
+}
+
+// The value an out-of-range store should leave in a channel.
+double storedChannelValue(const FormatCase &Case, UINT Width, double Value) {
+  switch (Case.Kind) {
+  case FormatKind::Unorm:
+  case FormatKind::Srgb:
+    return std::clamp(Value, 0.0, 1.0);
+  case FormatKind::Snorm:
+    return std::clamp(Value, -1.0, 1.0);
+  case FormatKind::Uint:
+    return std::min(Value, std::ldexp(1.0, int(Width)) - 1);
+  case FormatKind::Sint:
+    return std::clamp(Value, -std::ldexp(1.0, int(Width) - 1),
+                      std::ldexp(1.0, int(Width) - 1) - 1);
+  case FormatKind::Float:
+    return Width < 16 ? std::max(Value, 0.0) : Value;
+  case FormatKind::Rgb9e5:
+    return std::max(Value, 0.0);
+  }
+  return Value;
+}
+
+bool formatValuesMatch(const FormatCase &Case, const std::array<double, 4> &Got,
+                       const std::array<double, 4> &Expected) {
+  double Tolerance = Case.Kind == FormatKind::Srgb ? 4e-3 : 0;
+  for (UINT C = 0; C < 4; ++C) {
+    double Limit = std::max(Tolerance, std::abs(Expected[C]) * 2e-6);
+    if (!(std::abs(Got[C] - Expected[C]) <= Limit))
+      return false;
+  }
+  return true;
+}
+
+using FormatPipelineCache =
+    std::map<std::string, std::pair<ComPtr<ID3D12RootSignature>,
+                                    ComPtr<ID3D12PipelineState>>>;
+
+HRESULT exerciseFormatRoundTrip(ID3D12Device *Device, const FormatCase &Case,
+                                FormatPipelineCache &Pipelines,
+                                ID3D12CommandQueue *Queue,
+                                ID3D12CommandAllocator *Allocator,
+                                ID3D12GraphicsCommandList *List,
+                                ID3D12Fence *Fence, UINT64 &FenceValue) {
+  constexpr UINT Texels = 4, BufferInOffset = 768, StoresOffset = 1024,
+                 OutBytes = 20 * 16, BufferOutOffset = 512,
+                 TextureOutOffset = 1024, StagingBytes = 2048;
+  const bool Integer = isIntegerFormatKind(Case.Kind);
+  const bool Sample = Case.Texture && !Integer;
+  const bool TextureUAV = Case.Texture && Case.UAV;
+  const bool BufferUAV = Case.Buffer && Case.UAV;
+  const char *Type = Case.Kind == FormatKind::Uint   ? "uint4"
+                     : Case.Kind == FormatKind::Sint ? "int4"
+                                                     : "float4";
+  const D3D_SHADER_MACRO Defines[] = {
+      {"T", Type},
+      {"HAS_TEXTURE", Case.Texture ? "1" : "0"},
+      {"HAS_BUFFER", Case.Buffer ? "1" : "0"},
+      {"HAS_TEXTURE_UAV", TextureUAV ? "1" : "0"},
+      {"HAS_BUFFER_UAV", BufferUAV ? "1" : "0"},
+      {"HAS_SAMPLE", Sample ? "1" : "0"},
+      {nullptr, nullptr}};
+  constexpr char ShaderSource[] = R"(
+Texture2D<T> TexIn : register(t0);
+Buffer<T> BufIn : register(t1);
+StructuredBuffer<T> Stores : register(t2);
+RWTexture2D<T> TexRW : register(u0);
+RWBuffer<T> BufRW : register(u1);
+RWStructuredBuffer<T> Out : register(u2);
+SamplerState Point : register(s0);
+[numthreads(4, 1, 1)]
+void main(uint I : SV_GroupIndex) {
+#if HAS_TEXTURE
+  Out[I] = TexIn.Load(int3(I, 0, 0));
+#endif
+#if HAS_BUFFER
+  Out[4 + I] = BufIn[I];
+#endif
+#if HAS_TEXTURE_UAV
+  Out[8 + I] = TexRW[uint2(I, 0)];
+  TexRW[uint2(I, 0)] = Stores[I];
+#endif
+#if HAS_BUFFER_UAV
+  Out[12 + I] = BufRW[I];
+  BufRW[I] = Stores[I];
+#endif
+#if HAS_SAMPLE
+  Out[16 + I] = TexIn.SampleLevel(Point, float2((I + 0.5) / 4.0, 0.5), 0);
+#endif
+}
+)";
+  D3D12_DESCRIPTOR_RANGE Ranges[] = {
+      {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0},
+      {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 0, 0, 3}};
+  D3D12_ROOT_PARAMETER Parameters[2]{};
+  Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Parameters[0].DescriptorTable = {UINT(std::size(Ranges)), Ranges};
+  Parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+  Parameters[1].Descriptor.ShaderRegister = 2;
+  D3D12_STATIC_SAMPLER_DESC Sampler{};
+  Sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+  Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
+      D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+  Sampler.MaxLOD = D3D12_FLOAT32_MAX;
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{};
+  RootDesc.NumParameters = UINT(std::size(Parameters));
+  RootDesc.pParameters = Parameters;
+  RootDesc.NumStaticSamplers = 1;
+  RootDesc.pStaticSamplers = &Sampler;
+  std::string Key;
+  for (const auto &Define : Defines)
+    if (Define.Name)
+      Key += std::string(Define.Definition) + ",";
+  auto &Entry = Pipelines[Key];
+  auto &Root = Entry.first;
+  auto &Pipeline = Entry.second;
+  HRESULT Result = S_OK;
+  if (!Pipeline)
+    Result = createComputePipeline(Device, ShaderSource,
+                                   sizeof(ShaderSource) - 1, RootDesc, Root,
+                                   Pipeline, nullptr, "cs_5_0", Defines);
+  if (FAILED(Result))
+    return Result;
+
+  D3D12_HEAP_PROPERTIES Heap{};
+  D3D12_RESOURCE_DESC BufferDesc{};
+  BufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  BufferDesc.Width = StagingBytes;
+  BufferDesc.Height = BufferDesc.DepthOrArraySize = BufferDesc.MipLevels = 1;
+  BufferDesc.SampleDesc.Count = 1;
+  BufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  D3D12_RESOURCE_DESC TextureDesc{};
+  TextureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  TextureDesc.Width = Texels;
+  TextureDesc.Height = TextureDesc.DepthOrArraySize = TextureDesc.MipLevels = 1;
+  TextureDesc.Format = Case.Format;
+  TextureDesc.SampleDesc.Count = 1;
+  ComPtr<ID3D12Resource> Upload, Readback, TexIn, TexRW, BufRW, Out;
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  Result = Device->CreateCommittedResource(
+      &Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+      D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&Upload));
+  Heap.Type = D3D12_HEAP_TYPE_READBACK;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommittedResource(
+        &Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&Readback));
+  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  BufferDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  BufferDesc.Width = 256;
+  if (SUCCEEDED(Result) && BufferUAV)
+    Result = Device->CreateCommittedResource(
+        &Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&BufRW));
+  BufferDesc.Width = OutBytes;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommittedResource(
+        &Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&Out));
+  if (SUCCEEDED(Result) && Case.Texture)
+    Result = Device->CreateCommittedResource(
+        &Heap, D3D12_HEAP_FLAG_NONE, &TextureDesc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&TexIn));
+  TextureDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  if (SUCCEEDED(Result) && TextureUAV)
+    Result = Device->CreateCommittedResource(
+        &Heap, D3D12_HEAP_FLAG_NONE, &TextureDesc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&TexRW));
+  if (FAILED(Result))
+    return report("Create format round-trip resources", Result);
+
+  std::array<unsigned char, Texels * 16> Initial{};
+  UINT32 Seed = static_cast<UINT32>(Case.Format) * 2654435761u;
+  for (UINT I = 0; I < Texels; ++I)
+    generateFormatTexel(Case, Seed, Initial.data() + I * Case.Bytes);
+  // Three exactly representable stores and one that clamps or saturates.
+  std::array<std::array<double, 4>, Texels> StoreValues;
+  for (UINT I = 0; I + 1 < Texels; ++I) {
+    std::array<unsigned char, 16> Texel;
+    generateFormatTexel(Case, Seed, Texel.data());
+    StoreValues[I] = decodeFormatTexel(Case, Texel.data());
+  }
+  for (UINT C = 0; C < 4; ++C) {
+    double Width = Case.Channels[C].Width;
+    switch (Case.Kind) {
+    case FormatKind::Unorm:
+    case FormatKind::Srgb:
+      StoreValues[3][C] = std::array<double, 4>{2.0, -0.5, 1.0, 0.0}[C];
+      break;
+    case FormatKind::Snorm:
+      StoreValues[3][C] = std::array<double, 4>{-2.0, 2.0, -1.0, 0.0}[C];
+      break;
+    case FormatKind::Uint:
+      StoreValues[3][C] = std::array<double, 4>{
+          Width < 32 ? std::ldexp(1.0, int(Width)) + 5 : 4294967280.0, 3.0, 0.0,
+          4294967295.0}[C];
+      break;
+    case FormatKind::Sint:
+      StoreValues[3][C] = std::array<double, 4>{
+          Width < 32 ? std::ldexp(1.0, int(Width) - 1) + 5 : 2147483632.0,
+          Width < 32 ? -std::ldexp(1.0, int(Width) - 1) - 5 : -2147483632.0,
+          -3.0, 7.0}[C];
+      break;
+    case FormatKind::Float:
+      StoreValues[3][C] = std::array<double, 4>{-2.0, 0.5, 1024.0, 0.0}[C];
+      break;
+    case FormatKind::Rgb9e5:
+      StoreValues[3][C] = std::array<double, 4>{-2.0, 0.5, 1.0, 0.0}[C];
+      break;
+    }
+  }
+  void *Mapped = nullptr;
+  D3D12_RANGE NoRead{};
+  Result =
+      report("Map format round-trip upload", Upload->Map(0, &NoRead, &Mapped));
+  if (FAILED(Result))
+    return Result;
+  auto *Staging = static_cast<unsigned char *>(Mapped);
+  std::memset(Staging, 0, StagingBytes);
+  std::memcpy(Staging, Initial.data(), Texels * Case.Bytes);
+  std::memcpy(Staging + BufferInOffset, Initial.data(), Texels * Case.Bytes);
+  for (UINT I = 0; I < Texels; ++I)
+    for (UINT C = 0; C < 4; ++C) {
+      UINT32 Bits;
+      if (Case.Kind == FormatKind::Uint)
+        Bits = static_cast<UINT32>(StoreValues[I][C]);
+      else if (Case.Kind == FormatKind::Sint)
+        Bits = static_cast<UINT32>(static_cast<INT32>(StoreValues[I][C]));
+      else {
+        float Value = static_cast<float>(StoreValues[I][C]);
+        std::memcpy(&Bits, &Value, sizeof(Bits));
+      }
+      std::memcpy(Staging + StoresOffset + I * 16 + C * 4, &Bits, 4);
+    }
+  Upload->Unmap(0, nullptr);
+
+  D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{};
+  HeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+  HeapDesc.NumDescriptors = 5;
+  HeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+  ComPtr<ID3D12DescriptorHeap> Descriptors;
+  Result = report(
+      "Create format round-trip descriptors",
+      Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Descriptors)));
+  if (FAILED(Result))
+    return Result;
+  auto CPU = Descriptors->GetCPUDescriptorHandleForHeapStart();
+  UINT Step = Device->GetDescriptorHandleIncrementSize(HeapDesc.Type);
+  auto Slot = [&](UINT Index) {
+    return D3D12_CPU_DESCRIPTOR_HANDLE{CPU.ptr + Index * Step};
+  };
+  // Unused slots hold null views whose format matches the shader type.
+  DXGI_FORMAT NullFormat = Case.Kind == FormatKind::Uint ? DXGI_FORMAT_R32_UINT
+                           : Case.Kind == FormatKind::Sint
+                               ? DXGI_FORMAT_R32_SINT
+                               : DXGI_FORMAT_R32_FLOAT;
+  D3D12_SHADER_RESOURCE_VIEW_DESC SRV{};
+  SRV.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  SRV.Format = Case.Texture ? Case.Format : NullFormat;
+  SRV.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+  SRV.Texture2D.MipLevels = 1;
+  Device->CreateShaderResourceView(TexIn.Get(), &SRV, Slot(0));
+  SRV = {};
+  SRV.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  SRV.Format = Case.Buffer ? Case.Format : NullFormat;
+  SRV.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+  SRV.Buffer.FirstElement =
+      Case.Buffer ? BufferInOffset / Case.Bytes : BufferInOffset / 4;
+  SRV.Buffer.NumElements = Texels;
+  Device->CreateShaderResourceView(Case.Buffer ? Upload.Get() : nullptr, &SRV,
+                                   Slot(1));
+  SRV.Format = DXGI_FORMAT_UNKNOWN;
+  SRV.Buffer.FirstElement = StoresOffset / 16;
+  SRV.Buffer.StructureByteStride = 16;
+  Device->CreateShaderResourceView(Upload.Get(), &SRV, Slot(2));
+  D3D12_UNORDERED_ACCESS_VIEW_DESC UAV{};
+  UAV.Format = TextureUAV ? Case.Format : NullFormat;
+  UAV.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+  Device->CreateUnorderedAccessView(TexRW.Get(), nullptr, &UAV, Slot(3));
+  UAV = {};
+  UAV.Format = BufferUAV ? Case.Format : NullFormat;
+  UAV.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+  UAV.Buffer.NumElements = Texels;
+  Device->CreateUnorderedAccessView(BufRW.Get(), nullptr, &UAV, Slot(4));
+
+  D3D12_PLACED_SUBRESOURCE_FOOTPRINT Footprint{};
+  Footprint.Footprint = {Case.Format, Texels, 1, 1,
+                         D3D12_TEXTURE_DATA_PITCH_ALIGNMENT};
+  D3D12_TEXTURE_COPY_LOCATION Source{}, Destination{};
+  Source.pResource = Upload.Get();
+  Source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+  Source.PlacedFootprint = Footprint;
+  Destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+  for (auto *Texture : {TexIn.Get(), TexRW.Get()})
+    if (Texture) {
+      Destination.pResource = Texture;
+      List->CopyTextureRegion(&Destination, 0, 0, 0, &Source, nullptr);
+    }
+  if (BufRW)
+    List->CopyBufferRegion(BufRW.Get(), 0, Upload.Get(), BufferInOffset,
+                           Texels * Case.Bytes);
+  std::vector<D3D12_RESOURCE_BARRIER> Barriers;
+  auto Transition = [&](ID3D12Resource *Resource, D3D12_RESOURCE_STATES Before,
+                        D3D12_RESOURCE_STATES After) {
+    if (!Resource)
+      return;
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Transition = {Resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                          Before, After};
+    Barriers.push_back(Barrier);
+  };
+  Transition(TexIn.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  for (auto *Resource : {TexRW.Get(), BufRW.Get(), Out.Get()})
+    Transition(Resource, D3D12_RESOURCE_STATE_COPY_DEST,
+               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  List->ResourceBarrier(UINT(Barriers.size()), Barriers.data());
+  ID3D12DescriptorHeap *Heaps[] = {Descriptors.Get()};
+  List->SetDescriptorHeaps(1, Heaps);
+  List->SetComputeRootSignature(Root.Get());
+  List->SetPipelineState(Pipeline.Get());
+  List->SetComputeRootDescriptorTable(
+      0, Descriptors->GetGPUDescriptorHandleForHeapStart());
+  List->SetComputeRootUnorderedAccessView(1, Out->GetGPUVirtualAddress());
+  List->Dispatch(1, 1, 1);
+  Barriers.clear();
+  for (auto *Resource : {TexRW.Get(), BufRW.Get(), Out.Get()})
+    Transition(Resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+  List->ResourceBarrier(UINT(Barriers.size()), Barriers.data());
+  List->CopyBufferRegion(Readback.Get(), 0, Out.Get(), 0, OutBytes);
+  if (BufRW)
+    List->CopyBufferRegion(Readback.Get(), BufferOutOffset, BufRW.Get(), 0,
+                           Texels * Case.Bytes);
+  if (TexRW) {
+    Source.pResource = TexRW.Get();
+    Source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    Source.SubresourceIndex = 0;
+    Destination.pResource = Readback.Get();
+    Destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    Destination.PlacedFootprint = Footprint;
+    Destination.PlacedFootprint.Offset = TextureOutOffset;
+    List->CopyTextureRegion(&Destination, 0, 0, 0, &Source, nullptr);
+  }
+  Result = report("Close format round-trip list", List->Close());
+  if (FAILED(Result))
+    return Result;
+  ID3D12CommandList *Lists[] = {List};
+  Queue->ExecuteCommandLists(1, Lists);
+  Result = waitQueue(Queue, Fence, ++FenceValue);
+  if (SUCCEEDED(Result))
+    Result = report("Reset format round-trip allocator", Allocator->Reset());
+  if (SUCCEEDED(Result))
+    Result =
+        report("Reset format round-trip list", List->Reset(Allocator, nullptr));
+  if (FAILED(Result))
+    return Result;
+
+  D3D12_RANGE Read{0, StagingBytes};
+  Result = report("Map format round-trip readback",
+                  Readback->Map(0, &Read, &Mapped));
+  if (FAILED(Result))
+    return Result;
+  const auto *Results = static_cast<const unsigned char *>(Mapped);
+  bool Good = true;
+  auto Check = [&](const char *What, UINT Index,
+                   const std::array<double, 4> &Got,
+                   const std::array<double, 4> &Expected) {
+    if (formatValuesMatch(Case, Got, Expected))
+      return;
+    Good = false;
+    std::fprintf(stderr,
+                 "Format %s %s[%u]: got (%.9g, %.9g, %.9g, %.9g), expected "
+                 "(%.9g, %.9g, %.9g, %.9g)\n",
+                 Case.Name, What, Index, Got[0], Got[1], Got[2], Got[3],
+                 Expected[0], Expected[1], Expected[2], Expected[3]);
+  };
+  auto OutValue = [&](UINT Index) {
+    std::array<double, 4> Value;
+    for (UINT C = 0; C < 4; ++C) {
+      UINT32 Bits;
+      std::memcpy(&Bits, Results + Index * 16 + C * 4, sizeof(Bits));
+      float Float;
+      std::memcpy(&Float, &Bits, sizeof(Float));
+      Value[C] = Case.Kind == FormatKind::Uint   ? double(Bits)
+                 : Case.Kind == FormatKind::Sint ? double(INT32(Bits))
+                                                 : double(Float);
+    }
+    return Value;
+  };
+  for (UINT I = 0; I < Texels; ++I) {
+    auto Loaded = decodeFormatTexel(Case, Initial.data() + I * Case.Bytes);
+    std::array<double, 4> Stored{0, 0, 0, 1};
+    for (UINT C = 0; C < 4; ++C)
+      if (Case.Channels[C].Width || (Case.Kind == FormatKind::Rgb9e5 && C < 3))
+        Stored[C] =
+            storedChannelValue(Case, Case.Channels[C].Width, StoreValues[I][C]);
+    if (Case.Texture)
+      Check("texture load", I, OutValue(I), Loaded);
+    if (Case.Buffer)
+      Check("buffer load", I, OutValue(4 + I), Loaded);
+    if (TextureUAV) {
+      Check("texture UAV load", I, OutValue(8 + I), Loaded);
+      Check(
+          "texture UAV store", I,
+          decodeFormatTexel(Case, Results + TextureOutOffset + I * Case.Bytes),
+          Stored);
+    }
+    if (BufferUAV) {
+      Check("buffer UAV load", I, OutValue(12 + I), Loaded);
+      Check("buffer UAV store", I,
+            decodeFormatTexel(Case, Results + BufferOutOffset + I * Case.Bytes),
+            Stored);
+    }
+    if (Sample)
+      Check("sample", I, OutValue(16 + I), Loaded);
+  }
+  D3D12_RANGE NoWrite{};
+  Readback->Unmap(0, &NoWrite);
+  return Good ? S_OK : report("Format round trip mismatch", E_FAIL);
+}
+
+// Queries format support for every DXGI format, then round-trips each format
+// FeMe reports through texture, buffer, typed UAV and sampler paths. Both
+// owned and stock WARP must report at least this table; the runtime adds the
+// feature-level-required bits regardless of the driver, so extra bits are
+// listed rather than rejected (WarpCompilerDDITests pins the driver bits).
+HRESULT exerciseFormatSupport(ID3D12Device *Device) {
+  constexpr auto UAVBits = D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD |
+                           D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE;
+  HRESULT Result = S_OK;
+  UINT Reported = 0;
+  for (UINT Value = 1; Value <= DXGI_FORMAT_A4B4G4R4_UNORM; ++Value) {
+    auto Format = static_cast<DXGI_FORMAT>(Value);
+    const FormatCase *Case = nullptr;
+    for (const auto &Candidate : FormatCases)
+      if (Candidate.Format == Format)
+        Case = &Candidate;
+    bool Sample = isSampledBCFormat(Format) ||
+                  (Case && Case->Texture && !isIntegerFormatKind(Case->Kind));
+    bool Buffer = Case && Case->Buffer;
+    bool UAV = Case && Case->UAV;
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT Support{Format};
+    if (FAILED(Device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT,
+                                           &Support, sizeof(Support))))
+      Support.Support1 = D3D12_FORMAT_SUPPORT1_NONE,
+      Support.Support2 = D3D12_FORMAT_SUPPORT2_NONE;
+    bool HasSample = Support.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE;
+    bool HasBuffer = Support.Support1 & D3D12_FORMAT_SUPPORT1_BUFFER;
+    bool HasUAV = (Support.Support2 & UAVBits) == UAVBits;
+    if ((Sample && !HasSample) || (Buffer && !HasBuffer) || (UAV && !HasUAV)) {
+      std::fprintf(stderr,
+                   "Format %u support 0x%08x/0x%08x, expected sample %d "
+                   "buffer %d typed UAV %d\n",
+                   Value, unsigned(Support.Support1),
+                   unsigned(Support.Support2), Sample, Buffer, UAV);
+      Result = E_FAIL;
+    }
+    if ((HasSample && !Sample) || (HasBuffer && !Buffer) ||
+        ((Support.Support2 & UAVBits) && !UAV))
+      std::printf("Unexercised format support: %u%s%s%s\n", Value,
+                  HasSample && !Sample ? " sample" : "",
+                  HasBuffer && !Buffer ? " buffer" : "",
+                  (Support.Support2 & UAVBits) && !UAV ? " typed-uav" : "");
+    Reported += Sample || Buffer || UAV;
+  }
+  Result = report("Format support table", Result);
+  if (FAILED(Result))
+    return Result;
+
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  ComPtr<ID3D12Fence> Fence;
+  Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandAllocator(QueueDesc.Type,
+                                            IID_PPV_ARGS(&Allocator));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                       nullptr, IID_PPV_ARGS(&List));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+  if (FAILED(Result))
+    return report("Create format round-trip command objects", Result);
+  UINT64 FenceValue = 0;
+  bool Good = true;
+  FormatPipelineCache Pipelines;
+  for (const auto &Case : FormatCases)
+    Good &= SUCCEEDED(exerciseFormatRoundTrip(
+        Device, Case, Pipelines, Queue.Get(), Allocator.Get(), List.Get(),
+        Fence.Get(), FenceValue));
+  Result = report("Format round trips", Good ? S_OK : E_FAIL);
+  if (SUCCEEDED(Result))
+    std::printf("Format support: %u formats, %zu round trips PASS\n", Reported,
+                std::size(FormatCases));
+  return Result;
+}
+
 int wmain(int Argc, wchar_t **Argv) {
   bool SubmissionAdmission =
       Argc == 2 && std::wcscmp(Argv[1], L"--submission-admission") == 0;
+  bool ReferenceFormatSupport =
+      Argc == 2 && std::wcscmp(Argv[1], L"--reference-format-support") == 0;
+  bool FormatSupport =
+      ReferenceFormatSupport ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--format-support") == 0);
   bool ReferenceDuplicates =
       Argc == 2 &&
       std::wcscmp(Argv[1], L"--reference-duplicate-submissions") == 0;
@@ -15592,7 +16663,8 @@ int wmain(int Argc, wchar_t **Argv) {
       ReferenceFences || ReferenceExplicitRemoval ||
       ReferenceComputeRootValidation || ReferenceSharedBuffer ||
       ReferenceSharedTexture || ReferenceSharedTextureLayout ||
-      ReferenceSharedProcess || (ReferenceUAVClear && UAVClear) ||
+      ReferenceSharedProcess || ReferenceFormatSupport ||
+      (ReferenceUAVClear && UAVClear) ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
       OrderedViews || OrderedTables || OrderedConstants || OrderedCBV ||
@@ -15623,13 +16695,14 @@ int wmain(int Argc, wchar_t **Argv) {
       !BudgetedResidency && !SharedBuffer && !SharedTexture &&
       !SharedTextureLayout && !SharedProcess && !UAVClear && !BufferAtomics &&
       !UAVHistory && !MemoryAdmission && !ServiceCompilerAdmission &&
-      !ServiceDispatchAdmission &&
-      !RejectMemoryBudget && !DuplicateSubmissions && !SubmissionAdmission) {
+      !ServiceDispatchAdmission && !RejectMemoryBudget &&
+      !DuplicateSubmissions && !SubmissionAdmission && !FormatSupport) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
         "[--reference|--expect-shader-rejection|--commands|"
         "--[reference-]duplicate-submissions|--submission-admission|"
+        "--[reference-]format-support|"
         "--buffer-commands|--dxil-commands FILE|"
         "--dxil-buffer-commands FILE|--[reference-]fences|"
         "--[reference-]explicit-removal|"
@@ -15897,6 +16970,11 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SubmissionAdmission) {
     if (SUCCEEDED(Result))
       Result = exerciseSubmissionAdmission(Device.Get());
+    return FAILED(Result) ? 1 : 0;
+  }
+  if (FormatSupport) {
+    if (SUCCEEDED(Result))
+      Result = exerciseFormatSupport(Device.Get());
     return FAILED(Result) ? 1 : 0;
   }
   if (MemoryAdmission) {

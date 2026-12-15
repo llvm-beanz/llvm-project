@@ -2300,6 +2300,8 @@ femeRTImageFormatElementSize(uint32_t Format) {
   case 79: // B4G4R4A4_UNORM (packed into a single 2-byte word)
     return 2;
   case 84: // A1R5G5B5_UNORM (packed into a single 2-byte word)
+  case 29: // A4R4G4B4_UNORM (packed into a single 2-byte word)
+  case 78: // R4G4B4A4_UNORM (packed into a single 2-byte word)
     return 2;
   // (Roadmap H8g) `R5G6B5_UNORM`/`B5G6R5_UNORM`: the last two of roadmap
   // H7r's own packed 16-bit formats without a real runtime sampling case,
@@ -2835,6 +2837,29 @@ femeRTUnpackB4G4R4A4Unorm(uint16_t Raw) {
   return V;
 }
 
+// Unpacks an `A4R4G4B4_UNORM` (`VK_FORMAT_A4R4G4B4_UNORM_PACK16`, DXGI's
+// `B4G4R4A4_UNORM`) or `R4G4B4A4_UNORM`
+// (`VK_FORMAT_R4G4B4A4_UNORM_PACK16`, DXGI's `A4B4G4R4_UNORM`) value whose
+// R, G, B and A fields start at the given bit offsets.
+__attribute__((always_inline)) static FemeRTv4f32
+femeRTUnpack4444Unorm(uint16_t Raw, unsigned RShift, unsigned GShift,
+                      unsigned BShift, unsigned AShift) {
+  FemeRTv4f32 V;
+  V[0] = (float)((Raw >> RShift) & 0xFu) / 15.0f;
+  V[1] = (float)((Raw >> GShift) & 0xFu) / 15.0f;
+  V[2] = (float)((Raw >> BShift) & 0xFu) / 15.0f;
+  V[3] = (float)((Raw >> AShift) & 0xFu) / 15.0f;
+  return V;
+}
+
+// Clamps \p Value to `[0.0, 1.0]` (NaN becomes `0.0`) and rounds it onto an
+// unsigned-normalized field whose largest code is \p Max.
+__attribute__((always_inline)) static uint32_t femeRTPackUnormField(float Value,
+                                                                    float Max) {
+  float C = __builtin_fminf(__builtin_fmaxf(Value, 0.0f), 1.0f);
+  return (uint32_t)__builtin_roundf(C * Max);
+}
+
 // (Roadmap H8e) Unpacks an `A1R5G5B5_UNORM` value
 // (`VK_FORMAT_A1R5G5B5_UNORM_PACK16`: from the MSB down, 1 bit of A, 5
 // bits of R, 5 bits of G, 5 bits of B) into a `<4 x float>` in
@@ -2993,6 +3018,16 @@ femeRTUnpackImageTexel(uint32_t Format, const unsigned char *Ptr) {
     uint16_t Raw;
     __builtin_memcpy(&Raw, Ptr, sizeof(Raw));
     return femeRTUnpackA1R5G5B5Unorm(Raw);
+  }
+  case 29: { // A4R4G4B4_UNORM
+    uint16_t Raw;
+    __builtin_memcpy(&Raw, Ptr, sizeof(Raw));
+    return femeRTUnpack4444Unorm(Raw, 8, 4, 0, 12);
+  }
+  case 78: { // R4G4B4A4_UNORM
+    uint16_t Raw;
+    __builtin_memcpy(&Raw, Ptr, sizeof(Raw));
+    return femeRTUnpack4444Unorm(Raw, 12, 8, 4, 0);
   }
   case 80: { // R5G6B5_UNORM (roadmap H8g)
     uint16_t Raw;
@@ -3475,6 +3510,46 @@ femeRTPackImageTexel(uint32_t Format, unsigned char *Ptr, FemeRTv4f32 Texel) {
     __builtin_memcpy(Ptr, &Raw, sizeof(Raw));
     return;
   }
+  case 26: { // B8G8R8A8_UNORM
+    FemeRTv4f32 Swapped = {Texel[2], Texel[1], Texel[0], Texel[3]};
+    uint32_t Raw = femeRTPackR8G8B8A8Unorm(Swapped);
+    __builtin_memcpy(Ptr, &Raw, sizeof(Raw));
+    return;
+  }
+  case 27: // A8_UNORM
+    *Ptr = (unsigned char)femeRTPackUnormField(Texel[3], 255.0f);
+    return;
+  case 29: { // A4R4G4B4_UNORM
+    uint16_t Raw = (uint16_t)((femeRTPackUnormField(Texel[0], 15.0f) << 8) |
+                              (femeRTPackUnormField(Texel[1], 15.0f) << 4) |
+                              femeRTPackUnormField(Texel[2], 15.0f) |
+                              (femeRTPackUnormField(Texel[3], 15.0f) << 12));
+    __builtin_memcpy(Ptr, &Raw, sizeof(Raw));
+    return;
+  }
+  case 78: { // R4G4B4A4_UNORM
+    uint16_t Raw = (uint16_t)((femeRTPackUnormField(Texel[0], 15.0f) << 12) |
+                              (femeRTPackUnormField(Texel[1], 15.0f) << 8) |
+                              (femeRTPackUnormField(Texel[2], 15.0f) << 4) |
+                              femeRTPackUnormField(Texel[3], 15.0f));
+    __builtin_memcpy(Ptr, &Raw, sizeof(Raw));
+    return;
+  }
+  case 80: { // R5G6B5_UNORM
+    uint16_t Raw = (uint16_t)((femeRTPackUnormField(Texel[0], 31.0f) << 11) |
+                              (femeRTPackUnormField(Texel[1], 63.0f) << 5) |
+                              femeRTPackUnormField(Texel[2], 31.0f));
+    __builtin_memcpy(Ptr, &Raw, sizeof(Raw));
+    return;
+  }
+  case 84: { // A1R5G5B5_UNORM
+    uint16_t Raw = (uint16_t)((femeRTPackUnormField(Texel[0], 31.0f) << 10) |
+                              (femeRTPackUnormField(Texel[1], 31.0f) << 5) |
+                              femeRTPackUnormField(Texel[2], 31.0f) |
+                              (femeRTPackUnormField(Texel[3], 1.0f) << 15));
+    __builtin_memcpy(Ptr, &Raw, sizeof(Raw));
+    return;
+  }
   default:
     return;
   }
@@ -3627,6 +3702,13 @@ femeRTPackTypedTexelI32(uint32_t Format, unsigned char *Ptr, FemeRTv4i32 Texel,
       break;
     default:
       break;
+    }
+    if (Format == 25) { // R10G10B10A2_UINT.
+      for (unsigned Channel = 0; Channel < 4; ++Channel) {
+        uint32_t Value = (uint32_t)Texel[Channel],
+                 Max = Channel == 3 ? 3u : 1023u;
+        Texel[Channel] = (int32_t)(Value > Max ? Max : Value);
+      }
     }
     if (Bits)
       for (unsigned Channel = 0; Channel < 4; ++Channel) {
