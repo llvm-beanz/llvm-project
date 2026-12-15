@@ -511,7 +511,7 @@ exceptions.
 | ~~W0 — Integration feasibility~~ | **Complete** | Supported 0072 boundary, genuine FeMe initialization shaders/pipelines, owned device/build provenance, application KMD buffer lifecycle, and corpus audit are proven. |
 | ~~W1 — Device and headless compute~~ | **Complete** | Owned queues/lists/PSOs, grouped DXBC/DXIL dispatch, raw root buffers, copy/readback, monitored fences, pending teardown, exact exports and DXC/Vulkan coexistence; versioned internal capability inventory. |
 | ~~W2 — Binding, resources, synchronization~~ | **Complete** | Closed 2026-12-15 against the [finite acceptance list](#w2-finite-acceptance-list-from-stock-warp) derived from stock WARP: binding, resources/views/formats, bounded residency admission, synchronization, queries, predication and indirect dispatch are Covered with owned and stock-reference controls. DDI-gated items (a2, a7, R9G9B9E5/A4B4G4R4 typed UAVs) move to W6/W7; graphics, tiled and presentation items move to W3, W4 and W6. |
-| W3 — Conventional graphics | **Open** | Portable graphics-state and draw plans exist; no D3D12 graphics execution or end-to-end rendering. |
+| W3 — Conventional graphics | **In progress** | Portable graphics-state and draw plans exist; no D3D12 graphics execution or end-to-end rendering. |
 | W4 — FL 12_2 advanced graphics/resources | **Open** | Portable capability and mesh-dispatch plans exist; no advanced-feature implementation or conformance evidence. |
 | W5 — DXR 1.1 | **Open** | Portable acceleration-structure planning exists; no BVH/ray execution, DXR objects, or ray conformance evidence. |
 | W6 — Presentation and modern options | **Open** | Portable enhanced-barrier and presentation contracts exist; no enhanced-barrier execution, DXGI presentation, or modern-profile implementation. |
@@ -5272,6 +5272,64 @@ Scoping rules applied:
 Deferred, and W2 is closed (2026-12-15). The DDI-gated items (a2, a7, and the
 R9G9B9E5/A4B4G4R4 part of b5) move to the W6/W7 DDI migration.
 
+### W3 finite acceptance list (from stock WARP)
+
+Like the W2 list, this bounds W3 by what the stock WARP user-mode driver
+(`src\warp\warp10\UMDriver`; citations are file:line in that tree)
+implements for the conventional graphics pipeline, under the rule that
+FeMe matches stock WARP behavior. W3 closes when every **Gap** row passes
+owned public execution on the production service package with an
+independent stock-reference control (`os-routed-warp-compiler-owned-*` and
+`-reference-*`). **Deferred** rows move to the named milestone and FeMe
+keeps rejecting them cleanly. The W2 rows c13 (MSAA and resolves) and d8
+(graphics queries and draw indirect arguments) and the depth-format
+support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
+
+| ID | Stock WARP behavior (citation) | Status |
+|---|---|---|
+| A1 | Graphics PSOs with VS and PS (DeviceFunctions.cpp:4258-4350) | Gap |
+| A2 | Input layouts: element formats, slots, offsets, APPEND_ALIGNED, per-instance data and step rates (Context.cpp:1208-1234; DeviceFunctions.cpp:4290-4305) | Gap |
+| A3 | Blend state: independent blend, all factors and ops, dual-source, write masks, sample mask, alpha-to-coverage (DeviceFunctions.cpp:4280-4290; Device.cpp:3153-3161) | Gap |
+| A4 | Output-merger logic ops (`OutputMergerLogicOp`, Adapter.cpp:3730-3740) | Gap |
+| A5 | Rasterizer state: fill and cull modes, front-CCW, depth bias/clamp/slope, depth clip (DeviceFunctions.cpp:4270-4280; Device.cpp:3309-3330) | Gap |
+| A6 | Line rasterization modes and forced sample count (Device.cpp:3323-3330) | Gap |
+| A7 | Depth-stencil state: depth functions and write mask, front/back stencil ops, masks and functions (DeviceFunctions.cpp:4265-4280) | Gap |
+| A8 | Up to eight RTV formats, DSV format and sample description in the PSO (DeviceFunctions.cpp:4265-4275) | Gap |
+| A9 | Primitive topology types and index-buffer strip-cut values (Device.cpp:235-244; CommandList.cpp:1677-1690) | Gap |
+| A10 | Pipeline libraries and cached PSO blobs (CalcPrivateSize.cpp:796-802; Device.cpp:7381-7479; DeviceDDITables12.cpp:1991-1993) | Gap |
+| B1 | `IASetVertexBuffers`, `IASetIndexBuffer`, `IASetPrimitiveTopology`, including adjacency and patch-list topologies (CommandList.cpp:1630-1690) | Gap |
+| B2 | Viewport and scissor arrays (DeviceDDITables12.cpp:15-38; CommandList.cpp:427-450) | Gap |
+| B3 | `OMSetRenderTargets` with MRT, null RTVs and a DSV (CommandList.cpp:1765-1774) | Gap |
+| B4 | `OMSetBlendFactor` and `OMSetStencilRef` (DeviceDDITables12.cpp:96-100, 332-336) | Gap |
+| B5 | `ClearRenderTargetView` and `ClearDepthStencilView` with flags and rectangles (CommandList.cpp:132-181) | Gap |
+| B6 | `DrawInstanced` and `DrawIndexedInstanced` with start vertex/index, base vertex and start instance (CommandList.cpp:75-128) | Gap |
+| B7 | `ExecuteIndirect` DRAW, DRAW_INDEXED, VERTEX_BUFFER_VIEW and INDEX_BUFFER_VIEW arguments with count buffers (CommandList.cpp:1916-1929; Draw.cpp:3406-3421) | Gap |
+| B8 | Bundles that record and inherit graphics state (CommandQueue.cpp:309-510) | Gap |
+| B9 | Draws and indirect draws honor predication (Draw.cpp:2487, 3174, 3420-3421) | Gap |
+| B10 | `SetSamplePositions`, programmable sample positions tier 2 (CommandList.cpp:547-563; Adapter.cpp:3730-3740) | Gap |
+| B11 | `OMSetDepthBounds` (CommandList.cpp:526-546) | Deferred: W4 (depth bounds) |
+| C1 | Rasterization: viewport transform, clipping, top-left fill rules, culling and depth clip/clamp (DeviceFunctions.cpp:552-555, 755-765) | Gap |
+| C2 | Pixel inputs: linear, centroid, sample, noperspective and nointerpolation interpolation; SV_Position, SV_IsFrontFace, SV_PrimitiveID (DeviceFunctions.cpp:967-997) | Gap |
+| C3 | Pixel derivatives, helper lanes and discard | Gap |
+| C4 | SV_Depth and conservative depth outputs; SV_VertexID and SV_InstanceID; SV_ClipDistance and SV_CullDistance | Gap |
+| C5 | MSAA: 2x/4x/8x/16x render targets, sample-rate shading, SV_SampleIndex, SV_Coverage, `ResolveSubresource` and `ResolveSubresourceRegion` (DeviceFunctions.cpp:967-997, 4265-4269; CommandList.cpp:867-884, 930-955) | Gap |
+| C6 | Geometry shaders: instancing, adjacency inputs, SV_RenderTargetArrayIndex and SV_ViewportArrayIndex (DeviceFunctions.cpp:4330-4350) | Gap |
+| C7 | Stream output: PSO declarations, `SOSetTargets`, up to four streams, filled-size counters and the rasterized stream (DeviceUMShader.cpp:366-381; Device.cpp:3309-3329; CommandList.cpp:1730-1736) | Gap |
+| C8 | Tessellation: HS and DS, tri/quad/isoline domains, all partitioning modes, 1-32 control-point patch lists (DeviceFunctions.cpp:4330-4350) | Gap |
+| C9 | Render-target and viewport array index from any shader feeding the rasterizer (`VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, Adapter.cpp:3730-3740) | Gap |
+| C10 | Conservative rasterization, VRS, ROVs, mesh/amplification shaders, sampler feedback (Adapter.cpp:3711-3765) | Deferred: W4 |
+| D1 | `CheckFormatSupport` RENDER_TARGET, BLENDABLE, DEPTH_STENCIL, IA vertex/index buffer and SO buffer bits from the format table (Device.cpp:4053-4120) | Gap |
+| D2 | MSAA quality levels (one level for supported formats at 2x/4x/8x/16x, typeless formats inherit from cast formats) and MULTISAMPLE_RENDERTARGET/LOAD/RESOLVE bits (Device.cpp:4321-4380) | Gap |
+| D3 | D16, D24S8, D32 and D32S8X24 DSVs, including read-only depth/stencil DSV flags and typeless SRV aliases (Device.cpp:2871-2878, 4053-4165) | Gap |
+| D4 | Rendering to every stock render-target format, with correct conversion, sRGB and blending | Gap |
+| E1 | Occlusion and binary-occlusion queries (Query.cpp:1054-1090, 1190-1202) | Gap |
+| E2 | Pipeline-statistics queries: IA vertices/primitives, VS/HS/DS/GS/PS invocations, clipper invocations/primitives (Query.cpp:1108-1133, 1204-1235) | Gap |
+| E3 | Stream-output statistics and overflow queries for streams 0-3 (Query.cpp:1142-1153, 1236-1245) | Gap |
+| F1 | Graphics options: `OutputMergerLogicOp`, `VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, `ProgrammableSamplePositionsTier` 2 (Adapter.cpp:3730-3740) | Gap |
+| F2 | Feature-level reporting (Adapter.cpp:4205-4219) | Deferred: W7 (product capability reconciliation) |
+| G1 | Off-screen rendering corpus compared against stock WARP | Gap |
+
+**Remaining work:** every Gap row above.
 Root-signature lifecycle, pipeline admission, indirect signature admission
 and compute root binding check the live root registry. Shader creation and
 destruction check live registration and device ownership. Pipeline sizing
