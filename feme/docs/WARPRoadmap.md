@@ -6218,7 +6218,7 @@ therefore compares against golden tables captured from stock WARP with the
   - Deferred to W4: conservative rasterization, depth bounds, ROVs, VRS,
     view instancing, standard 64KB swizzle, 64KB-aligned MSAA textures, the
     TILED bit on 84 formats and the sampler-feedback formats.
-  - Deferred to W6: `MinPrecisionSupport` and barycentrics.
+  - Deferred to W6: `MinPrecisionSupport` and barycentrics. W4-D2 moved them to W4; slice 2 matches stock ([W4 shader model 6.5](#w4-shader-model-65)).
 - **Corpus (G1).** `os-routed-warp-compiler-{owned,reference}-graphics-corpus`
   renders eight 64x64 scenes. Each combines several features:
   - `textured-mesh`: a perspective-projected, indexed, depth-tested mesh
@@ -6406,9 +6406,117 @@ full package lit shows only the three known shim-link failures
 (private-ordinal, public-exports and reference forwarding).
 
 Remaining in group A: A4 (tile mappings, with D3) and the new rows A8 to A13.
+
+### W4 shader model 6.5
+
+W4 slice 2 closes group B of the
+[W4 finite acceptance list](#w4-finite-acceptance-list-from-stock-warp)
+except the deferred rows: FeMe lists shader models 6.1 to 6.5 and reports
+`HighestShaderModel` 6.5 (W4-D2). Stock reports 6.8; 6.6 and later stay
+W5/W6.
+
+- **Caps.** These now match stock: `MinPrecisionSupport` 3 (10 and 16 bit),
+  `DoublePrecisionFloatShaderOps`, `Int64ShaderOps`, `WaveOps` with 4-lane
+  waves and four lanes per logical processor in total, `BarycentricsSupported`
+  and `Native16BitShaderOpsSupported`. `-graphics-caps` compares them with
+  stock. `ViewInstancingTier` stays 0 until slice 3 (C4).
+- **ViewID (SM 6.1).** Metadata raising appends an unpacked SV_ViewID input
+  for the op. With view instancing disabled, every stage reads view 0.
+- **Barycentrics (SM 6.1).** The executor seeds a synthetic SV_Barycentrics
+  varying with unit vectors at the triangle's vertices in assembly order.
+  Clipping and interpolation treat it like any other float varying, so
+  perspective-correct (the default) and `noperspective` both work.
+  `GetAttributeAtVertex` canonicalizes to a stage-input load with a vertex
+  operand. It reads the unclipped primitive's raw vertex varyings, which
+  the executor keeps per quad. Stock confirmed the ordering:
+  - list triangles keep API order;
+  - odd strip triangles assemble as {T, T+2, T+1}, so the first vertex
+    still provokes.
+- **Native 16-bit and minimum precision (SM 6.2).** Half and int16
+  arithmetic, conversions, `f32tof16` and `f16tof32` use native 16-bit LLVM
+  types. Raw and structured buffers load and store 16-bit elements as one
+  vector of up to four, and 64-bit elements as one vector of up to two
+  (split beyond that). Minimum-precision types are computed at 32 bits,
+  which the 10- and 16-bit minimums allow; the oracle accepts either
+  precision where they differ.
+- **Denormal modes (SM 6.2).** `-denorm preserve` keeps float32 denormals
+  exactly. `ftz` and `any` may flush, and both drivers pass.
+- **Int64 and doubles.** These cover:
+  - 64-bit add, multiply, shifts, divide and remainder;
+  - `countbits` and `firstbithigh` on 64-bit operands (the DXIL ops return
+    i32);
+  - double arithmetic, `fma`, conversions, `asuint`, `asdouble` and
+    `splitdouble`.
+- **Dot products (SM 6.4).** `dot4add_i8packed`, `dot4add_u8packed` and
+  `dot2add` expand to scalar code: the bytes are sign- or zero-extended,
+  and the half operands are widened to the float accumulator.
+- **WaveMatch and WaveMultiPrefix (SM 6.5).** `WaveMatch`,
+  `WaveMultiPrefixOp` (sum, product and the bitwise ops) and
+  `WaveMultiPrefixBitCount` become wave-uniform loops over the lanes, built
+  from the existing lane read, lane index and ballot intrinsics.
+- **Refusals.** Mesh, amplification, inline `RayQuery` and lib_6_3 DXR
+  libraries are refused by the runtime itself: FeMe reports MeshShaderTier
+  and RaytracingTier 0. The runtime does not gate `WriteSamplerFeedback*`
+  on SamplerFeedbackTier, so the compiler scans for sampler-feedback,
+  RayQuery and DXR ops and returns `DXGI_ERROR_UNSUPPORTED`. The runtime
+  turns any error from shader or pipeline creation into device removal
+  (DRIVER_INTERNAL_ERROR), including E_INVALIDARG from `pfnCreateShader`,
+  `pfnCalcPrivatePipelineStateSize` or `pfnCreatePipelineState`. The only
+  error it passes back cleanly is E_OUTOFMEMORY, so `pfnCreateShader`
+  reports E_OUTOFMEMORY for a refused feature and the device stays healthy.
+  Stock accepts all five; they are owned deviations until slices 5 and 6
+  and W5.
+- **Inactive-lane division.** Descriptor validation scalarizes resource
+  loads per lane, and lanes outside the entry mask read 0. A vector
+  integer divide or remainder on such a value faulted with
+  STATUS_INTEGER_DIVIDE_BY_ZERO (`udiv <4 x i64>` in the int64 probe).
+  SIMDize now selects divisor 1 in lanes outside the entry mask, unless
+  the divisor is a constant non-zero splat.
+
+New tests are owned and reference twins
+`os-routed-warp-compiler-{owned,reference}-graphics-pipeline-<mode>`. Each
+twin has an analytic oracle computed on the CPU, and every one passes on
+stock:
+
+| Mode | Fixture entries (`GraphicsShaderModel.hlsl`) | Oracle |
+| --- | --- | --- |
+| `sm61-view-id` | ViewVS, ViewPS | SV_ViewID is 0 in both stages |
+| `sm61-barycentrics` | BaryVS, BaryPS, BaryLinearPS | Per-pixel barycentrics within 1e-3 for list and strip, perspective and `noperspective`; a nointerpolation input reads the provoking vertex and `GetAttributeAtVertex` reads each vertex in assembly order |
+| `sm62-native16` | HalfCS (`-enable-16bit-types`) | Half overflow to infinity, int16 wrap, uint16 shifts, per-lane half stores, `f32tof16`, `f16tof32` |
+| `sm62-min-precision` | MinCS | min16float, min16int and min16uint arithmetic; 16- or 32-bit overflow both accepted |
+| `sm62-denorm` | PreserveCS, FtzCS, AnyCS | Preserve keeps denormals; ftz and any may flush |
+| `sm60-int64-double` | WideCS | 19 int64 and double results |
+| `sm64-dot` | HalfDotCS | Both packed dot4add ops and dot2add over four threads |
+| `sm65-wave-match` | WaveCS | Match masks, every MultiPrefix op and the bit count over divergent partitions |
+| `sm65-refusals` | MeshMS, PayloadMS, AmpAS, RayQueryCS, FeedbackPS, RayLIB | Stock creates each PSO; FeMe refuses with a failure HRESULT and a healthy device |
+
+The SM 6.5 corpus aliases `graphics-pipeline-{corpus,bindings,topologies,cached-pso}-sm65`
+recompile the existing graphics corpora at `*_6_5`. The native suite also
+compiles `warp-compiler-dxil.hlsl` at cs_6_5 and
+`warp-compiler-graphics.hlsl` at vs_6_5 and ps_6_5. The newer metadata and
+validator version compile unchanged in the worker.
+
+Deliberate break: changing the WaveMatch lane compare in `OpRaising.cpp`
+from `icmp eq` to `icmp ne` failed owned `sm65-wave-match`, for example
+"WaveMatch at 256: got 0x0000000a want 0x00000005" and "divergent
+WaveMatch at 304: got 0x6 want 0x1". The reference twin still passed.
+Both twins passed again after the revert.
+
+Results: check-feme 4641 passed, 0 failed (4667 discovered, 15 skipped,
+11 unsupported); native `--filter warp-compiler` lit 24/24; package
+filter `admission|quota|dispatch|graphics` 152/152 (126 before this
+slice); full package lit 11208 passed. The only full-package failures
+are the known ones: `private-ordinal-interception`,
+`public-exports-interception`, `reference-forwarding` and the two
+stride-2048 timeouts.
+
+Remaining: full view instancing (C4, slice 3); mesh and amplification
+(slice 5); sampler feedback (slice 6); RayQuery and DXR (W5); and SM 6.6
+and later, including the 64-bit atomics (B9, B10), in W6.
+
 ### W4 finite acceptance list (from stock WARP)
 
-**W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. This
+**W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. Slice 2 ([W4 shader model 6.5](#w4-shader-model-65)) closes group B except the deferred B4, B9 and B10. This
 list bounds W4 by what stock WARP reports and executes for the feature
 level 12_2 advanced graphics and resource features, under the rule that
 FeMe matches stock WARP behavior. Citations are file:line in
@@ -6603,14 +6711,14 @@ the runtime and stock.
 | A11 | Narrow quadrilateral lines and non-integral depth bias: NarrowQuadrilateralLinesSupported (OPTIONS19) | Gap. Reported by the runtime for every 0110 driver. PSO creation refuses the narrow line mode and a non-integral DepthBias with E_NOTIMPL |
 | A12 | Non-normalized-coordinate samplers and UINT border colors: NonNormalizedCoordinateSamplersSupported (OPTIONS17), sampler and static-sampler flags (W2 a2) | Gap. Reported by the runtime for every 0110 driver. Root signature 1.2 creation works; the sampler and static-sampler flags return E_NOTIMPL |
 | A13 | MismatchingOutputDimensionsSupported, PointSamplingAddressesNeverRoundUp and AnisoFilterWithPointMipSupported (OPTIONS19) | Gap. Reported by the runtime for every 0110 driver. FeMe has not yet verified these behavioural guarantees against stock |
-| B1 | `SHADER_MODELS` lists 6.1 to 6.5 (Adapter.cpp:4239-4267). The public `HighestShaderModel` is 6.8 | Gap. FeMe lists 5.1 and 6.0. Under W4-D2 it lists 6.1 to 6.5 (`6_5_RELEASE_0071`) once rows B2 to B8 pass. 6.6 and later is W6 |
-| B2 | SM 6.1: `ViewID` (op 138, warp10\JIT\ShaderInstructions.cpp:5529) and barycentrics, `AttributeAtVertex` (op 137, :5528) with SV_Barycentrics, `BarycentricsSupported` (Adapter.cpp:3746) | Gap. FeMe raises neither op. Barycentrics move here from W6 (W4-D2), so FeMe reports `BarycentricsSupported` = 1 like stock |
-| B3 | SM 6.2: native 16-bit ops, `Native16BitOps` (Adapter.cpp:3280, 3311), and minimum precision 10 and 16 bit (3270) | Gap. FeMe reports both 0. Minimum precision moves here from W6 (W4-D2) |
-| B4 | SM 6.3: DXR library targets only | Deferred: W5 (DXR) |
-| B5 | SM 6.4: `Dot2AddHalf`, `Dot4AddI8Packed` and `Dot4AddU8Packed` (ops 162-164, ShaderInstructions.cpp:5559-5561) | Gap. FeMe raises them (`OpRaising.cpp:176-178`), but no end-to-end test covers them. SV_ShadingRate belongs to C5 |
-| B6 | SM 6.5: `WaveMatch`, `WaveMultiPrefixOp` and `WaveMultiPrefixBitCount` (ops 165-167, ShaderInstructions.cpp:5564-5566) | Gap. FeMe raises none. The mesh ops are E2, `WriteSamplerFeedback*` are F3, and `RayQuery` is W5 |
-| B7 | Wave ops, which FL 12_2 requires (`WaveOps`, Adapter.cpp:3275-3278): the installed binary reports 4 to 4 lanes and 256 total lanes | Gap. FeMe reports `WaveOps` 0 with 4/4/4, although it raises the SM 6.0 wave ops |
-| B8 | 64-bit integer ops, which FL 12_2 requires (`Int64Ops`, Adapter.cpp:3279), and double-precision ops (`Doubles`, 3271) | Gap. FeMe reports both 0 |
+| B1 | `SHADER_MODELS` lists 6.1 to 6.5 (Adapter.cpp:4239-4267). The public `HighestShaderModel` is 6.8 | Covered (slice 2, [W4 shader model 6.5](#w4-shader-model-65)). FeMe lists 5.1 and 6.0 to 6.5 (`6_5_RELEASE_0071`); `-graphics-ddi-caps` expects public `HighestShaderModel` 6.5 against stock's 6.8. The SM 6.5 corpus aliases (`-graphics-pipeline-{corpus,bindings,topologies,cached-pso}-sm65`) pass on both drivers. 6.6 and later is W5/W6 |
+| B2 | SM 6.1: `ViewID` (op 138, warp10\JIT\ShaderInstructions.cpp:5529) and barycentrics, `AttributeAtVertex` (op 137, :5528) with SV_Barycentrics, `BarycentricsSupported` (Adapter.cpp:3746) | Covered (slice 2). `-graphics-pipeline-sm61-view-id` (view 0, with view instancing disabled; full view instancing is C4) and `-sm61-barycentrics` (list and strip, perspective and `noperspective`, `GetAttributeAtVertex` in stock's assembly order). FeMe reports `BarycentricsSupported` = 1 like stock |
+| B3 | SM 6.2: native 16-bit ops, `Native16BitOps` (Adapter.cpp:3280, 3311), and minimum precision 10 and 16 bit (3270) | Covered (slice 2). `-graphics-pipeline-sm62-native16`, `-sm62-min-precision` and `-sm62-denorm`. FeMe reports `Native16BitShaderOpsSupported` 1 and `MinPrecisionSupport` 3 like stock, computing minimum precision at 32 bits |
+| B4 | SM 6.3: DXR library targets only | Deferred: W5 (DXR). Stock creates lib_6_3 ray-generation libraries; the runtime refuses them on FeMe, which reports RaytracingTier 0 (`-graphics-pipeline-sm65-refusals`). At SM 6.3 only DXR state objects consume library targets |
+| B5 | SM 6.4: `Dot2AddHalf`, `Dot4AddI8Packed` and `Dot4AddU8Packed` (ops 162-164, ShaderInstructions.cpp:5559-5561) | Covered (slice 2). `-graphics-pipeline-sm64-dot`. SV_ShadingRate belongs to C5 |
+| B6 | SM 6.5: `WaveMatch`, `WaveMultiPrefixOp` and `WaveMultiPrefixBitCount` (ops 165-167, ShaderInstructions.cpp:5564-5566) | Covered (slice 2). `-graphics-pipeline-sm65-wave-match`. The mesh ops are E2, `WriteSamplerFeedback*` are F3, and `RayQuery` is W5; `-sm65-refusals` checks that each is refused without device removal |
+| B7 | Wave ops, which FL 12_2 requires (`WaveOps`, Adapter.cpp:3275-3278): the installed binary reports 4 to 4 lanes and 256 total lanes | Covered (slice 2). FeMe reports `WaveOps` 1 with 4-lane waves and four lanes per logical processor in total, matching stock (`-graphics-caps`) |
+| B8 | 64-bit integer ops, which FL 12_2 requires (`Int64Ops`, Adapter.cpp:3279), and double-precision ops (`Doubles`, 3271) | Covered (slice 2). `-graphics-pipeline-sm60-int64-double`; both caps match stock (`-graphics-caps`) |
 | B9 | 64-bit atomics on typed resources, groupshared and the descriptor heap (Adapter.cpp:3281-3285; OPTIONS9 and OPTIONS11) | Deferred: W6. These are SM 6.6 ops (W2 b7) |
 | B10 | `DerivativesInMeshAndAmplificationShaders` (Adapter.cpp:3283) | Deferred: W6 (SM 6.6) |
 | C1 | Depth bounds: `OMSetDepthBounds` (CommandList.cpp:526-546), `DepthBoundsTestSupported` (Adapter.cpp:3739) and the 0095 depth-stencil state's `DepthBoundsTestEnable` | Gap (W3 B11) |
