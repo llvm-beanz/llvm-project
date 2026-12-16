@@ -13,6 +13,7 @@
 #include "WarpCompilerMemory.h"
 #include "WarpRootValidation.h"
 #include "feme/Graphics/Geometry.h"
+#include "feme/Graphics/PatchPipeline.h"
 #include "feme/Target/CPU/ExecutableStage.h"
 #include "feme/Transforms/DXIL/RootBindingPlan.h"
 #include "llvm/ADT/IntrusiveRefCntPtr.h"
@@ -56,9 +57,46 @@ decodeGeometryState(std::array<std::uint32_t, 3> Words) {
   return State;
 }
 
+/// Hull and domain stages likewise carry their declared tessellator state in
+/// the group dimensions: a hull phase records domain, partitioning, output
+/// primitive and output control points; a domain stage records its domain.
+inline std::array<std::uint32_t, 3>
+encodeTessellationState(const graphics::TessellationState &State, bool Domain) {
+  if (Domain)
+    return {0x30000u | std::uint32_t(State.Domain), 0, 0};
+  return {0x20000u | std::uint32_t(State.Domain) |
+              (std::uint32_t(State.Partitioning) << 4) |
+              (std::uint32_t(State.OutputPrimitive) << 8),
+          State.OutputControlPointCount, 0};
+}
+
+inline std::optional<graphics::TessellationState>
+decodeTessellationState(std::array<std::uint32_t, 3> Words, bool Domain) {
+  auto Tag = Words[0] >> 16, Dom = Words[0] & 0xf, Part = (Words[0] >> 4) & 0xf,
+       Prim = (Words[0] >> 8) & 0xff;
+  if (Tag != (Domain ? 3u : 2u) ||
+      Dom > unsigned(graphics::TessellatorDomain::Quad) || Words[2] ||
+      (Domain
+           ? (Words[0] & 0xfff0) || Words[1]
+           : Part > unsigned(graphics::TessPartitioning::FractionalEven) ||
+                 Prim > unsigned(graphics::TessOutputPrimitive::TriangleCcw) ||
+                 (Words[0] & 0xf000) || !Words[1] || Words[1] > 32))
+    return std::nullopt;
+  graphics::TessellationState State;
+  State.Domain = graphics::TessellatorDomain(Dom);
+  State.HasDomainShape = true;
+  if (!Domain) {
+    State.Partitioning = graphics::TessPartitioning(Part);
+    State.OutputPrimitive = graphics::TessOutputPrimitive(Prim);
+    State.OutputControlPointCount = Words[1];
+  }
+  return State;
+}
+
 /// Stages whose resource bindings the runtime admits against a root signature.
 inline bool stageHasBindings(ShaderStage Stage) {
   return Stage == ShaderStage::Compute || Stage == ShaderStage::Vertex ||
+         Stage == ShaderStage::Hull || Stage == ShaderStage::Domain ||
          Stage == ShaderStage::Geometry || Stage == ShaderStage::Fragment;
 }
 

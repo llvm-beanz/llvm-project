@@ -27,7 +27,7 @@ constexpr DWORD WorkerFailure = 37;
 constexpr std::uint32_t Magic = 0x464a4f42;
 constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
 constexpr std::uint32_t PacketSize = 65536;
-constexpr std::uint32_t ProtocolVersion = 15;
+constexpr std::uint32_t ProtocolVersion = 16;
 
 enum class Control : std::uint32_t {
   Calibrate,

@@ -431,8 +431,14 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
   OptimizerPipeline().run(Mod, OptimizerOptions{toOptimizationLevel(OptLevel)});
   if (EmitUnwindTables)
     for (Function &F : Mod)
-      if (!F.isDeclaration())
+      if (!F.isDeclaration()) {
         F.setUWTableKind(UWTableKind::Async);
+        // Win64 emits no function table entry for a frameless leaf, so a
+        // trivial entry point (e.g. a hull phase that only copies its
+        // inputs) gets a frame to stay discoverable by the unwinder.
+        if (F.hasExternalLinkage())
+          F.addFnAttr("frame-pointer", "all");
+      }
   if (::getenv("FEME_DUMP_IR_POSTOPT"))
     Mod.print(errs(), nullptr);
   if (verifyModule(Mod, &errs()))

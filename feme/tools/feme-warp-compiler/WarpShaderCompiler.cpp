@@ -15,13 +15,16 @@
 
 #include "feme/Core/Context.h"
 #include "feme/Core/Module.h"
+#include "feme/Core/ShaderStage.h"
 #include "feme/Dialect/DXSA/IR/DXSA.h"
+#include "feme/Graphics/Tessellation.h"
 #include "feme/Import/DXIL/DXILImporter.h"
 #include "feme/Target/CPU/CompiledStage.h"
 #include "feme/Target/DXSA/BinaryParser.h"
 #include "feme/Transforms/DXIL/MetadataRaising.h"
 #include "feme/Transforms/DXIL/OpRaising.h"
 #include "feme/Transforms/DXIL/RootBindingPlan.h"
+#include "feme/Transforms/DXIL/SignatureImport.h"
 #include "feme/Translate/DXSA/DXSATranslator.h"
 
 #include "llvm/ADT/IntrusiveRefCntPtr.h"
@@ -206,16 +209,37 @@ compileStage(feme::Context &Context, feme::Module Module,
   feme::dxil::MetadataRaisingPass().run(Module.getLLVMModule(), Analyses);
   feme::dxil::ShaderBindingRequirements Bindings;
   bool HasBindings = feme::warp::stageHasBindings(Stage);
-  if (HasBindings) {
-    const llvm::Function *Entry = nullptr;
-    for (const auto &F : Module.getLLVMModule())
-      if (feme::getShaderStage(F) == Stage) {
-        if (Entry) {
-          llvm::errs() << "FeMe WARP shader compiler: ambiguous entry\n";
-          return CompileFailure;
-        }
-        Entry = &F;
+  if (Info->Phase > 1 || (Info->Phase && Stage != feme::ShaderStage::Hull)) {
+    llvm::errs() << "FeMe WARP shader compiler: invalid stage phase\n";
+    return InvalidArgument;
+  }
+  // A hull shader's control-point phase and patch-constant function compile
+  // as separate entries; the patch-constant one writes the patch outputs.
+  auto SelectsEntry = [&](const llvm::Function &F) {
+    if (feme::getShaderStage(F) != Stage)
+      return false;
+    if (Stage != feme::ShaderStage::Hull)
+      return true;
+    auto Sig = feme::dxil::getEntrySignature(F);
+    bool PatchConstant =
+        Sig && llvm::any_of(Sig->Elements, [](const feme::SignatureElement &E) {
+          return E.Direction == feme::SignatureDirection::PatchOutput;
+        });
+    return PatchConstant == (Info->Phase == 1);
+  };
+  std::string EntryName;
+  const llvm::Function *Entry = nullptr;
+  for (const auto &F : Module.getLLVMModule())
+    if (SelectsEntry(F)) {
+      if (Entry) {
+        llvm::errs() << "FeMe WARP shader compiler: ambiguous entry\n";
+        return CompileFailure;
       }
+      Entry = &F;
+    }
+  if (Entry && Stage == feme::ShaderStage::Hull)
+    EntryName = feme::getEntryPointName(*Entry).str();
+  if (HasBindings) {
     if (!Entry) {
       llvm::errs() << "FeMe WARP shader compiler: missing entry\n";
       return CompileFailure;
@@ -238,6 +262,7 @@ compileStage(feme::Context &Context, feme::Module Module,
           NativeImageHeap |= !F.use_empty();
   feme::cpu::StageCompileOptions Options;
   Options.Stage = Stage;
+  Options.EntryPoint = EntryName;
   Options.WaveSize = 4;
   Options.PromoteInferredRootConstants = false;
   bool RuntimeBindings = llvm::any_of(Bindings, [](const auto &Binding) {
@@ -325,6 +350,34 @@ compileStage(feme::Context &Context, feme::Module Module,
       return CompileFailure;
     }
   }
+  std::optional<std::array<std::uint32_t, 3>> TessellationWords;
+  if (Stage == feme::ShaderStage::Hull || Stage == feme::ShaderStage::Domain) {
+    bool Domain = Stage == feme::ShaderStage::Domain;
+    std::optional<feme::graphics::TessellationState> State;
+    if (Entry && Domain) {
+      llvm::StringRef Name =
+          Entry->getFnAttribute("feme.tessellation.domain").getValueAsString();
+      State.emplace();
+      if (Name == "isoline")
+        State->Domain = feme::graphics::TessellatorDomain::Isoline;
+      else if (Name == "triangle")
+        State->Domain = feme::graphics::TessellatorDomain::Triangle;
+      else if (Name == "quad")
+        State->Domain = feme::graphics::TessellatorDomain::Quad;
+      else
+        State.reset();
+    } else if (Entry) {
+      State = feme::graphics::getTessellationState(*Entry);
+    }
+    if (State)
+      TessellationWords = feme::warp::encodeTessellationState(*State, Domain);
+    if (!TessellationWords ||
+        !feme::warp::decodeTessellationState(*TessellationWords, Domain)) {
+      llvm::errs()
+          << "FeMe WARP shader compiler: unsupported tessellation state\n";
+      return CompileFailure;
+    }
+  }
   auto Result = feme::cpu::CompiledStage::create(
       Context, std::move(Module), Options, std::move(CreateMemoryManager),
       EmitUnwindTables, std::move(NotifyLoaded), std::move(LookupSymbol));
@@ -341,6 +394,8 @@ compileStage(feme::Context &Context, feme::Module Module,
   }
   if (Geometry)
     (*Result)->GroupSize = feme::warp::encodeGeometryState(*Geometry);
+  if (TessellationWords)
+    (*Result)->GroupSize = *TessellationWords;
   Bytes = 0;
   const auto &Native = **Result;
   const auto &Resources = Native.getResourceInfo();
@@ -457,9 +512,8 @@ std::int32_t feme::warp::compileDXILProgram(
       offsetof(llvm::dxbc::ProgramHeader, Bitcode);
   std::size_t Bytes = static_cast<std::size_t>(Count) * sizeof(*Program);
   if (Header.Size != Count || Header.getMajorVersion() != 6 ||
-      (Header.ShaderKind != 0 && Header.ShaderKind != 1 &&
-       Header.ShaderKind != 2 && Header.ShaderKind != 5) ||
-      Header.Unused || std::memcmp(Header.Bitcode.Magic, "DXIL", 4) ||
+      Header.ShaderKind > 5 || Header.Unused ||
+      std::memcmp(Header.Bitcode.Magic, "DXIL", 4) ||
       Header.Bitcode.MajorVersion != 1 || Header.Bitcode.Unused ||
       Header.Bitcode.Offset < sizeof(Header.Bitcode) ||
       Header.Bitcode.Offset > Bytes - BitcodeBase || !Header.Bitcode.Size ||
@@ -490,11 +544,12 @@ std::int32_t feme::warp::compileDXILProgram(
   auto *Minor = Kind ? llvm::mdconst::dyn_extract<llvm::ConstantInt>(
                            Description->getOperand(2))
                      : nullptr;
-  constexpr llvm::StringLiteral KindNames[] = {"ps", "vs", "gs", "", "", "cs"};
+  constexpr llvm::StringLiteral KindNames[] = {"ps", "vs", "gs",
+                                               "hs", "ds", "cs"};
   constexpr feme::ShaderStage KindStages[] = {
       feme::ShaderStage::Fragment, feme::ShaderStage::Vertex,
-      feme::ShaderStage::Geometry, feme::ShaderStage::Fragment,
-      feme::ShaderStage::Fragment, feme::ShaderStage::Compute};
+      feme::ShaderStage::Geometry, feme::ShaderStage::Hull,
+      feme::ShaderStage::Domain,   feme::ShaderStage::Compute};
   if (!Kind || Kind->getString() != KindNames[Header.ShaderKind] || !Major ||
       !Minor || !Major->getType()->isIntegerTy(32) ||
       !Minor->getType()->isIntegerTy(32) ||

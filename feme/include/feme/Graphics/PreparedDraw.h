@@ -252,6 +252,11 @@ struct PreparedDraw {
   /// The geometry stage's resources when they differ from the vertex
   /// stage's, as for `FragmentResources`.
   const cpu::DispatchResources *GeometryResources = nullptr;
+  /// The hull control-point phase's, patch-constant phase's and domain
+  /// stage's resources, as for `FragmentResources`.
+  const cpu::DispatchResources *HullResources = nullptr;
+  const cpu::DispatchResources *PatchConstantResources = nullptr;
+  const cpu::DispatchResources *DomainResources = nullptr;
   llvm::ArrayRef<DrawCommand> Draws;
   /// (roadmap H6e) The mesh-pipeline draw commands to execute, used
   /// instead of `Draws` when the bound pipeline runs a mesh stage

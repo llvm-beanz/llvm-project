@@ -1328,8 +1328,13 @@ int main(int Argc, char **Argv) {
   }
   bool CompileOnly =
       Argc == 3 && std::strcmp(Argv[2], "--dxil-compile-only") == 0;
-  bool Reject =
-      Argc == 3 && std::strcmp(Argv[2], "--dxil") != 0 && !CompileOnly;
+  // A hull shader's patch-constant function compiles as phase 1; any other
+  // stage rejects a nonzero phase.
+  bool PatchConstant =
+      Argc == 3 && std::strcmp(Argv[2], "--dxil-patch-constant") == 0;
+  bool BadPhase = Argc == 3 && std::strcmp(Argv[2], "--dxil-bad-phase") == 0;
+  bool Reject = Argc == 3 && std::strcmp(Argv[2], "--dxil") != 0 &&
+                !CompileOnly && !PatchConstant;
   if (Reject) {
     if (std::strcmp(Argv[2], "--bad-length") == 0 ||
         std::strcmp(Argv[2], "--dxil-bad-length") == 0)
@@ -1342,12 +1347,13 @@ int main(int Argc, char **Argv) {
       Tokens[5] = 0xffffffff;
     else if (std::strcmp(Argv[2], "--dxil-bad-kind") == 0)
       Tokens[0] = (Tokens[0] & 0xffff) | (1u << 16);
-    else if (std::strcmp(Argv[2], "--dxil-wave-reject") != 0)
+    else if (std::strcmp(Argv[2], "--dxil-wave-reject") != 0 && !BadPhase)
       return 1;
   }
   for (unsigned Iteration = 0; Iteration != 2; ++Iteration) {
     void *Compiled = nullptr;
     FeMeWarpCompiledShaderInfo Info;
+    Info.Phase = PatchConstant || BadPhase ? 1 + Iteration * BadPhase : 0;
     auto Compile = DXIL ? FeMeWarpCompileDXILProgram : FeMeWarpCompileRawDXBC;
     std::int32_t Result =
         Compile(Tokens.data(), static_cast<std::uint32_t>(Tokens.size()),
@@ -1369,6 +1375,7 @@ int main(int Argc, char **Argv) {
     std::printf("native stage=%u wave=%u artifact=%u group=%u,%u,%u\n",
                 Info.Stage, Info.WaveSize, Info.ArtifactVersion,
                 Info.GroupSize[0], Info.GroupSize[1], Info.GroupSize[2]);
+
     void *Pipeline = nullptr;
     FeMeWarpVertexPipelineDesc Desc;
     Result = FeMeWarpCreateVertexPipeline(Compiled, &Desc, &Pipeline);

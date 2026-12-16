@@ -1593,6 +1593,10 @@ struct GraphicsPipelineObject {
   CompilerMemoryLease Charge;
   std::atomic<std::uint32_t> References{1};
   llvm::IntrusiveRefCntPtr<SharedShader> Vertex, Pixel, Geometry;
+  // The hull control-point phase, patch-constant function and domain stage
+  // of a tessellation pipeline; all null otherwise.
+  llvm::IntrusiveRefCntPtr<SharedShader> Hull, PatchConstant, Domain;
+  feme::graphics::TessellationState Tessellation;
   feme::graphics::GeometryState GeometryState;
   feme::graphics::RasterState Raster;
   // Stream output resolved against the last pre-rasterization stage.
@@ -1808,6 +1812,29 @@ std::int32_t linkGraphicsInputs(GraphicsPipelineObject &Object,
     if (Consumed[I])
       Object.Elements[Count++] = Object.Elements[I];
   Object.ElementCount = Count;
+  const feme::EntrySignature *PreGeometry = &*VertexSignature;
+  llvm::StringRef PreGeometryName = "vertex";
+  std::optional<feme::EntrySignature> HullSignature, DomainSignature;
+  if (Object.Hull) {
+    auto Hull = feme::graphics::getStageSignature(*Object.Hull->Stage);
+    auto Domain = feme::graphics::getStageSignature(*Object.Domain->Stage);
+    if (!Hull || !Domain) {
+      llvm::consumeError(Hull.takeError());
+      llvm::consumeError(Domain.takeError());
+      llvm::errs() << "FeMe WARP graphics pipeline: missing stage signature\n";
+      return InvalidArgument;
+    }
+    HullSignature = std::move(*Hull);
+    DomainSignature = std::move(*Domain);
+    if (auto Result = checkStageLinkage(*VertexSignature, *HullSignature,
+                                        "vertex", "hull"))
+      return Result;
+    if (auto Result = checkStageLinkage(*HullSignature, *DomainSignature,
+                                        "hull", "domain"))
+      return Result;
+    PreGeometry = &*DomainSignature;
+    PreGeometryName = "domain";
+  }
   std::optional<feme::EntrySignature> GeometrySignature;
   if (Object.Geometry) {
     auto Signature = feme::graphics::getStageSignature(*Object.Geometry->Stage);
@@ -1817,12 +1844,12 @@ std::int32_t linkGraphicsInputs(GraphicsPipelineObject &Object,
       return InvalidArgument;
     }
     GeometrySignature = std::move(*Signature);
-    if (auto Result = checkStageLinkage(*VertexSignature, *GeometrySignature,
-                                        "vertex", "geometry"))
+    if (auto Result = checkStageLinkage(*PreGeometry, *GeometrySignature,
+                                        PreGeometryName, "geometry"))
       return Result;
   }
   const feme::EntrySignature &Last =
-      GeometrySignature ? *GeometrySignature : *VertexSignature;
+      GeometrySignature ? *GeometrySignature : *PreGeometry;
   if (auto Result = resolveStreamOutput(Object, Desc, Last))
     return Result;
   if (!Object.Pixel)
@@ -1834,7 +1861,8 @@ std::int32_t linkGraphicsInputs(GraphicsPipelineObject &Object,
     return InvalidArgument;
   }
   return checkStageLinkage(Last, *PixelSignature,
-                           GeometrySignature ? "geometry" : "vertex", "pixel");
+                           GeometrySignature ? "geometry" : PreGeometryName,
+                           "pixel");
 }
 // Blending needs a blendable target, logic ops an unsigned integer one, and
 // dual-source factors a single target. Logic ops apply to every bound target,
@@ -2046,13 +2074,45 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
       Desc->GeometryShader
           ? static_cast<CompiledShader *>(Desc->GeometryShader)->Storage.get()
           : nullptr;
+  auto Borrowed = [](void *Shader) -> SharedShader * {
+    return Shader ? static_cast<CompiledShader *>(Shader)->Storage.get()
+                  : nullptr;
+  };
+  auto *Hull = Borrowed(Desc->HullShader);
+  auto *PatchConstant = Borrowed(Desc->HullPatchConstantShader);
+  auto *Domain = Borrowed(Desc->DomainShader);
   if (Vertex->Stage->getStage() != feme::ShaderStage::Vertex ||
       (Pixel && Pixel->Stage->getStage() != feme::ShaderStage::Fragment) ||
       (Geometry &&
-       Geometry->Stage->getStage() != feme::ShaderStage::Geometry)) {
+       Geometry->Stage->getStage() != feme::ShaderStage::Geometry) ||
+      bool(Hull) != bool(PatchConstant) || bool(Hull) != bool(Domain) ||
+      (Hull && (Hull->Stage->getStage() != feme::ShaderStage::Hull ||
+                PatchConstant->Stage->getStage() != feme::ShaderStage::Hull ||
+                Domain->Stage->getStage() != feme::ShaderStage::Domain))) {
     llvm::errs() << "FeMe WARP compiler: graphics pipeline requires vertex, "
-                    "geometry and pixel stages\n";
+                    "hull, domain, geometry and pixel stages\n";
     return InvalidArgument;
+  }
+  std::optional<feme::graphics::TessellationState> Tessellation;
+  if (Hull) {
+    auto Words = [](const SharedShader *Shader) {
+      auto GroupSize = Shader->Stage->getGroupSize();
+      return std::array<std::uint32_t, 3>{GroupSize[0], GroupSize[1],
+                                          GroupSize[2]};
+    };
+    Tessellation = feme::warp::decodeTessellationState(Words(Hull), false);
+    auto PatchState =
+        feme::warp::decodeTessellationState(Words(PatchConstant), false);
+    auto DomainState = feme::warp::decodeTessellationState(Words(Domain), true);
+    if (!Tessellation || !PatchState || !DomainState ||
+        Words(Hull) != Words(PatchConstant) ||
+        DomainState->Domain != Tessellation->Domain) {
+      llvm::errs() << "FeMe WARP compiler: invalid tessellation stage state\n";
+      return InvalidArgument;
+    }
+    // Stock WARP runs the D3D11 reference tessellator; the input control
+    // point count comes from each draw's patch-list topology.
+    Tessellation->D3DReference = true;
   }
   std::optional<feme::graphics::GeometryState> GeometryState;
   if (Geometry) {
@@ -2087,7 +2147,8 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   // Render targets need a pixel shader; without one, only depth-stencil
   // work remains. A pipeline with neither runs its pixel shader for UAVs.
   if (!BindingsSupported(Vertex) || !BindingsSupported(Pixel) ||
-      !BindingsSupported(Geometry) ||
+      !BindingsSupported(Geometry) || !BindingsSupported(Hull) ||
+      !BindingsSupported(PatchConstant) || !BindingsSupported(Domain) ||
       (Target && (!Pixel || !FormatsSupported)) ||
       (DepthTarget && graphicsDepthFormat(Desc->DepthStencilFormat) ==
                           feme::cpu::ResourceFormat::Unknown) ||
@@ -2128,6 +2189,12 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   }
   if (GeometryState)
     Object->GeometryState = *GeometryState;
+  if (Tessellation) {
+    Object->Hull = Hull;
+    Object->PatchConstant = PatchConstant;
+    Object->Domain = Domain;
+    Object->Tessellation = *Tessellation;
+  }
   if (auto Result = linkGraphicsInputs(*Object, *Desc))
     return Result;
   // One slot advances at one rate; the shared executor binds per slot.
@@ -2229,18 +2296,19 @@ void FeMeWarpDestroyGraphicsPipeline(void *Pipeline) {
 }
 
 static SharedShader *graphicsStage(void *Pipeline, std::uint32_t Stage) {
-  if (!Pipeline || Stage > 2)
+  if (!Pipeline || Stage > 5)
     return nullptr;
   auto &Object = *static_cast<GraphicsPipelineObject *>(Pipeline);
-  return Stage == 2 ? Object.Geometry.get()
-         : Stage    ? Object.Pixel.get()
-                    : Object.Vertex.get();
+  SharedShader *Stages[] = {Object.Vertex.get(),        Object.Pixel.get(),
+                            Object.Geometry.get(),      Object.Hull.get(),
+                            Object.PatchConstant.get(), Object.Domain.get()};
+  return Stages[Stage];
 }
 
-// A depth-only pipeline's absent pixel stage, or an absent geometry stage,
-// binds nothing.
+// A depth-only pipeline's absent pixel stage, or an absent geometry,
+// hull or domain stage, binds nothing.
 static bool absentPixelStage(void *Pipeline, std::uint32_t Stage) {
-  return Pipeline && (Stage == 1 || Stage == 2) &&
+  return Pipeline && Stage >= 1 && Stage <= 5 &&
          !graphicsStage(Pipeline, Stage);
 }
 
@@ -2295,7 +2363,9 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     return InvalidArgument;
   }
   for (const auto *Stage :
-       {Desc->VertexBindings, Desc->PixelBindings, Desc->GeometryBindings})
+       {Desc->VertexBindings, Desc->PixelBindings, Desc->GeometryBindings,
+        Desc->HullBindings, Desc->HullPatchConstantBindings,
+        Desc->DomainBindings})
     if (Stage && (!validDispatchInputs(Stage) || Stage->ExecutionFlags ||
                   Stage->ValidateDescriptorBinding)) {
       llvm::errs() << "FeMe WARP graphics draw: invalid stage bindings\n";
@@ -2335,8 +2405,20 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     Topology = PrimitiveTopology::TriangleStripWithAdjacency;
     break;
   default:
+    // D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST (33) through
+    // D3D_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST (64).
+    if (Desc->Topology >= 33 && Desc->Topology <= 64) {
+      Topology = PrimitiveTopology::PatchList;
+      break;
+    }
     llvm::errs() << "FeMe WARP graphics draw: topology is not implemented\n";
     return NotImplemented;
+  }
+  // A tessellation pipeline draws patch lists and only patch lists.
+  if ((Topology == PrimitiveTopology::PatchList) != bool(Object.Hull)) {
+    llvm::errs() << "FeMe WARP graphics draw: topology does not match the "
+                    "pipeline's tessellation stages\n";
+    return InvalidArgument;
   }
   // Absent targets of the pipeline's shape write nothing.
   bool HasTarget = false;
@@ -2502,6 +2584,13 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   Graphics.setDirect3DMultisample(true);
   Graphics.setCenterSamplePattern(Object.CenterPattern);
   Graphics.setForcedSampleCount(Object.ForcedSampleCount);
+  if (Object.Hull) {
+    TessellationState Tessellation = Object.Tessellation;
+    Tessellation.InputControlPointCount = Desc->Topology - 32;
+    Graphics.setTessellationStages(Object.Hull->Stage,
+                                   Object.PatchConstant->Stage,
+                                   Object.Domain->Stage, Tessellation);
+  }
   if (Object.Geometry)
     Graphics.setGeometryStage(Object.Geometry->Stage, Object.GeometryState);
   DepthStencilAttachment DepthStencil;
@@ -2590,9 +2679,11 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   // Each stage materializes its own heaps from the shared binding preparation;
   // an absent descriptor binds nothing.
   const FeMeWarpDispatchDesc Unbound;
-  CompilerDispatchWorkspace VertexStorage, PixelStorage, GeometryStorage;
+  CompilerDispatchWorkspace VertexStorage, PixelStorage, GeometryStorage,
+      HullStorage, PatchConstantStorage, DomainStorage;
   std::atomic<std::int32_t> AccessFailure{0};
-  feme::cpu::DispatchResources PixelResources, GeometryResources;
+  feme::cpu::DispatchResources PixelResources, GeometryResources, HullResources,
+      PatchConstantResources, DomainResources;
   if (auto Result = prepareStageBindings(
           Object.Vertex->Stage->getResourceInfo(),
           Desc->VertexBindings ? Desc->VertexBindings : &Unbound, nullptr,
@@ -2614,6 +2705,29 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
       return Result;
     Draw.GeometryResources = &GeometryResources;
   }
+  if (Object.Hull) {
+    struct {
+      const SharedShader *Shader;
+      const FeMeWarpDispatchDesc *Bindings;
+      CompilerDispatchWorkspace &Storage;
+      feme::cpu::DispatchResources &Resources;
+      const feme::cpu::DispatchResources *&Target;
+    } Stages[] = {{Object.Hull.get(), Desc->HullBindings, HullStorage,
+                   HullResources, Draw.HullResources},
+                  {Object.PatchConstant.get(), Desc->HullPatchConstantBindings,
+                   PatchConstantStorage, PatchConstantResources,
+                   Draw.PatchConstantResources},
+                  {Object.Domain.get(), Desc->DomainBindings, DomainStorage,
+                   DomainResources, Draw.DomainResources}};
+    for (auto &Stage : Stages) {
+      if (auto Result = prepareStageBindings(
+              Stage.Shader->Stage->getResourceInfo(),
+              Stage.Bindings ? Stage.Bindings : &Unbound, nullptr,
+              Stage.Storage, AccessFailure, Stage.Resources))
+        return Result;
+      Stage.Target = &Stage.Resources;
+    }
+  }
   PreparedDraw::D3DStreamOutputState StreamOutput;
   std::array<PreparedDraw::D3DStreamOutputCounters, 4> StreamOutputCounters{};
   if (Object.HasStreamOutput) {
@@ -2633,7 +2747,9 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   }
   auto ExecutionStatus = [&]() -> std::int32_t {
     for (const auto *Stage :
-         {Desc->VertexBindings, Desc->PixelBindings, Desc->GeometryBindings})
+         {Desc->VertexBindings, Desc->PixelBindings, Desc->GeometryBindings,
+          Desc->HullBindings, Desc->HullPatchConstantBindings,
+          Desc->DomainBindings})
       if (Stage && Stage->ValidateExecutionState) {
         auto Result =
             Stage->ValidateExecutionState(Stage->ExecutionStateContext);
@@ -2710,13 +2826,16 @@ FeMeWarpValidateNormalizedComputeRoot(void *Shader,
   }
   auto Stage = Object->Stage->getStage();
   return Object->getBindings().validateRoot(
-      Root, Stage == feme::ShaderStage::Vertex
-                ? llvm::dxbc::ShaderVisibility::Vertex
-            : Stage == feme::ShaderStage::Fragment
-                ? llvm::dxbc::ShaderVisibility::Pixel
-            : Stage == feme::ShaderStage::Geometry
-                ? llvm::dxbc::ShaderVisibility::Geometry
-                : llvm::dxbc::ShaderVisibility::All);
+      Root,
+      Stage == feme::ShaderStage::Vertex ? llvm::dxbc::ShaderVisibility::Vertex
+      : Stage == feme::ShaderStage::Fragment
+          ? llvm::dxbc::ShaderVisibility::Pixel
+      : Stage == feme::ShaderStage::Geometry
+          ? llvm::dxbc::ShaderVisibility::Geometry
+      : Stage == feme::ShaderStage::Hull ? llvm::dxbc::ShaderVisibility::Hull
+      : Stage == feme::ShaderStage::Domain
+          ? llvm::dxbc::ShaderVisibility::Domain
+          : llvm::dxbc::ShaderVisibility::All);
 }
 
 std::int32_t FeMeWarpRetainComputePipeline(void *Pipeline, void **Retained) {

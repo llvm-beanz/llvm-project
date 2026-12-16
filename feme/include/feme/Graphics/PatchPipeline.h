@@ -95,6 +95,10 @@ struct TessellationState {
   /// The device's own cap on a rounded segment count
   /// (`maxTessellationGenerationLevel`).
   uint32_t MaxTessFactor = DefaultMaxTessFactor;
+  /// Tessellate with `tessellateD3D` (D3DTessellator.h) and number
+  /// tessellated primitives the Direct3D way, instead of the API-neutral
+  /// `tessellate`. `MaxTessFactor` is ignored in this mode.
+  bool D3DReference = false;
 };
 
 /// The linked cross-stage attribute plan for one hull/patch-constant/domain
@@ -204,6 +208,13 @@ struct PatchPipelineResult {
   StageStorage DomainOutputs;
 };
 
+/// Per-stage resource environments for `runPatchPipeline`; a null entry
+/// falls back to the shared environment.
+struct PatchStageResources {
+  const cpu::DispatchResources *Hull = nullptr;
+  const cpu::DispatchResources *PatchConstant = nullptr;
+  const cpu::DispatchResources *Domain = nullptr;
+};
 /// Runs one patch through \p Stages' hull control-point phase,
 /// patch-constant phase, the fixed-function tessellator, and domain stage,
 /// in that order:
@@ -225,6 +236,9 @@ struct PatchPipelineResult {
 ///
 /// \p Resources is the descriptor/root-constant environment all three
 /// stages share, or null for a patch pipeline that binds none.
+/// \p StageResources, when non-null, overrides it for each stage whose own
+/// entry is non-null (Direct3D binds each stage through its own
+/// root-signature visibility and resource layout).
 ///
 /// \p PrimitiveID (roadmap L82) is this patch's own `SV_PrimitiveID`/
 /// `gl_PrimitiveID` -- the index of this patch within the draw call, passed
@@ -241,12 +255,14 @@ struct PatchPipelineResult {
 /// \p ControlPointInvocations does not have exactly
 /// `Tess.InputControlPointCount` entries, or any chained `invoke*` call
 /// fails.
+
 llvm::Expected<PatchPipelineResult> runPatchPipeline(
     const PatchPipelineStages &Stages, const PatchPipelineLinkage &Link,
     const TessellationState &Tess, const StageStorage &VertexOutputs,
     llvm::ArrayRef<uint32_t> ControlPointInvocations,
-    const cpu::DispatchResources *Resources = nullptr,
-    uint32_t PrimitiveID = 0, uint32_t ViewIndex = 0);
+    const cpu::DispatchResources *Resources = nullptr, uint32_t PrimitiveID = 0,
+    uint32_t ViewIndex = 0,
+    const PatchStageResources *StageResources = nullptr);
 
 } // namespace feme::graphics
 

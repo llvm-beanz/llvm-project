@@ -18,12 +18,31 @@ namespace {
 
 /// The \p ProducerDir element of \p Sig naming the same attribute as
 /// \p Consumer: system values match by `SignatureSystemValue`, everything
-/// else by `Location`/`Index`.
+/// else by `Location`/`Index`. Several Direct3D system-value elements can
+/// share one `SignatureSystemValue` (e.g. per-edge `SV_TessFactor`
+/// elements), so a named consumer instead matches the producer element
+/// whose semantic-index range covers its own, and \p FirstRow receives the
+/// consumer's first row within it: a DXBC-converted hull shader declares
+/// its edge factors as one arrayed element where the domain shader may
+/// declare one element per factor.
 const SignatureElement *findProducer(const EntrySignature &Sig,
                                      SignatureDirection ProducerDir,
-                                     const SignatureElement &Consumer) {
-  if (Consumer.SystemValue != SignatureSystemValue::None)
+                                     const SignatureElement &Consumer,
+                                     uint32_t &FirstRow) {
+  FirstRow = 0;
+  if (Consumer.SystemValue != SignatureSystemValue::None) {
+    if (!Consumer.SemanticName.empty())
+      for (const SignatureElement &Elt : Sig.Elements)
+        if (Elt.Direction == ProducerDir &&
+            Elt.SystemValue == Consumer.SystemValue &&
+            !Elt.SemanticName.empty() &&
+            Consumer.SemanticIndex >= Elt.SemanticIndex &&
+            Consumer.SemanticIndex - Elt.SemanticIndex < Elt.RowCount) {
+          FirstRow = Consumer.SemanticIndex - Elt.SemanticIndex;
+          return &Elt;
+        }
     return findElement(Sig, ProducerDir, Consumer.SystemValue);
+  }
   if (!Consumer.Location)
     return nullptr;
   return findElementByLocation(Sig, ProducerDir, *Consumer.Location,
@@ -74,8 +93,9 @@ linkStageElements(const EntrySignature &ProducerSig,
                                "against",
                                StageDescription.str().c_str(),
                                Consumer.ElementID);
+    uint32_t FirstRow = 0;
     const SignatureElement *Producer =
-        findProducer(ProducerSig, ProducerDir, Consumer);
+        findProducer(ProducerSig, ProducerDir, Consumer, FirstRow);
     if (!Producer) {
       // (roadmap L238) A *system-value* consumer (e.g. `Position`) with
       // no producer counterpart is legal, not a link failure: per the
@@ -107,6 +127,41 @@ linkStageElements(const EntrySignature &ProducerSig,
     // dropped. A consumer that declares *more* components than its
     // producer wrote remains invalid -- there is nothing to read them
     // from -- so only that direction of mismatch is still rejected here.
+    // A named Direct3D system value may be arrayed on one side of the link
+    // and split into one element per semantic index on the other (a
+    // DXBC-converted hull shader's indexed fork phase declares its edge
+    // factors as one element; a domain shader may declare one per factor),
+    // so each of its rows links to whichever producer row covers its index.
+    if (Consumer.SystemValue != SignatureSystemValue::None &&
+        !Consumer.SemanticName.empty() && !Producer->SemanticName.empty()) {
+      for (uint32_t Row = 0; Row != effectiveRowCount(Consumer); ++Row) {
+        SignatureElement RowElt = Consumer;
+        RowElt.SemanticIndex = Consumer.SemanticIndex + Row;
+        uint32_t SourceRow = 0;
+        const SignatureElement *RowProducer =
+            findProducer(ProducerSig, ProducerDir, RowElt, SourceRow);
+        if (!RowProducer || RowProducer->SemanticName.empty() ||
+            RowElt.SemanticIndex - RowProducer->SemanticIndex >=
+                effectiveRowCount(*RowProducer)) {
+          Links.push_back({0, Consumer.ElementID, 0, Consumer.FirstComponent,
+                           Consumer.ComponentCount, 1,
+                           /*HasProducer=*/false, 0, Row});
+          continue;
+        }
+        if (Consumer.ComponentCount > RowProducer->ComponentCount ||
+            RowProducer->ComponentType != Consumer.ComponentType)
+          return createStringError(inconvertibleErrorCode(),
+                                   "%s: element %u and its producer element "
+                                   "%u disagree on component count or type",
+                                   StageDescription.str().c_str(),
+                                   Consumer.ElementID, RowProducer->ElementID);
+        Links.push_back({RowProducer->ElementID, Consumer.ElementID,
+                         RowProducer->FirstComponent, Consumer.FirstComponent,
+                         Consumer.ComponentCount, 1, /*HasProducer=*/true,
+                         SourceRow, Row});
+      }
+      continue;
+    }
     if (Consumer.ComponentCount > Producer->ComponentCount ||
         effectiveRowCount(*Producer) != effectiveRowCount(Consumer) ||
         Producer->ComponentType != Consumer.ComponentType)
@@ -141,7 +196,7 @@ void copyLinkedElements(const StageStorage &From, StageStorage &To,
         for (uint32_t Row = 0; Row != Link.RowCount; ++Row)
           for (uint32_t C = 0; C != Link.ComponentCount; ++C)
             To.writeRaw(Link.DestElementID, Link.DestFirstComponent + C,
-                        Invocation, 0, Row);
+                        Invocation, 0, Link.DestFirstRow + Row);
         continue;
       }
       uint32_t Source = SourceInvocations.empty()
@@ -149,11 +204,11 @@ void copyLinkedElements(const StageStorage &From, StageStorage &To,
                             : SourceInvocations[Invocation];
       for (uint32_t Row = 0; Row != Link.RowCount; ++Row)
         for (uint32_t C = 0; C != Link.ComponentCount; ++C)
-          To.writeRaw(Link.DestElementID, Link.DestFirstComponent + C,
-                      Invocation,
-                      From.readRaw(Link.SourceElementID,
-                                   Link.SourceFirstComponent + C, Source, Row),
-                      Row);
+          To.writeRaw(
+              Link.DestElementID, Link.DestFirstComponent + C, Invocation,
+              From.readRaw(Link.SourceElementID, Link.SourceFirstComponent + C,
+                           Source, Link.SourceFirstRow + Row),
+              Link.DestFirstRow + Row);
     }
 }
 

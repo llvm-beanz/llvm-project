@@ -470,9 +470,11 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsGeometryProbe.cpp
   ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
   ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
-  ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp)
+  ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
+  ../../lib/Graphics/D3DTessellator.cpp)
 target_include_directories(warp-prototype-harness PRIVATE
-  "${CMAKE_CURRENT_BINARY_DIR}")
+  "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
 set_target_properties(warp-prototype-harness PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${WARP_PROTOTYPE_OUTPUT_DIR}")
 target_link_libraries(warp-prototype-harness PRIVATE d3d12 dxgi d3dcompiler)
@@ -559,9 +561,11 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsGeometryProbe.cpp
     ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
     ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
-    ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp)
+    ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
+    ../../lib/Graphics/D3DTessellator.cpp)
   target_include_directories(warp-compiler-harness PRIVATE
-    "${CMAKE_CURRENT_BINARY_DIR}")
+    "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
@@ -1621,10 +1625,36 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
             "${CMAKE_CURRENT_SOURCE_DIR}/GraphicsGeometry.hlsl")
       endforeach()
     endforeach()
+    set(graphics_tessellation_entries PassVS TriIntegerHS TriPow2HS TriOddHS
+      TriEvenHS TriEvenCcwHS TriOddPointHS QuadIntegerHS QuadPow2HS QuadOddHS
+      QuadEvenHS QuadOddCcwHS QuadIntegerPointHS IsoIntegerHS IsoPow2HS
+      IsoOddHS IsoEvenHS IsoEvenPointHS QuadMaxHS TriDS QuadDS IsoDS RenderDS
+      RenderPS RenderGS RenderGSPS RecordGS PatchDS)
+    foreach(count RANGE 1 32)
+      list(APPEND graphics_tessellation_entries Patch${count}HS)
+    endforeach()
+    set(graphics_tessellation_modes tessellation-domains tessellation-pipeline
+      patch-topologies)
+    foreach(tessellation_mode IN LISTS graphics_tessellation_modes)
+      set(graphics_pipeline_${tessellation_mode}_source GraphicsTessellation.hlsl)
+      set(graphics_pipeline_${tessellation_mode}_entries
+        ${graphics_tessellation_entries})
+      foreach(owner IN ITEMS owned reference)
+        set(mode "")
+        if(owner STREQUAL "reference")
+          set(mode "reference-")
+        endif()
+        feme_add_probe_test(
+          NAME os-routed-warp-compiler-${owner}-graphics-${tessellation_mode}-dxbc
+          COMMAND warp-compiler-harness "--${mode}graphics-pipeline"
+            ${tessellation_mode}-dxbc
+            "${CMAKE_CURRENT_SOURCE_DIR}/GraphicsTessellation.hlsl")
+      endforeach()
+    endforeach()
     foreach(pipeline_mode IN ITEMS topologies linkage bindings depth stencil
         depth-bias depth-output blend logic-op mrt rt-formats
         ${graphics_raster_modes} ${graphics_msaa_modes}
-        ${graphics_geometry_modes})
+        ${graphics_geometry_modes} ${graphics_tessellation_modes})
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")
@@ -1639,6 +1669,10 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           set(profile cs_6_0)
         elseif(entry MATCHES "GS$")
           set(profile gs_6_0)
+        elseif(entry MATCHES "HS$")
+          set(profile hs_6_0)
+        elseif(entry MATCHES "DS$")
+          set(profile ds_6_0)
         endif()
         add_custom_command(OUTPUT "${prefix}-${entry}.dxil"
           COMMAND "${FEME_DXC_EXECUTABLE}" -T ${profile} -E ${entry}

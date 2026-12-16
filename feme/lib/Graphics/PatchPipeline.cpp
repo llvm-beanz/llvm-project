@@ -9,6 +9,7 @@
 #include "feme/Graphics/PatchPipeline.h"
 
 #include "feme/Core/Signature.h"
+#include "feme/Graphics/D3DTessellator.h"
 #include "feme/Graphics/DomainInvocations.h"
 #include "feme/Graphics/Patch.h"
 #include "feme/Target/CPU/ExecutableStage.h"
@@ -68,9 +69,12 @@ TessFactors extractTessFactors(const EntrySignature &Sig,
         Elt.SystemValue != SignatureSystemValue::TessFactorInside)
       continue;
     bool IsEdge = Elt.SystemValue == SignatureSystemValue::TessFactorEdge;
+    // DXBC declares each factor as its own element, distinguished only by
+    // its semantic index; DXIL and SPIR-V declare one array element.
+    uint32_t Base = Elt.SemanticName.empty() ? 0 : Elt.SemanticIndex;
     for (uint32_t Row = 0; Row != Elt.RowCount; ++Row)
       for (uint32_t C = 0; C != Elt.ComponentCount; ++C) {
-        uint32_t Index = Row * Elt.ComponentCount + C;
+        uint32_t Index = Base + Row * Elt.ComponentCount + C;
         float Value = PatchConstants.readFloat(
             Elt.ElementID, Elt.FirstComponent + C, /*Invocation=*/0, Row);
         if (IsEdge) {
@@ -417,7 +421,13 @@ Expected<PatchPipelineResult> runPatchPipeline(
     const TessellationState &Tess, const StageStorage &VertexOutputs,
     ArrayRef<uint32_t> ControlPointInvocations,
     const cpu::DispatchResources *Resources, uint32_t PrimitiveID,
-    uint32_t ViewIndex) {
+    uint32_t ViewIndex, const PatchStageResources *StageResources) {
+  auto stageResources =
+      [&](const cpu::DispatchResources *PatchStageResources::*Member) {
+        return StageResources && StageResources->*Member
+                   ? StageResources->*Member
+                   : Resources;
+      };
   std::string ValidationErr;
   {
     raw_string_ostream OS(ValidationErr);
@@ -454,7 +464,7 @@ Expected<PatchPipelineResult> runPatchPipeline(
     cpu::FemeStageLayout InLayout = HullInput->layout();
     cpu::FemeStageLayout OutLayout = Result.OutputPatch.layout();
     cpu::PatchResources Res;
-    applyResources(Res, Resources);
+    applyResources(Res, stageResources(&PatchStageResources::Hull));
     Res.InputLayout = &InLayout;
     Res.Inputs = HullInput->Data.data();
     Res.OutputLayout = &OutLayout;
@@ -537,7 +547,7 @@ Expected<PatchPipelineResult> runPatchPipeline(
     cpu::FemeStageLayout PerVertexOutLayout =
         Result.PatchConstantVertexOutputs.layout();
     cpu::PatchConstantResources Res;
-    applyResources(Res, Resources);
+    applyResources(Res, stageResources(&PatchStageResources::PatchConstant));
     Res.InputLayout = &InLayout;
     Res.Inputs = PatchConstantInput->Data.data();
     if (Link.HasInputPatch) {
@@ -575,8 +585,11 @@ Expected<PatchPipelineResult> runPatchPipeline(
            << Factors.Edges[3] << "] inner=[" << Factors.Inside[0] << ","
            << Factors.Inside[1] << "]\n";
   Result.Tessellated =
-      tessellate(Tess.Domain, Tess.Partitioning, Tess.OutputPrimitive, Factors,
-                 Tess.MaxTessFactor);
+      Tess.D3DReference
+          ? tessellateD3D(Tess.Domain, Tess.Partitioning, Tess.OutputPrimitive,
+                          Factors)
+          : tessellate(Tess.Domain, Tess.Partitioning, Tess.OutputPrimitive,
+                       Factors, Tess.MaxTessFactor);
 
   // 4. Domain/evaluation stage, one invocation per generated domain point.
   //    A patch the tessellator culled entirely (a non-positive factor)
@@ -637,7 +650,7 @@ Expected<PatchPipelineResult> runPatchPipeline(
     cpu::FemeStageLayout PatchLayout = DomainPatchConstants.layout();
     cpu::FemeStageLayout OutLayout = Result.DomainOutputs.layout();
     cpu::DomainResources Res;
-    applyResources(Res, Resources);
+    applyResources(Res, stageResources(&PatchStageResources::Domain));
     Res.InputLayout = &InLayout;
     Res.Inputs = DomainInput->Data.data();
     if (Link.HasDomainPatchConstants) {

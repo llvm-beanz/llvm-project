@@ -36,6 +36,7 @@ std::int32_t FeMeWarpCompileShaderWorker(const FeMeWarpCompilerRequest *Request,
   Stage.Words = Input.Words;
   Stage.Count = Input.Count;
   Stage.DXIL = Input.Flags & FeMeWarpCompilerInputDXIL;
+  Stage.Phase = Info ? Info->Phase : 0;
   Stage.WorkerPath = Input.WorkerPath;
   Stage.Transfer = Input.Transfer;
   Stage.TimeoutMs = Input.TimeoutMs;

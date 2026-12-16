@@ -161,12 +161,29 @@ Value *toI32(IRBuilderBase &B, Value *V) {
 /// (`EvalCentroid`/`EvalSampleIndex`/`EvalSnapped`, opcodes 89/88/87)
 /// directly, since neither has an LLVM intrinsic form to raise through
 /// first.
-bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig) {
+bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig,
+                           ShaderStage Stage) {
   bool Changed = false;
-  SmallVector<uint32_t> InputIDs =
-      collectElementIDsByDirection(Sig, SignatureDirection::Input);
-  SmallVector<uint32_t> OutputIDs =
-      collectElementIDsByDirection(Sig, SignatureDirection::Output);
+  // A hull shader's patch-constant function reads the input patch through
+  // LoadInput and the completed output patch through LoadOutputControlPoint,
+  // and writes the patch-constant rows through StorePatchConstant; its
+  // signature lists the input-patch inputs (FromInputPatch), then the
+  // output-patch inputs, then the patch outputs, each in DXIL row order.
+  bool PatchConstantPhase =
+      Stage == ShaderStage::Hull &&
+      llvm::any_of(Sig.Elements, [](const SignatureElement &E) {
+        return E.Direction == SignatureDirection::PatchOutput;
+      });
+  SmallVector<uint32_t> InputIDs, OutputPatchIDs;
+  for (const SignatureElement &E : Sig.Elements)
+    if (E.Direction == SignatureDirection::Input)
+      (!PatchConstantPhase || E.FromInputPatch ? InputIDs : OutputPatchIDs)
+          .push_back(E.ElementID);
+  SmallVector<uint32_t> OutputIDs = collectElementIDsByDirection(
+      Sig, PatchConstantPhase ? SignatureDirection::PatchOutput
+                              : SignatureDirection::Output);
+  SmallVector<uint32_t> PatchInputIDs =
+      collectElementIDsByDirection(Sig, SignatureDirection::PatchInput);
 
   Changed |= forEachDXOpCall(F, 4, [&](CallInst &CI) { // LoadInput
     if (CI.arg_size() != 5)
@@ -192,7 +209,7 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig) {
     return true;
   });
 
-  Changed |= forEachDXOpCall(F, 5, [&](CallInst &CI) { // StoreOutput
+  auto raiseStoreOutput = [&](CallInst &CI) {
     if (CI.arg_size() != 5)
       return false;
     std::optional<uint64_t> DXILID = getConstInt(CI.getArgOperand(1));
@@ -210,6 +227,37 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig) {
     createStageOutputStore(B, *ElementID, Row, Col, Val, Vertex);
     CI.eraseFromParent();
     return true;
+  };
+  Changed |= forEachDXOpCall(F, 5, raiseStoreOutput);   // StoreOutput
+  Changed |= forEachDXOpCall(F, 106, raiseStoreOutput); // StorePatchConstant
+
+  // LoadOutputControlPoint reads the completed output patch in a hull
+  // shader's patch-constant function; LoadPatchConstant reads a domain
+  // shader's patch constants.
+  auto raiseLoad = [&](CallInst &CI, ArrayRef<uint32_t> IDs, bool Indexed) {
+    if (CI.arg_size() != (Indexed ? 5u : 4u))
+      return false;
+    std::optional<uint64_t> DXILID = getConstInt(CI.getArgOperand(1));
+    std::optional<uint32_t> ElementID =
+        DXILID ? resolveElementID(IDs, *DXILID) : std::nullopt;
+    if (!ElementID)
+      return false;
+    IRBuilder<> B(&CI);
+    Value *Row = toI32(B, CI.getArgOperand(2));
+    Value *Col =
+        absoluteColumn(B, toI32(B, CI.getArgOperand(3)), Sig, *ElementID);
+    Value *Vertex = Indexed ? toI32(B, CI.getArgOperand(4)) : B.getInt32(0);
+    CallInst *New = createStageInputLoad(B, CI.getType(), *ElementID, Row, Col,
+                                         Vertex, CI.getName());
+    CI.replaceAllUsesWith(New);
+    CI.eraseFromParent();
+    return true;
+  };
+  Changed |= forEachDXOpCall(F, 103, [&](CallInst &CI) {
+    return raiseLoad(CI, OutputPatchIDs, /*Indexed=*/true);
+  });
+  Changed |= forEachDXOpCall(F, 104, [&](CallInst &CI) {
+    return raiseLoad(CI, PatchInputIDs, /*Indexed=*/false);
   });
 
   // SV_SampleIndex and input SV_Coverage have no packed register, so DXIL
@@ -243,6 +291,29 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig) {
   });
   Changed |= forEachDXOpCall(F, 100, [&](CallInst &CI) { // GSInstanceID
     return raiseSystemValueInput(CI, SignatureSystemValue::InvocationID);
+  });
+  Changed |= forEachDXOpCall(F, 107, [&](CallInst &CI) { // OutputControlPointID
+    return raiseSystemValueInput(CI,
+                                 SignatureSystemValue::OutputControlPointID);
+  });
+  Changed |= forEachDXOpCall(F, 105, [&](CallInst &CI) { // DomainLocation
+    const SignatureElement *Elt = nullptr;
+    for (const SignatureElement &E : Sig.Elements)
+      if (E.Direction == SignatureDirection::Input &&
+          E.SystemValue == SignatureSystemValue::DomainLocation)
+        Elt = &E;
+    std::optional<uint64_t> Component =
+        CI.arg_size() == 2 ? getConstInt(CI.getArgOperand(1)) : std::nullopt;
+    if (!Elt || !Component)
+      return false;
+    IRBuilder<> B(&CI);
+    CallInst *New =
+        createStageInputLoad(B, CI.getType(), Elt->ElementID, B.getInt32(0),
+                             B.getInt32(static_cast<uint32_t>(*Component)),
+                             B.getInt32(0), CI.getName());
+    CI.replaceAllUsesWith(New);
+    CI.eraseFromParent();
+    return true;
   });
   auto raiseStreamOp = [](CallInst &CI, bool Emit, bool Cut) {
     if (CI.arg_size() != 2)
@@ -8247,8 +8318,9 @@ PreservedAnalyses CanonicalizeStagePass::run(Module &M,
     // needs no signature at all -- still proceeds.
     EntrySignature Sig = dxil::getEntrySignature(*F).value_or(EntrySignature{});
     if (*Stage == ShaderStage::Vertex || *Stage == ShaderStage::Fragment ||
-        *Stage == ShaderStage::Geometry)
-      Changed |= canonicalizeDXILStage(*F, Sig);
+        *Stage == ShaderStage::Geometry || *Stage == ShaderStage::Hull ||
+        *Stage == ShaderStage::Domain)
+      Changed |= canonicalizeDXILStage(*F, Sig, *Stage);
     if (*Stage == ShaderStage::Hull)
       Changed |= canonicalizeSPIRVHullStage(*F);
     else

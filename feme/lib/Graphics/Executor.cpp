@@ -3247,10 +3247,18 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           llvm::ArrayRef<uint32_t> AbsPointIndices = {},
           // Vulkan resets fallback PrimitiveID values for every instance.
           // A zero period means this batch has no known instance boundary.
-          uint32_t FallbackPrimitiveIDPeriod = 0) -> Error {
+          uint32_t FallbackPrimitiveIDPeriod = 0,
+          // Explicit per-primitive fallback IDs, in primitive order; when
+          // non-empty they replace the running count.
+          llvm::ArrayRef<uint32_t> FallbackPrimitiveIDs = {}) -> Error {
     const StageStorage *RasterOut = &RasterOutRef;
     uint32_t PrimitiveCounter = 0;
     auto nextFallbackPrimitiveID = [&]() {
+      if (!FallbackPrimitiveIDs.empty()) {
+        uint32_t Index = PrimitiveCounter++;
+        return Index < FallbackPrimitiveIDs.size() ? FallbackPrimitiveIDs[Index]
+                                                   : 0u;
+      }
       uint32_t ID = PrimitiveCounter++;
       if (FallbackPrimitiveIDPeriod != 0 &&
           PrimitiveCounter == FallbackPrimitiveIDPeriod)
@@ -6580,6 +6588,9 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
     // geometry-input case below, which *is* numbered by running count).
     SmallVector<uint32_t, 8> TessTriPatchIDs;
     SmallVector<uint32_t, 8> TessLinePatchIDs;
+    // The pixel-stage SV_PrimitiveID of each tessellated primitive, in
+    // rasterization order; only populated under `D3DReference`.
+    SmallVector<uint32_t, 8> TessRasterPrimitiveIDs;
     if (TessLink) {
       const TessellationState &Tess = Pipeline.getTessellationState();
       if (Tess.InputControlPointCount == 0)
@@ -6594,6 +6605,9 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       PatchPipelineStages Stages{Pipeline.getHullStage(),
                                  Pipeline.getPatchConstantStage(),
                                  Pipeline.getDomainStage()};
+      PatchStageResources PatchResources{Draw.HullResources,
+                                         Draw.PatchConstantResources,
+                                         Draw.DomainResources};
       uint32_t PatchesPerInstance = PerInstance / Tess.InputControlPointCount;
       std::vector<PatchPipelineResult> Patches;
       SmallVector<uint32_t, 8> PatchBases;
@@ -6628,7 +6642,8 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               Stages, *TessLink, Tess, *VSOutput, ControlPointInvocations,
               &Draw.Resources, P,
               Pipeline.getPreRasterViewIndexIsDeviceIndex() ? 0
-                                                            : Draw.ViewIndex);
+                                                            : Draw.ViewIndex,
+              &PatchResources);
           if (!Patch)
             return Patch.takeError();
           PatchBases.push_back(TotalPoints);
@@ -6668,17 +6683,32 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                                PatchBases[I]);
         uint32_t Base = PatchBases[I];
         ArrayRef<uint32_t> Indices = Patches[I].Tessellated.Indices;
+        // Direct3D numbers a geometry stage's tessellated input primitives
+        // by patch ID plus the primitive's index within its patch, while a
+        // pixel stage without a geometry stage sees the patch ID itself.
+        uint32_t PatchID = PatchPrimitiveIDs[I];
         if (Tess.OutputPrimitive == TessOutputPrimitive::Line) {
           for (size_t K = 0; K + 2 <= Indices.size(); K += 2) {
             TessLines.push_back({Base + Indices[K], Base + Indices[K + 1]});
-            TessLinePatchIDs.push_back(PatchPrimitiveIDs[I]);
+            TessLinePatchIDs.push_back(
+                Tess.D3DReference ? PatchID + static_cast<uint32_t>(K / 2)
+                                  : PatchID);
+            if (Tess.D3DReference)
+              TessRasterPrimitiveIDs.push_back(PatchID);
           }
         } else if (Tess.OutputPrimitive != TessOutputPrimitive::Point) {
           for (size_t K = 0; K + 3 <= Indices.size(); K += 3) {
             TessTris.push_back({Base + Indices[K], Base + Indices[K + 1],
                                 Base + Indices[K + 2]});
-            TessTriPatchIDs.push_back(PatchPrimitiveIDs[I]);
+            TessTriPatchIDs.push_back(
+                Tess.D3DReference ? PatchID + static_cast<uint32_t>(K / 3)
+                                  : PatchID);
+            if (Tess.D3DReference)
+              TessRasterPrimitiveIDs.push_back(PatchID);
           }
+        } else if (Tess.D3DReference) {
+          TessRasterPrimitiveIDs.append(Patches[I].Tessellated.Points.size(),
+                                        PatchID);
         }
       }
       RasterOut = &TessOutput;
@@ -6727,6 +6757,26 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         }
         captureTransformFeedback(DomainOutputElements, TessOutput,
                                  XfbFlatIndices, Draw);
+      }
+      // Direct3D stream output without a geometry stage captures the
+      // domain stage's tessellated primitives in tessellator order.
+      if (Draw.D3DStreamOutput && !Pipeline.hasGeometryStages()) {
+        llvm::SmallVector<uint32_t, 16> SOVertices;
+        uint32_t SOVerticesPerPrimitive = 1;
+        if (Tess.OutputPrimitive == TessOutputPrimitive::Line) {
+          SOVerticesPerPrimitive = 2;
+          for (std::array<uint32_t, 2> L : TessLines)
+            SOVertices.append({L[0], L[1]});
+        } else if (Tess.OutputPrimitive == TessOutputPrimitive::Point) {
+          for (uint32_t J = 0; J != TotalPoints; ++J)
+            SOVertices.push_back(J);
+        } else {
+          SOVerticesPerPrimitive = 3;
+          for (std::array<uint32_t, 3> T : TessTris)
+            SOVertices.append({T[0], T[1], T[2]});
+        }
+        captureD3DStreamOutput(Draw, 0, TessOutput, SOVertices,
+                               SOVerticesPerPrimitive);
       }
     }
 
@@ -7282,9 +7332,11 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       if (CutPointIndices.empty())
         continue;
     }
-    if (Error E = RasterizePrimitives(*RasterOut, AbsTriIndices, AbsLineIndices,
-                                      RasterClass, CutPointIndices,
-                                      FallbackPrimitiveIDPeriod))
+    if (Error E = RasterizePrimitives(
+            *RasterOut, AbsTriIndices, AbsLineIndices, RasterClass,
+            CutPointIndices, FallbackPrimitiveIDPeriod,
+            GSSig ? llvm::ArrayRef<uint32_t>()
+                  : llvm::ArrayRef<uint32_t>(TessRasterPrimitiveIDs)))
       return E;
   }
 

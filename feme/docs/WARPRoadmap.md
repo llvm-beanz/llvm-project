@@ -5729,6 +5729,66 @@ passed:
 A deliberate break that dropped the filled-size counter failed the owned
 `-stream-output` and `-so-statistics` tests.
 
+### W3 tessellation
+
+Slice 7 adds hull and domain shaders to graphics PSOs, compiled from DXIL or
+DXBC through the worker. A hull shader compiles twice: phase 0 is the
+control-point phase and phase 1 the patch-constant function (DXIL) or the
+fork and join phases (DXBC). Both phases report the same domain,
+partitioning, output topology, control-point counts and maximum factor.
+Bridge ABI v33 (worker protocol 16) carries the phase selector, the hull,
+patch-constant and domain stages of a pipeline, and their bindings, with
+HULL and DOMAIN root-signature visibility. The shared graphics core (the
+patch pipeline the Vulkan frontend uses) runs the stages. Its
+`D3DReference` mode uses `feme::graphics::tessellateD3D`, written from the
+Direct3D 11 functional specification, which produces the domain points and
+primitive order stock WARP does. Tests:
+`os-routed-warp-compiler-owned-graphics-tessellation-domains`,
+`-tessellation-pipeline` and `-patch-topologies`, plus `-dxbc` variants that
+build the same fixtures as shader model 5. Each has a `-reference-` twin
+that runs the same probe and oracles on stock WARP. The `D3DTessellator`
+unit tests cover the tessellator directly.
+
+- **Domains, partitioning and output topologies (C8).** Tri, quad and
+  isoline domains with integer, pow2, fractional_odd and fractional_even
+  partitioning. The domain shader writes SV_DomainLocation, the patch
+  constants and IDs to stream output, so every domain point and the order
+  of every primitive is compared bit for bit with the analytic tessellator
+  and with digests stock recorded. The cases include uniform, mixed and
+  large factors, triangle_cw, triangle_ccw, point and line outputs, and
+  factor clamping above the maximum and below the minimum. Zero, negative
+  and NaN edge factors cull the patch. As on stock, pow2 tessellates like
+  integer, and a DXIL hull shader ignores `maxtessfactor` while fxc clamps
+  to it in a shader model 5 one.
+- **System values and patch constants.** SV_TessFactor and
+  SV_InsideTessFactor, SV_OutputControlPointID, SV_PrimitiveID in the hull,
+  domain, geometry and pixel shaders (restarting with each instance), and
+  patch constants and output control points read in the domain shader.
+- **HS/DS/GS/PS pipelines.** Tessellated quads render through a pixel shader
+  directly and through a geometry shader, and a geometry shader after
+  tessellation writes one stream-output record per tessellated triangle.
+- **Patch lists (B1).** `D3D_PRIMITIVE_TOPOLOGY_1..32_CONTROL_POINT_PATCHLIST`
+  with the PATCH topology type. A trailing incomplete patch is dropped, and
+  an indexed draw assembles patches from its indices. Each case checks the
+  patch's control points through a weighted tag. A patch topology without a
+  hull shader, or a hull shader without a PATCH topology type, is rejected.
+
+The shader-model-5 fixtures reach the driver as DXIL converted by the
+runtime. Such a converted hull shader can declare its edge factors as one
+arrayed SV_TessFactor while its domain shader declares one element per
+factor. Factor extraction and stage linking therefore use the semantic
+index, and a consumer row links to the producer row with the same index.
+
+Before their fixes, the owned tests failed while their reference twins
+passed:
+- Hull and domain bindings were missing from compiled-stage reflection.
+- A frameless leaf entry had no unwind entry, which failed
+  `-patch-topologies`. Exported entries now keep a frame.
+- Ignoring the semantic index put every DXBC edge factor in edge 0 and
+  linked every split factor to the first one, which failed
+  `-tessellation-domains-dxbc` and `-patch-topologies-dxbc`.
+A deliberate break that rotated each clockwise triangle's vertices (same
+winding, different order) failed both owned `-tessellation-domains` tests.
 ### W3 finite acceptance list (from stock WARP)
 
 Like the W2 list, this bounds W3 by what the stock WARP user-mode driver
@@ -5752,9 +5812,9 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 | A6 | Line rasterization modes and forced sample count (Device.cpp:3323-3330) | Covered (slices 4 and 5, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation), [W3 multisampling](#w3-multisampling)): aliased, alpha-antialiased and multisample-enabled quadrilateral lines and wireframe, and UAV-only rendering with `ForcedSampleCount` 0 and 1 (`-graphics-lines`). Slice 5 adds `ForcedSampleCount` 2/4/8, and 16 at FL 11_1, plus multisampled quadrilateral lines (`-graphics-msaa-forced`). FeMe reports FL 11_0, so it does not reach forced count 16 |
 | A7 | Depth-stencil state: depth functions and write mask, front/back stencil ops, masks and functions (DeviceFunctions.cpp:4265-4280) | Covered (slice 2, [W3 depth and stencil](#w3-depth-and-stencil)): `DepthEnable`, all eight comparison functions, `DepthWriteMask` ZERO and ALL, `StencilEnable`, all eight stencil operations in the pass, stencil-fail and depth-fail slots on D24S8 and D32S8X24, all eight stencil functions, read and write masks, and separate front and back faces with cull none for both windings (`os-routed-warp-compiler-{owned,reference}-graphics-depth` and `-stencil`) |
 | A8 | Up to eight RTV formats, DSV format and sample description in the PSO (DeviceFunctions.cpp:4265-4275) | Gap. Partially covered (slice 1, same tests): one RTV format (R8G8B8A8_UNORM, B8G8R8A8_UNORM, R16G16B16A16_FLOAT or R32G32B32A32_FLOAT), no DSV, sample count 1. Remaining: MRT, DSV formats, MSAA (C5) and other render-target formats (D4) |
-| A9 | Primitive topology types and index-buffer strip-cut values (Device.cpp:235-244; CommandList.cpp:1677-1690) | Covered (slices 1b and 4, [W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage)): POINT, LINE and TRIANGLE topology types, and index-buffer strip cuts of 0xFFFF and 0xFFFFFFFF in both index widths, matching stock: a 0xFFFF cut also cuts 32-bit indices of 0xFFFF, a 0xFFFFFFFF cut never matches a 16-bit index, and point lists drop the cut index, with point, line-strip and triangle-strip restarts (`os-routed-warp-compiler-owned-graphics-topologies`, with a `-reference-` control). Slice 4 verifies the provoking vertex and primitive IDs for every list, strip and adjacency topology and indexed strips with cuts (`-graphics-interpolation`), and adds multisample-enabled lines at one sample (`-graphics-lines`). The PATCH type belongs to the tessellation work |
+| A9 | Primitive topology types and index-buffer strip-cut values (Device.cpp:235-244; CommandList.cpp:1677-1690) | Covered (slices 1b and 4, [W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage)): POINT, LINE and TRIANGLE topology types, and index-buffer strip cuts of 0xFFFF and 0xFFFFFFFF in both index widths, matching stock: a 0xFFFF cut also cuts 32-bit indices of 0xFFFF, a 0xFFFFFFFF cut never matches a 16-bit index, and point lists drop the cut index, with point, line-strip and triangle-strip restarts (`os-routed-warp-compiler-owned-graphics-topologies`, with a `-reference-` control). Slice 4 verifies the provoking vertex and primitive IDs for every list, strip and adjacency topology and indexed strips with cuts (`-graphics-interpolation`), and adds multisample-enabled lines at one sample (`-graphics-lines`). Slice 7 covers the PATCH type ([W3 tessellation](#w3-tessellation)) |
 | A10 | Pipeline libraries and cached PSO blobs (CalcPrivateSize.cpp:796-802; Device.cpp:7381-7479; DeviceDDITables12.cpp:1991-1993) | Gap |
-| B1 | `IASetVertexBuffers`, `IASetIndexBuffer`, `IASetPrimitiveTopology`, including adjacency and patch-list topologies (CommandList.cpp:1630-1690) | Gap. Partially covered (slice 1 and slice 1b, [W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage)): vertex buffers in slots 0-2, 16- and 32-bit index buffers, and point-list, line-list, line-strip, triangle-list and triangle-strip topologies plus their adjacency variants, whose adjacency vertices are ignored without a GS like stock (`os-routed-warp-compiler-owned-graphics-topologies`). Remaining: patch-list topologies (draws reject them with E_NOTIMPL) |
+| B1 | `IASetVertexBuffers`, `IASetIndexBuffer`, `IASetPrimitiveTopology`, including adjacency and patch-list topologies (CommandList.cpp:1630-1690) | Covered (slices 1, 1b and 7, [W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage) and [W3 tessellation](#w3-tessellation)): vertex buffers in slots 0-2, 16- and 32-bit index buffers, and point-list, line-list, line-strip, triangle-list and triangle-strip topologies plus their adjacency variants, whose adjacency vertices are ignored without a GS like stock (`os-routed-warp-compiler-owned-graphics-topologies`). Slice 7 adds the 1-32 control-point patch lists, including a dropped incomplete trailing patch and indexed patches (`-graphics-patch-topologies` and `-patch-topologies-dxbc`) |
 | B2 | Viewport and scissor arrays (DeviceDDITables12.cpp:15-38; CommandList.cpp:427-450) | Covered (slice 4, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): 16 viewports and scissors selected by SV_ViewportArrayIndex, always-on scissors, indices past the set count or the array, fractional and negative origins, viewports larger than the target, `MinDepth > MaxDepth` and empty scissors, matching stock (`os-routed-warp-compiler-{owned,reference}-graphics-viewports`). Slice 6 adds the same indices from a geometry shader (`-graphics-gs-layers`) |
 | B3 | `OMSetRenderTargets` with MRT, null RTVs and a DSV (CommandList.cpp:1765-1774) | Covered (slice 1, same tests): one RTV on a 2D texture with a null or explicit view description. Slice 2 ([W3 depth and stencil](#w3-depth-and-stencil)) adds a DSV, alone or with the RTV, including DSV-only rendering with zero RTVs and a null pixel shader. Slice 3 ([W3 blending and render targets](#w3-blending-and-render-targets)) adds eight RTVs of mixed formats, null RTV slots and RTVs of 2D-array mips and slices, 3D W ranges, 1D and 1D-array subresources and buffer element ranges (`os-routed-warp-compiler-{owned,reference}-graphics-mrt`). Multisample views belong to C5 |
 | B4 | `OMSetBlendFactor` and `OMSetStencilRef` (DeviceDDITables12.cpp:96-100, 332-336) | Covered (slice 2, [W3 depth and stencil](#w3-depth-and-stencil)): `OMSetStencilRef` between draws, masked to the stencil width. Slice 3 ([W3 blending and render targets](#w3-blending-and-render-targets)): `OMSetBlendFactor` between draws feeds BLEND_FACTOR and INV_BLEND_FACTOR (`-graphics-blend`). `OMSetBlendFactor(nullptr)` is untested because stock WARP dereferences it |
@@ -5772,7 +5832,7 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 | C5 | MSAA: 2x/4x/8x/16x render targets, sample-rate shading, SV_SampleIndex, SV_Coverage, `ResolveSubresource` and `ResolveSubresourceRegion` (DeviceFunctions.cpp:967-997, 4265-4269; CommandList.cpp:867-884, 930-955) | Covered (slice 5, [W3 multisampling](#w3-multisampling)): `-graphics-msaa-coverage`, `-msaa-shading`, `-msaa-resolve`, `-msaa-depth`, `-msaa-views` and `-msaa-share`. Gaps: R9G9B9E5 MSAA, RT sample position and count (DXIL ops 76/77), InnerCoverage |
 | C6 | Geometry shaders: instancing, adjacency inputs, SV_RenderTargetArrayIndex and SV_ViewportArrayIndex (DeviceFunctions.cpp:4330-4350) | Covered (slice 6, [W3 geometry shaders and stream output](#w3-geometry-shaders-and-stream-output)): `-graphics-geometry-shader`, `-gs-instancing`, `-gs-layers` and `-geometry-shader-dxbc`. All input and output primitive kinds, strip cuts, SV_PrimitiveID, instancing up to 32 and GEOMETRY-visible bindings, for DXIL and DXBC |
 | C7 | Stream output: PSO declarations, `SOSetTargets`, up to four streams, filled-size counters and the rasterized stream (DeviceUMShader.cpp:366-381; Device.cpp:3309-3329; CommandList.cpp:1730-1736) | Covered (slice 6): `-graphics-stream-output` and `-stream-output-dxbc`. Declarations with gaps and component ranges, four buffers and streams, rasterized stream 0, 1 or none, VS-only SO, filled-size append and write-back, whole-primitive overflow and six rejected descriptions |
-| C8 | Tessellation: HS and DS, tri/quad/isoline domains, all partitioning modes, 1-32 control-point patch lists (DeviceFunctions.cpp:4330-4350) | Gap |
+| C8 | Tessellation: HS and DS, tri/quad/isoline domains, all partitioning modes, 1-32 control-point patch lists (DeviceFunctions.cpp:4330-4350) | Covered (slice 7, [W3 tessellation](#w3-tessellation)): `-graphics-tessellation-domains`, `-tessellation-pipeline` and `-patch-topologies`, each also as `-dxbc`. Every domain and partitioning mode and every output topology, with domain points and primitive order matching stock and the analytic D3D11 tessellator bit for bit. Also factor clamping, culling on zero, negative or NaN factors, the tessellation system values, patch constants in the DS, HS/DS/GS/SO and HS/DS/PS pipelines, and HULL/DOMAIN root visibility |
 | C9 | Render-target and viewport array index from any shader feeding the rasterizer (`VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, Adapter.cpp:3730-3740) | Covered (slice 4, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): the option is reported, and the vertex shader's SV_ViewportArrayIndex and SV_RenderTargetArrayIndex select viewports and RTV array slices (`os-routed-warp-compiler-{owned,reference}-graphics-viewports`). Slice 6 adds the same indices from a geometry shader (`-graphics-gs-layers`) |
 | C10 | Conservative rasterization, VRS, ROVs, mesh/amplification shaders, sampler feedback (Adapter.cpp:3711-3765) | Deferred: W4 |
 | D1 | `CheckFormatSupport` RENDER_TARGET, BLENDABLE, DEPTH_STENCIL, IA vertex/index buffer and SO buffer bits from the format table (Device.cpp:4053-4120) | Partially covered (slice 1): the driver reports RENDERTARGET for R8G8B8A8_UNORM, B8G8R8A8_UNORM, R16G16B16A16_FLOAT and R32G32B32A32_FLOAT and VERTEX_BUFFER for R32G32, R32G32B32 and R32G32B32A32 FLOAT and R8G8B8A8_UNORM, matching stock's table bits for those formats. `WarpCompilerDDITests` pins the driver bits. `os-routed-warp-compiler-owned-graphics-format-support` (with a reference control) checks the public RENDER_TARGET, IA_VERTEX_BUFFER and IA_INDEX_BUFFER bits; the runtime derives the index-buffer bits and adds feature-level-required bits. Slice 2 ([W3 depth and stencil](#w3-depth-and-stencil)) adds the public DEPTH_STENCIL bit, which the runtime derives: D16_UNORM, D24_UNORM_S8_UINT, D32_FLOAT and D32_FLOAT_S8X24_UINT report it and every other queried format does not, on both drivers (12 claimed formats). This closes the depth-format bits deferred from W2 row b6. Slice 3 ([W3 blending and render targets](#w3-blending-and-render-targets)) reports RENDERTARGET for all 53 non-video stock render-target formats, BLENDABLE for the float and normalized ones and OUTPUT_MERGER_LOGIC_OP for the unsigned integer ones; the probe checks all three public bits for every DXGI format up to A4B4G4R4 on both drivers (53 render targets). Slice 6 ([W3 geometry shaders and stream output](#w3-geometry-shaders-and-stream-output)) checks the public SO_BUFFER bit, which the runtime derives, for nine formats on both drivers. Remaining: the other vertex-buffer formats (A2) and video render-target formats |

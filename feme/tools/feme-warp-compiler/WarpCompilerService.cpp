@@ -71,7 +71,10 @@ feme::warp::compileShaderWorker(const CompilerStageRequest &Request,
       Info->BridgeVersion != FeMeWarpCompilerBridgeVersion || !Info->Memory ||
       !Input.Words || Input.Count < (Input.DXIL ? 6u : 2u) ||
       Input.Count > MaxWords || !Input.WorkerPath || !Input.Transfer ||
-      !compilerProgramStage(Input.Words[0], Input.DXIL)) {
+      !compilerProgramStage(Input.Words[0], Input.DXIL) ||
+      (Input.Phase &&
+       (Input.Phase > 1 || compilerProgramStage(Input.Words[0], Input.DXIL) !=
+                               feme::ShaderStage::Hull))) {
     std::fputs("Invalid admitted shader service input\n", stderr);
     return E_INVALIDARG;
   }
@@ -115,6 +118,7 @@ static std::int32_t compileOnce(const CompilerStageRequest &Input,
   Job.Words = Input.Words;
   Job.Count = Input.Count;
   Job.DXIL = Input.DXIL;
+  Job.Phase = Input.Phase;
   Job.Path = Input.WorkerPath;
   Job.Transfer = Input.Transfer;
   Job.TimeoutMs = Input.TimeoutMs;
@@ -153,6 +157,7 @@ static std::int32_t compileOnce(const CompilerStageRequest &Input,
     return E_UNEXPECTED;
   }
   *Info = State.Info;
+  Info->Phase = 0;
   *Compiled = State.Shader.release();
   return S_OK;
 }

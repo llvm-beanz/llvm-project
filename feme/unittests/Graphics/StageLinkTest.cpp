@@ -128,6 +128,67 @@ TEST(StageLinkTest, LinksSystemValuesBySystemValue) {
   EXPECT_EQ((*Links)[0].RowCount, 4u);
 }
 
+// A DXBC-converted hull shader whose fork phase indexes its edge factors
+// declares them as one arrayed `SV_TessFactor`, while its domain shader
+// declares one element per factor (and vice versa); each consumer row must
+// read the producer row with its own semantic index.
+TEST(StageLinkTest, LinksSplitAndArrayedSemanticSystemValuesByIndex) {
+  auto factor = [](uint32_t ID, SignatureDirection Dir, uint32_t Index,
+                   uint32_t Rows) {
+    SignatureElement Elt = makeElement(ID, Dir, std::nullopt);
+    Elt.SystemValue = SignatureSystemValue::TessFactorEdge;
+    Elt.SemanticName = "SV_TessFactor";
+    Elt.SemanticIndex = Index;
+    Elt.RowCount = Rows;
+    return Elt;
+  };
+  EntrySignature Arrayed;
+  Arrayed.Elements = {factor(0, SignatureDirection::PatchOutput, 0, 4)};
+  EntrySignature Split;
+  for (uint32_t I = 0; I != 4; ++I)
+    Split.Elements.push_back(
+        factor(I + 1, SignatureDirection::PatchInput, 3 - I, 1));
+
+  Expected<SmallVector<LinkedStageElement, 4>> Links = linkStageElements(
+      Arrayed, SignatureDirection::PatchOutput, Split,
+      SignatureDirection::PatchInput, "patch constants -> domain");
+  ASSERT_THAT_EXPECTED(Links, Succeeded());
+  Expected<StageStorage> From = buildStageStorage(
+      Arrayed, SignatureDirection::PatchOutput, /*InvocationCount=*/1);
+  ASSERT_THAT_EXPECTED(From, Succeeded());
+  for (uint32_t Row = 0; Row != 4; ++Row)
+    From->writeFloat(0, 0, 0, 10.0f + Row, Row);
+  Expected<StageStorage> To =
+      buildStageStorage(Split, SignatureDirection::PatchInput, 1,
+                        /*AllInputSystemValuesAreStorageBacked=*/true);
+  ASSERT_THAT_EXPECTED(To, Succeeded());
+  copyLinkedElements(*From, *To, *Links, /*InvocationCount=*/1, {});
+  for (uint32_t I = 0; I != 4; ++I)
+    EXPECT_FLOAT_EQ(To->readFloat(I + 1, 0, 0), 13.0f - I);
+
+  // The reverse: split producer elements feeding one arrayed consumer.
+  EntrySignature SplitOut;
+  for (uint32_t I = 0; I != 4; ++I)
+    SplitOut.Elements.push_back(
+        factor(I, SignatureDirection::PatchOutput, 3 - I, 1));
+  EntrySignature ArrayedIn;
+  ArrayedIn.Elements = {factor(0, SignatureDirection::PatchInput, 0, 4)};
+  Links = linkStageElements(SplitOut, SignatureDirection::PatchOutput,
+                            ArrayedIn, SignatureDirection::PatchInput,
+                            "patch constants -> domain");
+  ASSERT_THAT_EXPECTED(Links, Succeeded());
+  From = buildStageStorage(SplitOut, SignatureDirection::PatchOutput, 1);
+  ASSERT_THAT_EXPECTED(From, Succeeded());
+  for (uint32_t I = 0; I != 4; ++I)
+    From->writeFloat(I, 0, 0, 20.0f + I);
+  To = buildStageStorage(ArrayedIn, SignatureDirection::PatchInput, 1,
+                         /*AllInputSystemValuesAreStorageBacked=*/true);
+  ASSERT_THAT_EXPECTED(To, Succeeded());
+  copyLinkedElements(*From, *To, *Links, /*InvocationCount=*/1, {});
+  for (uint32_t Row = 0; Row != 4; ++Row)
+    EXPECT_FLOAT_EQ(To->readFloat(0, 0, 0, Row), 23.0f - Row);
+}
+
 TEST(StageLinkTest, RejectsAConsumerInputWithNoProducer) {
   EntrySignature Producer;
   Producer.Elements = {makeElement(0, SignatureDirection::Output, 0)};

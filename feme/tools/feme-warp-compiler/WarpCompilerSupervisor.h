@@ -37,6 +37,8 @@ struct CompilerJobRequest {
   const std::uint32_t *Words = nullptr;
   std::uint32_t Count = 0;
   bool DXIL = false;
+  /// Hull phase selector forwarded as FeMeWarpCompiledShaderInfo::Phase.
+  std::uint32_t Phase = 0;
   transport::Control Mode = transport::Control::Relocate;
   std::uint32_t Bindings = 0;
   bool Externals = false;

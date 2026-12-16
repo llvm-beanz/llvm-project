@@ -41,6 +41,8 @@ static std::optional<TessellatorDomain> parseDomainAttr(StringRef Attr) {
 static std::optional<TessPartitioning> parsePartitioningAttr(StringRef Attr) {
   if (Attr == "integer")
     return TessPartitioning::Integer;
+  if (Attr == "pow2")
+    return TessPartitioning::Pow2;
   if (Attr == "fractional_odd")
     return TessPartitioning::FractionalOdd;
   if (Attr == "fractional_even")

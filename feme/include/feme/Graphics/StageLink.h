@@ -60,6 +60,12 @@ struct LinkedStageElement {
   /// deterministic zero instead of reading from the (nonexistent)
   /// producer element.
   bool HasProducer = true;
+  /// The producer element's row holding the consumer's first row, and the
+  /// consumer row this link starts at: nonzero only when a Direct3D
+  /// system-value element is arrayed on one side of the link and split
+  /// into per-index elements on the other (see `linkStageElements`).
+  uint32_t SourceFirstRow = 0;
+  uint32_t DestFirstRow = 0;
 };
 
 /// Links every \p ConsumerDir element of \p ConsumerSig accepted by

@@ -1195,6 +1195,8 @@ struct ShaderObject {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   void *Compiled = nullptr;
   FeMeWarpCompiledShaderInfo Info{};
+  // A hull shader's patch-constant function, compiled as its own phase.
+  void *PatchConstant = nullptr;
   std::unique_ptr<ShaderStreamOutput> StreamOutput;
   feme::probe::WarpMemoryReservation StreamOutputCharge{};
 #endif
@@ -1410,27 +1412,39 @@ void createShaderObject(
                    unsigned(Result));
     } else {
       Result = FeMeWarpGetCompilerWorkerPath(WorkerPath.data(), PathCapacity);
-      if (SUCCEEDED(Result)) {
-        FeMeWarpCompilerRequest Request;
-        Request.Words = Args->pShaderCode;
-        Request.Count = Args->pShaderCode[1];
-        Request.Flags = ((Args->pShaderCode[0] >> 4) & 0xf) == 6
-                            ? FeMeWarpCompilerInputDXIL
-                            : 0;
-        Request.WorkerPath = WorkerPath.data();
-        Request.Transfer = feme::probe::transferWarpMemory;
-        Result =
-            FeMeWarpCompileShaderWorker(&Request, &Input.Compiled, &Input.Info);
-      }
     }
+    auto Compile = [&](void **Compiled, FeMeWarpCompiledShaderInfo *Info) {
+      FeMeWarpCompilerRequest Request;
+      Request.Words = Args->pShaderCode;
+      Request.Count = Args->pShaderCode[1];
+      Request.Flags = ((Args->pShaderCode[0] >> 4) & 0xf) == 6
+                          ? FeMeWarpCompilerInputDXIL
+                          : 0;
+      Request.WorkerPath = WorkerPath.data();
+      Request.Transfer = feme::probe::transferWarpMemory;
+      return HRESULT(FeMeWarpCompileShaderWorker(&Request, Compiled, Info));
+    };
 #else
-    auto Compile = ((Args->pShaderCode[0] >> 4) & 0xf) == 6
-                       ? FeMeWarpCompileDXILProgram
-                       : FeMeWarpCompileRawDXBC;
-    Result = Compile(Args->pShaderCode, Args->pShaderCode[1], &Input.Compiled,
-                     &Input.Info);
+    auto Compile = [&](void **Compiled, FeMeWarpCompiledShaderInfo *Info) {
+      auto Function = ((Args->pShaderCode[0] >> 4) & 0xf) == 6
+                          ? FeMeWarpCompileDXILProgram
+                          : FeMeWarpCompileRawDXBC;
+      return HRESULT(
+          Function(Args->pShaderCode, Args->pShaderCode[1], Compiled, Info));
+    };
 #endif
+    if (SUCCEEDED(Result))
+      Result = Compile(&Input.Compiled, &Input.Info);
+    // A hull shader's patch-constant function compiles as a second phase.
+    if (SUCCEEDED(Result) && (Args->pShaderCode[0] >> 16) == 3) {
+      FeMeWarpCompiledShaderInfo PatchInfo{};
+      PatchInfo.Memory = &feme::probe::getWarpCompilerMemoryCallbacks();
+      PatchInfo.Phase = 1;
+      Result = Compile(&Input.PatchConstant, &PatchInfo);
+    }
     if (FAILED(Result)) {
+      if (Input.Compiled)
+        FeMeWarpDestroyCompiledShader(Input.Compiled);
       LastUnsupported.store("pfnCreateShader: FeMe compilation failed");
       reportError(Device, Result);
       return;
@@ -1447,6 +1461,8 @@ void createShaderObject(
     if (FAILED(Result)) {
       if (Input.Compiled)
         FeMeWarpDestroyCompiledShader(Input.Compiled);
+      if (Input.PatchConstant)
+        FeMeWarpDestroyCompiledShader(Input.PatchConstant);
       LastUnsupported.store("pfnCreateGeometryShaderWithStreamOutput");
       reportError(Device, Result);
       return;
@@ -1459,6 +1475,8 @@ void createShaderObject(
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     if (Input.Compiled)
       FeMeWarpDestroyCompiledShader(Input.Compiled);
+    if (Input.PatchConstant)
+      FeMeWarpDestroyCompiledShader(Input.PatchConstant);
 #endif
     reportError(Device, E_INVALIDARG);
     return;
@@ -1501,7 +1519,7 @@ void APIENTRY createStreamOutputShader(
     reportError(Device, E_INVALIDARG);
     return;
   }
-  createShaderObject(Device, &Args->CreateShader, Shader, 0b110, Args);
+  createShaderObject(Device, &Args->CreateShader, Shader, 0b10110, Args);
 }
 
 void APIENTRY destroyShader(D3D12DDI_HDEVICE Device, D3D12DDI_HSHADER Shader) {
@@ -1521,6 +1539,7 @@ void APIENTRY destroyShader(D3D12DDI_HDEVICE Device, D3D12DDI_HSHADER Shader) {
   *Entry = State->Next;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   void *Compiled = State->Compiled;
+  void *PatchConstant = State->PatchConstant;
   if (Compiled) {
     --Owner->LiveCompiledShaders;
     ++CompiledShadersDestroyed;
@@ -1532,6 +1551,8 @@ void APIENTRY destroyShader(D3D12DDI_HDEVICE Device, D3D12DDI_HSHADER Shader) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   if (Compiled)
     FeMeWarpDestroyCompiledShader(Compiled);
+  if (PatchConstant)
+    FeMeWarpDestroyCompiledShader(PatchConstant);
 #endif
 }
 
@@ -2653,15 +2674,19 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
     return E_INVALIDARG;
   if (Pixel && !Pixel->Compiled)
     Pixel = nullptr;
-  bool OtherGraphics = false;
-  for (auto Shader : {Args->hDomainShader, Args->hHullShader}) {
-    if (!Shader.pDrvPrivate)
-      continue;
-    const auto *State = findOwnedShader(Owner, Shader);
-    if (!State)
-      return E_INVALIDARG;
-    OtherGraphics |= State->Compiled != nullptr;
-  }
+  const auto *Hull = findOwnedShader(Owner, Args->hHullShader);
+  const auto *Domain = findOwnedShader(Owner, Args->hDomainShader);
+  if ((Args->hHullShader.pDrvPrivate && !Hull) ||
+      (Args->hDomainShader.pDrvPrivate && !Domain))
+    return E_INVALIDARG;
+  if (Hull && !Hull->Compiled)
+    Hull = nullptr;
+  if (Domain && !Domain->Compiled)
+    Domain = nullptr;
+  bool OtherGraphics = Hull || Domain;
+  if ((Hull && (Hull->Info.Stage != 1 || !Hull->PatchConstant)) ||
+      (Domain && Domain->Info.Stage != 2) || bool(Hull) != bool(Domain))
+    return E_INVALIDARG;
   const auto *Geometry = findOwnedShader(Owner, Args->hGeometryShader);
   if (Args->hGeometryShader.pDrvPrivate && !Geometry)
     return E_INVALIDARG;
@@ -2681,8 +2706,6 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
     return FeMeWarpValidateNormalizedComputeRoot(ComputeShader->Compiled,
                                                  &View);
   }
-  if (OtherGraphics)
-    return E_NOTIMPL;
   // A pipeline without attachments or a pixel stage is vertex-only; one with
   // a pixel stage but no attachments renders only through UAVs.
   // Depth-stencil-only pipelines may omit the pixel stage.
@@ -2699,7 +2722,7 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       (Pixel && Pixel->Info.Stage != 4))
     return E_INVALIDARG;
   if (Layout && Layout->Count && !Pixel && !HasDepth && !Geometry &&
-      !StreamOutput)
+      !StreamOutput && !Hull)
     return E_NOTIMPL;
   // Depth and stencil state and bias only matter with a depth-stencil target.
   if ((!HasDepth && (Depth->Desc.DepthEnable || Depth->Desc.StencilEnable ||
@@ -2719,9 +2742,16 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   case D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE:
     Desc.Topology = 2;
     break;
+  case D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_PATCH:
+    if (!Hull)
+      return E_INVALIDARG;
+    break;
   default:
     return E_NOTIMPL;
   }
+  if (Hull &&
+      Args->PrimitiveTopologyType != D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_PATCH)
+    return E_INVALIDARG;
   if (Raster->Desc.CullMode < D3D12DDI_CULL_MODE_NONE ||
       Raster->Desc.CullMode > D3D12DDI_CULL_MODE_BACK)
     return E_INVALIDARG;
@@ -2757,13 +2787,16 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   Stage = Vertex;
   // Each stage must find its bindings among the parameters visible to it.
   auto View = rootView(*Root);
-  for (const auto *Shader : {Vertex, Geometry, Pixel})
+  for (void *Shader :
+       {Vertex->Compiled, Geometry ? Geometry->Compiled : nullptr,
+        Pixel ? Pixel->Compiled : nullptr, Hull ? Hull->Compiled : nullptr,
+        Hull ? Hull->PatchConstant : nullptr,
+        Domain ? Domain->Compiled : nullptr})
     if (Shader)
-      if (HRESULT Result =
-              FeMeWarpValidateNormalizedComputeRoot(Shader->Compiled, &View);
+      if (HRESULT Result = FeMeWarpValidateNormalizedComputeRoot(Shader, &View);
           FAILED(Result))
         return Result;
-  if (!Pixel && !HasDepth && !Geometry && !StreamOutput)
+  if (!Pixel && !HasDepth && !Geometry && !StreamOutput && !Hull)
     return S_OK;
   for (UINT I = 0; I < Args->NumRenderTargets; ++I)
     if (Args->RTVFormats[I] != DXGI_FORMAT_UNKNOWN &&
@@ -2775,6 +2808,11 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
     Graphics->Graphics = true;
     Graphics->Desc.Raster = Desc;
     Graphics->Desc.GeometryShader = Geometry ? Geometry->Compiled : nullptr;
+    if (Hull) {
+      Graphics->Desc.HullShader = Hull->Compiled;
+      Graphics->Desc.HullPatchConstantShader = Hull->PatchConstant;
+      Graphics->Desc.DomainShader = Domain->Compiled;
+    }
     if (StreamOutput) {
       Graphics->Desc.StreamOutputEntryCount = StreamOutput->Count;
       Graphics->Desc.StreamOutputEntries = StreamOutput->Entries.data();
@@ -3463,7 +3501,9 @@ struct RecordedCommand : RecordedCommandData {
   std::unique_ptr<UAVClear> Clear;
   std::unique_ptr<GraphicsCommand> Graphics;
   // Draws snapshot root bindings per graphics stage.
-  std::array<std::unique_ptr<RecordedCommand>, 3> StageBindings;
+  // Vertex, pixel, geometry, then for patch-list draws the hull
+  // control-point phase, hull patch-constant function and domain stage.
+  std::array<std::unique_ptr<RecordedCommand>, 6> StageBindings;
 
   ~RecordedCommand() {
     releaseDispatchWorkspace(Workspace);
@@ -4783,9 +4823,10 @@ bool visibleTo(const RecordedCommand &Command,
   if (!Command.GraphicsPipeline)
     return false;
   constexpr D3D12DDI_SHADER_VISIBILITY Stages[] = {
-      D3D12DDI_SHADER_VISIBILITY_VERTEX, D3D12DDI_SHADER_VISIBILITY_PIXEL,
-      D3D12DDI_SHADER_VISIBILITY_GEOMETRY};
-  return Command.Stage < 3 && Visibility == Stages[Command.Stage];
+      D3D12DDI_SHADER_VISIBILITY_VERTEX,   D3D12DDI_SHADER_VISIBILITY_PIXEL,
+      D3D12DDI_SHADER_VISIBILITY_GEOMETRY, D3D12DDI_SHADER_VISIBILITY_HULL,
+      D3D12DDI_SHADER_VISIBILITY_HULL,     D3D12DDI_SHADER_VISIBILITY_DOMAIN};
+  return Command.Stage < 6 && Visibility == Stages[Command.Stage];
 }
 
 HRESULT bindingRequirement(const RecordedCommand &Command, UINT Index,
@@ -6477,8 +6518,12 @@ void recordDraw(D3D12DDI_HCOMMANDLIST List, bool Indexed, UINT Count,
     reportObjectError(List, E_INVALIDARG);
     return;
   }
-  // Patch topologies need tessellation, a later W3 slice.
-  switch (State->Graphics.Topology) {
+  bool Patch = State->Graphics.Topology >=
+                   D3D12DDI_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST &&
+               State->Graphics.Topology <=
+                   D3D12DDI_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST;
+  switch (Patch ? D3D12DDI_PRIMITIVE_TOPOLOGY_POINTLIST
+                : State->Graphics.Topology) {
   case D3D12DDI_PRIMITIVE_TOPOLOGY_POINTLIST:
   case D3D12DDI_PRIMITIVE_TOPOLOGY_LINELIST:
   case D3D12DDI_PRIMITIVE_TOPOLOGY_LINESTRIP:
@@ -6511,7 +6556,7 @@ void recordDraw(D3D12DDI_HCOMMANDLIST List, bool Indexed, UINT Count,
   Draw.StartVertexOrIndex = Start;
   Draw.BaseVertex = BaseVertex;
   Draw.StartInstance = StartInstance;
-  for (UINT Stage = 0; Stage != 3 && SUCCEEDED(Result); ++Stage)
+  for (UINT Stage = 0; Stage != (Patch ? 6u : 3u) && SUCCEEDED(Result); ++Stage)
     Result = prepareGraphicsStage(*State, *Command, Stage);
   if (FAILED(Result)) {
     reportRecordingError(State, Result);
@@ -7357,11 +7402,20 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
   const auto *Geometry = Command.StageBindings[2].get();
   if (!Vertex || !Pixel || !Geometry)
     return E_INVALIDARG;
+  const auto *Hull = Command.StageBindings[3].get();
+  const auto *PatchConstant = Command.StageBindings[4].get();
+  const auto *Domain = Command.StageBindings[5].get();
+  UINT StageCount = Hull ? 6 : 3;
+  if (Hull && (!PatchConstant || !Domain))
+    return E_INVALIDARG;
   DispatchWorkspaceAccess VertexAccess(Vertex->Workspace),
-      PixelAccess(Pixel->Workspace), GeometryAccess(Geometry->Workspace);
-  std::array<DispatchBindings, 3> Local;
-  std::array<const FeMeWarpDispatchDesc *, 3> Stages{};
-  for (UINT Stage = 0; Stage != 3; ++Stage) {
+      PixelAccess(Pixel->Workspace), GeometryAccess(Geometry->Workspace),
+      HullAccess(Hull ? Hull->Workspace : nullptr),
+      PatchConstantAccess(PatchConstant ? PatchConstant->Workspace : nullptr),
+      DomainAccess(Domain ? Domain->Workspace : nullptr);
+  std::array<DispatchBindings, 6> Local;
+  std::array<const FeMeWarpDispatchDesc *, 6> Stages{};
+  for (UINT Stage = 0; Stage != StageCount; ++Stage) {
     const auto *Stored = Command.StageBindings[Stage].get();
     auto &Prepared =
         Stored->Workspace ? Stored->Workspace->Prepared : Local[Stage];
@@ -7378,6 +7432,9 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
   Desc.VertexBindings = Stages[0];
   Desc.PixelBindings = Stages[1];
   Desc.GeometryBindings = Stages[2];
+  Desc.HullBindings = Stages[3];
+  Desc.HullPatchConstantBindings = Stages[4];
+  Desc.DomainBindings = Stages[5];
   Result = FeMeWarpDrawGraphics(Draw.Pipeline, &Desc);
   for (const auto &Stage : Staged) {
     size_t SliceBytes = size_t(Stage.RowBytes) * Stage.Height;

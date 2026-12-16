@@ -112,13 +112,17 @@ feme::SignatureSystemValue getSystemValue(DXILSemanticKind Kind) {
     return feme::SignatureSystemValue::Depth;
   case DXILSemanticKind::StencilRef:
     return feme::SignatureSystemValue::StencilRef;
-  case DXILSemanticKind::Arbitrary:
+  case DXILSemanticKind::TessFactor:
+    return feme::SignatureSystemValue::TessFactorEdge;
+  case DXILSemanticKind::InsideTessFactor:
+    return feme::SignatureSystemValue::TessFactorInside;
   case DXILSemanticKind::OutputControlPointID:
+    return feme::SignatureSystemValue::OutputControlPointID;
   case DXILSemanticKind::DomainLocation:
+    return feme::SignatureSystemValue::DomainLocation;
+  case DXILSemanticKind::Arbitrary:
   case DXILSemanticKind::InnerCoverage:
   case DXILSemanticKind::Target:
-  case DXILSemanticKind::TessFactor:
-  case DXILSemanticKind::InsideTessFactor:
   case DXILSemanticKind::Barycentrics:
   case DXILSemanticKind::ShadingRate:
   case DXILSemanticKind::CullPrimitive:

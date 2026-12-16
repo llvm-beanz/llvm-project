@@ -6,6 +6,7 @@ set(LLVM_LINK_COMPONENTS
 
 add_feme_unittest(FeMeGraphicsTests
   AmplificationDispatchTest.cpp
+  D3DTessellatorTest.cpp
   DomainInvocationsTest.cpp
   ExecutorTest.cpp
   GeometryInputsTest.cpp

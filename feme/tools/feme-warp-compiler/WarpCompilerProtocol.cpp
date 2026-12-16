@@ -42,7 +42,8 @@ bool feme::warp::transport::validCompilerComputeInfo(
       Info.BridgeVersion != FeMeWarpCompilerBridgeVersion || !ArtifactVersion ||
       Info.ArtifactVersion != ArtifactVersion ||
       Info.Stage != unsigned(feme::ShaderStage::Compute) || !WaveSize ||
-      Info.WaveSize != WaveSize || Info.HasNativeEntry != 1 || Info.Memory)
+      Info.WaveSize != WaveSize || Info.HasNativeEntry != 1 || Info.Memory ||
+      Info.Phase)
     return false;
   std::uint32_t Threads = 1;
   for (unsigned I = 0; I != 3; ++I) {
@@ -59,7 +60,7 @@ std::optional<feme::ShaderStage>
 feme::warp::transport::compilerProgramStage(std::uint32_t FirstWord,
                                             bool DXIL) {
   auto Kind = FirstWord >> 16;
-  if (Kind > 5 || (DXIL && Kind != 0 && Kind != 1 && Kind != 2 && Kind != 5))
+  if (Kind > 5)
     return std::nullopt;
   constexpr std::array Stages{
       feme::ShaderStage::Fragment, feme::ShaderStage::Vertex,
@@ -78,7 +79,8 @@ bool feme::warp::transport::validCompilerStageInfo(
       Info.BridgeVersion != FeMeWarpCompilerBridgeVersion || !ArtifactVersion ||
       Info.ArtifactVersion != ArtifactVersion ||
       Info.Stage != unsigned(Expected) || !WaveSize ||
-      Info.WaveSize != WaveSize || Info.HasNativeEntry != 1 || Info.Memory)
+      Info.WaveSize != WaveSize || Info.HasNativeEntry != 1 || Info.Memory ||
+      Info.Phase)
     return false;
   for (auto Dimension : Info.GroupSize)
     if (Dimension)

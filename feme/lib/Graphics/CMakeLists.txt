@@ -13,6 +13,7 @@ add_feme_library(FeMeGraphicsRuntime
 add_feme_library(FeMeGraphics
   PARTIAL_SOURCES_INTENDED
   AmplificationDispatch.cpp
+  D3DTessellator.cpp
   DomainInvocations.cpp
   Executor.cpp
   Geometry.cpp

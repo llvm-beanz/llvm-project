@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 32;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 33;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -61,6 +61,9 @@ struct FeMeWarpCompiledShaderInfo {
   std::uint32_t GroupSize[3] = {};
   /// Optional input-only callbacks for retained compiler storage admission.
   const FeMeWarpMemoryCallbacks *Memory = nullptr;
+  /// Input-only hull phase selector: 0 the control-point phase, 1 the
+  /// patch-constant function. Must be zero for other stages; reset on output.
+  std::uint32_t Phase = 0;
 };
 
 /// Owned shader requirements, enumerated without borrowing compiler storage.
@@ -223,6 +226,13 @@ struct FeMeWarpGraphicsPipelineDesc {
   float SlopeScaledDepthBias = 0.0f;
   /// Optional borrowed geometry shader, retained by the pipeline.
   void *GeometryShader = nullptr;
+  /// Optional borrowed hull shader phases (control-point phase and
+  /// patch-constant function, compiled with Phase 0 and 1) and domain
+  /// shader, retained by the pipeline. All three or none; with them, draws
+  /// use a D3D_PRIMITIVE_TOPOLOGY_*_CONTROL_POINT_PATCHLIST topology.
+  void *HullShader = nullptr;
+  void *HullPatchConstantShader = nullptr;
+  void *DomainShader = nullptr;
   /// Stream output from the last pre-rasterization stage. RasterizedStream
   /// is D3D12's, with FeMeWarpNoRasterizedStream rasterizing nothing.
   std::uint32_t StreamOutputEntryCount = 0;
@@ -330,6 +340,11 @@ struct FeMeWarpDrawDesc {
   const struct FeMeWarpDispatchDesc *VertexBindings = nullptr;
   const struct FeMeWarpDispatchDesc *PixelBindings = nullptr;
   const struct FeMeWarpDispatchDesc *GeometryBindings = nullptr;
+  /// The hull shader's two phases share HULL visibility but each has its
+  /// own resource layout.
+  const struct FeMeWarpDispatchDesc *HullBindings = nullptr;
+  const struct FeMeWarpDispatchDesc *HullPatchConstantBindings = nullptr;
+  const struct FeMeWarpDispatchDesc *DomainBindings = nullptr;
   /// Stream-output targets of a pipeline with a stream-output declaration,
   /// and optional per-stream counters (four entries) added into.
   FeMeWarpStreamOutputTarget StreamOutputTargets[4] = {};
@@ -560,8 +575,9 @@ FeMeWarpRetainGraphicsPipeline(void *Pipeline, void **Retained);
 FEME_WARP_COMPILER_API void FeMeWarpDestroyGraphicsPipeline(void *Pipeline);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpDrawGraphics(void *Pipeline, const FeMeWarpDrawDesc *Desc);
-/// Stage 0 is the vertex shader, 1 the pixel shader and 2 the geometry shader
-/// of a graphics pipeline. Return S_FALSE at the end.
+/// Stage 0 is the vertex shader, 1 the pixel shader, 2 the geometry shader,
+/// 3 the hull control-point phase, 4 the hull patch-constant function and 5
+/// the domain shader of a graphics pipeline. Return S_FALSE at the end.
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpGetGraphicsBindingRequirement(void *Pipeline, std::uint32_t Stage,
                                       std::uint32_t Index,

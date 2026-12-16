@@ -204,8 +204,7 @@ bool testCompilerComputeInfo() {
   for (unsigned Kind = 0; Kind < Stages.size(); ++Kind) {
     auto Stage = Stages[Kind];
     Good &= compilerProgramStage(Kind << 16, false) == Stage;
-    Good &= compilerProgramStage(Kind << 16, true) ==
-            ((Kind <= 2 || Kind == 5) ? std::optional(Stage) : std::nullopt);
+    Good &= compilerProgramStage(Kind << 16, true) == Stage;
     Info = Valid;
     Info.Stage = unsigned(Stage);
     std::fill(std::begin(Info.GroupSize), std::end(Info.GroupSize),
@@ -216,6 +215,11 @@ bool testCompilerComputeInfo() {
     Good &=
         !validCompilerStageInfo(Info, feme::cpu::ArtifactAbiVersion, 4, Stage);
     Info.Memory = nullptr;
+    // The hull phase selector is an input only.
+    Info.Phase = 1;
+    Good &=
+        !validCompilerStageInfo(Info, feme::cpu::ArtifactAbiVersion, 4, Stage);
+    Info.Phase = 0;
     Info.Stage = unsigned(feme::ShaderStage::Library);
     Good &=
         !validCompilerStageInfo(Info, feme::cpu::ArtifactAbiVersion, 4, Stage);
@@ -229,7 +233,7 @@ bool testCompilerComputeInfo() {
   Good &= !compilerProgramStage(6u << 16, false) &&
           !compilerProgramStage(UINT32_MAX, true);
   std::printf("Worker stage info kinds=6 identity=1 compute-strict=1 "
-              "public-groups=1 callback-free=1: %s\n",
+              "public-groups=1 phase-input=1 callback-free=1: %s\n",
               Good ? "PASS" : "FAIL");
   return Good;
 }
@@ -5340,7 +5344,7 @@ bool testCompilerService(const std::uint32_t *Words, std::uint32_t Count,
   ServiceExit = reinterpret_cast<decltype(ServiceExit)>(SavedExit);
   bool Good = true;
   for (unsigned Case = 0; Case < 5; ++Case) {
-    CompilerComputeRequest Request{Words, Count, DXIL, Path, Transfer};
+    CompilerComputeRequest Request{Words, Count, DXIL, 0, Path, Transfer};
     Admission StateAdmission;
     auto Memory = StateAdmission.callbacks();
     StateAdmission.Request = &Request;
@@ -5470,7 +5474,7 @@ bool testCompilerService(const std::uint32_t *Words, std::uint32_t Count,
     Good &= Passed;
   }
   auto CompileOnce = [&] {
-    CompilerComputeRequest Request{Words, Count, DXIL, Path, Transfer};
+    CompilerComputeRequest Request{Words, Count, DXIL, 0, Path, Transfer};
     auto Memory = feme::probe::getWarpMemoryCallbacks();
     FeMeWarpCompiledShaderInfo Info;
     Info.Memory = &Memory;

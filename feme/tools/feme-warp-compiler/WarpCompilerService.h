@@ -22,6 +22,8 @@ struct CompilerStageRequest {
   const std::uint32_t *Words = nullptr;
   std::uint32_t Count = 0;
   bool DXIL = false;
+  /// Hull phase selector; see FeMeWarpCompiledShaderInfo::Phase.
+  std::uint32_t Phase = 0;
   const wchar_t *WorkerPath = nullptr;
   CompilerMemoryTransferCallback Transfer = nullptr;
   std::uint32_t TimeoutMs = 30000;

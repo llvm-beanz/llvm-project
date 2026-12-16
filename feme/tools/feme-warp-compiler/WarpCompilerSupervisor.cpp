@@ -404,6 +404,7 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
   auto &M = *new (Shared.Data) Message;
   M.Words = Count;
   M.DXIL = DXIL;
+  M.Info.Phase = Config.Phase;
   M.Bindings = Bindings;
   M.Externals = Externals;
   M.Mode = Mode;
@@ -856,6 +857,7 @@ HRESULT runPersistentImpl(CompilerArtifact &Artifact,
   auto &M = *new (Shared.Data) Message;
   M.Words = Count;
   M.DXIL = Config.DXIL;
+  M.Info.Phase = Config.Phase;
   M.Bindings = Config.Bindings;
   M.Externals = Config.Externals;
   M.Mode = Config.Mode;

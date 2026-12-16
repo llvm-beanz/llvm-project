@@ -18,6 +18,7 @@
 #include "llvm/ADT/bit.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/raw_ostream.h"
@@ -38,6 +39,8 @@ namespace {
 enum EntryPropTag : unsigned {
   ShaderFlagsTag = 0,
   GSStateTag = 1,
+  DSStateTag = 2,
+  HSStateTag = 3,
   NumThreadsTag = 4,
   ShaderKindTag = 8,
   WaveSizeTag = 11,
@@ -209,6 +212,67 @@ void applyGeometryState(Function &F, const MDNode *State) {
                 std::to_string(64 - llvm::countl_zero(*StreamMask)));
 }
 
+/// Returns the value of tag \p Tag in an entry's flat property list.
+const Metadata *findEntryProp(const MDNode *Props, unsigned Tag) {
+  if (!Props)
+    return nullptr;
+  for (unsigned I = 0, E = Props->getNumOperands(); I + 1 < E; I += 2)
+    if (getMDInt(Props->getOperand(I)) == Tag)
+      return Props->getOperand(I + 1);
+  return nullptr;
+}
+
+/// The `feme.tessellation.domain` spelling of a DXIL `TessellatorDomain`.
+std::optional<StringRef> getTessellationDomainName(uint64_t Domain) {
+  switch (Domain) {
+  case 1:
+    return StringRef("isoline");
+  case 2:
+    return StringRef("triangle");
+  case 3:
+    return StringRef("quad");
+  default:
+    return std::nullopt;
+  }
+}
+
+/// Records DXIL's hull-shader state tuple (`kDxilHSStateTag`: patch-constant
+/// function, input and output control point counts, domain, partitioning,
+/// output primitive, max tessellation factor) as the `feme.tessellation.*`
+/// attributes `feme::graphics::getTessellationState` reads back, on both
+/// \p F and the patch-constant function, which is returned.
+Function *applyHullState(Function &F, const MDNode *State) {
+  if (!State || State->getNumOperands() != 7)
+    return nullptr;
+  const auto *PCMD = dyn_cast_or_null<ConstantAsMetadata>(State->getOperand(0));
+  auto *PatchConstant = PCMD ? dyn_cast<Function>(PCMD->getValue()) : nullptr;
+  std::optional<uint64_t> OutputPoints = getMDInt(State->getOperand(2));
+  std::optional<uint64_t> Domain = getMDInt(State->getOperand(3));
+  std::optional<uint64_t> Partitioning = getMDInt(State->getOperand(4));
+  std::optional<uint64_t> Primitive = getMDInt(State->getOperand(5));
+  if (!PatchConstant || PatchConstant == &F || PatchConstant->isDeclaration() ||
+      !OutputPoints || !Domain || !Partitioning || !Primitive)
+    return nullptr;
+  std::optional<StringRef> DomainName = getTessellationDomainName(*Domain);
+  constexpr StringLiteral PartitioningNames[] = {
+      "", "integer", "pow2", "fractional_odd", "fractional_even"};
+  constexpr StringLiteral PrimitiveNames[] = {"", "point", "line",
+                                              "triangle_cw", "triangle_ccw"};
+  if (!DomainName || !*Partitioning || *Partitioning > 4 || !*Primitive ||
+      *Primitive > 4)
+    return nullptr;
+  for (Function *Phase : {&F, PatchConstant}) {
+    Phase->addFnAttr("feme.tessellation.domain", *DomainName);
+    Phase->addFnAttr("feme.tessellation.partitioning",
+                     PartitioningNames[*Partitioning]);
+    Phase->addFnAttr("feme.tessellation.output_primitive",
+                     PrimitiveNames[*Primitive]);
+    Phase->addFnAttr("feme.tessellation.output_control_points",
+                     std::to_string(*OutputPoints));
+  }
+  return PatchConstant;
+}
+
 /// Applies the `hlsl.*` function attributes described by an entry point's
 /// flat tag/value property list \p Props to \p F, records its root
 /// signature bytes (if any -- see `feme::dxil::setRootSignature`), and
@@ -376,6 +440,110 @@ void appendUnpackedGeometryInputs(const Module &M, feme::EntrySignature &Sig) {
          feme::SignatureSystemValue::InvocationID);
 }
 
+/// Whether \p F calls a `dx.op.<Name>.*` overload.
+bool callsDXOp(const Function &F, StringRef Name) {
+  for (const Function &Callee : F.getParent()->functions())
+    if (Callee.isDeclaration() && Callee.getName().starts_with(Name))
+      for (const User *U : Callee.users())
+        if (const auto *CI = dyn_cast<CallInst>(U);
+            CI && CI->getFunction() == &F)
+          return true;
+  return false;
+}
+
+/// Appends an unpacked input element carrying system value \p SV, which
+/// DXIL reads through a dedicated op rather than LoadInput.
+void appendUnpackedInput(
+    feme::EntrySignature &Sig, StringRef Semantic,
+    feme::SignatureSystemValue SV,
+    feme::SignatureComponentType Type = feme::SignatureComponentType::UInt,
+    uint32_t Components = 1) {
+  uint32_t NextID = 0;
+  for (const feme::SignatureElement &E : Sig.Elements)
+    NextID = std::max(NextID, E.ElementID + 1);
+  feme::SignatureElement Elt;
+  Elt.ElementID = NextID;
+  Elt.Direction = feme::SignatureDirection::Input;
+  Elt.SemanticName = Semantic.str();
+  Elt.SystemValue = SV;
+  Elt.ComponentType = Type;
+  Elt.ComponentCount = Components;
+  Elt.Interpolation = feme::SignatureInterpolationMode::Flat;
+  Sig.Elements.push_back(std::move(Elt));
+}
+
+/// The domain-stage counterpart: SV_DomainLocation (\p Components wide) and
+/// SV_PrimitiveID are read through the DomainLocation/PrimitiveID ops. The
+/// appended elements follow every DXIL-numbered input row.
+void appendUnpackedDomainInputs(const Module &M, feme::EntrySignature &Sig,
+                                uint32_t Components) {
+  for (const Function &F : M)
+    if (!F.isDeclaration() &&
+        feme::getShaderStage(F) == std::optional(feme::ShaderStage::Domain)) {
+      if (callsDXOp(F, "dx.op.domainLocation."))
+        appendUnpackedInput(Sig, "SV_DomainLocation",
+                            feme::SignatureSystemValue::DomainLocation,
+                            feme::SignatureComponentType::Float, Components);
+      if (callsDXOp(F, "dx.op.primitiveID."))
+        appendUnpackedInput(Sig, "SV_PrimitiveID",
+                            feme::SignatureSystemValue::PrimitiveID);
+      return;
+    }
+}
+
+/// Splits a DXIL hull entry's signature between its two phases, which
+/// FeMe compiles as separate `ShaderStage::Hull` entries: the control-point
+/// phase \p ControlPoint keeps the input and output rows, and the
+/// patch-constant function \p PatchConstant, renamed
+/// `<entry>.patchconstant`, reads the input patch (`FromInputPatch`) and the
+/// completed output patch as inputs and writes the patch-constant rows. Each
+/// phase's signature keeps DXIL's per-list row order, which
+/// `CanonicalizeStagePass` resolves DXIL signature IDs through.
+void raiseHullPhases(Function &ControlPoint, Function &PatchConstant,
+                     const feme::EntrySignature &Sig) {
+  feme::EntrySignature Control, Patch;
+  for (feme::SignatureDirection Dir :
+       {feme::SignatureDirection::Input, feme::SignatureDirection::Output})
+    for (const feme::SignatureElement &E : Sig.Elements)
+      if (E.Direction == Dir) {
+        Control.Elements.push_back(E);
+        Control.Elements.back().ElementID = Control.Elements.size() - 1;
+      }
+  if (callsDXOp(ControlPoint, "dx.op.outputControlPointID."))
+    appendUnpackedInput(Control, "SV_OutputControlPointID",
+                        feme::SignatureSystemValue::OutputControlPointID);
+  if (callsDXOp(ControlPoint, "dx.op.primitiveID."))
+    appendUnpackedInput(Control, "SV_PrimitiveID",
+                        feme::SignatureSystemValue::PrimitiveID);
+
+  for (feme::SignatureDirection Dir :
+       {feme::SignatureDirection::Input, feme::SignatureDirection::Output,
+        feme::SignatureDirection::PatchOutput})
+    for (const feme::SignatureElement &E : Sig.Elements)
+      if (E.Direction == Dir) {
+        feme::SignatureElement Elt = E;
+        Elt.ElementID = Patch.Elements.size();
+        if (Dir != feme::SignatureDirection::PatchOutput) {
+          Elt.Direction = feme::SignatureDirection::Input;
+          Elt.FromInputPatch = Dir == feme::SignatureDirection::Input;
+        }
+        Patch.Elements.push_back(std::move(Elt));
+      }
+  if (callsDXOp(PatchConstant, "dx.op.primitiveID."))
+    appendUnpackedInput(Patch, "SV_PrimitiveID",
+                        feme::SignatureSystemValue::PrimitiveID);
+
+  PatchConstant.setName(ControlPoint.getName() + ".patchconstant");
+  PatchConstant.setLinkage(GlobalValue::ExternalLinkage);
+  PatchConstant.addFnAttr("hlsl.shader", "hull");
+  feme::setShaderStage(PatchConstant, feme::ShaderStage::Hull);
+  if (MDNode *Root =
+          ControlPoint.getMetadata(feme::dxil::getRootSignatureMDKind()))
+    PatchConstant.setMetadata(feme::dxil::getRootSignatureMDKind(), Root);
+  feme::dxil::setEntrySignature(ControlPoint, Control);
+  feme::dxil::setEntrySignature(PatchConstant, Patch);
+}
+
 } // namespace
 
 PreservedAnalyses MetadataRaisingPass::run(Module &M, ModuleAnalysisManager &) {
@@ -441,6 +609,37 @@ PreservedAnalyses MetadataRaisingPass::run(Module &M, ModuleAnalysisManager &) {
         appendUnpackedFragmentInputs(M, Sig);
       if (*Stage == feme::ShaderStage::Geometry)
         appendUnpackedGeometryInputs(M, Sig);
+      if (*Stage == feme::ShaderStage::Hull) {
+        Function *PatchConstant = applyHullState(
+            *F, dyn_cast_or_null<MDNode>(findEntryProp(
+                    dyn_cast_or_null<MDNode>(Entry->getOperand(4).get()),
+                    HSStateTag)));
+        if (!PatchConstant) {
+          M.getContext().emitError("feme-dxil-raise-metadata: hull entry '" +
+                                   F->getName() +
+                                   "' has no valid hull-shader state");
+          continue;
+        }
+        raiseHullPhases(*F, *PatchConstant, Sig);
+        continue;
+      }
+      if (*Stage == feme::ShaderStage::Domain) {
+        const auto *State = dyn_cast_or_null<MDNode>(findEntryProp(
+            dyn_cast_or_null<MDNode>(Entry->getOperand(4).get()), DSStateTag));
+        std::optional<uint64_t> Domain = State && State->getNumOperands() == 2
+                                             ? getMDInt(State->getOperand(0))
+                                             : std::nullopt;
+        std::optional<StringRef> DomainName =
+            Domain ? getTessellationDomainName(*Domain) : std::nullopt;
+        if (!DomainName) {
+          M.getContext().emitError("feme-dxil-raise-metadata: domain entry '" +
+                                   F->getName() +
+                                   "' has no valid domain-shader state");
+          continue;
+        }
+        F->addFnAttr("feme.tessellation.domain", *DomainName);
+        appendUnpackedDomainInputs(M, Sig, *Domain == 2 ? 3 : 2);
+      }
       feme::dxil::setEntrySignature(*F, Sig);
     }
   }
