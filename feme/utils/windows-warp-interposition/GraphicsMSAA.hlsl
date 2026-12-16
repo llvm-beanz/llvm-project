@@ -132,3 +132,22 @@ Texture2DMSArray<float4> ArraySource : register(t0);
   for (uint S = 0; S < SampleCount; ++S)
     Samples[1 + S] = float4(Source.GetSamplePosition(S), 0, 0);
 }
+
+// The render target's sample count and the position of the shaded sample,
+// and whether an index past the count reads (0, 0).
+float4 TargetPositionPS(PlainOut In, uint Index : SV_SampleIndex) : SV_Target {
+  uint N = GetRenderTargetSampleCount();
+  float2 P = GetRenderTargetSamplePosition(Index);
+  float2 Past = GetRenderTargetSamplePosition(Index + N);
+  return float4(P, float(N), abs(Past.x) + abs(Past.y));
+}
+
+// Integer colors straight from the vertex color.
+uint4 UintPS(PlainOut In) : SV_Target { return uint4(In.C); }
+int4 SintPS(PlainOut In) : SV_Target { return int4(In.C); }
+// Pixel-rate sample count and positions of the first and last samples.
+float4 TargetCenterPS(PlainOut In) : SV_Target {
+  uint N = GetRenderTargetSampleCount();
+  return float4(GetRenderTargetSamplePosition(0),
+                GetRenderTargetSamplePosition(N - 1).x, float(N));
+}

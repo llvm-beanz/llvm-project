@@ -1005,9 +1005,10 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     if (isInterleavedDepthStencil(Args->Format) &&
         (Is3D || (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
       return E_INVALIDARG;
-    // Conventional draws write only linear, single-plane color storage.
+    // Conventional draws write only linear color storage, including the
+    // planes of planar video formats.
     if ((Args->Flags & D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET) &&
-        (Planar || Block > 1 || BlockWidth > 1 ||
+        (Block > 1 || BlockWidth > 1 ||
          isInterleavedDepthStencil(Args->Format)))
       return E_NOTIMPL;
     // Depth-stencil targets are 2D depth-family textures in implicit storage;
@@ -2913,6 +2914,7 @@ HRESULT WarpBufferAccess::imageView(
                             ? FeMeWarpImageDimension::Texture2DMSArray
                             : FeMeWarpImageDimension::Texture2DMS;
       Image.SampleCount = Desc.SampleDesc.Count;
+      Image.CenterSamples = Desc.SampleDesc.Quality == WarpCenterSamplePattern;
     }
     Image.Data =
         static_cast<unsigned char *>(Entry->Heap->Memory) + Entry->Offset;

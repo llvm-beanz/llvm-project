@@ -992,7 +992,7 @@ Value *lowerFragmentInterpolateAt(CallInst &CI, StageOpKind Kind,
       Value *RuleEntry = Builder.CreateInBoundsGEP(
           ArrayType::get(F32Ty, 2),
           Builder.CreateBitCast(FEnv.SamplePositions, PtrTy),
-          Builder.getInt32(FemeFragmentSampleTableSize - 1));
+          Builder.getInt32(FemeFragmentSampleRuleEntry));
       Value *UseD3D = Builder.CreateFCmpONE(
           Builder.CreateLoad(F32Ty,
                              Builder.CreateInBoundsGEP(
@@ -1079,6 +1079,65 @@ Value *lowerFragmentInterpolateAt(CallInst &CI, StageOpKind Kind,
     }
     LaneResult = Builder.CreateSelect(Active, LaneResult,
                                       Constant::getNullValue(ScalarTy));
+    Result =
+        Builder.CreateInsertElement(Result, LaneResult, Builder.getInt32(Lane));
+  }
+  return Result;
+}
+
+/// Lowers `TargetSamplePosition` (the offset of a pixel's sample from its
+/// center, read from `FEnv.SamplePositions`'s entry for the lane's 2x2-grid
+/// pixel, or 0 past the targets' count) and `TargetSampleCount` (the count
+/// entry) for the whole wave.
+Value *lowerFragmentTargetSample(CallInst &CI, StageOpKind Kind,
+                                 const WaveBodyEnv &WEnv,
+                                 const FragmentStageEnv &FEnv) {
+  IRBuilder<> Builder(&CI);
+  Type *F32Ty = Builder.getFloatTy();
+  Type *PairTy = ArrayType::get(F32Ty, 2);
+  unsigned WaveSize = cast<FixedVectorType>(CI.getType())->getNumElements();
+  auto LoadEntry = [&](Value *Entry, unsigned Component) {
+    return Builder.CreateLoad(
+        F32Ty, Builder.CreateInBoundsGEP(PairTy, FEnv.SamplePositions,
+                                         {Entry, Builder.getInt32(Component)}));
+  };
+  Value *Count = Builder.CreateFPToUI(
+      LoadEntry(Builder.getInt32(FemeFragmentSampleCountEntry), 0),
+      Builder.getInt32Ty());
+  if (Kind == StageOpKind::TargetSampleCount)
+    return Builder.CreateVectorSplat(WaveSize, Count);
+  Value *Result = PoisonValue::get(CI.getType());
+  for (unsigned Lane = 0; Lane != WaveSize; ++Lane) {
+    Value *InvocationIndex =
+        getFlatInvocationIndex(Builder, WEnv, WaveSize, Lane);
+    auto GridBit = [&](unsigned Axis) {
+      Value *Frag = loadFragmentPositionComponent(Builder, FEnv.Invocations,
+                                                  InvocationIndex, Lane, Axis);
+      return Builder.CreateAnd(
+          Builder.CreateFPToSI(
+              Builder.CreateUnaryIntrinsic(Intrinsic::floor, Frag),
+              Builder.getInt32Ty()),
+          Builder.getInt32(1));
+    };
+    Value *GridPixel =
+        Builder.CreateAdd(GridBit(0), Builder.CreateShl(GridBit(1), 1));
+    Value *Sample = Builder.CreateZExtOrTrunc(
+        extractLaneOrScalar(Builder, CI.getArgOperand(0), Lane),
+        Builder.getInt32Ty());
+    Value *Axis = Builder.CreateZExtOrTrunc(
+        extractLaneOrScalar(Builder, CI.getArgOperand(1), Lane),
+        Builder.getInt32Ty());
+    Value *Valid = Builder.CreateICmpULT(Sample, Count);
+    Value *Entry = Builder.CreateAdd(
+        Builder.CreateShl(GridPixel, 4),
+        Builder.CreateSelect(Valid, Sample, Builder.getInt32(0)));
+    Value *Position = Builder.CreateLoad(
+        F32Ty, Builder.CreateInBoundsGEP(
+                   PairTy, FEnv.SamplePositions,
+                   {Entry, Builder.CreateAnd(Axis, Builder.getInt32(1))}));
+    Value *LaneResult = Builder.CreateSelect(
+        Valid, Builder.CreateFSub(Position, ConstantFP::get(F32Ty, 0.5)),
+        ConstantFP::get(F32Ty, 0.0));
     Result =
         Builder.CreateInsertElement(Result, LaneResult, Builder.getInt32(Lane));
   }
@@ -1302,6 +1361,13 @@ bool lowerFragmentStageOps(Function &F) {
           lowerFragmentInterpolateAt(*CI, Kind, *Elt, *WEnv, *FEnv);
       if (!Lowered)
         return false;
+      CI->replaceAllUsesWith(Lowered);
+      CI->eraseFromParent();
+      break;
+    }
+    case StageOpKind::TargetSamplePosition:
+    case StageOpKind::TargetSampleCount: {
+      Value *Lowered = lowerFragmentTargetSample(*CI, Kind, *WEnv, *FEnv);
       CI->replaceAllUsesWith(Lowered);
       CI->eraseFromParent();
       break;

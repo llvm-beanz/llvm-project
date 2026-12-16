@@ -346,7 +346,34 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig,
     CI.eraseFromParent();
     return true;
   });
-
+  Changed |=
+      forEachDXOpCall(F, 76, [](CallInst &CI) { // RenderTargetGetSamplePosition
+        if (CI.arg_size() != 2)
+          return false;
+        SmallVector<ExtractValueInst *, 2> Extracts;
+        for (User *U : CI.users()) {
+          auto *EV = dyn_cast<ExtractValueInst>(U);
+          if (!EV || EV->getNumIndices() != 1 || EV->getIndices()[0] > 1)
+            return false;
+          Extracts.push_back(EV);
+        }
+        IRBuilder<> B(&CI);
+        Value *Sample = toI32(B, CI.getArgOperand(1));
+        for (ExtractValueInst *EV : Extracts) {
+          EV->replaceAllUsesWith(
+              createStageTargetSamplePosition(B, Sample, EV->getIndices()[0]));
+          EV->eraseFromParent();
+        }
+        CI.eraseFromParent();
+        return true;
+      });
+  Changed |=
+      forEachDXOpCall(F, 77, [](CallInst &CI) { // RenderTargetGetSampleCount
+        IRBuilder<> B(&CI);
+        CI.replaceAllUsesWith(createStageTargetSampleCount(B));
+        CI.eraseFromParent();
+        return true;
+      });
   auto raiseEval = [&](CallInst &CI, StageOpKind Kind, unsigned ExpectedArgs) {
     if (CI.arg_size() != ExpectedArgs)
       return false;

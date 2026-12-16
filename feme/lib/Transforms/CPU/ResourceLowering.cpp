@@ -959,6 +959,20 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
     if (!CI)
       continue;
     Intrinsic::ID ID = getIntrinsicID(CI);
+    if (Function *Callee = CI->getCalledFunction();
+        Callee &&
+        Callee->getName().starts_with("feme.dx.resource.samplepattern.")) {
+      auto *Image = dyn_cast<CallInst>(CI->getArgOperand(0));
+      if (!Image ||
+          getIntrinsicID(Image) != Intrinsic::dx_resource_handlefromheap)
+        continue;
+      IRBuilder<> Builder(CI);
+      CI->replaceAllUsesWith(
+          createQuerySamplePattern(Builder, Env, Image->getArgOperand(0)));
+      CI->eraseFromParent();
+      Changed = true;
+      continue;
+    }
     if (isSupportedDXILGetDimensions(*CI)) {
       IRBuilder<> Builder(CI);
       auto *Image = cast<CallInst>(CI->getArgOperand(0));

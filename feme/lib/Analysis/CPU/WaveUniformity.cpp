@@ -128,6 +128,8 @@ ValueUniformity WaveTTIImpl::getValueUniformity(const Value *V) const {
       case StageOpKind::TaskPayloadLoad:
       case StageOpKind::TaskPayloadAtomicRMW:
       case StageOpKind::TaskPayloadAtomicCmpXchg:
+      case StageOpKind::TargetSamplePosition:
+      case StageOpKind::TargetSampleCount:
         return ValueUniformity::NeverUniform;
       case StageOpKind::OutputStore:
       case StageOpKind::Discard:

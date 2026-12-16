@@ -150,7 +150,8 @@ enum class StageOpKind : uint8_t {
   /// `descriptorset_random`'s own CTS coverage of integer-format input
   /// attachments disproved (see FragmentWrapper.cpp's
   /// `lowerFragmentSubpassLoad`, which now branches on the actual result
-  /// type to pick `feme::cpu::createLoad2D` vs `createLoad2DI32`). \c sample (roadmap
+  /// type to pick `feme::cpu::createLoad2D` vs `createLoad2DI32`). \c sample
+  /// (roadmap
   /// F8c) selects which sample of a multisampled attachment to read,
   /// always a constant `0` for a single-sample one -- GLSL's plain
   /// `subpassInput`'s implicit form has no sample of its own to name, so
@@ -250,6 +251,15 @@ enum class StageOpKind : uint8_t {
   /// `feme::spirv::EmitMeshTasksEXTConversionPattern`'s own comment
   /// (SPIRVToLLVMPatterns.cpp).
   EmitMeshTasks,
+  /// `feme.stage.target.sample.position(sample, axis) -> float`: a pixel
+  /// shader's `GetRenderTargetSamplePosition` (DXIL op 76), the bound
+  /// targets' sample `sample`'s offset from the pixel center in pixels
+  /// along `axis` (0 = x, 1 = y), or 0 for an index past the count.
+  TargetSamplePosition,
+  /// `feme.stage.target.sample.count() -> i32`: a pixel shader's
+  /// `GetRenderTargetSampleCount` (DXIL op 77), the bound targets' sample
+  /// count.
+  TargetSampleCount,
   // Keep last: the number of stage op kinds, for range checks.
   NumStageOpKinds,
 };
@@ -491,6 +501,16 @@ llvm::CallInst *createStageEmitMeshTasks(llvm::IRBuilderBase &B,
                                          llvm::Value *GroupCountX,
                                          llvm::Value *GroupCountY,
                                          llvm::Value *GroupCountZ);
+
+/// `feme.stage.target.sample.position(sample, axis)` (see
+/// `StageOpKind::TargetSamplePosition`'s comment).
+llvm::CallInst *createStageTargetSamplePosition(llvm::IRBuilderBase &B,
+                                                llvm::Value *Sample,
+                                                unsigned Axis);
+
+/// `feme.stage.target.sample.count()` (see
+/// `StageOpKind::TargetSampleCount`'s comment).
+llvm::CallInst *createStageTargetSampleCount(llvm::IRBuilderBase &B);
 ///@}
 
 /// Reads back \p CI's operand \p Idx as a constant `i32`/`i8`/`i1`, or

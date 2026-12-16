@@ -720,7 +720,8 @@ HRESULT exerciseGraphicsFormatSupport(ID3D12Device *Device) {
       {DXGI_FORMAT_D32_FLOAT_S8X24_UINT, false, false, false, true}};
   // Every render-target format, whether it blends, and whether it takes
   // output-merger logic ops; other formats report none of the three bits.
-  // Video formats are rendered only by stock WARP and go unchecked. The
+  // Video formats go unchecked here; the video-render-targets mode checks
+  // the AYUV, NV12, P010 and P016 render targets on both drivers. The
   // runtime withholds every R9G9B9E5 and A4B4G4R4 driver bit beyond sampling
   // from the owned driver, so those two may also report none of the three.
   struct TargetCase {

@@ -7462,6 +7462,20 @@ femeCpuImageQuerySamplesI32(const FemeRTImageDescriptor *ImageHeap,
   return (int32_t)Img.SampleCount;
 }
 
+// `feme.cpu.image.querysamplepattern.i32`: 1 for a multisampled image whose
+// samples all sit at the pixel center (`FEME_IMAGE_CENTER_SAMPLES`), else 0.
+int32_t femeCpuImageQuerySamplePatternI32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex) asm("feme.cpu.image.querysamplepattern.i32");
+
+__attribute__((always_inline)) int32_t femeCpuImageQuerySamplePatternI32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex) {
+  FemeRTImageDescriptor Img =
+      femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
+  return Img.Data && (Img.Flags & 256u) ? 1 : 0; // FEME_IMAGE_CENTER_SAMPLES.
+}
+
 // `feme.cpu.image.is_mapped.i1` (roadmap ENV6(b)(1)): whether `ImageIndex`
 // names a real, bound descriptor rather than an out-of-range index or an
 // unwritten/zero-initialized heap slot -- structurally identical to

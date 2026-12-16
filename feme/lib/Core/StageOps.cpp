@@ -57,6 +57,9 @@ constexpr StageOpInfo StageOpTable[] = {
      true},
     {StageOpKind::SetMeshOutputs, "feme.stage.set_mesh_outputs", false},
     {StageOpKind::EmitMeshTasks, "feme.stage.emit_mesh_tasks", false},
+    {StageOpKind::TargetSamplePosition, "feme.stage.target.sample.position",
+     true},
+    {StageOpKind::TargetSampleCount, "feme.stage.target.sample.count", true},
 };
 // clang-format on
 
@@ -390,6 +393,16 @@ CallInst *feme::createStageEmitMeshTasks(IRBuilderBase &B, Value *GroupCountX,
                                          Value *GroupCountZ) {
   return createCall(B, StageOpKind::EmitMeshTasks, B.getVoidTy(),
                     {GroupCountX, GroupCountY, GroupCountZ});
+}
+
+CallInst *feme::createStageTargetSamplePosition(IRBuilderBase &B, Value *Sample,
+                                                unsigned Axis) {
+  return createCall(B, StageOpKind::TargetSamplePosition, B.getFloatTy(),
+                    {Sample, B.getInt32(Axis)});
+}
+
+CallInst *feme::createStageTargetSampleCount(IRBuilderBase &B) {
+  return createCall(B, StageOpKind::TargetSampleCount, B.getInt32Ty(), {});
 }
 
 std::optional<uint64_t> feme::getStageOpConstantOperand(const CallInst &CI,

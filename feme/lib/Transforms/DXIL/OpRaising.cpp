@@ -22,6 +22,7 @@
 #include "llvm/IR/Module.h"
 #include "llvm/Support/DXILABI.h"
 #include "llvm/Support/MathExtras.h"
+#include "llvm/Support/raw_ostream.h"
 #include <array>
 #include <limits>
 #include <optional>
@@ -2145,7 +2146,8 @@ bool raiseGetDimensions(CallInst &CI) {
 /// Raises a `dx.op.texture2DMSGetSamplePosition` (opcode 75) call: the
 /// standard Direct3D position of sample \p S for the resource's sample count,
 /// read through `getdimensions.samples`, or (0, 0) for an index past the
-/// count or a count without a standard pattern.
+/// count, a count without a standard pattern, or a center-pattern resource
+/// (`feme.dx.resource.samplepattern`, lowered by ResourceLowering).
 bool raiseTexture2DMSGetSamplePosition(CallInst &CI) {
   if (CI.arg_size() != 3) // opcode, Handle, SampleIndex
     return false;
@@ -2185,8 +2187,14 @@ bool raiseTexture2DMSGetSamplePosition(CallInst &CI) {
   Value *Base = Builder.CreateSub(Count, Builder.getInt32(1));
   Value *PowerOfTwo =
       Builder.CreateICmpEQ(Builder.CreateAnd(Count, Base), Builder.getInt32(0));
+  std::string PatternName = "feme.dx.resource.samplepattern.";
+  raw_string_ostream(PatternName) << *Handle->getType();
+  FunctionCallee PatternFn = CI.getModule()->getOrInsertFunction(
+      PatternName, Builder.getInt32Ty(), Handle->getType());
+  Value *Standardized = Builder.CreateICmpEQ(
+      Builder.CreateCall(PatternFn, {Handle}), Builder.getInt32(0));
   Value *Valid = Builder.CreateAnd(
-      Builder.CreateAnd(PowerOfTwo,
+      Builder.CreateAnd(Builder.CreateAnd(PowerOfTwo, Standardized),
                         Builder.CreateICmpULE(Count, Builder.getInt32(16))),
       Builder.CreateICmpULT(Sample, Count));
   Value *Index = Builder.CreateSelect(Valid, Builder.CreateAdd(Base, Sample),

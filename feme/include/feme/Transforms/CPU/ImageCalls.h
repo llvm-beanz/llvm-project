@@ -353,136 +353,181 @@ enum class ImageCallKind : uint8_t {
   /// `OpAtomicCompareExchange`'s own result semantics.
   AtomicCompareExchange2D,
   /// `feme.cpu.image.atomic.add.1d.i32` (roadmap L244): `OpAtomicIAdd`'s
-  /// counterpart to `AtomicAdd2D`, applied instead to a plain, non-arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicAdd2D`, applied instead to a plain, non-arrayed 1D
+  /// storage image (roadmap L244).
   AtomicAdd1D,
   /// `feme.cpu.image.atomic.sub.1d.i32` (roadmap L244): `OpAtomicISub`'s
-  /// counterpart to `AtomicSub2D`, applied instead to a plain, non-arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicSub2D`, applied instead to a plain, non-arrayed 1D
+  /// storage image (roadmap L244).
   AtomicSub1D,
   /// `feme.cpu.image.atomic.and.1d.i32` (roadmap L244): `OpAtomicAnd`'s
-  /// counterpart to `AtomicAnd2D`, applied instead to a plain, non-arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicAnd2D`, applied instead to a plain, non-arrayed 1D
+  /// storage image (roadmap L244).
   AtomicAnd1D,
   /// `feme.cpu.image.atomic.or.1d.i32` (roadmap L244): `OpAtomicOr`'s
-  /// counterpart to `AtomicOr2D`, applied instead to a plain, non-arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicOr2D`, applied instead to a plain, non-arrayed 1D
+  /// storage image (roadmap L244).
   AtomicOr1D,
   /// `feme.cpu.image.atomic.xor.1d.i32` (roadmap L244): `OpAtomicXor`'s
-  /// counterpart to `AtomicXor2D`, applied instead to a plain, non-arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicXor2D`, applied instead to a plain, non-arrayed 1D
+  /// storage image (roadmap L244).
   AtomicXor1D,
   /// `feme.cpu.image.atomic.smax.1d.i32` (roadmap L244): `OpAtomicSMax`'s
-  /// counterpart to `AtomicSMax2D`, applied instead to a plain, non-arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicSMax2D`, applied instead to a plain, non-arrayed 1D
+  /// storage image (roadmap L244).
   AtomicSMax1D,
   /// `feme.cpu.image.atomic.smin.1d.i32` (roadmap L244): `OpAtomicSMin`'s
-  /// counterpart to `AtomicSMin2D`, applied instead to a plain, non-arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicSMin2D`, applied instead to a plain, non-arrayed 1D
+  /// storage image (roadmap L244).
   AtomicSMin1D,
   /// `feme.cpu.image.atomic.umax.1d.i32` (roadmap L244): `OpAtomicUMax`'s
-  /// counterpart to `AtomicUMax2D`, applied instead to a plain, non-arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicUMax2D`, applied instead to a plain, non-arrayed 1D
+  /// storage image (roadmap L244).
   AtomicUMax1D,
   /// `feme.cpu.image.atomic.umin.1d.i32` (roadmap L244): `OpAtomicUMin`'s
-  /// counterpart to `AtomicUMin2D`, applied instead to a plain, non-arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicUMin2D`, applied instead to a plain, non-arrayed 1D
+  /// storage image (roadmap L244).
   AtomicUMin1D,
-  /// `feme.cpu.image.atomic.exchange.1d.i32` (roadmap L244): `OpAtomicExchange`'s
-  /// counterpart to `AtomicExchange2D`, applied instead to a plain, non-arrayed 1D storage image (roadmap L244).
+  /// `feme.cpu.image.atomic.exchange.1d.i32` (roadmap L244):
+  /// `OpAtomicExchange`'s
+  /// counterpart to `AtomicExchange2D`, applied instead to a plain, non-arrayed
+  /// 1D storage image (roadmap L244).
   AtomicExchange1D,
   /// `feme.cpu.image.atomic.compare_exchange.1d.i32` (roadmap L244):
   /// `OpAtomicCompareExchange`'s counterpart to `AtomicCompareExchange2D`,
   /// applied instead to a plain, non-arrayed 1D storage image (roadmap L244).
   AtomicCompareExchange1D,
   /// `feme.cpu.image.atomic.add.1darray.i32` (roadmap L244): `OpAtomicIAdd`'s
-  /// counterpart to `AtomicAdd2D`, applied instead to an arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicAdd2D`, applied instead to an arrayed 1D storage
+  /// image (roadmap L244).
   AtomicAdd1DArray,
   /// `feme.cpu.image.atomic.sub.1darray.i32` (roadmap L244): `OpAtomicISub`'s
-  /// counterpart to `AtomicSub2D`, applied instead to an arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicSub2D`, applied instead to an arrayed 1D storage
+  /// image (roadmap L244).
   AtomicSub1DArray,
   /// `feme.cpu.image.atomic.and.1darray.i32` (roadmap L244): `OpAtomicAnd`'s
-  /// counterpart to `AtomicAnd2D`, applied instead to an arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicAnd2D`, applied instead to an arrayed 1D storage
+  /// image (roadmap L244).
   AtomicAnd1DArray,
   /// `feme.cpu.image.atomic.or.1darray.i32` (roadmap L244): `OpAtomicOr`'s
-  /// counterpart to `AtomicOr2D`, applied instead to an arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicOr2D`, applied instead to an arrayed 1D storage
+  /// image (roadmap L244).
   AtomicOr1DArray,
   /// `feme.cpu.image.atomic.xor.1darray.i32` (roadmap L244): `OpAtomicXor`'s
-  /// counterpart to `AtomicXor2D`, applied instead to an arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicXor2D`, applied instead to an arrayed 1D storage
+  /// image (roadmap L244).
   AtomicXor1DArray,
   /// `feme.cpu.image.atomic.smax.1darray.i32` (roadmap L244): `OpAtomicSMax`'s
-  /// counterpart to `AtomicSMax2D`, applied instead to an arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicSMax2D`, applied instead to an arrayed 1D storage
+  /// image (roadmap L244).
   AtomicSMax1DArray,
   /// `feme.cpu.image.atomic.smin.1darray.i32` (roadmap L244): `OpAtomicSMin`'s
-  /// counterpart to `AtomicSMin2D`, applied instead to an arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicSMin2D`, applied instead to an arrayed 1D storage
+  /// image (roadmap L244).
   AtomicSMin1DArray,
   /// `feme.cpu.image.atomic.umax.1darray.i32` (roadmap L244): `OpAtomicUMax`'s
-  /// counterpart to `AtomicUMax2D`, applied instead to an arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicUMax2D`, applied instead to an arrayed 1D storage
+  /// image (roadmap L244).
   AtomicUMax1DArray,
   /// `feme.cpu.image.atomic.umin.1darray.i32` (roadmap L244): `OpAtomicUMin`'s
-  /// counterpart to `AtomicUMin2D`, applied instead to an arrayed 1D storage image (roadmap L244).
+  /// counterpart to `AtomicUMin2D`, applied instead to an arrayed 1D storage
+  /// image (roadmap L244).
   AtomicUMin1DArray,
-  /// `feme.cpu.image.atomic.exchange.1darray.i32` (roadmap L244): `OpAtomicExchange`'s
-  /// counterpart to `AtomicExchange2D`, applied instead to an arrayed 1D storage image (roadmap L244).
+  /// `feme.cpu.image.atomic.exchange.1darray.i32` (roadmap L244):
+  /// `OpAtomicExchange`'s
+  /// counterpart to `AtomicExchange2D`, applied instead to an arrayed 1D
+  /// storage image (roadmap L244).
   AtomicExchange1DArray,
   /// `feme.cpu.image.atomic.compare_exchange.1darray.i32` (roadmap L244):
   /// `OpAtomicCompareExchange`'s counterpart to `AtomicCompareExchange2D`,
   /// applied instead to an arrayed 1D storage image (roadmap L244).
   AtomicCompareExchange1DArray,
   /// `feme.cpu.image.atomic.add.2darray.i32` (roadmap L244): `OpAtomicIAdd`'s
-  /// counterpart to `AtomicAdd2D`, applied instead to an arrayed 2D storage image, or a genuine storage cube array (roadmap L244/L232).
+  /// counterpart to `AtomicAdd2D`, applied instead to an arrayed 2D storage
+  /// image, or a genuine storage cube array (roadmap L244/L232).
   AtomicAdd2DArray,
   /// `feme.cpu.image.atomic.sub.2darray.i32` (roadmap L244): `OpAtomicISub`'s
-  /// counterpart to `AtomicSub2D`, applied instead to an arrayed 2D storage image, or a genuine storage cube array (roadmap L244/L232).
+  /// counterpart to `AtomicSub2D`, applied instead to an arrayed 2D storage
+  /// image, or a genuine storage cube array (roadmap L244/L232).
   AtomicSub2DArray,
   /// `feme.cpu.image.atomic.and.2darray.i32` (roadmap L244): `OpAtomicAnd`'s
-  /// counterpart to `AtomicAnd2D`, applied instead to an arrayed 2D storage image, or a genuine storage cube array (roadmap L244/L232).
+  /// counterpart to `AtomicAnd2D`, applied instead to an arrayed 2D storage
+  /// image, or a genuine storage cube array (roadmap L244/L232).
   AtomicAnd2DArray,
   /// `feme.cpu.image.atomic.or.2darray.i32` (roadmap L244): `OpAtomicOr`'s
-  /// counterpart to `AtomicOr2D`, applied instead to an arrayed 2D storage image, or a genuine storage cube array (roadmap L244/L232).
+  /// counterpart to `AtomicOr2D`, applied instead to an arrayed 2D storage
+  /// image, or a genuine storage cube array (roadmap L244/L232).
   AtomicOr2DArray,
   /// `feme.cpu.image.atomic.xor.2darray.i32` (roadmap L244): `OpAtomicXor`'s
-  /// counterpart to `AtomicXor2D`, applied instead to an arrayed 2D storage image, or a genuine storage cube array (roadmap L244/L232).
+  /// counterpart to `AtomicXor2D`, applied instead to an arrayed 2D storage
+  /// image, or a genuine storage cube array (roadmap L244/L232).
   AtomicXor2DArray,
   /// `feme.cpu.image.atomic.smax.2darray.i32` (roadmap L244): `OpAtomicSMax`'s
-  /// counterpart to `AtomicSMax2D`, applied instead to an arrayed 2D storage image, or a genuine storage cube array (roadmap L244/L232).
+  /// counterpart to `AtomicSMax2D`, applied instead to an arrayed 2D storage
+  /// image, or a genuine storage cube array (roadmap L244/L232).
   AtomicSMax2DArray,
   /// `feme.cpu.image.atomic.smin.2darray.i32` (roadmap L244): `OpAtomicSMin`'s
-  /// counterpart to `AtomicSMin2D`, applied instead to an arrayed 2D storage image, or a genuine storage cube array (roadmap L244/L232).
+  /// counterpart to `AtomicSMin2D`, applied instead to an arrayed 2D storage
+  /// image, or a genuine storage cube array (roadmap L244/L232).
   AtomicSMin2DArray,
   /// `feme.cpu.image.atomic.umax.2darray.i32` (roadmap L244): `OpAtomicUMax`'s
-  /// counterpart to `AtomicUMax2D`, applied instead to an arrayed 2D storage image, or a genuine storage cube array (roadmap L244/L232).
+  /// counterpart to `AtomicUMax2D`, applied instead to an arrayed 2D storage
+  /// image, or a genuine storage cube array (roadmap L244/L232).
   AtomicUMax2DArray,
   /// `feme.cpu.image.atomic.umin.2darray.i32` (roadmap L244): `OpAtomicUMin`'s
-  /// counterpart to `AtomicUMin2D`, applied instead to an arrayed 2D storage image, or a genuine storage cube array (roadmap L244/L232).
+  /// counterpart to `AtomicUMin2D`, applied instead to an arrayed 2D storage
+  /// image, or a genuine storage cube array (roadmap L244/L232).
   AtomicUMin2DArray,
-  /// `feme.cpu.image.atomic.exchange.2darray.i32` (roadmap L244): `OpAtomicExchange`'s
-  /// counterpart to `AtomicExchange2D`, applied instead to an arrayed 2D storage image, or a genuine storage cube array (roadmap L244/L232).
+  /// `feme.cpu.image.atomic.exchange.2darray.i32` (roadmap L244):
+  /// `OpAtomicExchange`'s
+  /// counterpart to `AtomicExchange2D`, applied instead to an arrayed 2D
+  /// storage image, or a genuine storage cube array (roadmap L244/L232).
   AtomicExchange2DArray,
   /// `feme.cpu.image.atomic.compare_exchange.2darray.i32` (roadmap L244):
   /// `OpAtomicCompareExchange`'s counterpart to `AtomicCompareExchange2D`,
-  /// applied instead to an arrayed 2D storage image, or a genuine storage cube array (roadmap L244/L232).
+  /// applied instead to an arrayed 2D storage image, or a genuine storage cube
+  /// array (roadmap L244/L232).
   AtomicCompareExchange2DArray,
   /// `feme.cpu.image.atomic.add.3d.i32` (roadmap L244): `OpAtomicIAdd`'s
-  /// counterpart to `AtomicAdd2D`, applied instead to a plain 3D storage image (roadmap L244).
+  /// counterpart to `AtomicAdd2D`, applied instead to a plain 3D storage image
+  /// (roadmap L244).
   AtomicAdd3D,
   /// `feme.cpu.image.atomic.sub.3d.i32` (roadmap L244): `OpAtomicISub`'s
-  /// counterpart to `AtomicSub2D`, applied instead to a plain 3D storage image (roadmap L244).
+  /// counterpart to `AtomicSub2D`, applied instead to a plain 3D storage image
+  /// (roadmap L244).
   AtomicSub3D,
   /// `feme.cpu.image.atomic.and.3d.i32` (roadmap L244): `OpAtomicAnd`'s
-  /// counterpart to `AtomicAnd2D`, applied instead to a plain 3D storage image (roadmap L244).
+  /// counterpart to `AtomicAnd2D`, applied instead to a plain 3D storage image
+  /// (roadmap L244).
   AtomicAnd3D,
   /// `feme.cpu.image.atomic.or.3d.i32` (roadmap L244): `OpAtomicOr`'s
-  /// counterpart to `AtomicOr2D`, applied instead to a plain 3D storage image (roadmap L244).
+  /// counterpart to `AtomicOr2D`, applied instead to a plain 3D storage image
+  /// (roadmap L244).
   AtomicOr3D,
   /// `feme.cpu.image.atomic.xor.3d.i32` (roadmap L244): `OpAtomicXor`'s
-  /// counterpart to `AtomicXor2D`, applied instead to a plain 3D storage image (roadmap L244).
+  /// counterpart to `AtomicXor2D`, applied instead to a plain 3D storage image
+  /// (roadmap L244).
   AtomicXor3D,
   /// `feme.cpu.image.atomic.smax.3d.i32` (roadmap L244): `OpAtomicSMax`'s
-  /// counterpart to `AtomicSMax2D`, applied instead to a plain 3D storage image (roadmap L244).
+  /// counterpart to `AtomicSMax2D`, applied instead to a plain 3D storage image
+  /// (roadmap L244).
   AtomicSMax3D,
   /// `feme.cpu.image.atomic.smin.3d.i32` (roadmap L244): `OpAtomicSMin`'s
-  /// counterpart to `AtomicSMin2D`, applied instead to a plain 3D storage image (roadmap L244).
+  /// counterpart to `AtomicSMin2D`, applied instead to a plain 3D storage image
+  /// (roadmap L244).
   AtomicSMin3D,
   /// `feme.cpu.image.atomic.umax.3d.i32` (roadmap L244): `OpAtomicUMax`'s
-  /// counterpart to `AtomicUMax2D`, applied instead to a plain 3D storage image (roadmap L244).
+  /// counterpart to `AtomicUMax2D`, applied instead to a plain 3D storage image
+  /// (roadmap L244).
   AtomicUMax3D,
   /// `feme.cpu.image.atomic.umin.3d.i32` (roadmap L244): `OpAtomicUMin`'s
-  /// counterpart to `AtomicUMin2D`, applied instead to a plain 3D storage image (roadmap L244).
+  /// counterpart to `AtomicUMin2D`, applied instead to a plain 3D storage image
+  /// (roadmap L244).
   AtomicUMin3D,
-  /// `feme.cpu.image.atomic.exchange.3d.i32` (roadmap L244): `OpAtomicExchange`'s
-  /// counterpart to `AtomicExchange2D`, applied instead to a plain 3D storage image (roadmap L244).
+  /// `feme.cpu.image.atomic.exchange.3d.i32` (roadmap L244):
+  /// `OpAtomicExchange`'s
+  /// counterpart to `AtomicExchange2D`, applied instead to a plain 3D storage
+  /// image (roadmap L244).
   AtomicExchange3D,
   /// `feme.cpu.image.atomic.compare_exchange.3d.i32` (roadmap L244):
   /// `OpAtomicCompareExchange`'s counterpart to `AtomicCompareExchange2D`,
@@ -533,7 +578,8 @@ enum class ImageCallKind : uint8_t {
   /// multisampled 2D storage image -- `C2` below carries the integer
   /// sample index, mirroring `Store2DMS`'s own `Sample` operand (roadmap L415).
   AtomicUMin2DMS,
-  /// `feme.cpu.image.atomic.exchange.2dms.i32` (roadmap L415): `OpAtomicExchange`'s
+  /// `feme.cpu.image.atomic.exchange.2dms.i32` (roadmap L415):
+  /// `OpAtomicExchange`'s
   /// counterpart to `AtomicExchange2D`, applied instead to a plain, non-arrayed
   /// multisampled 2D storage image -- `C2` below carries the integer
   /// sample index, mirroring `Store2DMS`'s own `Sample` operand (roadmap L415).
@@ -607,9 +653,11 @@ enum class ImageCallKind : uint8_t {
   /// addressing (roadmap L415).
   AtomicUMin2DArrayMS,
   /// `feme.cpu.image.atomic.exchange.2darrayms.i32` (roadmap L415):
-  /// `OpAtomicExchange`'s counterpart to `AtomicExchange2D`, applied instead to an
+  /// `OpAtomicExchange`'s counterpart to `AtomicExchange2D`, applied instead to
+  /// an
   /// arrayed *and* multisampled 2D storage image -- combines
-  /// `AtomicExchange2DArray`'s own integer layer operand and `AtomicExchange2DMS`'s
+  /// `AtomicExchange2DArray`'s own integer layer operand and
+  /// `AtomicExchange2DMS`'s
   /// own integer sample operand, mirroring `Store2DArrayMS`'s own combined
   /// addressing (roadmap L415).
   AtomicExchange2DArrayMS,
@@ -1110,6 +1158,11 @@ enum class ImageCallKind : uint8_t {
   /// `feme.cpu.image.gathercmp.cubearray.v4f32`: the `TextureCubeArray`
   /// counterpart of `GatherCmpCube`, with `GatherCubeArray`'s `ArrayLayer`.
   GatherCmpCubeArray,
+  /// `feme.cpu.image.querysamplepattern.i32`: 1 when a multisampled
+  /// image's samples all sit at the pixel center (Direct3D's center
+  /// pattern, `FEME_IMAGE_CENTER_SAMPLES`), else 0. Same operand list as
+  /// `QuerySamples`.
+  QuerySamplePattern,
 };
 
 /// The image/sampler heap operands every `feme.cpu.image.*` call carries.
@@ -2264,6 +2317,13 @@ llvm::CallInst *createQueryLevels(llvm::IRBuilderBase &Builder,
 /// Same operand list as `createQueryLevels` -- only \p ImageIndex from
 /// \p Env's image heap, no `Mask`/sampler heap/coordinate operand of any
 /// kind.
+/// Builds a `feme.cpu.image.querysamplepattern.i32` call: see
+/// `ImageCallKind::QuerySamplePattern`'s own doc.
+llvm::CallInst *createQuerySamplePattern(llvm::IRBuilderBase &Builder,
+                                         const ImageCallEnv &Env,
+                                         llvm::Value *ImageIndex,
+                                         const llvm::Twine &Name = "");
+
 llvm::CallInst *createQuerySamples(llvm::IRBuilderBase &Builder,
                                    const ImageCallEnv &Env,
                                    llvm::Value *ImageIndex,

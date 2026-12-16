@@ -553,6 +553,8 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
   } else
     Descriptor.Flags |= feme::cpu::FEME_IMAGE_SATURATE_INTEGER_STORES |
                         feme::cpu::FEME_IMAGE_OOB_FORMAT_DEFAULTS;
+  if (Image.CenterSamples)
+    Descriptor.Flags |= feme::cpu::FEME_IMAGE_CENTER_SAMPLES;
   Descriptor.MipLayouts = Layouts.data();
   Descriptor.MipLayoutCount = Image.MipLevels;
   Descriptor.Swizzle = viewSwizzle(Image.Format, Image.Shader4ComponentMapping);
@@ -2146,6 +2148,23 @@ InputAssemblyCounts countInputAssembly(const FeMeWarpDrawDesc &Desc,
 }
 } // namespace
 
+// The channel width of an SNORM color format, or 0.
+static unsigned snormChannelBits(feme::cpu::ResourceFormat Format) {
+  using feme::cpu::ResourceFormat;
+  switch (Format) {
+  case ResourceFormat::R8G8B8A8_SNORM:
+  case ResourceFormat::R8G8_SNORM:
+  case ResourceFormat::R8_SNORM:
+    return 8;
+  case ResourceFormat::R16G16B16A16_SNORM:
+  case ResourceFormat::R16G16_SNORM:
+  case ResourceFormat::R16_SNORM:
+    return 16;
+  default:
+    return 0;
+  }
+}
+
 std::int32_t FeMeWarpResolveTexels(const FeMeWarpResolveDesc *Desc) {
   if (!Desc || Desc->Size != sizeof(*Desc) || !Desc->Source ||
       !Desc->Destination || Desc->Mode < 1 || Desc->Mode > 3 ||
@@ -2213,6 +2232,7 @@ std::int32_t FeMeWarpResolveTexels(const FeMeWarpResolveDesc *Desc) {
           std::array<double, 4> Value{};
           std::array<unsigned, 4> UnormBits =
               feme::graphics::unormChannelBits(Color);
+          unsigned SnormBits = snormChannelBits(Color);
           for (unsigned C = 0; C < 4; ++C) {
             // Like stock, UNORM means average the stored codes and round
             // half up.
@@ -2222,6 +2242,20 @@ std::int32_t FeMeWarpResolveTexels(const FeMeWarpResolveDesc *Desc) {
               for (std::uint32_t S = 0; S < Samples; ++S)
                 Sum += std::uint64_t(std::nearbyint(Channels[C][S] * Max));
               Value[C] = double((Sum + Samples / 2) / Samples) / Max;
+              continue;
+            }
+            // Like stock, SNORM means sum the decoded singles in order, scale
+            // by the reciprocal count and round the code to nearest even.
+            if (Desc->Mode == 3 && SnormBits) {
+              float Max = float((1u << (SnormBits - 1)) - 1u);
+              float Sum = 0.0f;
+              for (std::uint32_t S = 0; S < Samples; ++S)
+                Sum +=
+                    float(std::nearbyint(Channels[C][S] * Max)) * (1.0f / Max);
+              Sum *= 1.0f / float(Samples);
+              Value[C] =
+                  double(std::nearbyint(std::clamp(Sum, -1.0f, 1.0f) * Max)) /
+                  double(Max);
               continue;
             }
             Value[C] = resolveSamples(

@@ -451,6 +451,8 @@ struct FeMeWarpImageBinding {
   const FeMeWarpImageMipLayout *MipLayouts = nullptr;
   std::uint32_t Shader4ComponentMapping = FeMeWarpDefaultComponentMapping;
   std::uint32_t FirstDepthSlice = 0;
+  /// A multisampled resource created with D3D12_CENTER_MULTISAMPLE_PATTERN.
+  bool CenterSamples = false;
 };
 
 /// Direct3D sampler state without SDK types, identified by space/register.

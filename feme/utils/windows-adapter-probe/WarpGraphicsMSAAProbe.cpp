@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -528,7 +529,7 @@ public:
 
   HRESULT texture(DXGI_FORMAT Format, UINT Samples, D3D12_RESOURCE_FLAGS Flags,
                   D3D12_RESOURCE_STATES State, ComPtr<ID3D12Resource> &Out,
-                  const D3D12_CLEAR_VALUE *Clear = nullptr) {
+                  const D3D12_CLEAR_VALUE *Clear = nullptr, UINT Quality = 0) {
     D3D12_HEAP_PROPERTIES Default{D3D12_HEAP_TYPE_DEFAULT};
     D3D12_RESOURCE_DESC Desc{};
     Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -537,7 +538,7 @@ public:
     Desc.DepthOrArraySize = 1;
     Desc.MipLevels = 1;
     Desc.Format = Format;
-    Desc.SampleDesc.Count = Samples;
+    Desc.SampleDesc = {Samples, Quality};
     Desc.Flags = Flags;
     HRESULT Result = check("Create multisample texture",
                            Ctx.Device->CreateCommittedResource(
@@ -1971,8 +1972,9 @@ HRESULT exerciseFormatSupport(Context &Ctx) {
       {DXGI_FORMAT_R24G8_TYPELESS, true, false, false, false},
       {DXGI_FORMAT_R24_UNORM_X8_TYPELESS, false, false, true, false},
       {DXGI_FORMAT_BC1_UNORM, false, false, false, false},
-      // Stock also renders, multisamples and resolves R9G9B9E5_SHAREDEXP;
-      // FeMe does not render that format yet (WARPRoadmap W3 multisampling).
+      // Stock also renders, multisamples and resolves R9G9B9E5_SHAREDEXP, but
+      // the runtime at DDI 0072 withholds those bits from FeMe (WARPRoadmap
+      // W3 cleanup part B, deferred to W7).
       {DXGI_FORMAT_R8G8_B8G8_UNORM, false, false, false, false},
   };
   HRESULT Result = S_OK;
@@ -2191,8 +2193,7 @@ HRESULT exerciseShare(Context &Ctx) {
   return pass("msaa shared render target import", Result);
 }
 // Sample positions and counts read through multisample views, and
-// multisample array views. GetRenderTargetSamplePosition and
-// GetRenderTargetSampleCount are not supported by FeMe yet.
+// multisample array views.
 HRESULT exerciseViews(Context &Ctx) {
   HRESULT Result = S_OK;
   for (UINT N : AllCounts) {
@@ -2310,6 +2311,520 @@ HRESULT exerciseViews(Context &Ctx) {
   return pass("msaa array views", Result);
 }
 
+//===----------------------------------------------------------------------===//
+// msaa-target-positions
+//===----------------------------------------------------------------------===//
+
+// Draws a fullscreen quad with \p PS into an N-sample target of pattern
+// \p Quality, optionally after setting a one-pixel programmable pattern, and
+// reads every sample back.
+HRESULT drawTargetPositions(Context &Ctx, UINT N, UINT Quality,
+                            const wchar_t *PS,
+                            D3D12_SAMPLE_POSITION *Programmable, Samples &Got) {
+  Shape S;
+  S.Samples = N;
+  S.Quality = Quality;
+  S.PS = PS;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  HRESULT Result = createPipeline(Ctx, S, Pipeline);
+  Frame F(Ctx);
+  ComPtr<ID3D12Resource> Target;
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  if (SUCCEEDED(Result))
+    Result =
+        F.texture(S.Format, N, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                  D3D12_RESOURCE_STATE_RENDER_TARGET, Target, nullptr, Quality);
+  if (SUCCEEDED(Result)) {
+    D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(Target.Get(), S.Format, N);
+    F.List->OMSetRenderTargets(1, &RTV, FALSE, nullptr);
+    if (Programmable) {
+      ComPtr<ID3D12GraphicsCommandList1> List1;
+      Result = check("Query ID3D12GraphicsCommandList1", F.List.As(&List1));
+      if (SUCCEEDED(Result))
+        List1->SetSamplePositions(N, 1, Programmable);
+    }
+  }
+  if (SUCCEEDED(Result))
+    Result = F.draw(Pipeline.Get(), fullscreen());
+  if (SUCCEEDED(Result) && N > 1) {
+    F.barrier(Target.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+              D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    Result = F.dump(Target.Get(), S.Format, N, Got);
+  } else if (SUCCEEDED(Result)) {
+    F.barrier(Target.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+              D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Got.Count = 1;
+    Result = F.readTexture(Target.Get(), Got.Bytes);
+  }
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// Reads GetDimensions and GetSamplePosition through a view of an N-sample
+// texture of pattern \p Quality, optionally after setting a programmable
+// pattern, and checks them against \p Want.
+HRESULT checkViewPositions(Context &Ctx, const std::string &Name, UINT N,
+                           UINT Quality, D3D12_SAMPLE_POSITION *Programmable,
+                           const Pattern &Want) {
+  Frame F(Ctx);
+  ComPtr<ID3D12Resource> Texture;
+  Samples Got;
+  HRESULT Result = F.begin();
+  if (SUCCEEDED(Result))
+    Result = F.texture(DXGI_FORMAT_R32G32B32A32_FLOAT, N,
+                       D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                       D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, Texture,
+                       nullptr, Quality);
+  if (SUCCEEDED(Result) && Programmable) {
+    ComPtr<ID3D12GraphicsCommandList1> List1;
+    Result = check("Query ID3D12GraphicsCommandList1", F.List.As(&List1));
+    if (SUCCEEDED(Result))
+      List1->SetSamplePositions(N, 1, Programmable);
+  }
+  if (SUCCEEDED(Result))
+    Result = F.dump(Texture.Get(), DXGI_FORMAT_R32G32B32A32_FLOAT, N, Got,
+                    L"PositionsCS");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  if (FAILED(Result))
+    return Result;
+  auto At = [&](UINT I) {
+    return Got.color((I / N) % Size, I / N / Size, I % N);
+  };
+  Color Dims = At(0);
+  if (Dims[0] != Size || Dims[1] != Size || Dims[2] != float(N)) {
+    std::fprintf(stderr, "%s GetDimensions: (%f %f %f)\n", Name.c_str(),
+                 Dims[0], Dims[1], Dims[2]);
+    return check(Name.c_str(), E_FAIL);
+  }
+  for (UINT S = 0; S < N; ++S) {
+    Color Pos = At(1 + S);
+    if (Pos[0] != Want[S][0] / 16.0f || Pos[1] != Want[S][1] / 16.0f) {
+      std::fprintf(stderr, "%s sample %u: (%f %f) expected (%f %f)\n",
+                   Name.c_str(), S, Pos[0], Pos[1], Want[S][0] / 16.0f,
+                   Want[S][1] / 16.0f);
+      return check(Name.c_str(), E_FAIL);
+    }
+  }
+  return S_OK;
+}
+
+// GetRenderTargetSampleCount and GetRenderTargetSamplePosition (DXIL ops 77
+// and 76) for the standard, center and programmable patterns, and
+// GetSamplePosition (op 75) on center-pattern views and with programmable
+// positions set. Stock reads (0, 0) for an index past the count, for every
+// center-pattern sample, and the standard positions through a view whatever
+// SetSamplePositions set. The programmable render-target check runs last:
+// stock keeps returning the last programmable positions to later command
+// lists even after their targets change.
+HRESULT exerciseTargetPositions(Context &Ctx) {
+  HRESULT Result = S_OK;
+  for (UINT N : {1u, 2u, 4u, 8u, 16u}) {
+    Pattern Std = standardPattern(N);
+    Samples Got;
+    Result = drawTargetPositions(Ctx, N, 0, L"TargetPositionPS", nullptr, Got);
+    if (SUCCEEDED(Result))
+      Result = compareSamples(
+          named("render target sample positions", N), Got,
+          [&](UINT, UINT, UINT S) {
+            return std::optional<Color>(
+                {Std[S][0] / 16.0f, Std[S][1] / 16.0f, float(N), 0});
+          },
+          0);
+    if (FAILED(Result))
+      return Result;
+  }
+  pass("msaa render target sample positions and counts", Result);
+
+  const UINT Center = UINT(D3D12_CENTER_MULTISAMPLE_PATTERN);
+  for (UINT N : AllCounts) {
+    Samples Got;
+    Result =
+        drawTargetPositions(Ctx, N, Center, L"TargetCenterPS", nullptr, Got);
+    if (SUCCEEDED(Result))
+      Result = compareSamples(
+          named("center render target sample positions", N), Got,
+          [&](UINT, UINT, UINT) {
+            return std::optional<Color>({0, 0, 0, float(N)});
+          },
+          0);
+    if (SUCCEEDED(Result))
+      Result = checkViewPositions(Ctx, named("center view sample positions", N),
+                                  N, Center, nullptr, Pattern(N, {0, 0}));
+    if (FAILED(Result))
+      return Result;
+  }
+  pass("msaa center pattern sample positions", Result);
+
+  D3D12_SAMPLE_POSITION Programmable[4] = {{-5, -7}, {6, -3}, {-2, 4}, {3, 7}};
+  Result = checkViewPositions(Ctx, "programmable view sample positions", 4, 0,
+                              Programmable, standardPattern(4));
+  if (FAILED(Result))
+    return Result;
+  Samples Got;
+  Result =
+      drawTargetPositions(Ctx, 4, 0, L"TargetPositionPS", Programmable, Got);
+  if (SUCCEEDED(Result))
+    Result = compareSamples(
+        "programmable render target sample positions", Got,
+        [&](UINT, UINT, UINT S) {
+          return std::optional<Color>(
+              {Programmable[S].X / 16.0f, Programmable[S].Y / 16.0f, 4, 0});
+        },
+        0);
+  return pass("msaa programmable sample positions", Result);
+}
+
+//===----------------------------------------------------------------------===//
+// msaa-resolve-modes
+//===----------------------------------------------------------------------===//
+
+// Writes Codes[channel][sample] into the samples of a 4x \p Format target,
+// resolves it with MIN, MAX and, for SNORM, AVERAGE, and checks every pixel
+// of each result exactly. SNORM averages sum the decoded samples in float,
+// scale by 1/4 and round the clamped result to nearest even.
+HRESULT checkResolveModes(Context &Ctx, DXGI_FORMAT Format,
+                          const int (&Codes)[4][4]) {
+  bool Snorm = Format == DXGI_FORMAT_R8G8B8A8_SNORM ||
+               Format == DXGI_FORMAT_R16G16B16A16_SNORM;
+  bool Signed = Snorm || Format == DXGI_FORMAT_R32G32B32A32_SINT ||
+                Format == DXGI_FORMAT_R8G8B8A8_SINT;
+  UINT Bits = Format == DXGI_FORMAT_R32G32B32A32_UINT ||
+                      Format == DXGI_FORMAT_R32G32B32A32_SINT
+                  ? 32
+              : Format == DXGI_FORMAT_R16G16B16A16_SNORM ? 16
+                                                         : 8;
+  float Scale = Bits == 8 ? 127.0f : 32767.0f;
+  constexpr UINT N = 4;
+  Shape S;
+  S.Format = Format;
+  S.Samples = N;
+  S.PS = Snorm ? L"ColorPS" : Signed ? L"SintPS" : L"UintPS";
+  std::vector<ComPtr<ID3D12PipelineState>> Masked(N);
+  HRESULT Result = S_OK;
+  for (UINT Sm = 0; Sm < N && SUCCEEDED(Result); ++Sm) {
+    S.SampleMask = 1u << Sm;
+    Result = createPipeline(Ctx, S, Masked[Sm]);
+  }
+  Frame F(Ctx);
+  ComPtr<ID3D12Resource> Source;
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  if (SUCCEEDED(Result))
+    Result = F.target(Format, N, Source);
+  for (UINT Sm = 0; Sm < N && SUCCEEDED(Result); ++Sm) {
+    Color C;
+    for (UINT Ch = 0; Ch < 4; ++Ch)
+      C[Ch] = Snorm ? Codes[Ch][Sm] / Scale : float(Codes[Ch][Sm]);
+    Result = F.draw(Masked[Sm].Get(), fullscreen(C));
+  }
+  std::vector<D3D12_RESOLVE_MODE> Modes = {D3D12_RESOLVE_MODE_MIN,
+                                           D3D12_RESOLVE_MODE_MAX};
+  if (Snorm)
+    Modes.push_back(D3D12_RESOLVE_MODE_AVERAGE);
+  std::vector<ComPtr<ID3D12Resource>> Out(Modes.size());
+  std::vector<std::vector<unsigned char>> Bytes(Modes.size());
+  ComPtr<ID3D12GraphicsCommandList1> List1;
+  if (SUCCEEDED(Result))
+    Result = check("Query ID3D12GraphicsCommandList1", F.List.As(&List1));
+  if (SUCCEEDED(Result))
+    F.barrier(Source.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+              D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+  for (size_t M = 0; M < Modes.size() && SUCCEEDED(Result); ++M) {
+    Result = F.texture(Format, 1, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                       D3D12_RESOURCE_STATE_RESOLVE_DEST, Out[M]);
+    if (FAILED(Result))
+      break;
+    List1->ResolveSubresourceRegion(Out[M].Get(), 0, 0, 0, Source.Get(), 0,
+                                    nullptr, Format, Modes[M]);
+    F.barrier(Out[M].Get(), D3D12_RESOURCE_STATE_RESOLVE_DEST,
+              D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Result = F.readTexture(Out[M].Get(), Bytes[M]);
+  }
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  if (FAILED(Result))
+    return Result;
+  UINT TexelBytes = Bits / 2;
+  for (size_t M = 0; M < Modes.size(); ++M)
+    for (UINT Ch = 0; Ch < 4; ++Ch) {
+      int Want = Codes[Ch][0];
+      float Sum = 0;
+      for (UINT Sm = 0; Sm < N; ++Sm) {
+        int Code = Codes[Ch][Sm];
+        Want = Modes[M] == D3D12_RESOLVE_MODE_MIN ? std::min(Want, Code)
+                                                  : std::max(Want, Code);
+        Sum += float(Code) * (1.0f / Scale);
+      }
+      if (Modes[M] == D3D12_RESOLVE_MODE_AVERAGE)
+        Want = int(
+            std::nearbyint(std::clamp(Sum * (1.0f / N), -1.0f, 1.0f) * Scale));
+      for (UINT Px = 0; Px < Size * Size; ++Px) {
+        const unsigned char *At =
+            Bytes[M].data() + Px * TexelBytes + Ch * (Bits / 8);
+        int Got = Bits == 32   ? *reinterpret_cast<const std::int32_t *>(At)
+                  : Bits == 16 ? *reinterpret_cast<const std::int16_t *>(At)
+                  : Signed     ? int(*reinterpret_cast<const std::int8_t *>(At))
+                               : int(*At);
+        if (Got != Want) {
+          std::fprintf(stderr,
+                       "resolve format %d mode %d pixel %u channel %u: got "
+                       "%d expected %d\n",
+                       int(Format), int(Modes[M]), Px, Ch, Got, Want);
+          return check("multisample resolve mode", E_FAIL);
+        }
+      }
+    }
+  return S_OK;
+}
+
+// ResolveSubresourceRegion MIN and MAX on integer formats, and MIN, MAX and
+// AVERAGE on SNORM formats, including codes whose averages round to even.
+HRESULT exerciseResolveModes(Context &Ctx) {
+  // Codes[channel][sample]; UINT formats take each code's magnitude.
+  const int Integer[4][4] = {
+      {5, -3, 90, 17}, {100, 50, -100, 0}, {2, 120, 3, 64}, {7, 7, 1, 127}};
+  HRESULT Result = S_OK;
+  for (DXGI_FORMAT Format :
+       {DXGI_FORMAT_R32G32B32A32_UINT, DXGI_FORMAT_R32G32B32A32_SINT,
+        DXGI_FORMAT_R8G8B8A8_UINT, DXGI_FORMAT_R8G8B8A8_SINT}) {
+    int Codes[4][4];
+    bool Unsigned = Format == DXGI_FORMAT_R32G32B32A32_UINT ||
+                    Format == DXGI_FORMAT_R8G8B8A8_UINT;
+    for (UINT Ch = 0; Ch < 4; ++Ch)
+      for (UINT Sm = 0; Sm < 4; ++Sm)
+        Codes[Ch][Sm] = Unsigned ? std::abs(Integer[Ch][Sm]) : Integer[Ch][Sm];
+    Result = checkResolveModes(Ctx, Format, Codes);
+    if (FAILED(Result))
+      return Result;
+  }
+  pass("msaa integer min and max resolves", Result);
+  const int Snorm[3][4][4] = {
+      {{1, 1, 0, 0},
+       {127, 127, 127, -123},
+       {-1, -1, 0, 0},
+       {-127, -127, -127, 123}},
+      {{5, 0, 0, 1}, {50, 51, 0, 1}, {-5, 0, 0, -1}, {100, 100, 100, -90}},
+      {{37, 0, 0, 37}, {-37, 0, 0, -37}, {99, 0, 0, 1}, {101, 100, 100, 101}}};
+  for (DXGI_FORMAT Format :
+       {DXGI_FORMAT_R8G8B8A8_SNORM, DXGI_FORMAT_R16G16B16A16_SNORM})
+    for (const auto &Codes : Snorm) {
+      Result = checkResolveModes(Ctx, Format, Codes);
+      if (FAILED(Result))
+        return Result;
+    }
+  return pass("msaa snorm resolves", Result);
+}
+
+//===----------------------------------------------------------------------===//
+// msaa-copies
+//===----------------------------------------------------------------------===//
+
+// CopyTextureRegion without and with a whole-resource box, and
+// CopyResource, between multisampled textures. Each copy reads back through
+// its own command list.
+HRESULT exerciseCopies(Context &Ctx) {
+  HRESULT Result = S_OK;
+  for (UINT N : AllCounts)
+    for (int Kind = 0; Kind < 3; ++Kind) {
+      Positions P(standardPattern(N));
+      std::mt19937 Rng(N * 31 + Kind);
+      auto V = randomTriangles(Rng, 8);
+      Shape S;
+      S.Samples = N;
+      S.Additive = true;
+      ComPtr<ID3D12PipelineState> Pipeline;
+      Result = createPipeline(Ctx, S, Pipeline);
+      Frame F(Ctx);
+      ComPtr<ID3D12Resource> Source, Dest;
+      if (SUCCEEDED(Result))
+        Result = F.begin();
+      if (SUCCEEDED(Result))
+        Result = F.target(S.Format, N, Source);
+      if (SUCCEEDED(Result))
+        Result = F.draw(Pipeline.Get(), V);
+      if (SUCCEEDED(Result))
+        Result = F.texture(S.Format, N, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                           D3D12_RESOURCE_STATE_COPY_DEST, Dest);
+      Samples Got;
+      if (SUCCEEDED(Result)) {
+        F.barrier(Source.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+                  D3D12_RESOURCE_STATE_COPY_SOURCE);
+        D3D12_TEXTURE_COPY_LOCATION Dst{
+            Dest.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+        D3D12_TEXTURE_COPY_LOCATION Src{
+            Source.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+        D3D12_BOX Box{0, 0, 0, Size, Size, 1};
+        if (Kind == 2)
+          F.List->CopyResource(Dest.Get(), Source.Get());
+        else
+          F.List->CopyTextureRegion(&Dst, 0, 0, 0, &Src, Kind ? &Box : nullptr);
+        F.barrier(Dest.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                  D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        Result = F.dump(Dest.Get(), S.Format, N, Got);
+      }
+      if (SUCCEEDED(Result))
+        Result = F.submit();
+      static const char *const Names[] = {"multisample CopyTextureRegion",
+                                          "multisample boxed CopyTextureRegion",
+                                          "multisample CopyResource"};
+      if (SUCCEEDED(Result))
+        Result = compareSamples(named(Names[Kind], N), Got, countOracle(V, P));
+      if (FAILED(Result))
+        return Result;
+    }
+  return pass("msaa texture copies", Result);
+}
+
+//===----------------------------------------------------------------------===//
+// video-render-targets
+//===----------------------------------------------------------------------===//
+
+// Render target views of NV12, P010 and P016 planes and of AYUV, which stock
+// reports as RENDER_TARGET: each plane is cleared, then a triangle is drawn
+// into its top-left corner at the plane's own resolution, and every byte is
+// read back.
+HRESULT exerciseVideoTargets(Context &Ctx) {
+  const Color Clear{0.25f, 0.5f, 0.75f, 1.0f};
+  const Color Ink{1, 0, 0.5f, 1};
+  struct VideoFormat {
+    DXGI_FORMAT Format;
+    DXGI_FORMAT Planes[2];
+    // The bytes of one cleared and one drawn texel of each plane.
+    std::vector<unsigned char> Cleared[2], Drawn[2];
+  };
+  const VideoFormat Formats[] = {
+      {DXGI_FORMAT_NV12,
+       {DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM},
+       {{0x40}, {0x40, 0x80}},
+       {{0xff}, {0xff, 0x00}}},
+      {DXGI_FORMAT_P010,
+       {DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R16G16_UNORM},
+       {{0x00, 0x40}, {0x00, 0x40, 0x00, 0x80}},
+       {{0xff, 0xff}, {0xff, 0xff, 0x00, 0x00}}},
+      {DXGI_FORMAT_P016,
+       {DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R16G16_UNORM},
+       {{0x00, 0x40}, {0x00, 0x40, 0x00, 0x80}},
+       {{0xff, 0xff}, {0xff, 0xff, 0x00, 0x00}}},
+      {DXGI_FORMAT_AYUV,
+       {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_UNKNOWN},
+       {{0x40, 0x80, 0xbf, 0xff}, {}},
+       {{0xff, 0x00, 0x80, 0xff}, {}}}};
+  HRESULT Result = S_OK;
+  for (const VideoFormat &V : Formats) {
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT Support{V.Format};
+    Result = check("Video format support",
+                   Ctx.Device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT,
+                                                   &Support, sizeof(Support)));
+    if (SUCCEEDED(Result) &&
+        !(Support.Support1 & D3D12_FORMAT_SUPPORT1_RENDER_TARGET)) {
+      std::fprintf(stderr, "video format %d lacks RENDER_TARGET\n",
+                   int(V.Format));
+      Result = E_FAIL;
+    }
+    UINT PlaneCount = V.Planes[1] == DXGI_FORMAT_UNKNOWN ? 1 : 2;
+    ComPtr<ID3D12PipelineState> Pipelines[2];
+    for (UINT Plane = 0; Plane < PlaneCount && SUCCEEDED(Result); ++Plane) {
+      Shape S;
+      S.Format = V.Planes[Plane];
+      S.Samples = 1;
+      Result = createPipeline(Ctx, S, Pipelines[Plane]);
+    }
+    Frame F(Ctx);
+    ComPtr<ID3D12Resource> Video;
+    if (SUCCEEDED(Result))
+      Result = F.begin();
+    if (SUCCEEDED(Result))
+      Result = F.texture(V.Format, 1, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                         D3D12_RESOURCE_STATE_RENDER_TARGET, Video);
+    for (UINT Plane = 0; Plane < PlaneCount && SUCCEEDED(Result); ++Plane) {
+      D3D12_CPU_DESCRIPTOR_HANDLE Handle =
+          F.RTVs->GetCPUDescriptorHandleForHeapStart();
+      Handle.ptr +=
+          SIZE_T(Plane) * Ctx.Device->GetDescriptorHandleIncrementSize(
+                              D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+      D3D12_RENDER_TARGET_VIEW_DESC View{};
+      View.Format = V.Planes[Plane];
+      View.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+      View.Texture2D.PlaneSlice = Plane;
+      Ctx.Device->CreateRenderTargetView(Video.Get(), &View, Handle);
+      F.List->ClearRenderTargetView(Handle, Clear.data(), 0, nullptr);
+      F.List->OMSetRenderTargets(1, &Handle, FALSE, nullptr);
+      // The chroma plane has half the luma resolution, so a viewport of half
+      // the size maps the same triangle onto its top-left corner.
+      float Extent = Plane ? Size / 2.0f : float(Size);
+      D3D12_VIEWPORT Viewport{0, 0, Extent, Extent, 0, 1};
+      F.List->RSSetViewports(1, &Viewport);
+      Result = F.draw(Pipelines[Plane].Get(),
+                      {at(0, 0, Ink), at(16, 0, Ink), at(0, 16, Ink)});
+    }
+    if (FAILED(Result))
+      return check("video render target", Result);
+    F.barrier(Video.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+              D3D12_RESOURCE_STATE_COPY_SOURCE);
+    D3D12_RESOURCE_DESC Desc = Video->GetDesc();
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT Foot[2]{};
+    UINT Rows[2];
+    UINT64 RowBytes[2], Total = 0;
+    Ctx.Device->GetCopyableFootprints(&Desc, 0, PlaneCount, 0, Foot, Rows,
+                                      RowBytes, &Total);
+    ComPtr<ID3D12Resource> Read;
+    Result = check("Create video readback",
+                   createBuffer(Ctx.Device, D3D12_HEAP_TYPE_READBACK, Total,
+                                D3D12_RESOURCE_STATE_COPY_DEST, Read));
+    if (FAILED(Result))
+      return Result;
+    for (UINT Plane = 0; Plane < PlaneCount; ++Plane) {
+      D3D12_TEXTURE_COPY_LOCATION Dst{Read.Get(),
+                                      D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+      Dst.PlacedFootprint = Foot[Plane];
+      D3D12_TEXTURE_COPY_LOCATION Src{
+          Video.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+      Src.SubresourceIndex = Plane;
+      F.List->CopyTextureRegion(&Dst, 0, 0, 0, &Src, nullptr);
+    }
+    Result = F.submit();
+    unsigned char *Mapped = nullptr;
+    if (SUCCEEDED(Result))
+      Result = check("Map video readback",
+                     Read->Map(0, nullptr, reinterpret_cast<void **>(&Mapped)));
+    if (FAILED(Result))
+      return Result;
+    for (UINT Plane = 0; Plane < PlaneCount && SUCCEEDED(Result); ++Plane) {
+      UINT TexelBytes = UINT(V.Cleared[Plane].size());
+      // The drawn triangle covers the pixel centers strictly inside its
+      // hypotenuse, which the top-left rule excludes.
+      UINT Edge = Plane ? 8 : 16;
+      for (UINT Y = 0; Y < Rows[Plane] && SUCCEEDED(Result); ++Y)
+        for (UINT64 B = 0; B < RowBytes[Plane]; ++B) {
+          UINT X = UINT(B / TexelBytes);
+          const auto &Want =
+              X + Y + 1 < Edge ? V.Drawn[Plane] : V.Cleared[Plane];
+          unsigned char Got =
+              Mapped[Foot[Plane].Offset +
+                     UINT64(Y) * Foot[Plane].Footprint.RowPitch + B];
+          if (Got != Want[B % TexelBytes]) {
+            std::fprintf(stderr,
+                         "video format %d plane %u row %u byte %llu: got "
+                         "%02x expected %02x\n",
+                         int(V.Format), Plane, Y,
+                         static_cast<unsigned long long>(B), Got,
+                         Want[B % TexelBytes]);
+            Result = check("video render target", E_FAIL);
+            break;
+          }
+        }
+    }
+    D3D12_RANGE Written{0, 0};
+    Read->Unmap(0, &Written);
+    if (FAILED(Result))
+      return Result;
+  }
+  return pass("video render target clears and draws", Result);
+}
+
 struct ModeEntry {
   const wchar_t *Name;
   HRESULT (*Run)(Context &);
@@ -2328,6 +2843,10 @@ constexpr ModeEntry Modes[] = {
     {L"msaa-format-support", exerciseFormatSupport},
     {L"msaa-share", exerciseShare},
     {L"msaa-views", exerciseViews},
+    {L"msaa-target-positions", exerciseTargetPositions},
+    {L"msaa-resolve-modes", exerciseResolveModes},
+    {L"msaa-copies", exerciseCopies},
+    {L"video-render-targets", exerciseVideoTargets},
 };
 } // namespace
 

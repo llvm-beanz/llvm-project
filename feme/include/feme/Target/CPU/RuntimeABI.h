@@ -699,6 +699,9 @@ enum FemeImageDescriptorFlagBits : uint32_t {
   /// AccessGuard must point to its Access member. Clear preserves the existing
   /// descriptor and three-field guard ABI, including ordinary direct reads.
   FEME_IMAGE_READ_CALLBACK = 1u << 7,
+  /// A multisampled image whose samples all sit at the pixel center
+  /// (Direct3D's center pattern): its sample positions read as (0, 0).
+  FEME_IMAGE_CENTER_SAMPLES = 1u << 8,
 };
 
 /// One subresource's byte layout within a `FemeImageDescriptor::Data`
@@ -1355,15 +1358,19 @@ struct FemeFragmentArgs {
   /// shader's own undefined behavior, matching real hardware, not a
   /// condition this ABI defends against. Null under the same condition as
   /// `Primitives`. The table holds four pixels of 16 samples each -- pixel
-  /// `(x & 1) + (y & 1) * 2` of a repeating 2x2 grid -- then one more
-  /// entry; see `FemeFragmentSampleTableSize`.
+  /// `(x & 1) + (y & 1) * 2` of a repeating 2x2 grid -- then two more
+  /// entries; see `FemeFragmentSampleTableSize`.
   const float *SamplePositions;
 };
 
 /// Entries in `FemeFragmentArgs::SamplePositions`: 4 pixels x 16 samples,
-/// then one entry whose x is nonzero for Direct3D's centroid rule and whose
-/// y holds the bits of the enabled sample mask.
-inline constexpr unsigned FemeFragmentSampleTableSize = 4 * 16 + 1;
+/// then the `FemeFragmentSampleRuleEntry` entry, whose x is nonzero for
+/// Direct3D's centroid rule and whose y holds the bits of the enabled sample
+/// mask, then the `FemeFragmentSampleCountEntry` entry, whose x is the
+/// targets' sample count.
+inline constexpr unsigned FemeFragmentSampleRuleEntry = 4 * 16;
+inline constexpr unsigned FemeFragmentSampleCountEntry = 4 * 16 + 1;
+inline constexpr unsigned FemeFragmentSampleTableSize = 4 * 16 + 2;
 
 /// The single argument a compiled control (hull) stage's control-point entry
 /// point takes:

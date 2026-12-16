@@ -62,6 +62,8 @@ bool isStageOpLegalForStage(StageOpKind Kind, ShaderStage Stage) {
   case StageOpKind::InterpolateAtCentroid:
   case StageOpKind::InterpolateAtSample:
   case StageOpKind::InterpolateAtOffset:
+  case StageOpKind::TargetSamplePosition:
+  case StageOpKind::TargetSampleCount:
     return Stage == ShaderStage::Fragment;
   case StageOpKind::SubpassLoad:
     // Roadmap F8a: `subpassInput` local reads only exist in a fragment
@@ -327,6 +329,8 @@ void validateCall(CallInst &CI, StageOpKind Kind, ShaderStage Stage,
   case StageOpKind::TaskPayloadAtomicCmpXchg:
   case StageOpKind::SetMeshOutputs:
   case StageOpKind::EmitMeshTasks:
+  case StageOpKind::TargetSamplePosition:
+  case StageOpKind::TargetSampleCount:
     // No element/row/component operands to validate: a task payload
     // write (roadmap H6i) addresses raw memory by byte offset, not a
     // `SignatureElement`, so it has nothing to look up here either, and

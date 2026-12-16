@@ -5281,7 +5281,8 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         // live data; zero is simply a safe, well-defined placeholder.
         // The table holds every pixel of the 2x2 sample grid, 16 samples
         // each, followed by one entry selecting Direct3D's centroid rule
-        // (x nonzero) and carrying the enabled-sample mask's bits (y).
+        // (x nonzero) and carrying the enabled-sample mask's bits (y), then
+        // one carrying the targets' sample count (x).
         std::array<std::array<float, 2>, cpu::FemeFragmentSampleTableSize>
             PaddedSamplePositions{};
         for (uint32_t Pixel = 0; Pixel != 4; ++Pixel)
@@ -5291,9 +5292,12 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             ForcedSampleCount
                 ? (1u << RasterSampleCount) - 1
                 : Pipeline.getSampleMask() & ((1u << RasterSampleCount) - 1);
-        PaddedSamplePositions[64][0] =
+        PaddedSamplePositions[cpu::FemeFragmentSampleRuleEntry][0] =
             D3DMultisample && RasterSampleCount > 1 ? 1.0f : 0.0f;
-        PaddedSamplePositions[64][1] = llvm::bit_cast<float>(CentroidSamples);
+        PaddedSamplePositions[cpu::FemeFragmentSampleRuleEntry][1] =
+            llvm::bit_cast<float>(CentroidSamples);
+        PaddedSamplePositions[cpu::FemeFragmentSampleCountEntry][0] =
+            float(SampleCount);
         FRes.SamplePositions = PaddedSamplePositions;
         const cpu::ExecutableStage &FS = Pipeline.getFragmentStage();
         cpu::PreparedFragmentBatch PFB =

@@ -1983,6 +1983,8 @@ struct DescriptorSlot {
   // Render-target and depth-stencil views: the resource's sample count, with
   // samples interleaved within each texel.
   UINT TargetSamples = 1;
+  // Render-target views: the selected plane of a planar video resource.
+  UINT TargetPlane = 0;
   union {
     D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 ImageView{};
     D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 UAVImageView;
@@ -2419,6 +2421,21 @@ void APIENTRY createSampler(D3D12DDI_HDEVICE Device,
   *Slot = Value;
 }
 
+// The typeless storage of a planar video format's plane, or UNKNOWN.
+DXGI_FORMAT videoPlaneFamily(DXGI_FORMAT Format, UINT Plane) {
+  if (Plane > 1)
+    return DXGI_FORMAT_UNKNOWN;
+  switch (Format) {
+  case DXGI_FORMAT_NV12:
+    return Plane ? DXGI_FORMAT_R8G8_TYPELESS : DXGI_FORMAT_R8_TYPELESS;
+  case DXGI_FORMAT_P010:
+  case DXGI_FORMAT_P016:
+    return Plane ? DXGI_FORMAT_R16G16_TYPELESS : DXGI_FORMAT_R16_TYPELESS;
+  default:
+    return DXGI_FORMAT_UNKNOWN;
+  }
+}
+
 // Render-target views snapshot one tightly pitched subresource row range: a
 // buffer element range or the first selected slice of a 1D, 2D or 3D
 // texture. Draws write that slice; clears write every slice in the view. The
@@ -2459,7 +2476,7 @@ HRESULT renderTargetSlot(feme::probe::WarpDeviceState *Owner,
     Value.TargetHeight = 1;
     return S_OK;
   }
-  UINT Mip = 0, First = 0, Slices = 1;
+  UINT Mip = 0, First = 0, Slices = 1, Plane = 0;
   bool Volume = false;
   switch (Desc.ResourceDimension) {
   case D3D12DDI_RD_TEXTURE1D:
@@ -2468,8 +2485,7 @@ HRESULT renderTargetSlot(feme::probe::WarpDeviceState *Owner,
     Slices = Desc.Tex1D.ArraySize;
     break;
   case D3D12DDI_RD_TEXTURE2D:
-    if (Desc.Tex2D.PlaneSlice)
-      return E_NOTIMPL;
+    Plane = Desc.Tex2D.PlaneSlice;
     Mip = Desc.Tex2D.MipSlice;
     First = Desc.Tex2D.FirstArraySlice;
     Slices = Desc.Tex2D.ArraySize;
@@ -2487,13 +2503,30 @@ HRESULT renderTargetSlot(feme::probe::WarpDeviceState *Owner,
       Desc.ResourceDimension == D3D12DDI_RD_TEXTURE1D ? D3D12DDI_RT_TEXTURE1D
       : Volume                                        ? D3D12DDI_RT_TEXTURE3D
                                                       : D3D12DDI_RT_TEXTURE2D;
+  // Video planes take the unsigned view of their storage, as in SRVs.
+  DXGI_FORMAT PlaneFamily = videoPlaneFamily(Resource.Format, Plane);
+  bool Compatible =
+      PlaneFamily != DXGI_FORMAT_UNKNOWN
+          ? feme::probe::warpTextureFormatFamily(Format) == PlaneFamily &&
+                (Format == DXGI_FORMAT_R8_UNORM ||
+                 Format == DXGI_FORMAT_R8_UINT ||
+                 Format == DXGI_FORMAT_R8G8_UNORM ||
+                 Format == DXGI_FORMAT_R8G8_UINT ||
+                 Format == DXGI_FORMAT_R16_UNORM ||
+                 Format == DXGI_FORMAT_R16_UINT ||
+                 Format == DXGI_FORMAT_R16G16_UNORM ||
+                 Format == DXGI_FORMAT_R16G16_UINT)
+          : !Plane && feme::probe::warpTextureViewFormatCompatible(
+                          Resource.Format, Format);
   if (Resource.ResourceType != ResourceType || Mip >= Resource.MipLevels ||
-      !feme::probe::warpTextureViewFormatCompatible(Resource.Format, Format))
+      !Compatible)
     return E_INVALIDARG;
   D3D12DDI_SUBRESOURCE_INFO Info{};
   D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT Layout{};
   Result = Access.subresource(Desc.hDrvResource,
-                              Mip + (Volume ? 0 : First * Resource.MipLevels),
+                              Mip + (Volume ? 0 : First * Resource.MipLevels) +
+                                  Plane * Resource.MipLevels *
+                                      Resource.DepthOrArraySize,
                               Info, &Layout);
   if (FAILED(Result))
     return Result;
@@ -2517,6 +2550,7 @@ HRESULT renderTargetSlot(feme::probe::WarpDeviceState *Owner,
   Value.TargetSlices = Slices;
   Value.TargetSlicePitch = Volume ? Layout.SlicePitch : 0;
   Value.TargetSamples = Samples;
+  Value.TargetPlane = Plane;
   return S_OK;
 }
 void APIENTRY createRTV(D3D12DDI_HDEVICE Device,
@@ -3598,6 +3632,8 @@ struct RenderTargetBinding {
   UINT SlicePitch = 0;
   // Samples interleave within each texel of RowPitch.
   UINT Samples = 1;
+  // The selected plane of a planar video resource.
+  UINT Plane = 0;
 };
 
 /// Conventional-draw state captured at record time.
@@ -6711,6 +6747,7 @@ RenderTargetBinding targetBinding(const DescriptorSlot &Slot) {
     Binding.FirstSlice = Slot.TargetFirstSlice;
     Binding.Slices = Slot.TargetSlices;
     Binding.SlicePitch = Slot.TargetSlicePitch;
+    Binding.Plane = Slot.TargetPlane;
   }
   return Binding;
 }
@@ -7346,7 +7383,9 @@ HRESULT executeTargetClear(feme::probe::WarpBufferAccess &Access,
       D3D12DDI_SUBRESOURCE_INFO Info{};
       HRESULT Result = Access.subresource(
           Target.Resource,
-          Target.Mip + (Target.FirstSlice + Slice) * Resource.MipLevels, Info);
+          Target.Mip + (Target.FirstSlice + Slice) * Resource.MipLevels +
+              Target.Plane * Resource.MipLevels * Resource.DepthOrArraySize,
+          Info);
       if (FAILED(Result))
         return Result;
       Target.Offset = Info.Offset;
@@ -7613,10 +7652,11 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
           Layer.Offset += UINT64(Slice) * Target.SlicePitch;
         } else {
           D3D12DDI_SUBRESOURCE_INFO Info{};
-          Result = Access.subresource(Target.Resource,
-                                      Target.Mip + (Target.FirstSlice + Slice) *
-                                                       Resource.MipLevels,
-                                      Info);
+          Result = Access.subresource(
+              Target.Resource,
+              Target.Mip + (Target.FirstSlice + Slice) * Resource.MipLevels +
+                  Target.Plane * Resource.MipLevels * Resource.DepthOrArraySize,
+              Info);
           if (FAILED(Result))
             return Result;
           Layer.Offset = Info.Offset;

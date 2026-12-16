@@ -5670,18 +5670,21 @@ flag, sample pattern and forced sample count. Tests:
   is opened. FeMe opens MS resources that FeMe exported. It refuses stock MS
   exports, whose layout is unmeasured, without device removal.
 
-Known gaps:
-- R9G9B9E5_SHAREDEXP multisample rendering and resolve are not verified;
-  stock supports them.
-- `ForcedSampleCount` 16 needs feature level 11_1, and FeMe reports 11_0.
-- DXIL ops 76 and 77 (`GetRenderTargetSamplePosition` and
-  `GetRenderTargetSampleCount`) and op 92 (InnerCoverage) are unsupported.
-- `GetSamplePosition` on an SRV returns the standard positions; it ignores
-  the center pattern and programmed positions.
-- MIN and MAX resolves are checked only on float formats.
-- `CopyTextureRegion` of MS subresources is unchecked.
-- Stock importing FeMe MS exports, and cross-UMD MSAA sharing, are
-  unmeasured.
+Known gaps (most closed or deferred by
+[W3 cleanup part B](#w3-cleanup-part-b)):
+- R9G9B9E5_SHAREDEXP multisample rendering and resolve: deferred to W7,
+  because the runtime withholds the bits from FeMe.
+- `ForcedSampleCount` 16 needs feature level 11_1, and FeMe reports 11_0
+  (W7).
+- DXIL ops 76 and 77: now supported. Op 92 (InnerCoverage) is deferred to
+  W4 with C10.
+- `GetSamplePosition` on an SRV: now returns (0,0) for the center pattern.
+  It still returns the standard positions after `SetSamplePositions`, as
+  stock does.
+- Integer and SNORM resolves, and `CopyTextureRegion` of MS subresources:
+  now checked.
+- Stock importing FeMe MS exports, and cross-UMD MSAA sharing: deferred to
+  W4.
 
 Before their fixes, three owned tests failed while their reference twins
 passed:
@@ -6095,6 +6098,86 @@ test failed:
 - Before the unbound-target fix, `unbound-target` failed on FeMe and passed
   on stock.
 
+### W3 cleanup part B
+
+Cleanup part B closes the multisampling and render-target-format gaps
+left in rows C5, D1 and D4. Each item was first checked against stock WARP.
+It was then either matched exactly by an owned test with a
+`-reference-` twin, or refused and deferred. The new tests are
+`os-routed-warp-compiler-{owned,reference}-graphics-msaa-target-positions`,
+`-msaa-resolve-modes`, `-msaa-copies` and `-video-render-targets`.
+
+- **Render-target sample position and count (DXIL ops 76 and 77).**
+  `CanonicalizeStage` raises the ops to the `TargetSamplePosition` and
+  `TargetSampleCount` stage ops. `FragmentWrapper` lowers them to the
+  draw's sample-rule table: the executor fills a sample-count entry
+  (`FemeFragmentSampleCountEntry`), and positions come from the same
+  per-draw table that rasterization uses. As on stock:
+  - the standard patterns return the D3D positions in 1/16ths;
+  - an index at or past the count returns (0,0);
+  - the center pattern (`D3D12_CENTER_MULTISAMPLE_QUALITY_PATTERN`)
+    returns (0,0) for every sample and the real count;
+  - programmable positions return the programmed values.
+
+  Stock quirk: stock keeps the last programmed positions for op 76 in later
+  command lists that do not set them. The programmable check therefore runs
+  last in `-msaa-target-positions`, and FeMe is not tested on the quirk.
+  A sample-rate pixel shader on a center-pattern target fails PSO creation
+  on stock, so the probe does not test that combination.
+- **`Texture2DMS::GetSamplePosition` (op 75).** Op 75 now also queries the
+  bound view's sample pattern through a new image call
+  (`feme.cpu.image.querysamplepattern.i32`), which reads the
+  `FEME_IMAGE_CENTER_SAMPLES` descriptor flag. The flag is set for SRVs of
+  center-pattern resources, which return (0,0) as on stock. After
+  `SetSamplePositions`, stock still returns the standard positions through
+  a view, and so does FeMe (`-msaa-target-positions`).
+- **Resolve modes.** `ResolveSubresourceRegion` MIN and MAX now run on
+  R32G32B32A32 and R8G8B8A8 UINT and SINT, comparing per component as
+  integers. MIN, MAX and AVERAGE now run on R8G8B8A8 and R16G16B16A16
+  SNORM. Stock's SNORM average decodes each sample (with -128 or -32768
+  clamped to -1), sums in float, scales by the reciprocal of the count and
+  rounds the clamped result to nearest even. FeMe now does the same;
+  `-msaa-resolve-modes` checks three random trials per format.
+- **Multisampled copies.** `CopyTextureRegion` with a null box and with a
+  whole-resource box, and `CopyResource`, between 2x, 4x, 8x and 16x
+  textures keep every sample. `-msaa-copies` draws random additive
+  triangles into the source and compares each sample of the copy with the
+  coverage oracle.
+- **Video render targets (D1 and D4).** Stock reports RENDER_TARGET for
+  AYUV, NV12, P010 and P016, and draws to them through plane RTVs. Plane 0
+  is R8 or R16, and plane 1 is R8G8 or R16G16 at half resolution. FeMe now
+  matches. The W2 video plane machinery supplies the plane footprints. RTV
+  creation accepts planar formats and stores the plane, clears and draws
+  add the plane term to the subresource index, and the draw-time refusal
+  of video targets is removed. `-video-render-targets` clears each plane,
+  draws a triangle into its corner at the plane's resolution, and compares
+  every byte with an exact oracle on both drivers.
+- **Deferred.**
+  - R9G9B9E5_SHAREDEXP rendering, multisampling and resolve go to W7. Stock
+    reports them (Support1 0x02ecd3f1), but at DDI 0072 the runtime
+    withholds every bit beyond sampling from FeMe. FeMe sees 0x008013f0,
+    so the format cannot be created as a render target. A4B4G4R4 is
+    gated the same way.
+  - Cross-driver MS sharing goes to W4. W2 row c11 measured only
+    single-sample stock export layouts, so FeMe keeps refusing stock MS
+    exports without device removal. Stock importing FeMe MS exports is
+    unmeasured.
+  - InnerCoverage (op 92) belongs to conservative rasterization and goes
+    to W4 with C10.
+  - `ForcedSampleCount` 16 needs feature level 11_1 and goes to W7.
+
+Each change was checked by breaking it and confirming that only the owned
+test failed:
+- Before the SNORM fix, the owned `-msaa-resolve-modes` failed on SNORM
+  averages.
+- Before the op 75 pattern query, the owned `-msaa-target-positions` read
+  standard positions from center-pattern SRVs.
+- Before the plane fixes, the owned `-video-render-targets` refused the
+  plane RTVs.
+- Never setting `FEME_IMAGE_CENTER_SAMPLES` failed the owned
+  `-msaa-target-positions` at `center view sample positions 2x`: sample 0
+  read (0.25,0.25) instead of (0,0). The reference twin passed.
+
 ### W3 finite acceptance list (from stock WARP)
 
 Like the W2 list, this bounds W3 by what the stock WARP user-mode driver
@@ -6135,16 +6218,16 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 | C2 | Pixel inputs: linear, centroid, sample, noperspective and nointerpolation interpolation; SV_Position, SV_IsFrontFace, SV_PrimitiveID (DeviceFunctions.cpp:967-997) | Covered at one sample (slice 4, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): linear, centroid, sample, noperspective and nointerpolation inputs; SV_Position with clip-space w; provoking vertex, SV_IsFrontFace and SV_PrimitiveID for every list, strip and adjacency topology, indexed strips with cuts, wireframe, lines and points (`os-routed-warp-compiler-{owned,reference}-graphics-interpolation`, `-cull-fill`). Multisampled centroid and sample positions belong to slice 5 |
 | C3 | Pixel derivatives, helper lanes and discard | Covered (slice 4, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): coarse and fine derivatives of position and attributes, inside triangles and at edges; discard in part of a quad; helper lanes do not write UAVs (`os-routed-warp-compiler-{owned,reference}-graphics-derivatives`). WaveIsHelperLane needs shader model 6.6 and runs on the reference driver only until FeMe reports 6.6 |
 | C4 | SV_Depth and conservative depth outputs; SV_VertexID and SV_InstanceID; SV_ClipDistance and SV_CullDistance | Covered (slices 1, 1b, 2 and 4): SV_VertexID and SV_InstanceID, SV_Depth and the conservative depth outputs (`-graphics-depth-output`), and up to eight combined SV_ClipDistance and SV_CullDistance values with clip distances read in the pixel shader ([W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation), `os-routed-warp-compiler-{owned,reference}-graphics-clip-distance`) |
-| C5 | MSAA: 2x/4x/8x/16x render targets, sample-rate shading, SV_SampleIndex, SV_Coverage, `ResolveSubresource` and `ResolveSubresourceRegion` (DeviceFunctions.cpp:967-997, 4265-4269; CommandList.cpp:867-884, 930-955) | Covered (slice 5, [W3 multisampling](#w3-multisampling)): `-graphics-msaa-coverage`, `-msaa-shading`, `-msaa-resolve`, `-msaa-depth`, `-msaa-views` and `-msaa-share`. Gaps: R9G9B9E5 MSAA, RT sample position and count (DXIL ops 76/77), InnerCoverage |
+| C5 | MSAA: 2x/4x/8x/16x render targets, sample-rate shading, SV_SampleIndex, SV_Coverage, `ResolveSubresource` and `ResolveSubresourceRegion` (DeviceFunctions.cpp:967-997, 4265-4269; CommandList.cpp:867-884, 930-955) | Covered (slice 5, [W3 multisampling](#w3-multisampling)): `-graphics-msaa-coverage`, `-msaa-shading`, `-msaa-resolve`, `-msaa-depth`, `-msaa-views` and `-msaa-share`. Cleanup part B ([W3 cleanup part B](#w3-cleanup-part-b)): DXIL ops 76/77 for standard, center and programmable patterns, op 75 on center-pattern SRVs and after `SetSamplePositions` (standard positions, as on stock) (`-msaa-target-positions`); integer MIN/MAX and SNORM MIN/MAX/AVERAGE resolves (`-msaa-resolve-modes`); MS `CopyTextureRegion` and `CopyResource` (`-msaa-copies`). Deferred: R9G9B9E5 MSAA to W7 (the runtime withholds its bits from FeMe at DDI 0072); InnerCoverage (op 92) to W4 with C10; cross-driver MS sharing to W4 (W2 c11 covers only single-sample stock layouts; FeMe refuses stock MS exports without device removal); `ForcedSampleCount` 16 to W7 (FL 11_1) |
 | C6 | Geometry shaders: instancing, adjacency inputs, SV_RenderTargetArrayIndex and SV_ViewportArrayIndex (DeviceFunctions.cpp:4330-4350) | Covered (slice 6, [W3 geometry shaders and stream output](#w3-geometry-shaders-and-stream-output)): `-graphics-geometry-shader`, `-gs-instancing`, `-gs-layers` and `-geometry-shader-dxbc`. All input and output primitive kinds, strip cuts, SV_PrimitiveID, instancing up to 32 and GEOMETRY-visible bindings, for DXIL and DXBC |
 | C7 | Stream output: PSO declarations, `SOSetTargets`, up to four streams, filled-size counters and the rasterized stream (DeviceUMShader.cpp:366-381; Device.cpp:3309-3329; CommandList.cpp:1730-1736) | Covered (slice 6): `-graphics-stream-output` and `-stream-output-dxbc`. Declarations with gaps and component ranges, four buffers and streams, rasterized stream 0, 1 or none, VS-only SO, filled-size append and write-back, whole-primitive overflow and six rejected descriptions |
 | C8 | Tessellation: HS and DS, tri/quad/isoline domains, all partitioning modes, 1-32 control-point patch lists (DeviceFunctions.cpp:4330-4350) | Covered (slice 7, [W3 tessellation](#w3-tessellation)): `-graphics-tessellation-domains`, `-tessellation-pipeline` and `-patch-topologies`, each also as `-dxbc`. Every domain and partitioning mode and every output topology, with domain points and primitive order matching stock and the analytic D3D11 tessellator bit for bit. Also factor clamping, culling on zero, negative or NaN factors, the tessellation system values, patch constants in the DS, HS/DS/GS/SO and HS/DS/PS pipelines, and HULL/DOMAIN root visibility |
 | C9 | Render-target and viewport array index from any shader feeding the rasterizer (`VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, Adapter.cpp:3730-3740) | Covered (slice 4, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): the option is reported, and the vertex shader's SV_ViewportArrayIndex and SV_RenderTargetArrayIndex select viewports and RTV array slices (`os-routed-warp-compiler-{owned,reference}-graphics-viewports`). Slice 6 adds the same indices from a geometry shader (`-graphics-gs-layers`) |
 | C10 | Conservative rasterization, VRS, ROVs, mesh/amplification shaders, sampler feedback (Adapter.cpp:3711-3765) | Deferred: W4 |
-| D1 | `CheckFormatSupport` RENDER_TARGET, BLENDABLE, DEPTH_STENCIL, IA vertex/index buffer and SO buffer bits from the format table (Device.cpp:4053-4120) | Partially covered (slice 1): the driver reports RENDERTARGET for R8G8B8A8_UNORM, B8G8R8A8_UNORM, R16G16B16A16_FLOAT and R32G32B32A32_FLOAT and VERTEX_BUFFER for R32G32, R32G32B32 and R32G32B32A32 FLOAT and R8G8B8A8_UNORM, matching stock's table bits for those formats. `WarpCompilerDDITests` pins the driver bits. `os-routed-warp-compiler-owned-graphics-format-support` (with a reference control) checks the public RENDER_TARGET, IA_VERTEX_BUFFER and IA_INDEX_BUFFER bits; the runtime derives the index-buffer bits and adds feature-level-required bits. Slice 2 ([W3 depth and stencil](#w3-depth-and-stencil)) adds the public DEPTH_STENCIL bit, which the runtime derives: D16_UNORM, D24_UNORM_S8_UINT, D32_FLOAT and D32_FLOAT_S8X24_UINT report it and every other queried format does not, on both drivers (12 claimed formats). This closes the depth-format bits deferred from W2 row b6. Slice 3 ([W3 blending and render targets](#w3-blending-and-render-targets)) reports RENDERTARGET for all 53 non-video stock render-target formats, BLENDABLE for the float and normalized ones and OUTPUT_MERGER_LOGIC_OP for the unsigned integer ones; the probe checks all three public bits for every DXGI format up to A4B4G4R4 on both drivers (53 render targets). Slice 6 ([W3 geometry shaders and stream output](#w3-geometry-shaders-and-stream-output)) checks the public SO_BUFFER bit, which the runtime derives, for nine formats on both drivers. Cleanup part A ([W3 cleanup part A](#w3-cleanup-part-a)) reports VERTEX_BUFFER for exactly stock's 48 vertex formats. `WarpCompilerDDITests` pins the driver bits, and `-graphics-vertex-formats` checks the public bit for each format on both drivers. The runtime withholds A4B4G4R4's bit from FeMe (DDI-version gate). Remaining: video render-target formats (cleanup part B) |
+| D1 | `CheckFormatSupport` RENDER_TARGET, BLENDABLE, DEPTH_STENCIL, IA vertex/index buffer and SO buffer bits from the format table (Device.cpp:4053-4120) | Covered (slice 1): the driver reports RENDERTARGET for R8G8B8A8_UNORM, B8G8R8A8_UNORM, R16G16B16A16_FLOAT and R32G32B32A32_FLOAT and VERTEX_BUFFER for R32G32, R32G32B32 and R32G32B32A32 FLOAT and R8G8B8A8_UNORM, matching stock's table bits for those formats. `WarpCompilerDDITests` pins the driver bits. `os-routed-warp-compiler-owned-graphics-format-support` (with a reference control) checks the public RENDER_TARGET, IA_VERTEX_BUFFER and IA_INDEX_BUFFER bits; the runtime derives the index-buffer bits and adds feature-level-required bits. Slice 2 ([W3 depth and stencil](#w3-depth-and-stencil)) adds the public DEPTH_STENCIL bit, which the runtime derives: D16_UNORM, D24_UNORM_S8_UINT, D32_FLOAT and D32_FLOAT_S8X24_UINT report it and every other queried format does not, on both drivers (12 claimed formats). This closes the depth-format bits deferred from W2 row b6. Slice 3 ([W3 blending and render targets](#w3-blending-and-render-targets)) reports RENDERTARGET for all 53 non-video stock render-target formats, BLENDABLE for the float and normalized ones and OUTPUT_MERGER_LOGIC_OP for the unsigned integer ones; the probe checks all three public bits for every DXGI format up to A4B4G4R4 on both drivers (53 render targets). Slice 6 ([W3 geometry shaders and stream output](#w3-geometry-shaders-and-stream-output)) checks the public SO_BUFFER bit, which the runtime derives, for nine formats on both drivers. Cleanup part A ([W3 cleanup part A](#w3-cleanup-part-a)) reports VERTEX_BUFFER for exactly stock's 48 vertex formats. `WarpCompilerDDITests` pins the driver bits, and `-graphics-vertex-formats` checks the public bit for each format on both drivers. The runtime withholds A4B4G4R4's bit from FeMe (DDI-version gate). Cleanup part B ([W3 cleanup part B](#w3-cleanup-part-b)): RENDER_TARGET for AYUV, NV12, P010 and P016, as stock reports, checked on both drivers by `-video-render-targets`. Deferred to W7: the R9G9B9E5 and A4B4G4R4 render-target bits, which the runtime withholds from FeMe at DDI 0072 |
 | D2 | MSAA quality levels (one level for supported formats at 2x/4x/8x/16x, typeless formats inherit from cast formats) and MULTISAMPLE_RENDERTARGET/LOAD/RESOLVE bits (Device.cpp:4321-4380) | Covered (slice 5, `-graphics-msaa-format-support`) |
 | D3 | D16, D24S8, D32 and D32S8X24 DSVs, including read-only depth/stencil DSV flags and typeless SRV aliases (Device.cpp:2871-2878, 4053-4165) | Covered (slice 2, [W3 depth and stencil](#w3-depth-and-stencil)): owned depth-stencil resources and DSVs of all four formats, typed and created as R16/R24G8/R32/R32G8X24_TYPELESS, with mips and 2D arrays; R16_UNORM, R24_UNORM_X8_TYPELESS, X24_TYPELESS_G8_UINT, R32_FLOAT, R32_FLOAT_X8X24_TYPELESS and X32_TYPELESS_G8X24_UINT SRVs sampling the stored planes; per-plane `CopyTextureRegion` readback; stock UNORM quantization and float32 D32 storage; READ_ONLY_DEPTH and READ_ONLY_STENCIL DSVs while a pixel shader samples the same resource. 1D and multisample DSVs return E_NOTIMPL |
-| D4 | Rendering to every stock render-target format, with correct conversion, sRGB and blending | Covered (slice 3, [W3 blending and render targets](#w3-blending-and-render-targets)): clear and draw conversion with readback for every claimed format (`os-routed-warp-compiler-{owned,reference}-graphics-rt-formats`), plus per-format blending including linear-space sRGB (`-graphics-blend`). Remaining: video render-target formats, and R9G9B9E5 and A4B4G4R4, whose public render-target support the runtime withholds from FeMe |
+| D4 | Rendering to every stock render-target format, with correct conversion, sRGB and blending | Covered (slice 3, [W3 blending and render targets](#w3-blending-and-render-targets)): clear and draw conversion with readback for every claimed format (`os-routed-warp-compiler-{owned,reference}-graphics-rt-formats`), plus per-format blending including linear-space sRGB (`-graphics-blend`). Cleanup part B ([W3 cleanup part B](#w3-cleanup-part-b)): clears and draws to AYUV and to the NV12, P010 and P016 planes, byte-exact on both drivers (`-video-render-targets`). Deferred to W7: R9G9B9E5 and A4B4G4R4, whose public render-target support the runtime withholds from FeMe at DDI 0072 |
 | E1 | Occlusion and binary-occlusion queries (Query.cpp:1054-1090, 1190-1202) | Covered (slice 8, [W3 graphics queries and predication](#w3-graphics-queries-and-predication)): exact per-sample counts with discard, SV_Coverage, sample masks, sample-rate shading, depth and stencil tests, depth-only passes, clipping and culling, across draws, instances and command lists (`os-routed-warp-compiler-owned-graphics-occlusion-queries`, with a `-reference-` twin). Bundle draws belong to slice 9 |
 | E2 | Pipeline-statistics queries: IA vertices/primitives, VS/HS/DS/GS/PS invocations, clipper invocations/primitives (Query.cpp:1108-1133, 1204-1235) | Covered (slice 8, [W3 graphics queries and predication](#w3-graphics-queries-and-predication)): every graphics counter matches stock, including the vertex cache batching, strip cuts, adjacency, clipping, culling, early depth, MSAA, GS and tessellation (`os-routed-warp-compiler-owned-graphics-pipeline-statistics`, with a `-reference-` twin). PIPELINE_STATISTICS1 needs mesh shaders (W4) |
 | E3 | Stream-output statistics and overflow queries for streams 0-3 (Query.cpp:1142-1153, 1236-1245) | Covered (slice 6): `-graphics-so-statistics` checks NumPrimitivesWritten and PrimitivesStorageNeeded for streams 0-3 across draws, with overflow, an unbound slot, empty queries and `ResolveQueryData`. D3D12 has no SO overflow predicate |

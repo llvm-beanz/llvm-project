@@ -5773,6 +5773,8 @@ bool FunctionWidener::widenInstruction(Instruction &I, IRBuilder<> &Builder) {
       case feme::StageOpKind::InterpolateAtOffset:
       case feme::StageOpKind::SubpassLoad:
       case feme::StageOpKind::TaskPayloadLoad:
+      case feme::StageOpKind::TargetSamplePosition:
+      case feme::StageOpKind::TargetSampleCount:
         widenStageOp(*CI, StageKind, Builder);
         return true;
       case feme::StageOpKind::OutputStore:
