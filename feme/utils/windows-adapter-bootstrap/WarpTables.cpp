@@ -582,6 +582,50 @@ FeMeWarpRootSignatureView rootView(const RootSignature &Root) {
 }
 #endif
 
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+/// A pipeline library. Like stock WARP, FeMe keeps no compiled code in it:
+/// the runtime serializes the application's descriptors, and every load from
+/// a library or cached blob recompiles them, so the driver blob is empty.
+struct PipelineLibrary {
+  PipelineLibrary *Next;
+  feme::probe::WarpDeviceState *Owner;
+  feme::probe::WarpMemoryReservation Charge{};
+};
+
+SRWLOCK PipelineLibraryLock = SRWLOCK_INIT;
+PipelineLibrary *PipelineLibraries = nullptr;
+
+PipelineLibrary **findPipelineLibrary(const void *Handle) {
+  auto **Entry = &PipelineLibraries;
+  while (*Entry && *Entry != Handle)
+    Entry = &(*Entry)->Next;
+  return Entry;
+}
+
+bool isLivePipelineLibrary(const feme::probe::WarpDeviceState *Owner,
+                           D3D12DDI_HPIPELINELIBRARY Library) {
+  RegistryReadAccess Access(PipelineLibraryLock);
+  const auto *Entry =
+      Library.pDrvPrivate ? *findPipelineLibrary(Library.pDrvPrivate) : nullptr;
+  return Entry && Entry->Owner == Owner;
+}
+#endif
+
+// The runtime names the library an object is loaded from; the object is still
+// created from its full descriptor.
+HRESULT
+validateLibraryReference(
+    [[maybe_unused]] const feme::probe::WarpDeviceState *Owner,
+    const D3D12DDI_LIBRARY_REFERENCE_0010 &Reference) {
+  if (!Reference.hLibrary.pDrvPrivate && !Reference.PipelineIndex)
+    return S_OK;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  return isLivePipelineLibrary(Owner, Reference.hLibrary) ? S_OK : E_INVALIDARG;
+#else
+  return E_NOTIMPL;
+#endif
+}
+
 enum class ImmutableStateKind { Blend, Depth, Raster, ElementLayout };
 
 struct ImmutableStateEntry {
@@ -613,17 +657,16 @@ struct ImmutableState : ImmutableStateEntry {
     return static_cast<const ImmutableState *>(Entry);
   }
 
-  static HRESULT validate(const Descriptor *Args) {
+  static HRESULT validate(D3D12DDI_HDEVICE Device, const Descriptor *Args) {
     if (!Args)
       return E_INVALIDARG;
-    if (Args->LibraryReference.hLibrary.pDrvPrivate ||
-        Args->LibraryReference.PipelineIndex)
-      return E_NOTIMPL;
-    return S_OK;
+    return validateLibraryReference(
+        static_cast<const feme::probe::WarpDeviceState *>(Device.pDrvPrivate),
+        Args->LibraryReference);
   }
 
   static SIZE_T APIENTRY size(D3D12DDI_HDEVICE Device, const Descriptor *Args) {
-    HRESULT Result = validate(Args);
+    HRESULT Result = validate(Device, Args);
     if (FAILED(Result)) {
       reportError(Device, Result);
       return 0;
@@ -633,7 +676,7 @@ struct ImmutableState : ImmutableStateEntry {
 
   static void APIENTRY create(D3D12DDI_HDEVICE Device, const Descriptor *Args,
                               Handle Object) {
-    HRESULT Result = validate(Args);
+    HRESULT Result = validate(Device, Args);
     auto *Owner =
         static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
     if (SUCCEEDED(Result) && (!Owner || !Object.pDrvPrivate))
@@ -699,13 +742,18 @@ struct ElementLayoutState : ImmutableStateEntry {
     return static_cast<const ElementLayoutState *>(Entry);
   }
 
-  static HRESULT resolve(const D3D12DDIARG_CREATEELEMENTLAYOUT_0010 *Args,
+  static HRESULT resolve(D3D12DDI_HDEVICE Device,
+                         const D3D12DDIARG_CREATEELEMENTLAYOUT_0010 *Args,
                          ElementLayoutState *Output) {
     if (!Args || (Args->NumElements && !Args->pVertexElements))
       return E_INVALIDARG;
-    if (Args->LibraryReference.hLibrary.pDrvPrivate ||
-        Args->LibraryReference.PipelineIndex ||
-        Args->NumElements > FeMeWarpMaxInputElements)
+    if (HRESULT Result = validateLibraryReference(
+            static_cast<const feme::probe::WarpDeviceState *>(
+                Device.pDrvPrivate),
+            Args->LibraryReference);
+        FAILED(Result))
+      return Result;
+    if (Args->NumElements > FeMeWarpMaxInputElements)
       return E_NOTIMPL;
     std::array<UINT64, FeMeWarpMaxVertexBuffers> Next{};
     for (UINT I = 0; I < Args->NumElements; ++I) {
@@ -743,7 +791,7 @@ struct ElementLayoutState : ImmutableStateEntry {
   static SIZE_T APIENTRY
   size(D3D12DDI_HDEVICE Device,
        const D3D12DDIARG_CREATEELEMENTLAYOUT_0010 *Args) {
-    HRESULT Result = resolve(Args, nullptr);
+    HRESULT Result = resolve(Device, Args, nullptr);
     if (FAILED(Result)) {
       reportError(Device, Result);
       return 0;
@@ -757,7 +805,7 @@ struct ElementLayoutState : ImmutableStateEntry {
     auto *Owner =
         static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
     ElementLayoutState Layout;
-    HRESULT Result = resolve(Args, &Layout);
+    HRESULT Result = resolve(Device, Args, &Layout);
     if (SUCCEEDED(Result) && (!Owner || !Object.pDrvPrivate))
       Result = E_INVALIDARG;
     if (FAILED(Result)) {
@@ -1225,13 +1273,25 @@ const ShaderObject *findOwnedShader(const feme::probe::WarpDeviceState &Owner,
 // A stream-output geometry shader may have no code: the runtime declares
 // vertex-only stream output as a null geometry shader carrying the vertex
 // shader's output signature.
-HRESULT validateShader(const D3D12DDIARG_CREATE_SHADER_0026 *Args,
+HRESULT validateShader([[maybe_unused]] D3D12DDI_HDEVICE Device,
+                       const D3D12DDIARG_CREATE_SHADER_0026 *Args,
                        [[maybe_unused]] bool StreamOutput = false) {
   if (!Args)
     return E_INVALIDARG;
+  bool Referenced = Args->LibraryReference.hLibrary.pDrvPrivate ||
+                    Args->LibraryReference.PipelineIndex;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  if (Args->pShaderCode && !Args->LibraryReference.hLibrary.pDrvPrivate &&
-      !Args->LibraryReference.PipelineIndex && !Args->Flags) {
+  // A shader loaded from a library still carries its full code.
+  if (Referenced && !Args->Flags) {
+    if (HRESULT Result = validateLibraryReference(
+            static_cast<const feme::probe::WarpDeviceState *>(
+                Device.pDrvPrivate),
+            Args->LibraryReference);
+        FAILED(Result))
+      return Result;
+    Referenced = false;
+  }
+  if (Args->pShaderCode && !Args->Flags) {
     std::fprintf(stderr, "FeMe WARP raw shader: version=0x%08x tokens=%u\n",
                  Args->pShaderCode[0], Args->pShaderCode[1]);
     // The public tokenized-bytecode contract bounds the buffer by word 1.
@@ -1239,15 +1299,10 @@ HRESULT validateShader(const D3D12DDIARG_CREATE_SHADER_0026 *Args,
       return E_INVALIDARG;
     return S_OK;
   }
-#endif
-#ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  if (StreamOutput && !Args->pShaderCode &&
-      !Args->LibraryReference.hLibrary.pDrvPrivate &&
-      !Args->LibraryReference.PipelineIndex && !Args->Flags)
+  if (StreamOutput && !Args->pShaderCode && !Args->Flags)
     return S_OK;
 #endif
-  if (Args->pShaderCode || Args->LibraryReference.hLibrary.pDrvPrivate ||
-      Args->LibraryReference.PipelineIndex || Args->Flags ||
+  if (Args->pShaderCode || Referenced || Args->Flags ||
       Args->IOSignatures.Standard) {
     std::fprintf(stderr,
                  "FeMe WARP only implements null-stage shader objects.\n");
@@ -1259,7 +1314,7 @@ HRESULT validateShader(const D3D12DDIARG_CREATE_SHADER_0026 *Args,
 SIZE_T shaderObjectSize(D3D12DDI_HDEVICE Device,
                         const D3D12DDIARG_CREATE_SHADER_0026 *Args,
                         bool StreamOutput) {
-  HRESULT Result = validateShader(Args, StreamOutput);
+  HRESULT Result = validateShader(Device, Args, StreamOutput);
   if (Args && Args->pShaderCode)
     ++ExecutableShaderQueries;
   if (FAILED(Result)) {
@@ -1362,7 +1417,7 @@ void createShaderObject(
     D3D12DDI_HSHADER Shader, UINT StageMask,
     [[maybe_unused]] const D3D12DDIARG_CREATE_GEOMETRY_SHADER_WITH_STREAM_OUTPUT_0026
         *StreamOutput = nullptr) {
-  HRESULT Result = validateShader(Args, StreamOutput != nullptr);
+  HRESULT Result = validateShader(Device, Args, StreamOutput != nullptr);
   if (FAILED(Result)) {
     reportError(Device, Result);
     return;
@@ -2662,9 +2717,10 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
                Args->NumRenderTargets, Args->DSVFormat, Args->SampleDesc.Count,
                Args->SampleDesc.Quality, Args->PrimitiveTopologyType,
                Args->ViewInstancingDesc.ViewInstanceCount);
-  if (Args->LibraryReference.hLibrary.pDrvPrivate ||
-      Args->LibraryReference.PipelineIndex ||
-      (Args->DSVFormat != DXGI_FORMAT_UNKNOWN &&
+  if (HRESULT Result = validateLibraryReference(&Owner, Args->LibraryReference);
+      FAILED(Result))
+    return Result;
+  if ((Args->DSVFormat != DXGI_FORMAT_UNKNOWN &&
        !depthStencilFormat(Args->DSVFormat)) ||
       Args->ViewInstancingDesc.ViewInstanceCount)
     return E_NOTIMPL;
@@ -2987,6 +3043,92 @@ void APIENTRY destroyPipeline(D3D12DDI_HDEVICE Device,
   ++PipelinesDestroyed;
   Access.unlock();
   releaseCompiledPipeline(Compiled, Compute, Graphics);
+}
+
+SIZE_T APIENTRY
+pipelineLibrarySize(D3D12DDI_HDEVICE Device,
+                    const D3D12DDIARG_CREATE_PIPELINE_LIBRARY_0010 *Args) {
+  if (!Args || (Args->InitialDataSize && !Args->pInitialData)) {
+    reportError(Device, E_INVALIDARG);
+    return 0;
+  }
+  return sizeof(PipelineLibrary);
+}
+
+// FeMe serializes no driver data, so a non-empty driver blob was not written
+// by FeMe; the runtime reports E_INVALIDARG here as a driver version mismatch.
+HRESULT APIENTRY
+createPipelineLibrary(D3D12DDI_HDEVICE Device,
+                      const D3D12DDIARG_CREATE_PIPELINE_LIBRARY_0010 *Args,
+                      D3D12DDI_HPIPELINELIBRARY Library) {
+  auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  if (!Owner || !Args || !Library.pDrvPrivate || Args->InitialDataSize)
+    return E_INVALIDARG;
+  if (HRESULT Result = Owner->QueueRemovalResult.load(); FAILED(Result))
+    return Result;
+  feme::probe::WarpMemoryReservation Charge;
+  if (HRESULT Result = Charge.reserve(sizeof(PipelineLibrary)); FAILED(Result))
+    return Result;
+  AcquireSRWLockExclusive(&PipelineLibraryLock);
+  if (*findPipelineLibrary(Library.pDrvPrivate)) {
+    ReleaseSRWLockExclusive(&PipelineLibraryLock);
+    return E_INVALIDARG;
+  }
+  auto *State =
+      new (Library.pDrvPrivate) PipelineLibrary{PipelineLibraries, Owner};
+  State->Charge.swap(Charge);
+  PipelineLibraries = State;
+  ++Owner->LiveImmutableStates;
+  ReleaseSRWLockExclusive(&PipelineLibraryLock);
+  return S_OK;
+}
+
+void APIENTRY destroyPipelineLibrary(D3D12DDI_HDEVICE Device,
+                                     D3D12DDI_HPIPELINELIBRARY Library) {
+  auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  AcquireSRWLockExclusive(&PipelineLibraryLock);
+  auto **Entry = findPipelineLibrary(Library.pDrvPrivate);
+  auto *State = *Entry;
+  if (!Owner || !State || State->Owner != Owner) {
+    ReleaseSRWLockExclusive(&PipelineLibraryLock);
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
+  *Entry = State->Next;
+  State->~PipelineLibrary();
+  --Owner->LiveImmutableStates;
+  ReleaseSRWLockExclusive(&PipelineLibraryLock);
+}
+
+// Stock WARP records nothing for a stored pipeline; the runtime keeps the
+// descriptor and recreates the pipeline on load.
+HRESULT APIENTRY addPipelineToLibrary(D3D12DDI_HDEVICE Device,
+                                      D3D12DDI_HPIPELINELIBRARY Library,
+                                      D3D12DDI_HPIPELINESTATE Pipeline, UINT) {
+  auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  if (!Owner || !isLivePipelineLibrary(Owner, Library))
+    return E_INVALIDARG;
+  CommandObjectAccess Access;
+  const auto *State = *findCommandObject(Pipelines, Pipeline.pDrvPrivate);
+  return State && State->Owner == Owner ? S_OK : E_INVALIDARG;
+}
+
+SIZE_T APIENTRY serializedLibrarySize(D3D12DDI_HDEVICE Device,
+                                      D3D12DDI_HPIPELINELIBRARY Library) {
+  if (!isLivePipelineLibrary(
+          static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate),
+          Library))
+    reportError(Device, E_INVALIDARG);
+  return 0;
+}
+
+HRESULT APIENTRY serializeLibrary(D3D12DDI_HDEVICE Device,
+                                  D3D12DDI_HPIPELINELIBRARY Library, void *) {
+  return isLivePipelineLibrary(
+             static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate),
+             Library)
+             ? S_OK
+             : E_INVALIDARG;
 }
 
 HRESULT validateFence(const D3D12DDIARG_CREATE_FENCE *Args) {
@@ -8468,6 +8610,12 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnCalcPrivatePipelineStateSize = pipelineSize;
     Table.pfnCreatePipelineState = createPipeline;
     Table.pfnDestroyPipelineState = destroyPipeline;
+    Table.pfnCalcPrivatePipelineLibrarySize = pipelineLibrarySize;
+    Table.pfnCreatePipelineLibrary = createPipelineLibrary;
+    Table.pfnDestroyPipelineLibrary = destroyPipelineLibrary;
+    Table.pfnAddPipelineStateToLibrary = addPipelineToLibrary;
+    Table.pfnCalcSerializedLibrarySize = serializedLibrarySize;
+    Table.pfnSerializeLibrary = serializeLibrary;
     Table.pfnCalcPrivateCommandQueueSize = queueSize;
     Table.pfnCreateCommandQueue = createQueue;
     Table.pfnDestroyCommandQueue = destroyQueue;

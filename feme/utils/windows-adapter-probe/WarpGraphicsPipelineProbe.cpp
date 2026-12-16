@@ -61,6 +61,9 @@ bool isGraphicsIndirectMode(const wchar_t *Mode);
 HRESULT exerciseGraphicsIndirect(ID3D12Device *Device,
                                  ID3D12CommandQueue *Queue, const wchar_t *Mode,
                                  const wchar_t *Prefix);
+bool isGraphicsCacheMode(const wchar_t *Mode);
+HRESULT exerciseGraphicsCache(ID3D12Device *Device, ID3D12CommandQueue *Queue,
+                              const wchar_t *Mode, const wchar_t *Prefix);
 
 namespace {
 constexpr UINT TargetSize = 32;
@@ -1450,6 +1453,8 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
     Result = exerciseGraphicsQuery(Device, Ctx.Queue.Get(), Mode, Prefix);
   else if (isGraphicsIndirectMode(Mode))
     Result = exerciseGraphicsIndirect(Device, Ctx.Queue.Get(), Mode, Prefix);
+  else if (isGraphicsCacheMode(Mode))
+    Result = exerciseGraphicsCache(Device, Ctx.Queue.Get(), Mode, Prefix);
   else
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))

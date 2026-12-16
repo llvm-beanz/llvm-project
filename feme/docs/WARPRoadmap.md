@@ -5932,7 +5932,73 @@ With the draw path ignoring the count buffer, the owned `-execute-indirect`
 test failed its `draw` case while the reference twin passed. With the
 runtime's empty `SetDescriptorHeaps` replayed from bundles, every owned
 inheriting bundle case failed while the reference twin passed.
-### W3 finite acceptance list (from stock WARP)
+### W3 pipeline libraries and cached PSOs
+
+Slice 10 implements the six pipeline-library DDIs and accepts library
+references when the runtime recreates shaders, immutable states and PSOs.
+Stock WARP stores nothing itself. Its library size is the size of an empty
+object, creation ignores the initial data, `AddPipelineStateToLibrary`
+succeeds, and the serialized size is 0. The D3D12 runtime does the rest:
+`GetCachedBlob`, `CachedPSO`, and library store, load and serialize. It
+writes a versioned header with the adapter's hardware IDs, the driver
+version and a hash, then the stored descriptors and shader bytecode, and
+appends the driver's (empty) data. On load it validates the header and
+recreates the pipeline from the descriptor. The driver sees a normal create
+call that carries `LibraryReference`.
+
+FeMe matches this. It does not keep a persistent cache of compiled code, so
+every cached or loaded PSO is recompiled through the production worker.
+That is the validated cache the design calls for: the runtime versions,
+hashes and bounds the blob, and FeMe adds no unvalidated code path. The
+driver library is a registered, owner-checked object charged under the
+memory contract and counted with the immutable states, so leak audits at
+device destruction cover it. A library reference must name a live library
+owned by the device. `AddPipelineStateToLibrary` checks the library and
+that the PSO is live and owned by the device. FeMe returns E_INVALIDARG for
+non-empty driver initial data, which the runtime reports as
+D3D12_ERROR_DRIVER_VERSION_MISMATCH. Stock ignores that data, but only a
+forged blob can carry any, because neither driver serializes data.
+
+Tests: `os-routed-warp-compiler-owned-graphics-cached-pso` and
+`-graphics-pipeline-library`. Each has a `-reference-` twin that runs the
+same probe and analytic oracles on stock WARP, and both pass. The native
+DDI tests (`Tools/warp-compiler-compute.dxasm`, `-vertex.dxasm` and
+`-dxil.hlsl`) cover library ownership, duplicate handles, forged initial
+data, foreign and stale libraries, invalid PSOs, the empty serialization,
+and PSO creation with live, foreign, stale and null library references.
+The stock behaviour below was observed with the twins.
+
+- **Caps.** `D3D12_FEATURE_SHADER_CACHE` reports 0x63 on both drivers:
+  SINGLE_PSO, LIBRARY, and the runtime's CONTROL_CLEAR and SESSION_DELETE.
+  The AUTOMATIC_INPROC_CACHE, AUTOMATIC_DISK_CACHE and DRIVER_MANAGED_CACHE
+  flags need driver support, which neither driver reports.
+- **Cached PSOs.** Graphics and compute `GetCachedBlob` return blobs of the
+  same size on both drivers. A PSO created from its blob draws and
+  dispatches like the original, and its own blob recreates it again. A
+  child process recreates both PSOs from blobs written to disk. A blob
+  whose descriptor differs (another cull mode) or whose pipeline type
+  differs fails with E_INVALIDARG. So do a blob with a corrupted header or
+  payload byte and a blob truncated to 4 bytes or by one byte. A blob whose
+  hardware device ID is changed fails with D3D12_ERROR_ADAPTER_NOT_FOUND.
+- **Pipeline libraries.** An empty library stores graphics and compute
+  PSOs and a PSO created from a pipeline-state stream. A duplicate name
+  fails with E_INVALIDARG, and a load from the same library returns the
+  stored object. `Serialize` into a buffer one byte short fails with
+  E_INVALIDARG. A library created from the serialized blob, in the same
+  process or in a child, loads each pipeline, and `LoadPipeline` loads the
+  stream-created one. A repeated load returns the same object. Loads fail
+  with E_INVALIDARG for an unknown name, a mismatched descriptor, or a
+  graphics name loaded as compute. Loaded PSOs keep working after the
+  library is released. An empty library round-trips, and loads from it fail.
+  A serialized library rejects the same forgeries as a cached blob.
+  `LoadPipeline` with a stream does not find a PSO stored from a classic
+  compute descriptor on either driver, because the runtime hashes the two
+  forms differently, so the probe stores a stream-created PSO for that load.
+
+With `AddPipelineStateToLibrary` returning E_NOTIMPL, the owned
+`-pipeline-library` test failed at its first store (the runtime then
+removed the device) while the reference twin passed. The native DDI test
+failed too.### W3 finite acceptance list (from stock WARP)
 
 Like the W2 list, this bounds W3 by what the stock WARP user-mode driver
 (`src\warp\warp10\UMDriver`; citations are file:line in that tree)
@@ -5956,7 +6022,7 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 | A7 | Depth-stencil state: depth functions and write mask, front/back stencil ops, masks and functions (DeviceFunctions.cpp:4265-4280) | Covered (slice 2, [W3 depth and stencil](#w3-depth-and-stencil)): `DepthEnable`, all eight comparison functions, `DepthWriteMask` ZERO and ALL, `StencilEnable`, all eight stencil operations in the pass, stencil-fail and depth-fail slots on D24S8 and D32S8X24, all eight stencil functions, read and write masks, and separate front and back faces with cull none for both windings (`os-routed-warp-compiler-{owned,reference}-graphics-depth` and `-stencil`) |
 | A8 | Up to eight RTV formats, DSV format and sample description in the PSO (DeviceFunctions.cpp:4265-4275) | Gap. Partially covered (slice 1, same tests): one RTV format (R8G8B8A8_UNORM, B8G8R8A8_UNORM, R16G16B16A16_FLOAT or R32G32B32A32_FLOAT), no DSV, sample count 1. Remaining: MRT, DSV formats, MSAA (C5) and other render-target formats (D4) |
 | A9 | Primitive topology types and index-buffer strip-cut values (Device.cpp:235-244; CommandList.cpp:1677-1690) | Covered (slices 1b and 4, [W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage)): POINT, LINE and TRIANGLE topology types, and index-buffer strip cuts of 0xFFFF and 0xFFFFFFFF in both index widths, matching stock: a 0xFFFF cut also cuts 32-bit indices of 0xFFFF, a 0xFFFFFFFF cut never matches a 16-bit index, and point lists drop the cut index, with point, line-strip and triangle-strip restarts (`os-routed-warp-compiler-owned-graphics-topologies`, with a `-reference-` control). Slice 4 verifies the provoking vertex and primitive IDs for every list, strip and adjacency topology and indexed strips with cuts (`-graphics-interpolation`), and adds multisample-enabled lines at one sample (`-graphics-lines`). Slice 7 covers the PATCH type ([W3 tessellation](#w3-tessellation)) |
-| A10 | Pipeline libraries and cached PSO blobs (CalcPrivateSize.cpp:796-802; Device.cpp:7381-7479; DeviceDDITables12.cpp:1991-1993) | Gap |
+| A10 | Pipeline libraries and cached PSO blobs (CalcPrivateSize.cpp:796-802; Device.cpp:7381-7479; DeviceDDITables12.cpp:1991-1993) | Covered (slice 10, [W3 pipeline libraries and cached PSOs](#w3-pipeline-libraries-and-cached-psos)): like stock, FeMe serializes no driver data and recompiles every PSO created from a cached blob or loaded from a library, while the runtime owns blob headers, hashes and stored descriptors. Covers `GetCachedBlob`, creation from a blob in the same and a child process, stock's rejections of mismatched, corrupted, truncated and foreign-adapter blobs, library store, load, `LoadPipeline`, serialize and reload across processes, and the SHADER_CACHE caps (`os-routed-warp-compiler-{owned,reference}-graphics-cached-pso` and `-pipeline-library`; native `Tools/warp-compiler-{compute,vertex}.dxasm` and `-dxil.hlsl`). Deviation: FeMe rejects non-empty driver library data, which stock ignores; only a forged blob reaches it |
 | B1 | `IASetVertexBuffers`, `IASetIndexBuffer`, `IASetPrimitiveTopology`, including adjacency and patch-list topologies (CommandList.cpp:1630-1690) | Covered (slices 1, 1b and 7, [W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage) and [W3 tessellation](#w3-tessellation)): vertex buffers in slots 0-2, 16- and 32-bit index buffers, and point-list, line-list, line-strip, triangle-list and triangle-strip topologies plus their adjacency variants, whose adjacency vertices are ignored without a GS like stock (`os-routed-warp-compiler-owned-graphics-topologies`). Slice 7 adds the 1-32 control-point patch lists, including a dropped incomplete trailing patch and indexed patches (`-graphics-patch-topologies` and `-patch-topologies-dxbc`) |
 | B2 | Viewport and scissor arrays (DeviceDDITables12.cpp:15-38; CommandList.cpp:427-450) | Covered (slice 4, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): 16 viewports and scissors selected by SV_ViewportArrayIndex, always-on scissors, indices past the set count or the array, fractional and negative origins, viewports larger than the target, `MinDepth > MaxDepth` and empty scissors, matching stock (`os-routed-warp-compiler-{owned,reference}-graphics-viewports`). Slice 6 adds the same indices from a geometry shader (`-graphics-gs-layers`) |
 | B3 | `OMSetRenderTargets` with MRT, null RTVs and a DSV (CommandList.cpp:1765-1774) | Covered (slice 1, same tests): one RTV on a 2D texture with a null or explicit view description. Slice 2 ([W3 depth and stencil](#w3-depth-and-stencil)) adds a DSV, alone or with the RTV, including DSV-only rendering with zero RTVs and a null pixel shader. Slice 3 ([W3 blending and render targets](#w3-blending-and-render-targets)) adds eight RTVs of mixed formats, null RTV slots and RTVs of 2D-array mips and slices, 3D W ranges, 1D and 1D-array subresources and buffer element ranges (`os-routed-warp-compiler-{owned,reference}-graphics-mrt`). Multisample views belong to C5 |

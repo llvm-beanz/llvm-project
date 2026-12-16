@@ -2869,6 +2869,87 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
               static_cast<unsigned char *>(RejectedStorage.data())[I] == 0x5a;
         return Valid && Owner.LivePipelines == 1;
       };
+  {
+    // Stock WARP serializes nothing; the runtime owns the library contents and
+    // recreates loaded pipelines with a library reference.
+    D3D12DDIARG_CREATE_PIPELINE_LIBRARY_0010 LibraryArgs{};
+    SIZE_T LibrarySize =
+        Core.pfnCalcPrivatePipelineLibrarySize(Device, &LibraryArgs);
+    Storage LibraryStorage(LibrarySize ? LibrarySize : 1);
+    Storage ForeignLibraryStorage(LibrarySize ? LibrarySize : 1);
+    D3D12DDI_HPIPELINELIBRARY Library{LibraryStorage.data()};
+    D3D12DDI_HPIPELINELIBRARY ForeignLibrary{ForeignLibraryStorage.data()};
+    const UINT ImmutableStates = Owner.LiveImmutableStates;
+    Good &=
+        LibrarySize &&
+        Core.pfnCreatePipelineLibrary(Device, &LibraryArgs, Library) == S_OK &&
+        Owner.LiveImmutableStates == ImmutableStates + 1 &&
+        Core.pfnCreatePipelineLibrary(Device, &LibraryArgs, Library) ==
+            E_INVALIDARG &&
+        Core.pfnCreatePipelineLibrary(OtherDevice, &LibraryArgs,
+                                      ForeignLibrary) == S_OK;
+    unsigned char Forged = 0;
+    auto ForgedArgs = LibraryArgs;
+    ForgedArgs.pInitialData = &Forged;
+    ForgedArgs.InitialDataSize = 1;
+    Storage ForgedStorage(LibrarySize ? LibrarySize : 1);
+    Good &= Core.pfnCreatePipelineLibrary(
+                Device, &ForgedArgs, {ForgedStorage.data()}) == E_INVALIDARG &&
+            Owner.LiveImmutableStates == ImmutableStates + 1;
+    ForgedArgs.pInitialData = nullptr;
+    LastError = S_OK;
+    Good &= !Core.pfnCalcPrivatePipelineLibrarySize(Device, &ForgedArgs) &&
+            LastError == E_INVALIDARG;
+    LastError = S_OK;
+    Good &= Core.pfnAddPipelineStateToLibrary(Device, Library, Pipeline, 0) ==
+                S_OK &&
+            Core.pfnAddPipelineStateToLibrary(Device, ForeignLibrary, Pipeline,
+                                              0) == E_INVALIDARG &&
+            Core.pfnAddPipelineStateToLibrary(OtherDevice, ForeignLibrary,
+                                              Pipeline, 0) == E_INVALIDARG &&
+            Core.pfnAddPipelineStateToLibrary(Device, Library,
+                                              {reinterpret_cast<void *>(1)},
+                                              0) == E_INVALIDARG &&
+            Core.pfnCalcSerializedLibrarySize(Device, Library) == 0 &&
+            LastError == S_OK &&
+            Core.pfnSerializeLibrary(Device, Library, &Forged) == S_OK &&
+            Core.pfnSerializeLibrary(Device, ForeignLibrary, &Forged) ==
+                E_INVALIDARG &&
+            Core.pfnCalcSerializedLibrarySize(Device, ForeignLibrary) == 0 &&
+            LastError == E_INVALIDARG;
+    LastError = S_OK;
+    // A load recreates the pipeline with a reference to its library.
+    auto LoadedArgs = PipelineArgs;
+    LoadedArgs.LibraryReference = {Library, 3};
+    Storage LoadedStorage(PipelineSize);
+    D3D12DDI_HPIPELINESTATE Loaded{LoadedStorage.data()};
+    Good &=
+        Core.pfnCalcPrivatePipelineStateSize(Device, &LoadedArgs) ==
+            PipelineSize &&
+        Core.pfnCreatePipelineState(Device, &LoadedArgs, Loaded, {}) == S_OK &&
+        Owner.LivePipelines == 2;
+    Core.pfnDestroyPipelineState(Device, Loaded);
+    Good &= LastError == S_OK && Owner.LivePipelines == 1;
+    LoadedArgs.LibraryReference = {ForeignLibrary, 0};
+    Good &= RejectPipeline(LoadedArgs);
+    LoadedArgs.LibraryReference = {{}, 1};
+    Good &= RejectPipeline(LoadedArgs);
+    LastError = S_OK;
+    Core.pfnDestroyPipelineLibrary(OtherDevice, Library);
+    Good &= LastError == E_INVALIDARG &&
+            Owner.LiveImmutableStates == ImmutableStates + 1;
+    LastError = S_OK;
+    Core.pfnDestroyPipelineLibrary(Device, Library);
+    Good &= LastError == S_OK && Owner.LiveImmutableStates == ImmutableStates;
+    Core.pfnDestroyPipelineLibrary(Device, Library);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    LoadedArgs.LibraryReference = {Library, 0};
+    Good &= RejectPipeline(LoadedArgs);
+    LastError = S_OK;
+    Core.pfnDestroyPipelineLibrary(OtherDevice, ForeignLibrary);
+    Good &= LastError == S_OK;
+  }
   if (!Compute) {
     auto InvalidArgs = PipelineArgs;
     InvalidArgs.hRasterizerState = {reinterpret_cast<void *>(1)};

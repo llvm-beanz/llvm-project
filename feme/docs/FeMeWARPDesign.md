@@ -1202,7 +1202,7 @@ execution state:
 | Descriptor heap | CPU records plus shader-visible compact descriptor slots |
 | Root signature | Parameter layout, visibility, static samplers, ABI map |
 | Pipeline state | Compiled stage kernels plus fixed-function state |
-| Pipeline library | Validated cache of pipeline descriptions/artifacts |
+| Pipeline library | Owner-checked empty driver object; the runtime keeps validated descriptors and FeMe recompiles on load, like stock WARP |
 | Query heap | Typed result slots resolved into a buffer by `ResolveQueryData` |
 | Command signature | Validated indirect-command decoding plan |
 
@@ -5569,7 +5569,7 @@ recorded identities; static sampler state has no borrowed creation/root pointers
 - Add hull, domain, and geometry stages plus the software tessellator.
 - Complete rasterizer edge rules, NaN/precision behavior, clipping, viewport
   arrays, render-target arrays, and every advertised format/sample combination.
-- Implement pipeline libraries and a validated persistent cache.
+- Implement pipeline libraries and a validated persistent cache. (Slice 10: as with stock WARP, the runtime's versioned, hashed blobs are the cache and FeMe recompiles; see WARPRoadmap.md row A10.)
 - Render the graphics corpus off-screen and compare against analytic
   references, WARP, and the Vulkan frontend over the shared graphics core.
 
