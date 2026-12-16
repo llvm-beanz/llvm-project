@@ -1793,21 +1793,6 @@ logicOpComponentByteWidth(cpu::ResourceFormat Format) {
   }
 }
 
-/// Rounds \p Value toward zero to an unsigned five-bit-exponent float with
-/// \p MantissaBits mantissa bits, so that the nearest-even packing that
-/// follows is exact. Values at or above the largest finite value keep the
-/// default packing.
-double truncateUnsignedMinifloat(double Value, unsigned MantissaBits) {
-  if (!(Value > 0) || Value >= 65536.0)
-    return Value;
-  int Exp = 0;
-  std::frexp(Value, &Exp);
-  // Value lies in [2^(Exp - 1), 2^Exp); denormals share the smallest normal
-  // step.
-  int Step = std::max(Exp - 1, -14) - int(MantissaBits);
-  return std::ldexp(std::trunc(std::ldexp(Value, -Step)), Step);
-}
-
 /// Merges a fragment's new color \p Src into \p Texel (the attachment's
 /// existing texel, read and overwritten in place) per \p Pipeline's blend/
 /// logic-op/write-mask state (roadmap R33). A logic op, when enabled,
@@ -1927,9 +1912,8 @@ Error mergeColor(const BlendState &Blend, bool LogicOpEnable, LogicOp Logic,
       if (!((Blend.WriteMask >> C) & 1u))
         Final[C] = Dst[C];
   }
-  if (TruncateSmallFloats && Format == cpu::ResourceFormat::R11G11B10_FLOAT)
-    for (unsigned C = 0; C != 3; ++C)
-      Final[C] = truncateUnsignedMinifloat(Final[C], C == 2 ? 5 : 6);
+  if (TruncateSmallFloats)
+    truncateSmallFloats(Format, Final);
   if (SinglePrecisionUnorm)
     quantizeUnormSinglePrecision(Format, Final);
   return packClearColor(Format, Final, Texel);

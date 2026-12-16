@@ -311,10 +311,11 @@ void APIENTRY checkFormat(D3D12DDI_HDEVICE Device, DXGI_FORMAT Format,
   }
   *Support = 0;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  // Like stock, planar formats WARP cannot create report no support at all so
-  // the runtime does not derive view bits from their plane formats.
+  // Like stock, planar and palettized-alpha formats WARP cannot create report
+  // no support at all so the runtime does not derive texture or view bits.
   if (Format == DXGI_FORMAT_NV11 || Format == DXGI_FORMAT_P208 ||
-      Format == DXGI_FORMAT_V208 || Format == DXGI_FORMAT_V408) {
+      Format == DXGI_FORMAT_V208 || Format == DXGI_FORMAT_V408 ||
+      Format == DXGI_FORMAT_AI44 || Format == DXGI_FORMAT_IA44) {
     *Support = D3D12DDI_FORMAT_SUPPORT_NOT_SUPPORTED;
     return;
   }

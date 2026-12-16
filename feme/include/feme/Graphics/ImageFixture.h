@@ -112,6 +112,13 @@ llvm::Error packClearColor(cpu::ResourceFormat Format,
 void quantizeUnormSinglePrecision(cpu::ResourceFormat Format,
                                   llvm::MutableArrayRef<double> Color);
 
+/// Rounds each channel of \p Color toward zero to the precision of an FP16 or
+/// `R11G11B10_FLOAT` \p Format, as Direct3D requires for conversions to a
+/// smaller float format, so that the nearest-even packing in
+/// `packClearColor` is exact. Other formats are left unchanged.
+void truncateSmallFloats(cpu::ResourceFormat Format,
+                         llvm::MutableArrayRef<double> Color);
+
 /// The bit width of each UNORM channel of \p Format in logical RGBA order
 /// (0 for an absent channel), or all zeros for a format that is not one of
 /// the UNORM color formats `quantizeUnormSinglePrecision` rounds.

@@ -5572,13 +5572,34 @@ recorded identities; static sampler state has no borrowed creation/root pointers
 - Implement pipeline libraries and a validated persistent cache. (Slice 10: as with stock WARP, the runtime's versioned, hashed blobs are the cache and FeMe recompiles; see WARPRoadmap.md row A10.)
 - Render the graphics corpus off-screen and compare against analytic
   references, WARP, and the Vulkan frontend over the shared graphics core.
+  (Slice 11: eight combined-feature scenes match stock WARP exactly; the
+  Vulkan-frontend comparison moves to W7.)
 
 Slice 1 ("first triangle") is in place on the production service package. It
 covers DXIL/DXBC VS+PS PSOs, basic input layouts, one 2D RTV, triangle lists
 and strips, viewport/scissor, render-target clears and instanced/indexed draws.
 These drive `feme::graphics::executeDraws` from the out-of-process compiled
 stages. See [W3 first triangle](WARPRoadmap.md#w3-first-triangle) for the
-design and the finite list for what remains.
+design.
+
+W3 is complete as of 2026-12-16. Slices 1 to 11 and cleanup parts A and B
+cover every row of the
+[W3 finite acceptance list](WARPRoadmap.md#w3-finite-acceptance-list-from-stock-warp),
+or defer it to a named milestone, with owned and stock-reference controls
+on the production service package. Slice 11 compares the graphics options,
+format support and MSAA quality levels with stock's, and renders an
+off-screen corpus that matches stock exactly
+([W3 graphics caps and off-screen corpus](WARPRoadmap.md#w3-graphics-caps-and-off-screen-corpus)).
+Deferred:
+- W4: conservative rasterization, depth bounds, VRS, ROVs, view
+  instancing, mesh shaders, sampler feedback, tiled resources and
+  cross-driver MS sharing.
+- W6: SM 6.6 heap indexing and WaveIsHelperLane, barycentrics and minimum
+  precision.
+- W7: feature level 11_1 and above, with `ForcedSampleCount` 16 and
+  shader stencil references; ALPHA_FACTOR blending; R9G9B9E5 and A4B4G4R4
+  rendering; options from DDI revisions after 0072; and the
+  Vulkan-frontend comparison.
 
 ### W4: Feature level 12_2 advanced graphics and resources
 

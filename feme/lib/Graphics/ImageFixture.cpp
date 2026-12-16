@@ -680,6 +680,39 @@ void quantizeUnormSinglePrecision(ResourceFormat Format,
   }
 }
 
+/// Rounds the magnitude of \p Value toward zero to a float with a five-bit
+/// exponent and \p MantissaBits mantissa bits. Magnitudes at or above 2^16
+/// keep the default packing.
+static double truncateMinifloat(double Value, unsigned MantissaBits) {
+  double Magnitude = std::fabs(Value);
+  if (!(Magnitude > 0) || Magnitude >= 65536.0)
+    return Value;
+  int Exp = 0;
+  std::frexp(Magnitude, &Exp);
+  // Magnitude lies in [2^(Exp - 1), 2^Exp); denormals share the smallest
+  // normal step.
+  int Step = std::max(Exp - 1, -14) - int(MantissaBits);
+  return std::copysign(
+      std::ldexp(std::trunc(std::ldexp(Magnitude, -Step)), Step), Value);
+}
+
+void truncateSmallFloats(ResourceFormat Format, MutableArrayRef<double> Color) {
+  switch (Format) {
+  case ResourceFormat::R11G11B10_FLOAT:
+    for (size_t C = 0; C < Color.size() && C < 3; ++C)
+      Color[C] = truncateMinifloat(Color[C], C == 2 ? 5 : 6);
+    break;
+  case ResourceFormat::R16_FLOAT:
+  case ResourceFormat::R16G16_FLOAT:
+  case ResourceFormat::R16G16B16A16_FLOAT:
+    for (double &C : Color)
+      C = truncateMinifloat(C, 10);
+    break;
+  default:
+    break;
+  }
+}
+
 Error packClearColor(ResourceFormat Format, ArrayRef<double> Clear,
                      MutableArrayRef<uint8_t> Texel) {
   // `R10G10B10A2_UNORM` is a single packed 32-bit word in the fixture/

@@ -212,7 +212,7 @@ Native occlusion/binary-occlusion intervals additionally validate matching types
 initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
-Nonzero raster sample accumulation remains W3 work.
+Nonzero raster sample accumulation was W3 work, now covered by W3 row E1.
 The shared CPU runtime's raw/structured/typed bounds check now rejects a
 large execution-time offset or element index that previously wrapped
 64-bit arithmetic and spuriously passed, instead of only checking already
@@ -511,7 +511,7 @@ exceptions.
 | ~~W0 — Integration feasibility~~ | **Complete** | Supported 0072 boundary, genuine FeMe initialization shaders/pipelines, owned device/build provenance, application KMD buffer lifecycle, and corpus audit are proven. |
 | ~~W1 — Device and headless compute~~ | **Complete** | Owned queues/lists/PSOs, grouped DXBC/DXIL dispatch, raw root buffers, copy/readback, monitored fences, pending teardown, exact exports and DXC/Vulkan coexistence; versioned internal capability inventory. |
 | ~~W2 — Binding, resources, synchronization~~ | **Complete** | Closed 2026-12-15 against the [finite acceptance list](#w2-finite-acceptance-list-from-stock-warp) derived from stock WARP: binding, resources/views/formats, bounded residency admission, synchronization, queries, predication and indirect dispatch are Covered with owned and stock-reference controls. DDI-gated items (a2, a7, R9G9B9E5/A4B4G4R4 typed UAVs) move to W6/W7; graphics, tiled and presentation items move to W3, W4 and W6. |
-| W3 — Conventional graphics | **In progress** | Portable graphics-state and draw plans exist; no D3D12 graphics execution or end-to-end rendering. |
+| ~~W3 — Conventional graphics~~ | **Complete** | Closed 2026-12-16 against the [finite acceptance list](#w3-finite-acceptance-list-from-stock-warp) derived from stock WARP: PSOs with every stage, input assembly, rasterization, interpolation, depth/stencil, blending, logic ops, MSAA, geometry shaders, stream output, tessellation, graphics queries, predication, indirect draws, bundles, pipeline libraries, graphics caps and an off-screen corpus are Covered with owned and stock-reference controls. Advanced features (conservative rasterization, depth bounds, VRS, ROVs, tiled resources, sampler feedback) move to W4; SM 6.6 items to W6; feature level 11_1, DDI-gated options and formats, and the Vulkan corpus comparison to W7. |
 | W4 — FL 12_2 advanced graphics/resources | **Open** | Portable capability and mesh-dispatch plans exist; no advanced-feature implementation or conformance evidence. |
 | W5 — DXR 1.1 | **Open** | Portable acceleration-structure planning exists; no BVH/ray execution, DXR objects, or ray conformance evidence. |
 | W6 — Presentation and modern options | **Open** | Portable enhanced-barrier and presentation contracts exist; no enhanced-barrier execution, DXGI presentation, or modern-profile implementation. |
@@ -530,7 +530,7 @@ not a device or runtime.
 | **~~W0: Integration feasibility~~** | Completed: supported Windows runtime/DDI boundary, truthful WARP identity, owned adapter/device lifecycle, feasible application resource path, corpus/compatibility audit, and exact configuration/provenance/teardown evidence. |
 | **~~W1: Device and headless compute~~** | Completed: owned headless objects and asynchronous compute/copy/fence execution, original DXIL and converted legacy inputs, scalar/system-WARP controls, lifecycle/error gates and versioned subset inventory. |
 | **W2: Binding, resources, synchronization** | Implement root signatures, descriptors, resource creation/views/residency, memory safety, copy footprints, command ordering, barriers, queries, and cross-queue synchronization. |
-| **W3: Conventional graphics** | Map D3D12 graphics state and stages to the shared executor; validate rasterization, depth/stencil, blending, MSAA, tessellation/geometry, indirect drawing, and off-screen output. |
+| **~~W3: Conventional graphics~~** | Completed: map D3D12 graphics state and stages to the shared executor; validate rasterization, depth/stencil, blending, MSAA, tessellation/geometry, indirect drawing, and off-screen output. |
 | **W4: FL 12_2 advanced graphics/resources** | Implement and test mesh/amplification, VRS, sampler feedback, tiled resources, conservative rasterization, and remaining required FL 12_2 limits and formats. |
 | **W5: DXR 1.1** | Implement shared acceleration structures, traversal, shader/state-object execution, dispatch, updates, compaction, and the complete selected DXR 1.1 contract. |
 | **W6: Presentation and independent options** | Separately complete enhanced barriers, display-capable DXGI presentation/interoperability, and any explicitly selected later shader-model/options profiles. |
@@ -6178,7 +6178,91 @@ test failed:
   `-msaa-target-positions` at `center view sample positions 2x`: sample 0
   read (0.25,0.25) instead of (0,0). The reference twin passed.
 
+### W3 graphics caps and off-screen corpus
+
+Slice 11 closes rows F1 and G1 with one probe,
+`WarpGraphicsCorpusProbe.cpp`, and two pairs of tests. Both drivers
+load as `d3d10warp.dll`, so they cannot run in one process. Each mode
+therefore compares against golden tables captured from stock WARP with the
+`-reference-` command and embedded in the probe.
+
+- **Caps (F1).** `os-routed-warp-compiler-{owned,reference}-graphics-caps`
+  queries 42 graphics fields of `D3D12_OPTIONS` through `OPTIONS21`. It
+  also queries `CheckFeatureSupport(FORMAT_SUPPORT)` and the quality levels
+  at 1, 2, 4, 8 and 16 samples for all 118 DXGI formats up to
+  A4B4G4R4. The answers are compared with stock's tables
+  (`GraphicsCapsOptions.inc` and `GraphicsCapsFormats.inc`). The reference
+  twin matches the tables exactly. On the owned driver, 11 options match
+  exactly, and so do 30 formats in every bit and every quality level. Each
+  other answer must equal a listed owned value with a recorded reason
+  (`OwnedOptions` and `GraphicsCapsOwnedFormats.inc`). An answer that
+  matches neither fails the test.
+  - Fix: AI44 and IA44 now report no support, like stock (FeMe claimed
+    TEXTURE2D).
+  - Fix: the driver now sets `ShaderSpecifiedStencilRef`, which the
+    executor implements. The runtime reports `PSSpecifiedStencilRefSupported`
+    only at feature level 11_1, so the public answer stays 0 until W7 (F2).
+  - Deferred to W7: fields the runtime takes from DDI revisions after
+    0072, or does not query at 0072. These are the `OPTIONS7` mesh and
+    sampler-feedback tiers, `OPTIONS9`, `OPTIONS12` (the query fails),
+    `OPTIONS13` to `OPTIONS16`, `OPTIONS19` and `OPTIONS21`
+    `ExecuteIndirectTier` (1.0 rather than 1.1). The R9G9B9E5 and
+    A4B4G4R4 bits are also withheld at 0072.
+  - Deferred to W4: conservative rasterization, depth bounds, ROVs, VRS,
+    view instancing, standard 64KB swizzle, 64KB-aligned MSAA textures, the
+    TILED bit on 84 formats and the sampler-feedback formats.
+  - Deferred to W6: `MinPrecisionSupport` and barycentrics.
+- **Corpus (G1).** `os-routed-warp-compiler-{owned,reference}-graphics-corpus`
+  renders eight 64x64 scenes. Each combines several features:
+  - `textured-mesh`: a perspective-projected, indexed, depth-tested mesh
+    through a root CBV, with a point-sampled texture and an alpha-blended
+    quad.
+  - `msaa-resolve`: 4x MSAA with depth, resolved to one sample.
+  - `gs-stream-output`: GS point sprites, both streamed out and rasterized,
+    with the filled size.
+  - `tessellation`: fractional-odd quad patches, solid and wireframe.
+  - `instancing`: per-vertex, per-instance and step-rate-2 slots with mixed
+    vertex formats, into an FP16 target.
+  - `deferred`: a three-target G-buffer pass, then a lighting pass that
+    loads it, into an sRGB target.
+  - `stencil-mask`: a stencil mask, two-sided INCR_SAT and DECR_SAT
+    counting, and stencil-tested passes.
+  - `indirect-draw`: `ExecuteIndirect` with root constants, DRAW_INDEXED,
+    a count buffer and DRAW records.
+
+  The probe hashes each of the 14 outputs and compares the hash with
+  stock's. Comparisons are exact, with no tolerance, and all 14 outputs
+  match on both drivers. Setting `FEME_GRAPHICS_CORPUS_DUMP` writes the raw
+  outputs, for diffing.
+  - Fix: FeMe rounded FP16 render-target output and clears to nearest even.
+    Stock truncates, as D3D11.3 section 3.2.2 requires ("Round-to-zero must
+    be used during conversion to another float format"). The WARP
+    truncation switch, previously limited to R11G11B10, now covers R16,
+    R16G16 and R16G16B16A16 FLOAT colour output and RTV clears, through a
+    shared `truncateSmallFloats` helper. Vulkan keeps round to nearest even.
+  - Design note: stock and FeMe can round an interpolated attribute
+    differently by one unit, in either direction. A point sample on a texel
+    edge can also flip texels. Rather than allow a tolerance, the scenes
+    use flat (nointerpolation) colours and sample at coordinates derived
+    from SV_Position, away from texel edges. Rasterization coverage, depth,
+    tessellation, stream output, blending and the format conversions stay
+    exact. `-graphics-interpolation` (C2) already checks interpolation
+    precision, with a tolerance.
+  - Deferred: comparing the corpus with the Vulkan frontend over the shared
+    graphics core. It needs a Vulkan host for the same scenes and moves to
+    W7 with the other product evidence.
+
+Deliberate break: with the FP16 truncation removed from RTV clears, the
+owned `-graphics-corpus` failed at `instancing color`, and the reference
+twin passed.
+
 ### W3 finite acceptance list (from stock WARP)
+
+**W3 complete (2026-12-16).** Every row below is Covered or Deferred. Slices 1 to 11 and cleanup parts A and B cover the conventional graphics pipeline with owned and stock-reference controls on the production service package: PSOs with every stage, input assembly, rasterization and interpolation, depth and stencil, blending and logic ops, MSAA, geometry shaders and stream output, tessellation, queries and predication, indirect draws and bundles, pipeline libraries, graphics caps and an off-screen corpus. Deferrals and their milestones:
+
+- W4: conservative rasterization and InnerCoverage (C10), depth bounds (B11), VRS, ROVs, view instancing, mesh and amplification shaders with PIPELINE_STATISTICS1, sampler feedback, tiled resources, the 64KB swizzle and MSAA alignment caps, and cross-driver MS sharing.
+- W6: SM 6.6 heap indexing and WaveIsHelperLane, barycentrics and minimum precision.
+- W7: feature level 11_1 and above (F2), with `ForcedSampleCount` 16 and `PSSpecifiedStencilRefSupported`; ALPHA_FACTOR blending (DDI 0092); R9G9B9E5 and A4B4G4R4 rendering; the options the runtime takes from DDI revisions after 0072; and the Vulkan-frontend corpus comparison.
 
 Like the W2 list, this bounds W3 by what the stock WARP user-mode driver
 (`src\warp\warp10\UMDriver`; citations are file:line in that tree)
@@ -6194,8 +6278,8 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 | ID | Stock WARP behavior (citation) | Status |
 |---|---|---|
 | A1 | Graphics PSOs with VS and PS (DeviceFunctions.cpp:4258-4350) | Covered. Slice 1 ([W3 first triangle](#w3-first-triangle)): DXIL and SM5 DXBC VS plus PS PSOs compile through the production worker and draw (`os-routed-warp-compiler-owned-graphics-first-triangle` and `-dxbc`, with `-reference-` controls; native `Tools/warp-compiler-graphics.hlsl`). Slice 1b ([W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage), `-graphics-bindings`): VS/PS resource bindings through graphics root signatures with per-stage visibility. GS, HS and DS: slices 6 and 7 (`-graphics-geometry-shader`, `-graphics-gs-instancing`, `-graphics-gs-layers`, `-graphics-stream-output`, `-graphics-tessellation-pipeline`, `-graphics-tessellation-domains` and `-graphics-patch-topologies`). Graphics PSOs on bundles: slice 9 (`-graphics-bundles`). Cleanup part A ([W3 cleanup part A](#w3-cleanup-part-a)): unbounded descriptor ranges in every graphics stage (`-graphics-unbounded-tables`), and VS-plus-input-layout pipelines without a PS (`-graphics-vertex-formats`, `-graphics-instancing` and the `vertex-only` case of `-graphics-pipeline-statistics`). No D3D input produces the native root-constant layout (D3D root constants arrive as constant buffers). Native heap-indexed layouts (SM 6.6 `ResourceDescriptorHeap`/`SamplerDescriptorHeap`) are deferred to W6, since FeMe reports SM 6.0 |
-| A2 | Input layouts: element formats, slots, offsets, APPEND_ALIGNED, per-instance data and step rates (Context.cpp:1208-1234; DeviceFunctions.cpp:4290-4305) | Covered. Slice 1 covered four FLOAT/UNORM formats at step rate 1. Cleanup part A ([W3 cleanup part A](#w3-cleanup-part-a)) adds stock's 48 vertex formats with exact decoded values (`os-routed-warp-compiler-{owned,reference}-graphics-vertex-formats`). Missing components read (0,0,0,1), and stock's reciprocal SNORM scaling is matched. `-graphics-instancing` covers step rates 0 to 3, start instances, indexed draws, multiple per-instance slots beside per-vertex slots, and the runtime's E_INVALIDARG for slots that mix classifications or step rates. Stock deviations FeMe matches: the 16-bit packed formats fetch (0,0,0,1). The runtime withholds A4B4G4R4's vertex-buffer bit from FeMe (DDI-version gate, W6/W7), so that format is unverified on FeMe |
-| A3 | Blend state: independent blend, all factors and ops, dual-source, write masks, sample mask, alpha-to-coverage (DeviceFunctions.cpp:4280-4290; Device.cpp:3153-3161) | Covered (slice 3, [W3 blending and render targets](#w3-blending-and-render-targets)): every factor and operation for colour and alpha, SRC_ALPHA_SAT, blend-factor and dual-source SRC1 factors, write masks, independent blending, sample masks and alpha-to-coverage on single-sample targets, with stock's PSO rejections (`os-routed-warp-compiler-{owned,reference}-graphics-blend`). Remaining: ALPHA_FACTOR and INV_ALPHA_FACTOR, which need DDI 0092 (FeMe pins 0072 and does not report `AlphaBlendFactorSupported`); multisample alpha-to-coverage belongs to C5 |
+| A2 | Input layouts: element formats, slots, offsets, APPEND_ALIGNED, per-instance data and step rates (Context.cpp:1208-1234; DeviceFunctions.cpp:4290-4305) | Covered. Slice 1 covered four FLOAT/UNORM formats at step rate 1. Cleanup part A ([W3 cleanup part A](#w3-cleanup-part-a)) adds stock's 48 vertex formats with exact decoded values (`os-routed-warp-compiler-{owned,reference}-graphics-vertex-formats`). Missing components read (0,0,0,1), and stock's reciprocal SNORM scaling is matched. `-graphics-instancing` covers step rates 0 to 3, start instances, indexed draws, multiple per-instance slots beside per-vertex slots, and the runtime's E_INVALIDARG for slots that mix classifications or step rates. Stock deviations FeMe matches: the 16-bit packed formats fetch (0,0,0,1). The runtime withholds A4B4G4R4's vertex-buffer bit from FeMe (DDI-version gate, deferred to W7), so that format is unverified on FeMe |
+| A3 | Blend state: independent blend, all factors and ops, dual-source, write masks, sample mask, alpha-to-coverage (DeviceFunctions.cpp:4280-4290; Device.cpp:3153-3161) | Covered (slice 3, [W3 blending and render targets](#w3-blending-and-render-targets)): every factor and operation for colour and alpha, SRC_ALPHA_SAT, blend-factor and dual-source SRC1 factors, write masks, independent blending, sample masks and alpha-to-coverage on single-sample targets, with stock's PSO rejections (`os-routed-warp-compiler-{owned,reference}-graphics-blend`). Multisample alpha-to-coverage is covered by C5 (`-graphics-msaa-coverage`). Deferred to W7: ALPHA_FACTOR and INV_ALPHA_FACTOR, which need DDI 0092 (FeMe pins 0072 and does not report `AlphaBlendFactorSupported`) |
 | A4 | Output-merger logic ops (`OutputMergerLogicOp`, Adapter.cpp:3730-3740) | Covered (slice 3, [W3 blending and render targets](#w3-blending-and-render-targets)): all 16 operations, masked and unmasked, on all 11 unsigned integer render-target formats, with stock's rejections on float and signed targets (`os-routed-warp-compiler-{owned,reference}-graphics-logic-op`) |
 | A5 | Rasterizer state: fill and cull modes, front-CCW, depth bias/clamp/slope, depth clip (DeviceFunctions.cpp:4270-4280; Device.cpp:3309-3330) | Covered (slices 2 and 4, [W3 depth and stencil](#w3-depth-and-stencil), [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): depth bias, slope and clamp, and depth clip on and off (`-graphics-depth-bias`); solid and wireframe fill with cull none, front and back under both `FrontCounterClockwise` settings (`os-routed-warp-compiler-{owned,reference}-graphics-cull-fill`) |
 | A6 | Line rasterization modes and forced sample count (Device.cpp:3323-3330) | Covered (slices 4 and 5, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation), [W3 multisampling](#w3-multisampling)): aliased, alpha-antialiased and multisample-enabled quadrilateral lines and wireframe, and UAV-only rendering with `ForcedSampleCount` 0 and 1 (`-graphics-lines`). Slice 5 adds `ForcedSampleCount` 2/4/8, and 16 at FL 11_1, plus multisampled quadrilateral lines (`-graphics-msaa-forced`). FeMe reports FL 11_0, so it does not reach forced count 16 |
@@ -6225,17 +6309,18 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 | C9 | Render-target and viewport array index from any shader feeding the rasterizer (`VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, Adapter.cpp:3730-3740) | Covered (slice 4, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): the option is reported, and the vertex shader's SV_ViewportArrayIndex and SV_RenderTargetArrayIndex select viewports and RTV array slices (`os-routed-warp-compiler-{owned,reference}-graphics-viewports`). Slice 6 adds the same indices from a geometry shader (`-graphics-gs-layers`) |
 | C10 | Conservative rasterization, VRS, ROVs, mesh/amplification shaders, sampler feedback (Adapter.cpp:3711-3765) | Deferred: W4 |
 | D1 | `CheckFormatSupport` RENDER_TARGET, BLENDABLE, DEPTH_STENCIL, IA vertex/index buffer and SO buffer bits from the format table (Device.cpp:4053-4120) | Covered (slice 1): the driver reports RENDERTARGET for R8G8B8A8_UNORM, B8G8R8A8_UNORM, R16G16B16A16_FLOAT and R32G32B32A32_FLOAT and VERTEX_BUFFER for R32G32, R32G32B32 and R32G32B32A32 FLOAT and R8G8B8A8_UNORM, matching stock's table bits for those formats. `WarpCompilerDDITests` pins the driver bits. `os-routed-warp-compiler-owned-graphics-format-support` (with a reference control) checks the public RENDER_TARGET, IA_VERTEX_BUFFER and IA_INDEX_BUFFER bits; the runtime derives the index-buffer bits and adds feature-level-required bits. Slice 2 ([W3 depth and stencil](#w3-depth-and-stencil)) adds the public DEPTH_STENCIL bit, which the runtime derives: D16_UNORM, D24_UNORM_S8_UINT, D32_FLOAT and D32_FLOAT_S8X24_UINT report it and every other queried format does not, on both drivers (12 claimed formats). This closes the depth-format bits deferred from W2 row b6. Slice 3 ([W3 blending and render targets](#w3-blending-and-render-targets)) reports RENDERTARGET for all 53 non-video stock render-target formats, BLENDABLE for the float and normalized ones and OUTPUT_MERGER_LOGIC_OP for the unsigned integer ones; the probe checks all three public bits for every DXGI format up to A4B4G4R4 on both drivers (53 render targets). Slice 6 ([W3 geometry shaders and stream output](#w3-geometry-shaders-and-stream-output)) checks the public SO_BUFFER bit, which the runtime derives, for nine formats on both drivers. Cleanup part A ([W3 cleanup part A](#w3-cleanup-part-a)) reports VERTEX_BUFFER for exactly stock's 48 vertex formats. `WarpCompilerDDITests` pins the driver bits, and `-graphics-vertex-formats` checks the public bit for each format on both drivers. The runtime withholds A4B4G4R4's bit from FeMe (DDI-version gate). Cleanup part B ([W3 cleanup part B](#w3-cleanup-part-b)): RENDER_TARGET for AYUV, NV12, P010 and P016, as stock reports, checked on both drivers by `-video-render-targets`. Deferred to W7: the R9G9B9E5 and A4B4G4R4 render-target bits, which the runtime withholds from FeMe at DDI 0072 |
-| D2 | MSAA quality levels (one level for supported formats at 2x/4x/8x/16x, typeless formats inherit from cast formats) and MULTISAMPLE_RENDERTARGET/LOAD/RESOLVE bits (Device.cpp:4321-4380) | Covered (slice 5, `-graphics-msaa-format-support`) |
+| D2 | MSAA quality levels (one level for supported formats at 2x/4x/8x/16x, typeless formats inherit from cast formats) and MULTISAMPLE_RENDERTARGET/LOAD/RESOLVE bits (Device.cpp:4321-4380) | Covered (slice 5, `-graphics-msaa-format-support`). Slice 11 ([W3 graphics caps and off-screen corpus](#w3-graphics-caps-and-off-screen-corpus)) compares the quality levels at every sample count and both support words for all 118 formats with stock's (`-graphics-caps`) |
 | D3 | D16, D24S8, D32 and D32S8X24 DSVs, including read-only depth/stencil DSV flags and typeless SRV aliases (Device.cpp:2871-2878, 4053-4165) | Covered (slice 2, [W3 depth and stencil](#w3-depth-and-stencil)): owned depth-stencil resources and DSVs of all four formats, typed and created as R16/R24G8/R32/R32G8X24_TYPELESS, with mips and 2D arrays; R16_UNORM, R24_UNORM_X8_TYPELESS, X24_TYPELESS_G8_UINT, R32_FLOAT, R32_FLOAT_X8X24_TYPELESS and X32_TYPELESS_G8X24_UINT SRVs sampling the stored planes; per-plane `CopyTextureRegion` readback; stock UNORM quantization and float32 D32 storage; READ_ONLY_DEPTH and READ_ONLY_STENCIL DSVs while a pixel shader samples the same resource. 1D and multisample DSVs return E_NOTIMPL |
 | D4 | Rendering to every stock render-target format, with correct conversion, sRGB and blending | Covered (slice 3, [W3 blending and render targets](#w3-blending-and-render-targets)): clear and draw conversion with readback for every claimed format (`os-routed-warp-compiler-{owned,reference}-graphics-rt-formats`), plus per-format blending including linear-space sRGB (`-graphics-blend`). Cleanup part B ([W3 cleanup part B](#w3-cleanup-part-b)): clears and draws to AYUV and to the NV12, P010 and P016 planes, byte-exact on both drivers (`-video-render-targets`). Deferred to W7: R9G9B9E5 and A4B4G4R4, whose public render-target support the runtime withholds from FeMe at DDI 0072 |
 | E1 | Occlusion and binary-occlusion queries (Query.cpp:1054-1090, 1190-1202) | Covered (slice 8, [W3 graphics queries and predication](#w3-graphics-queries-and-predication)): exact per-sample counts with discard, SV_Coverage, sample masks, sample-rate shading, depth and stencil tests, depth-only passes, clipping and culling, across draws, instances and command lists (`os-routed-warp-compiler-owned-graphics-occlusion-queries`, with a `-reference-` twin). Bundle draws belong to slice 9 |
 | E2 | Pipeline-statistics queries: IA vertices/primitives, VS/HS/DS/GS/PS invocations, clipper invocations/primitives (Query.cpp:1108-1133, 1204-1235) | Covered (slice 8, [W3 graphics queries and predication](#w3-graphics-queries-and-predication)): every graphics counter matches stock, including the vertex cache batching, strip cuts, adjacency, clipping, culling, early depth, MSAA, GS and tessellation (`os-routed-warp-compiler-owned-graphics-pipeline-statistics`, with a `-reference-` twin). PIPELINE_STATISTICS1 needs mesh shaders (W4) |
 | E3 | Stream-output statistics and overflow queries for streams 0-3 (Query.cpp:1142-1153, 1236-1245) | Covered (slice 6): `-graphics-so-statistics` checks NumPrimitivesWritten and PrimitivesStorageNeeded for streams 0-3 across draws, with overflow, an unbound slot, empty queries and `ResolveQueryData`. D3D12 has no SO overflow predicate |
-| F1 | Graphics options: `OutputMergerLogicOp`, `VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, `ProgrammableSamplePositionsTier` 2 (Adapter.cpp:3730-3740) | Covered (slices 3 to 5): `OutputMergerLogicOp` (`-graphics-logic-op`), `VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation` (`-graphics-viewports`) and `ProgrammableSamplePositionsTier` 2 (`-graphics-sample-positions`) are reported and checked |
+| F1 | Graphics options: `OutputMergerLogicOp`, `VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, `ProgrammableSamplePositionsTier` 2 (Adapter.cpp:3730-3740) | Covered (slices 3 to 5): `OutputMergerLogicOp` (`-graphics-logic-op`), `VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation` (`-graphics-viewports`) and `ProgrammableSamplePositionsTier` 2 (`-graphics-sample-positions`) are reported and checked. Slice 11 ([W3 graphics caps and off-screen corpus](#w3-graphics-caps-and-off-screen-corpus)) compares 42 graphics option fields, and the format support and quality levels of all 118 formats, with stock's tables on both drivers (`os-routed-warp-compiler-{owned,reference}-graphics-caps`). It fixes AI44 and IA44 and sets the driver's shader stencil-reference cap. Deferred to W4: conservative rasterization, depth bounds, ROVs, VRS, view instancing, 64KB swizzle and MSAA alignment, tiled resources and sampler feedback. Deferred to W6: minimum precision and barycentrics. Deferred to W7: `PSSpecifiedStencilRefSupported` (feature level 11_1), R9G9B9E5 and A4B4G4R4, and the options the runtime takes from DDI revisions after 0072 |
 | F2 | Feature-level reporting (Adapter.cpp:4205-4219) | Deferred: W7 (product capability reconciliation) |
-| G1 | Off-screen rendering corpus compared against stock WARP | Gap |
+| G1 | Off-screen rendering corpus compared against stock WARP | Covered (slice 11, [W3 graphics caps and off-screen corpus](#w3-graphics-caps-and-off-screen-corpus)): eight combined-feature scenes with 14 outputs, hashed and compared exactly with stock's (`os-routed-warp-compiler-{owned,reference}-graphics-corpus`). It fixes FP16 render-target rounding to truncate, as stock and D3D11.3 do. Deferred to W7: the Vulkan-frontend comparison |
 
-**Remaining work:** every Gap row above, including the remaining parts of the rows slice 1 partially covers.
+**Remaining work:** none for W3. Every row is Covered or Deferred to a named milestone.
+
 Root-signature lifecycle, pipeline admission, indirect signature admission
 and compute root binding check the live root registry. Shader creation and
 destruction check live registration and device ownership. Pipeline sizing
@@ -6285,7 +6370,8 @@ Both routes admit stream-output statistics heaps and resolve two zero
 64-bit counters per stream for headless direct-list intervals without
 stream-output draws. Typed slot validation, partial cross-queue resolves,
 guard bytes, replay and held lifetime are covered. Emitting and counting
-stream-output primitives remains W3 graphics work.
+stream-output primitives was W3 graphics work, now covered by W3 rows C7
+and E3.
 
 Direct and compute lists support full and rectangular typed UAV clears across
 all 26 admitted formats, including typed buffers and all admitted texture

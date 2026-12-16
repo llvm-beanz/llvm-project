@@ -1370,8 +1370,10 @@ std::int32_t FeMeWarpPackUAVClear(std::uint32_t Format,
       Color[I] = (Normalized || Integer) && std::isnan(Input[I]) ? 0.0
                  : Integer ? std::trunc(double(Input[I]))
                            : double(Input[I]);
-    if (FloatValues == 2)
+    if (FloatValues == 2) {
       feme::graphics::quantizeUnormSinglePrecision(Typed, Color);
+      feme::graphics::truncateSmallFloats(Typed, Color);
+    }
     if (auto Error = feme::graphics::packClearColor(
             Typed, Color, llvm::MutableArrayRef(Packed).take_front(Size))) {
       llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),

@@ -67,6 +67,9 @@ HRESULT exerciseGraphicsInput(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                               const wchar_t *Mode, const wchar_t *Prefix);
 HRESULT exerciseGraphicsCache(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                               const wchar_t *Mode, const wchar_t *Prefix);
+bool isGraphicsCorpusMode(const wchar_t *Mode);
+HRESULT exerciseGraphicsCorpus(ID3D12Device *Device, ID3D12CommandQueue *Queue,
+                               const wchar_t *Mode, const wchar_t *Prefix);
 
 namespace {
 constexpr UINT TargetSize = 32;
@@ -1460,6 +1463,8 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
     Result = exerciseGraphicsCache(Device, Ctx.Queue.Get(), Mode, Prefix);
   else if (isGraphicsInputMode(Mode))
     Result = exerciseGraphicsInput(Device, Ctx.Queue.Get(), Mode, Prefix);
+  else if (isGraphicsCorpusMode(Mode))
+    Result = exerciseGraphicsCorpus(Device, Ctx.Queue.Get(), Mode, Prefix);
   else
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))

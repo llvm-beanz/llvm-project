@@ -18071,6 +18071,12 @@ int wmain(int Argc, wchar_t **Argv) {
   bool GraphicsPipeline =
       ReferenceGraphicsPipeline ||
       (Argc == 4 && std::wcscmp(Argv[1], L"--graphics-pipeline") == 0);
+  // --[reference-]graphics-corpus PREFIX renders the off-screen corpus.
+  bool ReferenceGraphicsCorpus =
+      Argc == 3 && std::wcscmp(Argv[1], L"--reference-graphics-corpus") == 0;
+  bool GraphicsCorpus =
+      ReferenceGraphicsCorpus ||
+      (Argc == 3 && std::wcscmp(Argv[1], L"--graphics-corpus") == 0);
   bool ReferenceGather =
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-gather") == 0;
   bool Gather =
@@ -19912,7 +19918,8 @@ int wmain(int Argc, wchar_t **Argv) {
       ReferenceSharedProcess || ReferenceFormatSupport || ReferenceGather ||
       ReferenceVideoDepth || ReferenceRangeFlags || ReferenceStructuredAppend ||
       ReferenceGraphicsFormats || ReferenceFirstTriangle ||
-      ReferenceGraphicsPipeline || (ReferenceUAVClear && UAVClear) ||
+      ReferenceGraphicsPipeline || ReferenceGraphicsCorpus ||
+      (ReferenceUAVClear && UAVClear) ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
       OrderedViews || OrderedTables || OrderedConstants || OrderedCBV ||
@@ -19947,7 +19954,8 @@ int wmain(int Argc, wchar_t **Argv) {
       !ServiceDispatchAdmission && !RejectMemoryBudget &&
       !DuplicateSubmissions && !SubmissionAdmission && !FormatSupport &&
       !Gather && !VideoDepth && !RangeFlags && !StructuredAppend &&
-      !GraphicsFormats && !FirstTriangle && !GraphicsPipeline) {
+      !GraphicsFormats && !FirstTriangle && !GraphicsPipeline &&
+      !GraphicsCorpus) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -19956,6 +19964,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]graphics-first-triangle {VS PS IDSVS IDSPS|"
         "SOURCE legacy}|"
         "--[reference-]graphics-pipeline {topologies|linkage} PREFIX|"
+        "--[reference-]graphics-corpus PREFIX|"
         "--[reference-]duplicate-submissions|--submission-admission|"
         "--[reference-]format-support|--[reference-]gather|"
         "--[reference-]video-depth-formats|--[reference-]range-flags|"
@@ -20259,6 +20268,11 @@ int wmain(int Argc, wchar_t **Argv) {
   if (GraphicsPipeline) {
     if (SUCCEEDED(Result))
       Result = exerciseGraphicsPipeline(Device.Get(), Argv[2], Argv[3]);
+    return FAILED(Result) ? 1 : 0;
+  }
+  if (GraphicsCorpus) {
+    if (SUCCEEDED(Result))
+      Result = exerciseGraphicsPipeline(Device.Get(), L"corpus", Argv[2]);
     return FAILED(Result) ? 1 : 0;
   }
   if (FormatSupport) {

@@ -1409,8 +1409,11 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     }
     std::memset(Args->pData, 0, Args->DataSize);
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-    static_cast<D3D12DDI_SHADER_CAPS_0003 *>(Args->pData)
-        ->TypedUAVLoadAdditionalFormats = TRUE;
+    auto *Caps = static_cast<D3D12DDI_SHADER_CAPS_0003 *>(Args->pData);
+    Caps->TypedUAVLoadAdditionalFormats = TRUE;
+    // The executor applies the pixel shader's SV_StencilRef output. The
+    // runtime reports it only at feature level 11_1 and above.
+    Caps->ShaderSpecifiedStencilRef = TRUE;
 #endif
     if (Args->DataSize >= sizeof(D3D12DDI_SHADER_CAPS_0012)) {
       // The runtime validates lane limits even with WaveOps disabled.

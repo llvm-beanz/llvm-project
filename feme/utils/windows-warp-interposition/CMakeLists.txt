@@ -466,6 +466,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpPrototypeProbe.cpp
   ../windows-adapter-probe/WarpGraphicsProbe.cpp
   ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsCorpusProbe.cpp
   ../windows-adapter-probe/WarpGraphicsMSAAProbe.cpp
   ../windows-adapter-probe/WarpGraphicsGeometryProbe.cpp
   ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
@@ -561,6 +562,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpPrototypeProbe.cpp
     ../windows-adapter-probe/WarpGraphicsProbe.cpp
     ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsCorpusProbe.cpp
     ../windows-adapter-probe/WarpGraphicsMSAAProbe.cpp
     ../windows-adapter-probe/WarpGraphicsGeometryProbe.cpp
     ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
@@ -1685,12 +1687,20 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${input_mode}_entries FloatVS UintVS IntVS
         InstanceVS TableVS FullVS TablePS)
     endforeach()
+    # caps compares every graphics CheckFeatureSupport answer with stock WARP;
+    # corpus renders combined-feature scenes and compares them with stock
+    # golden hashes.
+    set(graphics_pipeline_caps_entries)
+    set(graphics_pipeline_corpus_source GraphicsCorpus.hlsl)
+    set(graphics_pipeline_corpus_entries MeshVS MeshPS ColorVS ColorPS FlatPS
+      TintPS FullVS PointVS SpriteGS SpritePS PatchVS QuadHS QuadDS WirePS
+      InstanceVS GBufferVS GBufferPS LightPS)
     foreach(pipeline_mode IN ITEMS topologies linkage bindings depth stencil
         depth-bias depth-output blend logic-op mrt rt-formats
         ${graphics_raster_modes} ${graphics_msaa_modes}
         ${graphics_geometry_modes} ${graphics_tessellation_modes}
         ${graphics_query_modes} ${graphics_indirect_modes}
-        ${graphics_cache_modes} ${graphics_input_modes})
+        ${graphics_cache_modes} ${graphics_input_modes} caps corpus)
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")
@@ -1728,6 +1738,13 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
             continue()
           endif()
           set(mode "reference-")
+        endif()
+        if(pipeline_mode STREQUAL "corpus")
+          feme_add_probe_test(
+            NAME os-routed-warp-compiler-${owner}-graphics-corpus
+            COMMAND warp-compiler-harness "--${mode}graphics-corpus"
+              "${prefix}")
+          continue()
         endif()
         feme_add_probe_test(
           NAME os-routed-warp-compiler-${owner}-graphics-${pipeline_mode}

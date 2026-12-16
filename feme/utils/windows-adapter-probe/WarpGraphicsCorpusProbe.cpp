@@ -1,0 +1,1647 @@
+//===- WarpGraphicsCorpusProbe.cpp - Graphics caps and rendering corpus ---===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Two cross-driver comparisons, shared by the owned and stock WARP probes:
+//
+//  - graphics-caps dumps every graphics CheckFeatureSupport answer (the
+//    graphics fields of D3D12_OPTIONS through OPTIONS21, format support and
+//    multisample quality levels for every format) and compares it with the
+//    table captured from stock WARP. The few answers the runtime withholds
+//    from the owned driver at DDI 0072 are listed with the value the owned
+//    driver must see instead.
+//  - corpus renders scenes that each combine several pipeline features and
+//    compares a hash of every output with the hash captured from stock WARP.
+//    Setting FEME_GRAPHICS_CORPUS_DUMP to a directory also writes each
+//    output there as raw bytes.
+//
+//===----------------------------------------------------------------------===//
+
+#include <windows.h>
+
+#include <d3d12.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <set>
+#include <string>
+#include <vector>
+
+using Microsoft::WRL::ComPtr;
+
+bool isGraphicsCorpusMode(const wchar_t *Mode);
+HRESULT exerciseGraphicsCorpus(ID3D12Device *Device, ID3D12CommandQueue *Queue,
+                               const wchar_t *Mode, const wchar_t *Prefix);
+
+namespace {
+HRESULT check(const char *What, HRESULT Result) {
+  if (FAILED(Result))
+    std::fprintf(stderr, "%s failed: 0x%08lx\n", What,
+                 static_cast<unsigned long>(Result));
+  return Result;
+}
+
+bool ownedDriver() {
+  return GetModuleHandleW(L"feme_warp_runtime.dll") ||
+         GetModuleHandleW(L"feme_warp_compiler.dll");
+}
+
+//===----------------------------------------------------------------------===//
+// graphics-caps
+//===----------------------------------------------------------------------===//
+
+struct CapValue {
+  std::string Name;
+  std::uint64_t Value;
+};
+
+template <typename T>
+bool query(ID3D12Device *Device, D3D12_FEATURE Feature, T &Data) {
+  Data = {};
+  return SUCCEEDED(Device->CheckFeatureSupport(Feature, &Data, sizeof(T)));
+}
+
+// Unsupported queries read as this value.
+constexpr std::uint64_t NoQuery = ~std::uint64_t(0);
+
+std::vector<CapValue> optionCaps(ID3D12Device *Device) {
+  std::vector<CapValue> Caps;
+  auto Add = [&](bool Queried, const char *Name, std::uint64_t Value) {
+    Caps.push_back({Name, Queried ? Value : NoQuery});
+  };
+#define CAP(Struct, Field) Add(Q, #Struct "." #Field, std::uint64_t(D.Field))
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS, D);
+    CAP(OPTIONS, OutputMergerLogicOp);
+    CAP(OPTIONS, MinPrecisionSupport);
+    CAP(OPTIONS, PSSpecifiedStencilRefSupported);
+    CAP(OPTIONS, ROVsSupported);
+    CAP(OPTIONS, ConservativeRasterizationTier);
+    CAP(OPTIONS, StandardSwizzle64KBSupported);
+    CAP(OPTIONS,
+        VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS2 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS2, D);
+    CAP(OPTIONS2, DepthBoundsTestSupported);
+    CAP(OPTIONS2, ProgrammableSamplePositionsTier);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS3 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS3, D);
+    CAP(OPTIONS3, ViewInstancingTier);
+    CAP(OPTIONS3, BarycentricsSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS4 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS4, D);
+    CAP(OPTIONS4, MSAA64KBAlignedTextureSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS5 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS5, D);
+    CAP(OPTIONS5, RenderPassesTier);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS6 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS6, D);
+    CAP(OPTIONS6, AdditionalShadingRatesSupported);
+    CAP(OPTIONS6, PerPrimitiveShadingRateSupportedWithViewportIndexing);
+    CAP(OPTIONS6, VariableShadingRateTier);
+    CAP(OPTIONS6, ShadingRateImageTileSize);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS7 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS7, D);
+    CAP(OPTIONS7, MeshShaderTier);
+    CAP(OPTIONS7, SamplerFeedbackTier);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS9 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS9, D);
+    CAP(OPTIONS9, MeshShaderPipelineStatsSupported);
+    CAP(OPTIONS9, MeshShaderSupportsFullRangeRenderTargetArrayIndex);
+    CAP(OPTIONS9, DerivativesInMeshAndAmplificationShadersSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS10 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS10, D);
+    CAP(OPTIONS10, VariableRateShadingSumCombinerSupported);
+    CAP(OPTIONS10, MeshShaderPerPrimitiveShadingRateSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS12 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS12, D);
+    CAP(OPTIONS12, MSPrimitivesPipelineStatisticIncludesCulledPrimitives);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS13 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS13, D);
+    CAP(OPTIONS13, UnrestrictedVertexElementAlignmentSupported);
+    CAP(OPTIONS13, InvertedViewportHeightFlipsYSupported);
+    CAP(OPTIONS13, InvertedViewportDepthFlipsZSupported);
+    CAP(OPTIONS13, AlphaBlendFactorSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS14 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS14, D);
+    CAP(OPTIONS14, WriteableMSAATexturesSupported);
+    CAP(OPTIONS14, IndependentFrontAndBackStencilRefMaskSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS15 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS15, D);
+    CAP(OPTIONS15, TriangleFanSupported);
+    CAP(OPTIONS15, DynamicIndexBufferStripCutSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS16 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS16, D);
+    CAP(OPTIONS16, DynamicDepthBiasSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS18 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS18, D);
+    CAP(OPTIONS18, RenderPassesValid);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS19 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS19, D);
+    CAP(OPTIONS19, MismatchingOutputDimensionsSupported);
+    CAP(OPTIONS19, SupportedSampleCountsWithNoOutputs);
+    CAP(OPTIONS19, PointSamplingAddressesNeverRoundUp);
+    CAP(OPTIONS19, RasterizerDesc2Supported);
+    CAP(OPTIONS19, NarrowQuadrilateralLinesSupported);
+    CAP(OPTIONS19, AnisoFilterWithPointMipSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS21 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS21, D);
+    CAP(OPTIONS21, ExecuteIndirectTier);
+  }
+#undef CAP
+  return Caps;
+}
+
+constexpr UINT SampleCounts[] = {1, 2, 4, 8, 16};
+
+struct FormatCaps {
+  UINT Format;
+  UINT Support1, Support2;
+  UINT Levels[std::size(SampleCounts)];
+};
+
+bool operator==(const FormatCaps &A, const FormatCaps &B) {
+  return A.Format == B.Format && A.Support1 == B.Support1 &&
+         A.Support2 == B.Support2 &&
+         std::equal(std::begin(A.Levels), std::end(A.Levels),
+                    std::begin(B.Levels));
+}
+
+std::vector<FormatCaps> formatCaps(ID3D12Device *Device) {
+  std::vector<FormatCaps> Formats;
+  for (UINT Value = 1; Value <= DXGI_FORMAT_A4B4G4R4_UNORM; ++Value) {
+    if (Value > DXGI_FORMAT_B4G4R4A4_UNORM &&
+        Value < DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE)
+      continue;
+    auto Format = static_cast<DXGI_FORMAT>(Value);
+    FormatCaps Caps{Value};
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT Support{Format};
+    if (SUCCEEDED(Device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT,
+                                              &Support, sizeof(Support)))) {
+      Caps.Support1 = Support.Support1;
+      Caps.Support2 = Support.Support2;
+    }
+    for (size_t I = 0; I < std::size(SampleCounts); ++I) {
+      D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS Levels{Format,
+                                                           SampleCounts[I]};
+      if (SUCCEEDED(Device->CheckFeatureSupport(
+              D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &Levels,
+              sizeof(Levels))))
+        Caps.Levels[I] = Levels.NumQualityLevels;
+    }
+    Formats.push_back(Caps);
+  }
+  return Formats;
+}
+
+void printFormat(const char *Label, const FormatCaps &C) {
+  std::printf("%s{%u, 0x%08x, 0x%08x, {%u, %u, %u, %u, %u}},\n", Label,
+              C.Format, C.Support1, C.Support2, C.Levels[0], C.Levels[1],
+              C.Levels[2], C.Levels[3], C.Levels[4]);
+}
+
+// Stock WARP's answers on the inbox runtime.
+const CapValue StockOptions[] = {
+#include "GraphicsCapsOptions.inc"
+};
+const FormatCaps StockFormats[] = {
+#include "GraphicsCapsFormats.inc"
+};
+
+// The owned driver's answers that differ from stock, each for a deferred
+// reason, with the milestone that closes it.
+struct OwnedOption {
+  const char *Name;
+  std::uint64_t Value;
+};
+const OwnedOption OwnedOptions[] = {
+    // Shader-model work (W6): minimum precision and barycentrics.
+    {"OPTIONS.MinPrecisionSupport", 0},
+    {"OPTIONS3.BarycentricsSupported", 0},
+    // Features not implemented yet (W4).
+    {"OPTIONS.ROVsSupported", 0},
+    {"OPTIONS.ConservativeRasterizationTier", 0},
+    {"OPTIONS.StandardSwizzle64KBSupported", 0},
+    {"OPTIONS2.DepthBoundsTestSupported", 0},
+    {"OPTIONS3.ViewInstancingTier", 0},
+    {"OPTIONS4.MSAA64KBAlignedTextureSupported", 0},
+    {"OPTIONS6.AdditionalShadingRatesSupported", 0},
+    {"OPTIONS6.VariableShadingRateTier", 0},
+    // The runtime reports shader stencil references only at feature level
+    // 11_1, and FeMe reports 11_0 (W7, F2). The driver sets the DDI cap.
+    {"OPTIONS.PSSpecifiedStencilRefSupported", 0},
+    // Fields the runtime takes from DDI revisions after 0072, or does not
+    // query at 0072 at all (W7).
+    {"OPTIONS7.MeshShaderTier", 0},
+    {"OPTIONS7.SamplerFeedbackTier", 0},
+    {"OPTIONS9.MeshShaderPipelineStatsSupported", 0},
+    {"OPTIONS9.MeshShaderSupportsFullRangeRenderTargetArrayIndex", 0},
+    {"OPTIONS9.DerivativesInMeshAndAmplificationShadersSupported", 0},
+    {"OPTIONS12.MSPrimitivesPipelineStatisticIncludesCulledPrimitives",
+     NoQuery},
+    {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 0},
+    {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 0},
+    {"OPTIONS13.AlphaBlendFactorSupported", 0},
+    {"OPTIONS14.WriteableMSAATexturesSupported", 0},
+    {"OPTIONS14.IndependentFrontAndBackStencilRefMaskSupported", 0},
+    {"OPTIONS15.TriangleFanSupported", 0},
+    {"OPTIONS15.DynamicIndexBufferStripCutSupported", 0},
+    {"OPTIONS16.DynamicDepthBiasSupported", 0},
+    {"OPTIONS19.MismatchingOutputDimensionsSupported", 0},
+    {"OPTIONS19.SupportedSampleCountsWithNoOutputs", 1},
+    {"OPTIONS19.PointSamplingAddressesNeverRoundUp", 0},
+    {"OPTIONS19.NarrowQuadrilateralLinesSupported", 0},
+    {"OPTIONS19.AnisoFilterWithPointMipSupported", 0},
+    {"OPTIONS21.ExecuteIndirectTier", 10},
+};
+const FormatCaps OwnedFormats[] = {
+#include "GraphicsCapsOwnedFormats.inc"
+};
+
+HRESULT exerciseCaps(ID3D12Device *Device) {
+  bool Owned = ownedDriver();
+  HRESULT Result = S_OK;
+  std::vector<CapValue> Options = optionCaps(Device);
+  UINT Deferred = 0;
+  for (const CapValue &Got : Options) {
+    const CapValue *Stock = nullptr;
+    for (const CapValue &C : StockOptions)
+      if (C.Name == Got.Name)
+        Stock = &C;
+    std::uint64_t Want = Stock ? Stock->Value : NoQuery - 1;
+    if (Owned)
+      for (const OwnedOption &O : OwnedOptions)
+        if (Got.Name == O.Name) {
+          Want = O.Value;
+          ++Deferred;
+        }
+    if (!Stock || Got.Value != Want) {
+      std::fprintf(stderr, "Option %s: got %lld, expected %lld\n",
+                   Got.Name.c_str(), static_cast<long long>(Got.Value),
+                   static_cast<long long>(Want));
+      std::printf("    {\"%s\", %lluull},\n", Got.Name.c_str(),
+                  static_cast<unsigned long long>(Got.Value));
+      Result = E_FAIL;
+    }
+  }
+  std::vector<FormatCaps> Formats = formatCaps(Device);
+  for (const FormatCaps &Got : Formats) {
+    const FormatCaps *Want = nullptr;
+    for (const FormatCaps &C : StockFormats)
+      if (C.Format == Got.Format)
+        Want = &C;
+    if (Owned)
+      for (const FormatCaps &C : OwnedFormats)
+        if (C.Format == Got.Format) {
+          Want = &C;
+          ++Deferred;
+        }
+    if (!Want || !(*Want == Got)) {
+      if (Want)
+        printFormat("Expected format ", *Want);
+      printFormat("    ", Got);
+      Result = E_FAIL;
+    }
+  }
+  if (FAILED(Result))
+    return check("Graphics caps", Result);
+  std::printf("Graphics caps: %zu options and %zu formats match stock WARP "
+              "(%u deferred)\n",
+              Options.size(), Formats.size(), Deferred);
+  return S_OK;
+}
+
+//===----------------------------------------------------------------------===//
+// corpus
+//===----------------------------------------------------------------------===//
+
+constexpr UINT Size = 64;
+
+enum : UINT { ConstantsParam, SceneParam, TableParam };
+
+struct Output {
+  std::string Name;
+  std::vector<std::uint8_t> Bytes;
+};
+
+struct Context {
+  ID3D12Device *Device = nullptr;
+  ID3D12CommandQueue *Queue = nullptr;
+  std::wstring Prefix;
+  ComPtr<ID3D12RootSignature> Root;
+  std::deque<std::vector<unsigned char>> Blobs;
+
+  HRESULT shader(const wchar_t *Entry, D3D12_SHADER_BYTECODE &Out) {
+    std::wstring Path = Prefix + L"-" + Entry + L".dxil";
+    FILE *Input = nullptr;
+    if (_wfopen_s(&Input, Path.c_str(), L"rb") || !Input) {
+      std::fprintf(stderr, "Open %ls failed\n", Path.c_str());
+      return E_FAIL;
+    }
+    std::vector<unsigned char> Bytes;
+    unsigned char Chunk[4096];
+    size_t Read;
+    while ((Read = std::fread(Chunk, 1, sizeof(Chunk), Input)) != 0)
+      Bytes.insert(Bytes.end(), Chunk, Chunk + Read);
+    std::fclose(Input);
+    if (Bytes.empty())
+      return check("Read shader", E_FAIL);
+    Blobs.push_back(std::move(Bytes));
+    Out = {Blobs.back().data(), Blobs.back().size()};
+    return S_OK;
+  }
+
+  HRESULT init() {
+    D3D12_DESCRIPTOR_RANGE Range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0};
+    D3D12_ROOT_PARAMETER Params[3] = {};
+    Params[ConstantsParam].ParameterType =
+        D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    Params[ConstantsParam].Constants = {0, 0, 4};
+    Params[SceneParam].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+    Params[SceneParam].Descriptor = {1, 0};
+    Params[TableParam].ParameterType =
+        D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    Params[TableParam].DescriptorTable = {1, &Range};
+    D3D12_STATIC_SAMPLER_DESC Sampler{};
+    Sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+    Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
+        D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    Sampler.MaxLOD = D3D12_FLOAT32_MAX;
+    Sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    D3D12_ROOT_SIGNATURE_DESC Desc{
+        UINT(std::size(Params)), Params, 1, &Sampler,
+        D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT |
+            D3D12_ROOT_SIGNATURE_FLAG_ALLOW_STREAM_OUTPUT};
+    ComPtr<ID3DBlob> Blob, Error;
+    HRESULT Result =
+        check("Serialize corpus root",
+              D3D12SerializeRootSignature(&Desc, D3D_ROOT_SIGNATURE_VERSION_1,
+                                          &Blob, &Error));
+    if (SUCCEEDED(Result))
+      Result = check("Create corpus root",
+                     Device->CreateRootSignature(0, Blob->GetBufferPointer(),
+                                                 Blob->GetBufferSize(),
+                                                 IID_PPV_ARGS(&Root)));
+    return Result;
+  }
+
+  /// A one-target RGBA8 triangle pipeline without blending or depth.
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC baseDesc() {
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc{};
+    Desc.pRootSignature = Root.Get();
+    for (auto &B : Desc.BlendState.RenderTarget) {
+      B.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+      B.SrcBlend = B.SrcBlendAlpha = D3D12_BLEND_ONE;
+      B.DestBlend = B.DestBlendAlpha = D3D12_BLEND_ZERO;
+      B.BlendOp = B.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+      B.LogicOp = D3D12_LOGIC_OP_NOOP;
+    }
+    Desc.SampleMask = UINT_MAX;
+    Desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    Desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    Desc.RasterizerState.DepthClipEnable = TRUE;
+    Desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+    Desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+    Desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    Desc.NumRenderTargets = 1;
+    Desc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    Desc.SampleDesc.Count = 1;
+    return Desc;
+  }
+
+  HRESULT pipeline(const D3D12_GRAPHICS_PIPELINE_STATE_DESC &Desc,
+                   ComPtr<ID3D12PipelineState> &Out) {
+    return check("Create corpus pipeline", Device->CreateGraphicsPipelineState(
+                                               &Desc, IID_PPV_ARGS(&Out)));
+  }
+};
+
+/// One direct command list with descriptor heaps, kept-alive resources and
+/// readbacks that land in the scene's outputs on submit.
+class Frame {
+public:
+  explicit Frame(Context &Ctx, std::vector<Output> &Outputs)
+      : Ctx(Ctx), Outputs(Outputs) {}
+
+  ID3D12GraphicsCommandList *operator->() const { return List.Get(); }
+  ID3D12GraphicsCommandList *list() const { return List.Get(); }
+
+  HRESULT begin() {
+    ID3D12Device *Device = Ctx.Device;
+    HRESULT Result =
+        check("CreateCommandAllocator",
+              Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                             IID_PPV_ARGS(&Allocator)));
+    if (SUCCEEDED(Result))
+      Result = check("CreateCommandList",
+                     Device->CreateCommandList(
+                         0, D3D12_COMMAND_LIST_TYPE_DIRECT, Allocator.Get(),
+                         nullptr, IID_PPV_ARGS(&List)));
+    D3D12_DESCRIPTOR_HEAP_DESC RTVDesc{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 8};
+    D3D12_DESCRIPTOR_HEAP_DESC DSVDesc{D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1};
+    D3D12_DESCRIPTOR_HEAP_DESC SRVDesc{
+        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3,
+        D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+    if (SUCCEEDED(Result))
+      Result =
+          check("Create RTV heap",
+                Device->CreateDescriptorHeap(&RTVDesc, IID_PPV_ARGS(&RTVs)));
+    if (SUCCEEDED(Result))
+      Result =
+          check("Create DSV heap",
+                Device->CreateDescriptorHeap(&DSVDesc, IID_PPV_ARGS(&DSVs)));
+    if (SUCCEEDED(Result))
+      Result =
+          check("Create SRV heap",
+                Device->CreateDescriptorHeap(&SRVDesc, IID_PPV_ARGS(&SRVs)));
+    const float Identity[4] = {1.0f / 32, -1.0f / 32, -1, 1};
+    ID3D12Resource *Scene = nullptr;
+    if (SUCCEEDED(Result))
+      Result = upload(Identity, sizeof(Identity), Scene, 256);
+    if (FAILED(Result))
+      return Result;
+    for (UINT I = 0; I < 3; ++I)
+      srv(I, nullptr, DXGI_FORMAT_R8G8B8A8_UNORM);
+    ID3D12DescriptorHeap *Heaps[] = {SRVs.Get()};
+    List->SetDescriptorHeaps(1, Heaps);
+    List->SetGraphicsRootSignature(Ctx.Root.Get());
+    List->SetGraphicsRootConstantBufferView(SceneParam,
+                                            Scene->GetGPUVirtualAddress());
+    List->SetGraphicsRootDescriptorTable(
+        TableParam, SRVs->GetGPUDescriptorHandleForHeapStart());
+    constants(0);
+    D3D12_VIEWPORT VP{0, 0, Size, Size, 0, 1};
+    D3D12_RECT Scissor{0, 0, LONG(Size), LONG(Size)};
+    List->RSSetViewports(1, &VP);
+    List->RSSetScissorRects(1, &Scissor);
+    return S_OK;
+  }
+
+  void constants(std::uint32_t X, std::uint32_t Y = 0, std::uint32_t Z = 0,
+                 std::uint32_t W = 0) {
+    std::uint32_t Values[4] = {X, Y, Z, W};
+    List->SetGraphicsRoot32BitConstants(ConstantsParam, 4, Values, 0);
+  }
+
+  D3D12_CPU_DESCRIPTOR_HANDLE rtv(UINT Index) const {
+    D3D12_CPU_DESCRIPTOR_HANDLE H = RTVs->GetCPUDescriptorHandleForHeapStart();
+    H.ptr += SIZE_T(Index) * Ctx.Device->GetDescriptorHandleIncrementSize(
+                                 D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    return H;
+  }
+  D3D12_CPU_DESCRIPTOR_HANDLE dsv() const {
+    return DSVs->GetCPUDescriptorHandleForHeapStart();
+  }
+
+  void srv(UINT Index, ID3D12Resource *Resource, DXGI_FORMAT Format) {
+    D3D12_SHADER_RESOURCE_VIEW_DESC View{};
+    View.Format = Format;
+    View.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    View.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    View.Texture2D.MipLevels = 1;
+    D3D12_CPU_DESCRIPTOR_HANDLE H = SRVs->GetCPUDescriptorHandleForHeapStart();
+    H.ptr += SIZE_T(Index) * Ctx.Device->GetDescriptorHandleIncrementSize(
+                                 D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    Ctx.Device->CreateShaderResourceView(Resource, &View, H);
+  }
+
+  HRESULT buffer(UINT64 Bytes, D3D12_HEAP_TYPE Heap,
+                 D3D12_RESOURCE_STATES State, ID3D12Resource *&Out,
+                 D3D12_RESOURCE_FLAGS Flags = D3D12_RESOURCE_FLAG_NONE) {
+    D3D12_HEAP_PROPERTIES Properties{Heap};
+    D3D12_RESOURCE_DESC Desc{};
+    Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    Desc.Width = std::max<UINT64>(Bytes, 4);
+    Desc.Height = 1;
+    Desc.DepthOrArraySize = 1;
+    Desc.MipLevels = 1;
+    Desc.SampleDesc.Count = 1;
+    Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    Desc.Flags = Flags;
+    ComPtr<ID3D12Resource> Resource;
+    HRESULT Result =
+        check("Create buffer", Ctx.Device->CreateCommittedResource(
+                                   &Properties, D3D12_HEAP_FLAG_NONE, &Desc,
+                                   State, nullptr, IID_PPV_ARGS(&Resource)));
+    if (FAILED(Result))
+      return Result;
+    Keep.push_back(Resource);
+    Out = Resource.Get();
+    return S_OK;
+  }
+
+  /// An upload buffer holding \p Bytes of \p Data.
+  HRESULT upload(const void *Data, UINT64 Bytes, ID3D12Resource *&Out,
+                 UINT64 Reserve = 0) {
+    HRESULT Result = buffer(std::max(Bytes, Reserve), D3D12_HEAP_TYPE_UPLOAD,
+                            D3D12_RESOURCE_STATE_GENERIC_READ, Out);
+    void *Mapped = nullptr;
+    D3D12_RANGE Empty{0, 0};
+    if (SUCCEEDED(Result))
+      Result = check("Map upload", Out->Map(0, &Empty, &Mapped));
+    if (FAILED(Result))
+      return Result;
+    std::memcpy(Mapped, Data, size_t(Bytes));
+    Out->Unmap(0, nullptr);
+    return S_OK;
+  }
+
+  /// A default buffer initialized from \p Data and left in \p State.
+  HRESULT initialized(const void *Data, UINT64 Bytes,
+                      D3D12_RESOURCE_STATES State, ID3D12Resource *&Out) {
+    ID3D12Resource *Source = nullptr;
+    HRESULT Result = upload(Data, Bytes, Source);
+    if (SUCCEEDED(Result))
+      Result = buffer(Bytes, D3D12_HEAP_TYPE_DEFAULT,
+                      D3D12_RESOURCE_STATE_COPY_DEST, Out);
+    if (FAILED(Result))
+      return Result;
+    List->CopyBufferRegion(Out, 0, Source, 0, Bytes);
+    transition(Out, D3D12_RESOURCE_STATE_COPY_DEST, State);
+    return S_OK;
+  }
+
+  HRESULT texture(DXGI_FORMAT Format, UINT Width, UINT Height, UINT Samples,
+                  D3D12_RESOURCE_FLAGS Flags, D3D12_RESOURCE_STATES State,
+                  ID3D12Resource *&Out) {
+    D3D12_HEAP_PROPERTIES Default{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC Desc{};
+    Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    Desc.Width = Width;
+    Desc.Height = Height;
+    Desc.DepthOrArraySize = 1;
+    Desc.MipLevels = 1;
+    Desc.Format = Format;
+    Desc.SampleDesc.Count = Samples;
+    Desc.Flags = Flags;
+    ComPtr<ID3D12Resource> Resource;
+    HRESULT Result =
+        check("Create texture", Ctx.Device->CreateCommittedResource(
+                                    &Default, D3D12_HEAP_FLAG_NONE, &Desc,
+                                    State, nullptr, IID_PPV_ARGS(&Resource)));
+    if (FAILED(Result))
+      return Result;
+    Keep.push_back(Resource);
+    Out = Resource.Get();
+    return S_OK;
+  }
+
+  /// A render target of \p Format cleared to \p Clear, with RTV \p Index.
+  HRESULT target(DXGI_FORMAT Format, UINT Index, const float (&Clear)[4],
+                 ID3D12Resource *&Out, UINT Samples = 1) {
+    HRESULT Result = texture(Format, Size, Size, Samples,
+                             D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                             D3D12_RESOURCE_STATE_RENDER_TARGET, Out);
+    if (FAILED(Result))
+      return Result;
+    Ctx.Device->CreateRenderTargetView(Out, nullptr, rtv(Index));
+    List->ClearRenderTargetView(rtv(Index), Clear, 0, nullptr);
+    return S_OK;
+  }
+
+  /// A depth-stencil target cleared to depth 1 and \p Stencil.
+  HRESULT depth(DXGI_FORMAT Format, ID3D12Resource *&Out, UINT Samples = 1,
+                UINT8 Stencil = 0) {
+    HRESULT Result = texture(Format, Size, Size, Samples,
+                             D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+                             D3D12_RESOURCE_STATE_DEPTH_WRITE, Out);
+    if (FAILED(Result))
+      return Result;
+    Ctx.Device->CreateDepthStencilView(Out, nullptr, dsv());
+    D3D12_CLEAR_FLAGS Flags = D3D12_CLEAR_FLAG_DEPTH;
+    if (Format == DXGI_FORMAT_D24_UNORM_S8_UINT)
+      Flags |= D3D12_CLEAR_FLAG_STENCIL;
+    List->ClearDepthStencilView(dsv(), Flags, 1.0f, Stencil, 0, nullptr);
+    return S_OK;
+  }
+
+  /// Uploads tightly packed texels into subresource 0 of \p Texture, which
+  /// starts in COPY_DEST, and leaves it in \p State.
+  HRESULT fill(ID3D12Resource *Texture, const void *Texels, UINT TexelBytes,
+               D3D12_RESOURCE_STATES State) {
+    D3D12_RESOURCE_DESC Desc = Texture->GetDesc();
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT Footprint{};
+    UINT Rows = 0;
+    UINT64 RowBytes = 0, Total = 0;
+    Ctx.Device->GetCopyableFootprints(&Desc, 0, 1, 0, &Footprint, &Rows,
+                                      &RowBytes, &Total);
+    std::vector<std::uint8_t> Staging(static_cast<size_t>(Total));
+    for (UINT Y = 0; Y < Rows; ++Y)
+      std::memcpy(Staging.data() + Y * Footprint.Footprint.RowPitch,
+                  static_cast<const std::uint8_t *>(Texels) +
+                      Y * Desc.Width * TexelBytes,
+                  size_t(Desc.Width * TexelBytes));
+    ID3D12Resource *Source = nullptr;
+    HRESULT Result = upload(Staging.data(), Total, Source);
+    if (FAILED(Result))
+      return Result;
+    D3D12_TEXTURE_COPY_LOCATION Dst{Texture,
+                                    D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+    Dst.SubresourceIndex = 0;
+    D3D12_TEXTURE_COPY_LOCATION Src{Source,
+                                    D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+    Src.PlacedFootprint = Footprint;
+    List->CopyTextureRegion(&Dst, 0, 0, 0, &Src, nullptr);
+    transition(Texture, D3D12_RESOURCE_STATE_COPY_DEST, State);
+    return S_OK;
+  }
+
+  void transition(ID3D12Resource *Resource, D3D12_RESOURCE_STATES Before,
+                  D3D12_RESOURCE_STATES After) {
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Transition.pResource = Resource;
+    Barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    Barrier.Transition.StateBefore = Before;
+    Barrier.Transition.StateAfter = After;
+    List->ResourceBarrier(1, &Barrier);
+  }
+
+  /// Reads subresource \p Sub of \p Texture, in \p State, into output \p Name
+  /// as tightly packed rows.
+  HRESULT readTexture(ID3D12Resource *Texture, D3D12_RESOURCE_STATES State,
+                      const char *Name, UINT Sub = 0) {
+    D3D12_RESOURCE_DESC Desc = Texture->GetDesc();
+    Read R;
+    UINT64 Total = 0;
+    Ctx.Device->GetCopyableFootprints(&Desc, Sub, 1, 0, &R.Footprint, &R.Rows,
+                                      &R.RowBytes, &Total);
+    HRESULT Result = buffer(Total, D3D12_HEAP_TYPE_READBACK,
+                            D3D12_RESOURCE_STATE_COPY_DEST, R.Buffer);
+    if (FAILED(Result))
+      return Result;
+    transition(Texture, State, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    D3D12_TEXTURE_COPY_LOCATION Dst{R.Buffer,
+                                    D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+    Dst.PlacedFootprint = R.Footprint;
+    D3D12_TEXTURE_COPY_LOCATION Src{Texture,
+                                    D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+    Src.SubresourceIndex = Sub;
+    List->CopyTextureRegion(&Dst, 0, 0, 0, &Src, nullptr);
+    transition(Texture, D3D12_RESOURCE_STATE_COPY_SOURCE, State);
+    R.Output = Outputs.size();
+    Outputs.push_back({Name, {}});
+    Reads.push_back(R);
+    return S_OK;
+  }
+
+  /// Reads \p Bytes of \p Source, in \p State, into output \p Name.
+  HRESULT readBuffer(ID3D12Resource *Source, D3D12_RESOURCE_STATES State,
+                     UINT64 Bytes, const char *Name) {
+    Read R;
+    R.Rows = 0;
+    R.RowBytes = Bytes;
+    HRESULT Result = buffer(Bytes, D3D12_HEAP_TYPE_READBACK,
+                            D3D12_RESOURCE_STATE_COPY_DEST, R.Buffer);
+    if (FAILED(Result))
+      return Result;
+    transition(Source, State, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    List->CopyBufferRegion(R.Buffer, 0, Source, 0, Bytes);
+    transition(Source, D3D12_RESOURCE_STATE_COPY_SOURCE, State);
+    R.Output = Outputs.size();
+    Outputs.push_back({Name, {}});
+    Reads.push_back(R);
+    return S_OK;
+  }
+
+  HRESULT submit() {
+    HRESULT Result = check("Close corpus list", List->Close());
+    if (FAILED(Result))
+      return Result;
+    ID3D12CommandList *Lists[] = {List.Get()};
+    Ctx.Queue->ExecuteCommandLists(1, Lists);
+    ComPtr<ID3D12Fence> Fence;
+    Result =
+        check("CreateFence", Ctx.Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                                     IID_PPV_ARGS(&Fence)));
+    if (SUCCEEDED(Result))
+      Result = check("Signal", Ctx.Queue->Signal(Fence.Get(), 1));
+    if (FAILED(Result))
+      return Result;
+    HANDLE Event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!Event)
+      return check("CreateEvent", HRESULT_FROM_WIN32(GetLastError()));
+    Result = Fence->SetEventOnCompletion(1, Event);
+    if (SUCCEEDED(Result) &&
+        WaitForSingleObject(Event, 120000) != WAIT_OBJECT_0)
+      Result = E_FAIL;
+    CloseHandle(Event);
+    if (SUCCEEDED(Result) && Fence->GetCompletedValue() != 1)
+      Result = E_FAIL;
+    if (FAILED(Result))
+      return check("Wait for corpus queue", Result);
+    for (const Read &R : Reads) {
+      void *Mapped = nullptr;
+      Result = check("Map readback", R.Buffer->Map(0, nullptr, &Mapped));
+      if (FAILED(Result))
+        return Result;
+      auto *Bytes = static_cast<const std::uint8_t *>(Mapped);
+      std::vector<std::uint8_t> &Out = Outputs[R.Output].Bytes;
+      if (!R.Rows) {
+        Out.assign(Bytes, Bytes + R.RowBytes);
+      } else {
+        for (UINT Y = 0; Y < R.Rows; ++Y) {
+          const std::uint8_t *Row =
+              Bytes + R.Footprint.Offset + Y * R.Footprint.Footprint.RowPitch;
+          Out.insert(Out.end(), Row, Row + R.RowBytes);
+        }
+      }
+      D3D12_RANGE Written{0, 0};
+      R.Buffer->Unmap(0, &Written);
+    }
+    return S_OK;
+  }
+
+private:
+  struct Read {
+    ID3D12Resource *Buffer = nullptr;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT Footprint{};
+    UINT Rows = 0;
+    UINT64 RowBytes = 0;
+    size_t Output = 0;
+  };
+
+  Context &Ctx;
+  std::vector<Output> &Outputs;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  ComPtr<ID3D12DescriptorHeap> RTVs, DSVs, SRVs;
+  std::vector<ComPtr<ID3D12Resource>> Keep;
+  std::vector<Read> Reads;
+};
+
+std::uint32_t rgba(std::uint32_t R, std::uint32_t G, std::uint32_t B,
+                   std::uint32_t A = 255) {
+  return R | G << 8 | B << 16 | A << 24;
+}
+
+constexpr float Black[4] = {0, 0, 0, 1};
+constexpr float Clear[4] = {0.1f, 0.2f, 0.3f, 1};
+
+D3D12_INPUT_ELEMENT_DESC element(const char *Semantic, DXGI_FORMAT Format,
+                                 UINT Slot = 0, bool Instance = false,
+                                 UINT Step = 0) {
+  return {Semantic,
+          0,
+          Format,
+          Slot,
+          D3D12_APPEND_ALIGNED_ELEMENT,
+          Instance ? D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA
+                   : D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
+          Instance ? Step : 0};
+}
+
+template <typename T>
+HRESULT vertices(Frame &F, const std::vector<T> &Data,
+                 D3D12_VERTEX_BUFFER_VIEW &View) {
+  ID3D12Resource *Buffer = nullptr;
+  UINT Bytes = UINT(Data.size() * sizeof(T));
+  HRESULT Result = F.upload(Data.data(), Bytes, Buffer);
+  if (SUCCEEDED(Result))
+    View = {Buffer->GetGPUVirtualAddress(), Bytes, UINT(sizeof(T))};
+  return Result;
+}
+
+HRESULT indices(Frame &F, const std::vector<std::uint16_t> &Data,
+                D3D12_INDEX_BUFFER_VIEW &View) {
+  ID3D12Resource *Buffer = nullptr;
+  UINT Bytes = UINT(Data.size() * sizeof(std::uint16_t));
+  HRESULT Result = F.upload(Data.data(), Bytes, Buffer);
+  if (SUCCEEDED(Result))
+    View = {Buffer->GetGPUVirtualAddress(), Bytes, DXGI_FORMAT_R16_UINT};
+  return Result;
+}
+
+// textured-mesh: two interpenetrating perspective quads, drawn indexed with a
+// point-sampled wrapping texture and depth testing, then a translucent quad
+// drawn with alpha blending, a base vertex and depth writes off.
+HRESULT texturedMesh(Context &Ctx, std::vector<Output> &Outputs) {
+  struct Vertex {
+    float X, Y, Z, W, U, V;
+    std::uint32_t Color;
+  };
+  D3D12_INPUT_ELEMENT_DESC Elements[] = {
+      element("POSITION", DXGI_FORMAT_R32G32_FLOAT),
+      element("DEPTH", DXGI_FORMAT_R32_FLOAT),
+      element("WEIGHT", DXGI_FORMAT_R32_FLOAT),
+      element("TEXCOORD", DXGI_FORMAT_R32G32_FLOAT),
+      element("COLOR", DXGI_FORMAT_R8G8B8A8_UNORM)};
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc = Ctx.baseDesc();
+  Desc.InputLayout = {Elements, UINT(std::size(Elements))};
+  Desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+  Desc.DepthStencilState.DepthEnable = TRUE;
+  HRESULT Result = Ctx.shader(L"MeshVS", Desc.VS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"MeshPS", Desc.PS);
+  ComPtr<ID3D12PipelineState> Opaque, Translucent;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Opaque);
+  auto &B = Desc.BlendState.RenderTarget[0];
+  B.BlendEnable = TRUE;
+  B.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+  B.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+  Desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+  Desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Translucent);
+  Frame F(Ctx, Outputs);
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  if (FAILED(Result))
+    return Result;
+
+  std::uint32_t Texels[8 * 8];
+  for (UINT Y = 0; Y < 8; ++Y)
+    for (UINT X = 0; X < 8; ++X)
+      Texels[Y * 8 + X] = rgba(X * 32 + 16, Y * 32 + 16, ((X ^ Y) & 1) * 255);
+  ID3D12Resource *Texture = nullptr, *Target = nullptr, *Depth = nullptr;
+  Result =
+      F.texture(DXGI_FORMAT_R8G8B8A8_UNORM, 8, 8, 1, D3D12_RESOURCE_FLAG_NONE,
+                D3D12_RESOURCE_STATE_COPY_DEST, Texture);
+  if (SUCCEEDED(Result))
+    Result =
+        F.fill(Texture, Texels, 4, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+  if (SUCCEEDED(Result))
+    Result = F.target(DXGI_FORMAT_R8G8B8A8_UNORM, 0, Clear, Target);
+  if (SUCCEEDED(Result))
+    Result = F.depth(DXGI_FORMAT_D32_FLOAT, Depth);
+  std::vector<Vertex> V = {
+      {4, 6, 0.2f, 1.0f, 0, 0, rgba(255, 255, 255)},
+      {52, 4, 0.5f, 1.5f, 2, 0, rgba(255, 192, 128)},
+      {8, 56, 0.4f, 2.0f, 0, 2, rgba(128, 255, 192)},
+      {58, 50, 0.8f, 1.25f, 2, 2, rgba(192, 128, 255)},
+      {20, 10, 0.7f, 1.0f, -1, -1, rgba(255, 255, 0)},
+      {60, 18, 0.3f, 1.75f, 1.5f, -1, rgba(0, 255, 255)},
+      {14, 44, 0.6f, 1.0f, -1, 1.5f, rgba(255, 0, 255)},
+      {56, 60, 0.1f, 1.5f, 1.5f, 1.5f, rgba(255, 255, 255)},
+      {0, 28, 0.05f, 1.0f, 0, 0, rgba(255, 64, 64, 128)},
+      {40, 20, 0.05f, 1.0f, 3, 0, rgba(64, 255, 64, 96)},
+      {10, 63, 0.05f, 1.0f, 0, 3, rgba(64, 64, 255, 160)},
+      {63, 40, 0.05f, 1.0f, 3, 3, rgba(255, 255, 255, 200)}};
+  std::vector<std::uint16_t> I = {0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7};
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  D3D12_INDEX_BUFFER_VIEW IB;
+  if (SUCCEEDED(Result))
+    Result = vertices(F, V, VB);
+  if (SUCCEEDED(Result))
+    Result = indices(F, I, IB);
+  if (FAILED(Result))
+    return Result;
+  F.srv(0, Texture, DXGI_FORMAT_R8G8B8A8_UNORM);
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0), DSV = F.dsv();
+  F->OMSetRenderTargets(1, &RTV, FALSE, &DSV);
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  F->IASetIndexBuffer(&IB);
+  F->SetPipelineState(Opaque.Get());
+  F->DrawIndexedInstanced(12, 1, 0, 0, 0);
+  F->SetPipelineState(Translucent.Get());
+  F->DrawIndexedInstanced(6, 1, 0, 8, 0);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+struct ColorVertex {
+  float X, Y, Z;
+  std::uint32_t Color;
+};
+
+const D3D12_INPUT_ELEMENT_DESC ColorElements[] = {
+    element("POSITION", DXGI_FORMAT_R32G32_FLOAT),
+    element("DEPTH", DXGI_FORMAT_R32_FLOAT),
+    element("COLOR", DXGI_FORMAT_R8G8B8A8_UNORM)};
+
+// msaa-resolve: depth-tested triangles at arbitrary angles into a 4x target
+// with a 4x depth buffer, resolved to one sample.
+HRESULT msaaResolve(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc = Ctx.baseDesc();
+  Desc.InputLayout = {ColorElements, UINT(std::size(ColorElements))};
+  Desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+  Desc.DepthStencilState.DepthEnable = TRUE;
+  Desc.SampleDesc.Count = 4;
+  Desc.RasterizerState.MultisampleEnable = TRUE;
+  HRESULT Result = Ctx.shader(L"ColorVS", Desc.VS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"ColorPS", Desc.PS);
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  Frame F(Ctx, Outputs);
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  ID3D12Resource *Target = nullptr, *Depth = nullptr, *Resolved = nullptr;
+  if (SUCCEEDED(Result))
+    Result = F.target(DXGI_FORMAT_R8G8B8A8_UNORM, 0, Black, Target, 4);
+  if (SUCCEEDED(Result))
+    Result = F.depth(DXGI_FORMAT_D32_FLOAT, Depth, 4);
+  if (SUCCEEDED(Result))
+    Result = F.texture(DXGI_FORMAT_R8G8B8A8_UNORM, Size, Size, 1,
+                       D3D12_RESOURCE_FLAG_NONE,
+                       D3D12_RESOURCE_STATE_RESOLVE_DEST, Resolved);
+  std::vector<ColorVertex> V = {
+      {2, 3, 0.5f, rgba(255, 0, 0)},     {61, 13, 0.5f, rgba(255, 128, 0)},
+      {9, 59, 0.5f, rgba(255, 0, 128)},  {32, 1, 0.2f, rgba(0, 255, 0)},
+      {37, 62, 0.8f, rgba(0, 255, 128)}, {27, 62, 0.8f, rgba(128, 255, 0)},
+      {63, 33, 0.3f, rgba(0, 0, 255)},   {1, 29, 0.6f, rgba(0, 128, 255)},
+      {1, 37, 0.3f, rgba(128, 0, 255)},  {12, 12, 0.1f, rgba(255, 255, 255)},
+      {20, 13, 0.1f, rgba(255, 255, 0)}, {14, 21, 0.1f, rgba(0, 255, 255)}};
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  if (SUCCEEDED(Result))
+    Result = vertices(F, V, VB);
+  if (FAILED(Result))
+    return Result;
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0), DSV = F.dsv();
+  F->OMSetRenderTargets(1, &RTV, FALSE, &DSV);
+  F->SetPipelineState(Pipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  F->DrawInstanced(UINT(V.size()), 1, 0, 0);
+  F.transition(Target, D3D12_RESOURCE_STATE_RENDER_TARGET,
+               D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+  F->ResolveSubresource(Resolved, 0, Target, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+  Result =
+      F.readTexture(Resolved, D3D12_RESOURCE_STATE_RESOLVE_DEST, "resolved");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// gs-stream-output: a geometry shader expands points into sprites that are
+// streamed out and rasterized with additive blending.
+HRESULT gsStreamOutput(Context &Ctx, std::vector<Output> &Outputs) {
+  struct Point {
+    float X, Y, Size;
+    std::uint32_t Color;
+  };
+  D3D12_INPUT_ELEMENT_DESC Elements[] = {
+      element("CENTER", DXGI_FORMAT_R32G32_FLOAT),
+      element("SIZE", DXGI_FORMAT_R32_FLOAT),
+      element("COLOR", DXGI_FORMAT_R8G8B8A8_UNORM)};
+  D3D12_SO_DECLARATION_ENTRY Entries[] = {{0, "SV_Position", 0, 0, 4, 0},
+                                          {0, "COLOR", 0, 0, 4, 0},
+                                          {0, "TEXCOORD", 0, 0, 2, 0}};
+  constexpr UINT Stride = 40;
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc = Ctx.baseDesc();
+  Desc.InputLayout = {Elements, UINT(std::size(Elements))};
+  Desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
+  Desc.StreamOutput = {Entries, UINT(std::size(Entries)), &Stride, 1, 0};
+  auto &B = Desc.BlendState.RenderTarget[0];
+  B.BlendEnable = TRUE;
+  B.DestBlend = B.DestBlendAlpha = D3D12_BLEND_ONE;
+  HRESULT Result = Ctx.shader(L"PointVS", Desc.VS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"SpriteGS", Desc.GS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"SpritePS", Desc.PS);
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  Frame F(Ctx, Outputs);
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  std::vector<Point> V = {
+      {12, 12, 9, rgba(255, 0, 0)},       {40, 14, 11.5f, rgba(0, 255, 0)},
+      {24, 30, 13, rgba(0, 0, 255)},      {50, 44, 10, rgba(255, 255, 0)},
+      {14, 50, 7.25f, rgba(0, 255, 255)}, {34, 52, 6, rgba(255, 0, 255)}};
+  constexpr UINT StreamBytes = 6 * 2 * 3 * Stride;
+  ID3D12Resource *Target = nullptr, *Stream = nullptr, *Filled = nullptr;
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  if (SUCCEEDED(Result))
+    Result = F.target(DXGI_FORMAT_R8G8B8A8_UNORM, 0, Black, Target);
+  if (SUCCEEDED(Result))
+    Result = vertices(F, V, VB);
+  std::vector<std::uint8_t> Sentinel(StreamBytes + 4 * Stride, 0xcd);
+  std::uint32_t Zero = 0;
+  if (SUCCEEDED(Result))
+    Result = F.initialized(Sentinel.data(), Sentinel.size(),
+                           D3D12_RESOURCE_STATE_STREAM_OUT, Stream);
+  if (SUCCEEDED(Result))
+    Result = F.initialized(&Zero, 4, D3D12_RESOURCE_STATE_STREAM_OUT, Filled);
+  if (FAILED(Result))
+    return Result;
+  D3D12_STREAM_OUTPUT_BUFFER_VIEW SO{Stream->GetGPUVirtualAddress(),
+                                     Sentinel.size(),
+                                     Filled->GetGPUVirtualAddress()};
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0);
+  F->OMSetRenderTargets(1, &RTV, FALSE, nullptr);
+  F->SetPipelineState(Pipeline.Get());
+  F->SOSetTargets(0, 1, &SO);
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_POINTLIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  F->DrawInstanced(UINT(V.size()), 1, 0, 0);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.readBuffer(Stream, D3D12_RESOURCE_STATE_STREAM_OUT,
+                          Sentinel.size(), "stream");
+  if (SUCCEEDED(Result))
+    Result = F.readBuffer(Filled, D3D12_RESOURCE_STATE_STREAM_OUT, 4, "filled");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// tessellation: two fractional-odd quad patches with per-patch factors,
+// shaded solid and then overlaid in wireframe.
+HRESULT tessellation(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_INPUT_ELEMENT_DESC Elements[] = {
+      element("POSITION", DXGI_FORMAT_R32G32_FLOAT)};
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc = Ctx.baseDesc();
+  Desc.InputLayout = {Elements, UINT(std::size(Elements))};
+  Desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH;
+  HRESULT Result = Ctx.shader(L"PatchVS", Desc.VS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"QuadHS", Desc.HS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"QuadDS", Desc.DS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"FlatPS", Desc.PS);
+  ComPtr<ID3D12PipelineState> Solid, Wire;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Solid);
+  Desc.RasterizerState.FillMode = D3D12_FILL_MODE_WIREFRAME;
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"WirePS", Desc.PS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Wire);
+  Frame F(Ctx, Outputs);
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  struct Float2 {
+    float X, Y;
+  };
+  std::vector<Float2> V = {{3, 2},   {30, 5},  {1, 30},  {29, 26},
+                           {34, 24}, {62, 30}, {36, 62}, {60, 58}};
+  ID3D12Resource *Target = nullptr;
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  if (SUCCEEDED(Result))
+    Result = F.target(DXGI_FORMAT_R8G8B8A8_UNORM, 0, Black, Target);
+  if (SUCCEEDED(Result))
+    Result = vertices(F, V, VB);
+  if (FAILED(Result))
+    return Result;
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0);
+  F->OMSetRenderTargets(1, &RTV, FALSE, nullptr);
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_4_CONTROL_POINT_PATCHLIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  F->SetPipelineState(Solid.Get());
+  F->DrawInstanced(8, 1, 0, 0);
+  F->SetPipelineState(Wire.Get());
+  F->DrawInstanced(8, 1, 0, 0);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// instancing: an indexed instanced draw with a start instance, mixing
+// per-vertex FLOAT and UNORM elements, per-instance SNORM and 10:10:10:2
+// elements, and a UINT element that advances every second instance, into a
+// half-float target.
+HRESULT instancing(Context &Ctx, std::vector<Output> &Outputs) {
+  struct Vertex {
+    float X, Y;
+    std::uint32_t Color;
+  };
+  struct Instance {
+    std::int16_t X, Y;
+    std::uint32_t Tint;
+  };
+  D3D12_INPUT_ELEMENT_DESC Elements[] = {
+      element("POSITION", DXGI_FORMAT_R32G32_FLOAT),
+      element("COLOR", DXGI_FORMAT_R8G8B8A8_UNORM),
+      element("OFFSET", DXGI_FORMAT_R16G16_SNORM, 1, true, 1),
+      element("TINT", DXGI_FORMAT_R10G10B10A2_UNORM, 1, true, 1),
+      element("SIZE", DXGI_FORMAT_R16_UINT, 2, true, 2)};
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc = Ctx.baseDesc();
+  Desc.InputLayout = {Elements, UINT(std::size(Elements))};
+  Desc.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+  HRESULT Result = Ctx.shader(L"InstanceVS", Desc.VS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"FlatPS", Desc.PS);
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  Frame F(Ctx, Outputs);
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  auto Tint = [](std::uint32_t R, std::uint32_t G, std::uint32_t B,
+                 std::uint32_t A) { return R | G << 10 | B << 20 | A << 30; };
+  std::vector<Vertex> V = {{0, -1, rgba(255, 255, 255)},
+                           {1, 0, rgba(255, 128, 64)},
+                           {-1, 0, rgba(64, 128, 255)},
+                           {0, 1, rgba(128, 255, 128)}};
+  std::vector<std::uint16_t> I = {0, 1, 2, 2, 1, 3};
+  std::vector<Instance> Inst = {{0, 0, Tint(1023, 1023, 1023, 3)},
+                                {-24576, 21000, Tint(1023, 300, 100, 3)},
+                                {-8192, 18000, Tint(200, 1023, 700, 2)},
+                                {9000, 22000, Tint(512, 512, 1023, 1)},
+                                {24000, 16000, Tint(1023, 1023, 0, 0)},
+                                {-20000, -12000, Tint(0, 800, 1023, 3)},
+                                {2000, -6000, Tint(1023, 0, 1023, 2)},
+                                {20000, -20000, Tint(700, 700, 700, 1)}};
+  std::vector<std::uint16_t> Sizes = {99, 7, 12, 5, 9};
+  ID3D12Resource *Target = nullptr;
+  D3D12_VERTEX_BUFFER_VIEW VB[3];
+  D3D12_INDEX_BUFFER_VIEW IB;
+  if (SUCCEEDED(Result))
+    Result = F.target(DXGI_FORMAT_R16G16B16A16_FLOAT, 0, Clear, Target);
+  if (SUCCEEDED(Result))
+    Result = vertices(F, V, VB[0]);
+  if (SUCCEEDED(Result))
+    Result = vertices(F, Inst, VB[1]);
+  if (SUCCEEDED(Result))
+    Result = vertices(F, Sizes, VB[2]);
+  if (SUCCEEDED(Result))
+    Result = indices(F, I, IB);
+  if (FAILED(Result))
+    return Result;
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0);
+  F->OMSetRenderTargets(1, &RTV, FALSE, nullptr);
+  F->SetPipelineState(Pipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 3, VB);
+  F->IASetIndexBuffer(&IB);
+  F->DrawIndexedInstanced(6, 7, 0, 0, 1);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// deferred: a depth-tested G-buffer pass into RGBA8, RGBA16F and R32F
+// targets, then a full-target lighting pass that loads all three into an
+// sRGB target.
+HRESULT deferred(Context &Ctx, std::vector<Output> &Outputs) {
+  struct Vertex {
+    float X, Y, Z, NX, NY, NZ;
+    std::uint32_t Albedo;
+  };
+  D3D12_INPUT_ELEMENT_DESC Elements[] = {
+      element("POSITION", DXGI_FORMAT_R32G32_FLOAT),
+      element("DEPTH", DXGI_FORMAT_R32_FLOAT),
+      element("NORMAL", DXGI_FORMAT_R32G32B32_FLOAT),
+      element("COLOR", DXGI_FORMAT_R8G8B8A8_UNORM)};
+  constexpr DXGI_FORMAT Formats[] = {DXGI_FORMAT_R8G8B8A8_UNORM,
+                                     DXGI_FORMAT_R16G16B16A16_FLOAT,
+                                     DXGI_FORMAT_R32_FLOAT};
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc = Ctx.baseDesc();
+  Desc.InputLayout = {Elements, UINT(std::size(Elements))};
+  Desc.NumRenderTargets = 3;
+  std::copy(std::begin(Formats), std::end(Formats), Desc.RTVFormats);
+  Desc.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
+  Desc.DepthStencilState.DepthEnable = TRUE;
+  HRESULT Result = Ctx.shader(L"GBufferVS", Desc.VS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"GBufferPS", Desc.PS);
+  ComPtr<ID3D12PipelineState> GBuffer, Light;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, GBuffer);
+  Desc = Ctx.baseDesc();
+  Desc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"FullVS", Desc.VS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"LightPS", Desc.PS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Light);
+  Frame F(Ctx, Outputs);
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  ID3D12Resource *Targets[3] = {}, *Depth = nullptr, *Final = nullptr;
+  constexpr float Zero[4] = {0, 0, 0, 0};
+  for (UINT I = 0; I < 3 && SUCCEEDED(Result); ++I)
+    Result = F.target(Formats[I], I, Zero, Targets[I]);
+  if (SUCCEEDED(Result))
+    Result = F.target(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 3, Black, Final);
+  if (SUCCEEDED(Result))
+    Result = F.depth(DXGI_FORMAT_D24_UNORM_S8_UINT, Depth);
+  std::vector<Vertex> V = {
+      {2, 2, 0.6f, 0, 0, 1, rgba(200, 180, 160)},
+      {62, 6, 0.6f, 0.6f, 0, 0.8f, rgba(220, 100, 80)},
+      {6, 62, 0.6f, 0, 0.6f, 0.8f, rgba(80, 220, 100)},
+      {30, 4, 0.2f, -0.8f, 0.6f, 0, rgba(255, 255, 255)},
+      {58, 60, 0.9f, 0.48f, 0.6f, 0.64f, rgba(100, 120, 240)},
+      {12, 40, 0.4f, 0.36f, -0.48f, 0.8f, rgba(240, 200, 60)},
+      {40, 30, 0.1f, 0, 0, -1, rgba(255, 0, 0)},
+      {63, 63, 0.1f, 0, 1, 0, rgba(0, 0, 255)},
+      {20, 63, 0.1f, 1, 0, 0, rgba(0, 255, 0)}};
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  if (SUCCEEDED(Result))
+    Result = vertices(F, V, VB);
+  if (FAILED(Result))
+    return Result;
+  D3D12_CPU_DESCRIPTOR_HANDLE RTVs = F.rtv(0), DSV = F.dsv();
+  F->OMSetRenderTargets(3, &RTVs, TRUE, &DSV);
+  F->SetPipelineState(GBuffer.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  for (UINT I = 0; I < 3; ++I) {
+    F.constants(I + 1);
+    F->DrawInstanced(3, 1, 3 * I, 0);
+  }
+  for (UINT I = 0; I < 3; ++I) {
+    F.transition(Targets[I], D3D12_RESOURCE_STATE_RENDER_TARGET,
+                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    F.srv(I, Targets[I], Formats[I]);
+  }
+  D3D12_CPU_DESCRIPTOR_HANDLE FinalRTV = F.rtv(3);
+  F->OMSetRenderTargets(1, &FinalRTV, FALSE, nullptr);
+  F->SetPipelineState(Light.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+  F->DrawInstanced(4, 1, 0, 0);
+  const char *Names[] = {"albedo", "normal", "material"};
+  for (UINT I = 0; I < 3 && SUCCEEDED(Result); ++I)
+    Result = F.readTexture(
+        Targets[I], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, Names[I]);
+  if (SUCCEEDED(Result))
+    Result = F.readTexture(Final, D3D12_RESOURCE_STATE_RENDER_TARGET, "lit");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// stencil-mask: a color-masked stencil REPLACE pass, two-sided INCR_SAT and
+// DECR_SAT counting with both windings, then stencil-tested full-target
+// passes at three references.
+HRESULT stencilMask(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc = Ctx.baseDesc();
+  Desc.InputLayout = {ColorElements, UINT(std::size(ColorElements))};
+  Desc.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
+  auto &DS = Desc.DepthStencilState;
+  DS.StencilEnable = TRUE;
+  DS.StencilReadMask = DS.StencilWriteMask = 0xff;
+  DS.FrontFace = {D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP,
+                  D3D12_STENCIL_OP_REPLACE, D3D12_COMPARISON_FUNC_ALWAYS};
+  DS.BackFace = DS.FrontFace;
+  Desc.BlendState.RenderTarget[0].RenderTargetWriteMask = 0;
+  HRESULT Result = Ctx.shader(L"ColorVS", Desc.VS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"ColorPS", Desc.PS);
+  ComPtr<ID3D12PipelineState> Mask, Count, Test;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Mask);
+  Desc.BlendState.RenderTarget[0].RenderTargetWriteMask =
+      D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN;
+  DS.FrontFace.StencilPassOp = D3D12_STENCIL_OP_INCR_SAT;
+  DS.BackFace.StencilPassOp = D3D12_STENCIL_OP_DECR_SAT;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Count);
+  Desc.BlendState.RenderTarget[0].RenderTargetWriteMask =
+      D3D12_COLOR_WRITE_ENABLE_ALL;
+  Desc.InputLayout = {};
+  DS.StencilWriteMask = 0;
+  DS.FrontFace = {D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP,
+                  D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_EQUAL};
+  DS.BackFace = DS.FrontFace;
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"FullVS", Desc.VS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Test);
+  Frame F(Ctx, Outputs);
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  ID3D12Resource *Target = nullptr, *Depth = nullptr;
+  if (SUCCEEDED(Result))
+    Result = F.target(DXGI_FORMAT_R8G8B8A8_UNORM, 0, Black, Target);
+  if (SUCCEEDED(Result))
+    Result = F.depth(DXGI_FORMAT_D24_UNORM_S8_UINT, Depth);
+  std::vector<ColorVertex> V = {// The mask: a large triangle.
+                                {32, 1, 0.5f, rgba(255, 255, 255)},
+                                {63, 58, 0.5f, rgba(255, 255, 255)},
+                                {1, 50, 0.5f, rgba(255, 255, 255)},
+                                // Front-facing (clockwise) counters.
+                                {4, 4, 0.5f, rgba(255, 0, 0)},
+                                {50, 10, 0.5f, rgba(255, 0, 0)},
+                                {20, 44, 0.5f, rgba(255, 0, 0)},
+                                {14, 20, 0.5f, rgba(0, 255, 0)},
+                                {60, 30, 0.5f, rgba(0, 255, 0)},
+                                {30, 62, 0.5f, rgba(0, 255, 0)},
+                                // A back-facing (counterclockwise) counter.
+                                {10, 30, 0.5f, rgba(255, 255, 0)},
+                                {44, 62, 0.5f, rgba(255, 255, 0)},
+                                {58, 6, 0.5f, rgba(255, 255, 0)}};
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  if (SUCCEEDED(Result))
+    Result = vertices(F, V, VB);
+  if (FAILED(Result))
+    return Result;
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0), DSV = F.dsv();
+  F->OMSetRenderTargets(1, &RTV, FALSE, &DSV);
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  F->OMSetStencilRef(1);
+  F->SetPipelineState(Mask.Get());
+  F->DrawInstanced(3, 1, 0, 0);
+  F->SetPipelineState(Count.Get());
+  F->DrawInstanced(9, 1, 3, 0);
+  F->SetPipelineState(Test.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+  const std::pair<UINT, std::uint32_t> Passes[] = {
+      {2, rgba(0, 0, 255, 128)}, {0, rgba(64, 64, 64)}, {3, rgba(255, 0, 128)}};
+  for (auto [Ref, Color] : Passes) {
+    F->OMSetStencilRef(Ref);
+    F.constants(Color);
+    F->DrawInstanced(4, 1, 0, 0);
+  }
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result =
+        F.readTexture(Depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, "stencil", 1);
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// indirect-draw: ExecuteIndirect of root-constant plus DRAW_INDEXED records
+// clamped by a count buffer, then plain DRAW records at an argument offset.
+HRESULT indirectDraw(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc = Ctx.baseDesc();
+  Desc.InputLayout = {ColorElements, UINT(std::size(ColorElements))};
+  HRESULT Result = Ctx.shader(L"ColorVS", Desc.VS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"TintPS", Desc.PS);
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  D3D12_INDIRECT_ARGUMENT_DESC IndexedArgs[2] = {};
+  IndexedArgs[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+  IndexedArgs[0].Constant = {ConstantsParam, 0, 1};
+  IndexedArgs[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+  D3D12_COMMAND_SIGNATURE_DESC IndexedDesc{
+      4 + sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), 2, IndexedArgs, 0};
+  D3D12_INDIRECT_ARGUMENT_DESC DrawArg{};
+  DrawArg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
+  D3D12_COMMAND_SIGNATURE_DESC DrawDesc{sizeof(D3D12_DRAW_ARGUMENTS), 1,
+                                        &DrawArg, 0};
+  ComPtr<ID3D12CommandSignature> Indexed, Draw;
+  if (SUCCEEDED(Result))
+    Result = check("Create indexed signature",
+                   Ctx.Device->CreateCommandSignature(
+                       &IndexedDesc, Ctx.Root.Get(), IID_PPV_ARGS(&Indexed)));
+  if (SUCCEEDED(Result))
+    Result = check("Create draw signature",
+                   Ctx.Device->CreateCommandSignature(&DrawDesc, nullptr,
+                                                      IID_PPV_ARGS(&Draw)));
+  Frame F(Ctx, Outputs);
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  std::vector<ColorVertex> V;
+  // Four quads for the indexed records, then two triangles for the draws.
+  const float Quads[4][4] = {
+      {3, 3, 30, 28}, {34, 2, 61, 25}, {5, 34, 28, 60}, {30, 30, 62, 62}};
+  for (const auto &Q : Quads) {
+    V.push_back({Q[0], Q[1], 0.5f, rgba(255, 255, 255)});
+    V.push_back({Q[2], Q[1] + 3, 0.5f, rgba(255, 128, 128)});
+    V.push_back({Q[0] + 2, Q[3], 0.5f, rgba(128, 255, 128)});
+    V.push_back({Q[2], Q[3], 0.5f, rgba(128, 128, 255)});
+  }
+  for (ColorVertex P : {ColorVertex{20, 10, 0.5f, rgba(255, 255, 255)},
+                        ColorVertex{50, 50, 0.5f, rgba(255, 255, 0)},
+                        ColorVertex{8, 54, 0.5f, rgba(0, 255, 255)},
+                        ColorVertex{44, 4, 0.5f, rgba(255, 0, 255)},
+                        ColorVertex{62, 40, 0.5f, rgba(255, 255, 255)},
+                        ColorVertex{36, 36, 0.5f, rgba(0, 0, 0)}})
+    V.push_back(P);
+  std::vector<std::uint16_t> I = {0, 1, 2, 2, 1, 3};
+  struct IndexedRecord {
+    std::uint32_t Color;
+    D3D12_DRAW_INDEXED_ARGUMENTS Draw;
+  };
+  const IndexedRecord Records[4] = {{rgba(255, 64, 64), {6, 1, 0, 0, 0}},
+                                    {rgba(64, 255, 64), {6, 1, 0, 4, 0}},
+                                    {rgba(64, 64, 255), {6, 1, 0, 8, 0}},
+                                    {rgba(255, 255, 255), {6, 1, 0, 12, 0}}};
+  const std::uint32_t Count = 3;
+  std::uint32_t DrawWords[1 + 8] = {0xdeadbeef, 3, 1, 16, 0, 3, 1, 19, 0};
+  ID3D12Resource *Target = nullptr, *Args = nullptr, *Counts = nullptr,
+                 *DrawArgs = nullptr;
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  D3D12_INDEX_BUFFER_VIEW IB;
+  if (SUCCEEDED(Result))
+    Result = F.target(DXGI_FORMAT_R8G8B8A8_UNORM, 0, Clear, Target);
+  if (SUCCEEDED(Result))
+    Result = vertices(F, V, VB);
+  if (SUCCEEDED(Result))
+    Result = indices(F, I, IB);
+  if (SUCCEEDED(Result))
+    Result = F.initialized(Records, sizeof(Records),
+                           D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, Args);
+  if (SUCCEEDED(Result))
+    Result = F.initialized(&Count, sizeof(Count),
+                           D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, Counts);
+  if (SUCCEEDED(Result))
+    Result = F.initialized(DrawWords, sizeof(DrawWords),
+                           D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, DrawArgs);
+  if (FAILED(Result))
+    return Result;
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0);
+  F->OMSetRenderTargets(1, &RTV, FALSE, nullptr);
+  F->SetPipelineState(Pipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  F->IASetIndexBuffer(&IB);
+  F->ExecuteIndirect(Indexed.Get(), 4, Args, 0, Counts, 0);
+  F.constants(rgba(255, 200, 100));
+  F->ExecuteIndirect(Draw.Get(), 2, DrawArgs, 4, nullptr, 0);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+std::uint64_t fnv1a(const std::vector<std::uint8_t> &Bytes) {
+  std::uint64_t Hash = 0xcbf29ce484222325ull;
+  for (std::uint8_t B : Bytes)
+    Hash = (Hash ^ B) * 0x100000001b3ull;
+  return Hash;
+}
+
+struct Scene {
+  const char *Name;
+  HRESULT (*Render)(Context &, std::vector<Output> &);
+  // The smallest number of distinct texels (or words) each image output
+  // must hold, so a blank or uniform render cannot become a golden.
+  size_t MinDistinct;
+};
+
+const Scene Scenes[] = {{"textured-mesh", texturedMesh, 64},
+                        {"msaa-resolve", msaaResolve, 32},
+                        {"gs-stream-output", gsStreamOutput, 2},
+                        {"tessellation", tessellation, 32},
+                        {"instancing", instancing, 8},
+                        {"deferred", deferred, 3},
+                        {"stencil-mask", stencilMask, 3},
+                        {"indirect-draw", indirectDraw, 16}};
+
+struct Golden {
+  const char *Scene;
+  const char *Output;
+  std::uint64_t Hash;
+};
+
+// Hashes captured from stock WARP with --reference-graphics-corpus.
+const Golden Goldens[] = {
+    {"textured-mesh", "color", 0xb419d930a92e854cull},
+    {"msaa-resolve", "resolved", 0xd8b14289d16239d3ull},
+    {"gs-stream-output", "color", 0x33e067d8ec446ed0ull},
+    {"gs-stream-output", "stream", 0xe3ff26204ed95f65ull},
+    {"gs-stream-output", "filled", 0x1fd6929fd96cd0feull},
+    {"tessellation", "color", 0x16d3b135b88ff571ull},
+    {"instancing", "color", 0x47204efb9f059447ull},
+    {"deferred", "albedo", 0x4c8d96032bf5e50eull},
+    {"deferred", "normal", 0x17d628e4021ed379ull},
+    {"deferred", "material", 0x87f2496aa8931738ull},
+    {"deferred", "lit", 0xfa9db1a559e33171ull},
+    {"stencil-mask", "color", 0x1689cdbca264c392ull},
+    {"stencil-mask", "stencil", 0x8f0a0f9b47ff982cull},
+    {"indirect-draw", "color", 0x59552d082eb506cdull},
+};
+
+size_t distinctWords(const std::vector<std::uint8_t> &Bytes) {
+  std::set<std::uint32_t> Words;
+  for (size_t I = 0; I + 4 <= Bytes.size(); I += 4) {
+    std::uint32_t W;
+    std::memcpy(&W, Bytes.data() + I, 4);
+    Words.insert(W);
+  }
+  return Words.size();
+}
+
+void dump(const char *Scene, const Output &Out) {
+  wchar_t Dir[MAX_PATH];
+  DWORD Length =
+      GetEnvironmentVariableW(L"FEME_GRAPHICS_CORPUS_DUMP", Dir, MAX_PATH);
+  if (!Length || Length >= MAX_PATH)
+    return;
+  std::wstring Path = std::wstring(Dir) + L"\\";
+  for (const char *C = Scene; *C; ++C)
+    Path += wchar_t(*C);
+  Path += L"-";
+  for (char C : Out.Name)
+    Path += wchar_t(C);
+  Path += L".bin";
+  FILE *File = nullptr;
+  if (_wfopen_s(&File, Path.c_str(), L"wb") || !File)
+    return;
+  std::fwrite(Out.Bytes.data(), 1, Out.Bytes.size(), File);
+  std::fclose(File);
+}
+
+HRESULT exerciseCorpus(Context &Ctx) {
+  HRESULT Result = Ctx.init();
+  if (FAILED(Result))
+    return Result;
+  UINT Passed = 0, Compared = 0;
+  for (const Scene &S : Scenes) {
+    std::vector<Output> Outputs;
+    HRESULT SceneResult = S.Render(Ctx, Outputs);
+    if (SUCCEEDED(SceneResult))
+      SceneResult =
+          check("Device health", Ctx.Device->GetDeviceRemovedReason());
+    // Compare every output of a rendered scene so one capture shows them all.
+    bool Rendered = SUCCEEDED(SceneResult);
+    for (const Output &Out : Outputs) {
+      if (!Rendered)
+        break;
+      dump(S.Name, Out);
+      std::uint64_t Hash = fnv1a(Out.Bytes);
+      const Golden *Want = nullptr;
+      for (const Golden &G : Goldens)
+        if (std::strcmp(G.Scene, S.Name) == 0 && Out.Name == G.Output)
+          Want = &G;
+      bool Image = Out.Name != "stream" && Out.Name != "filled";
+      size_t Distinct = distinctWords(Out.Bytes);
+      if (Image && Distinct < S.MinDistinct) {
+        std::fprintf(stderr,
+                     "Corpus %s %s: %zu distinct texels, expected at "
+                     "least %zu\n",
+                     S.Name, Out.Name.c_str(), Distinct, S.MinDistinct);
+        SceneResult = E_FAIL;
+      }
+      if (!Want || Want->Hash != Hash) {
+        std::fprintf(
+            stderr, "Corpus %s %s: hash 0x%016llx, expected 0x%016llx\n",
+            S.Name, Out.Name.c_str(), static_cast<unsigned long long>(Hash),
+            static_cast<unsigned long long>(Want ? Want->Hash : 0));
+        std::printf("    {\"%s\", \"%s\", 0x%016llxull},\n", S.Name,
+                    Out.Name.c_str(), static_cast<unsigned long long>(Hash));
+        SceneResult = E_FAIL;
+      }
+      ++Compared;
+    }
+    if (Outputs.empty() && SUCCEEDED(SceneResult))
+      SceneResult = E_FAIL;
+    if (SUCCEEDED(SceneResult)) {
+      ++Passed;
+      std::printf("Graphics corpus %s PASS\n", S.Name);
+    } else {
+      std::fprintf(stderr, "Graphics corpus %s FAIL\n", S.Name);
+      Result = E_FAIL;
+    }
+  }
+  if (FAILED(Result))
+    return check("Graphics corpus", Result);
+  std::printf("Graphics corpus: %u scenes and %u outputs match stock WARP\n",
+              Passed, Compared);
+  return S_OK;
+}
+} // namespace
+
+bool isGraphicsCorpusMode(const wchar_t *Mode) {
+  return std::wcscmp(Mode, L"caps") == 0 || std::wcscmp(Mode, L"corpus") == 0;
+}
+
+HRESULT exerciseGraphicsCorpus(ID3D12Device *Device, ID3D12CommandQueue *Queue,
+                               const wchar_t *Mode, const wchar_t *Prefix) {
+  if (std::wcscmp(Mode, L"caps") == 0)
+    return exerciseCaps(Device);
+  Context Ctx;
+  Ctx.Device = Device;
+  Ctx.Queue = Queue;
+  Ctx.Prefix = Prefix;
+  return exerciseCorpus(Ctx);
+}

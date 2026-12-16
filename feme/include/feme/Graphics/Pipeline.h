@@ -742,7 +742,8 @@ public:
   bool getDualSourceAtLocationOne() const { return DualSourceAtLocationOne; }
 
   /// Selects rounding toward zero, rather than to nearest even, when color
-  /// output is packed to `R11G11B10_FLOAT`; WARP truncates.
+  /// output is packed to `R11G11B10_FLOAT` or an FP16 format; WARP truncates,
+  /// as Direct3D requires for conversions to a smaller float format.
   void setTruncateSmallFloats(bool Enable) { TruncateSmallFloats = Enable; }
   bool getTruncateSmallFloats() const { return TruncateSmallFloats; }
 
