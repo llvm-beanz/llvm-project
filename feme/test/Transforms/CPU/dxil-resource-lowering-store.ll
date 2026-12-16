@@ -7,9 +7,6 @@
 ; CHECK-LABEL: define void @readonly(
 ; CHECK: call void @llvm.dx.resource.store.texture
 ; CHECK-NOT: @feme.cpu.image.store
-; CHECK-LABEL: define void @rov(
-; CHECK: call void @llvm.dx.resource.store.texture
-; CHECK-NOT: @feme.cpu.image.store
 ; CHECK-LABEL: define void @non_heap(
 ; CHECK: call void @llvm.dx.resource.store.texture
 ; CHECK-NOT: @feme.cpu.image.store
@@ -81,6 +78,10 @@ define void @readonly() {
   ret void
 }
 
+; Rasterizer-ordered views lower like any other texture UAV store.
+; CHECK-LABEL: define void @rov(
+; CHECK-SAME: ptr %image_heap, i32 %image_heap_count)
+; CHECK: call void @feme.cpu.image.store.2darray.v4i32(ptr %image_heap, i32 %image_heap_count, i32 0, i32 0, i32 0, i32 0, <4 x i32> zeroinitializer, i1 true)
 define void @rov() {
   %t = call target("dx.Texture", <4 x i32>, 1, 1, 0, 7) @llvm.dx.resource.handlefromheap.trov(i32 0)
   call void @llvm.dx.resource.store.texture.trov.v3i32.v4i32(target("dx.Texture", <4 x i32>, 1, 1, 0, 7) %t, <3 x i32> zeroinitializer, <4 x i32> zeroinitializer)
