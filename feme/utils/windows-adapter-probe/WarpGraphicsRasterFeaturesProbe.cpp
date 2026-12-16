@@ -300,6 +300,10 @@ struct PipelineShape {
   // Optional geometry and tessellation stage fixtures.
   const wchar_t *GS = nullptr, *HS = nullptr, *DS = nullptr;
   const D3D12_VIEW_INSTANCING_DESC *ViewInstancing = nullptr;
+  UINT Samples = 1;
+  UINT SampleMask = UINT_MAX;
+  D3D12_PRIMITIVE_TOPOLOGY_TYPE Topology =
+      D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
 };
 
 struct Context {
@@ -403,18 +407,18 @@ struct Context {
       S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VIEW_INSTANCING,
             *Shape.ViewInstancing);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND, Blend);
-    S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, UINT_MAX);
+    S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, Shape.SampleMask);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER, Shape.Raster);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL1, Shape.Depth);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_INPUT_LAYOUT,
           D3D12_INPUT_LAYOUT_DESC{Elements, UINT(std::size(Elements))});
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY,
           HS.pShaderBytecode ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH
-                             : D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE);
+                             : Shape.Topology);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS, Formats);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT, Shape.DSV);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC,
-          DXGI_SAMPLE_DESC{1, 0});
+          DXGI_SAMPLE_DESC{Shape.Samples, 0});
     ComPtr<ID3D12Device2> Device2;
     Result = check("Query ID3D12Device2",
                    Device->QueryInterface(IID_PPV_ARGS(&Device2)));
@@ -438,7 +442,7 @@ class Frame {
 public:
   explicit Frame(Context &Ctx) : Ctx(Ctx) {}
 
-  HRESULT begin(DXGI_FORMAT DepthFormat) {
+  HRESULT begin(DXGI_FORMAT DepthFormat, UINT Samples = 1) {
     ID3D12Device *Device = Ctx.Device;
     HRESULT Result =
         check("CreateCommandAllocator",
@@ -467,7 +471,7 @@ public:
     Desc.DepthOrArraySize = 1;
     Desc.MipLevels = 1;
     Desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
-    Desc.SampleDesc.Count = 1;
+    Desc.SampleDesc.Count = Samples;
     Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     if (SUCCEEDED(Result))
       Result = check(
@@ -490,6 +494,7 @@ public:
                                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, UAV,
                                   D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS));
     Desc.Format = DXGI_FORMAT_R32_UINT;
+    Desc.SampleDesc.Count = 1;
     Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     if (SUCCEEDED(Result))
       Result = check(
@@ -677,6 +682,31 @@ public:
     Entry.Out = &Out;
     Reads.push_back(std::move(Entry));
     return S_OK;
+  }
+
+  // Resolves the multisampled render target into a new texture and copies
+  // that back.
+  HRESULT readResolved(Plane &Out) {
+    D3D12_RESOURCE_DESC Desc = Target->GetDesc();
+    Desc.SampleDesc = {1, 0};
+    Desc.Alignment = 0;
+    Desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+    D3D12_HEAP_PROPERTIES Default{D3D12_HEAP_TYPE_DEFAULT};
+    ComPtr<ID3D12Resource> Resolved;
+    HRESULT Result = check("Create resolve target",
+                           Ctx.Device->CreateCommittedResource(
+                               &Default, D3D12_HEAP_FLAG_NONE, &Desc,
+                               D3D12_RESOURCE_STATE_RESOLVE_DEST, nullptr,
+                               IID_PPV_ARGS(&Resolved)));
+    if (FAILED(Result))
+      return Result;
+    transition(Target.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+               D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+    List->ResolveSubresource(Resolved.Get(), 0, Target.Get(), 0, Desc.Format);
+    transition(Resolved.Get(), D3D12_RESOURCE_STATE_RESOLVE_DEST,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Keep.push_back(Resolved);
+    return read(Resolved.Get(), 0, Out);
   }
 
   // Copies back the render target, the depth plane and, for formats with
@@ -1527,6 +1557,425 @@ HRESULT exerciseViewInstancing(Context &Ctx) {
   return Status;
 }
 
+//===----------------------------------------------------------------------===//
+// Variable-rate shading tier 1: RSSetShadingRate.
+//===----------------------------------------------------------------------===//
+
+struct CoarseSize {
+  UINT X, Y;
+};
+
+// Stock WARP clamps each axis of the per-draw rate by the sample count: up
+// to 4x4 at one sample, 2x4 at two, 2x2 at four and 1x1 beyond.
+CoarseSize coarseSize(D3D12_SHADING_RATE Rate, UINT Samples) {
+  UINT LogX = UINT(Rate) >> 2, LogY = UINT(Rate) & 3;
+  UINT MaxX = Samples == 1 ? 2 : Samples <= 4 ? 1 : 0;
+  UINT MaxY = Samples <= 2 ? 2 : Samples == 4 ? 1 : 0;
+  return {1u << std::min(LogX, MaxX), 1u << std::min(LogY, MaxY)};
+}
+
+// The standard sample positions in sixteenths of a pixel.
+const std::vector<std::array<int, 2>> &samplePositions(UINT Samples) {
+  static const std::vector<std::array<int, 2>> One{{0, 0}};
+  static const std::vector<std::array<int, 2>> Two{{4, 4}, {-4, -4}};
+  static const std::vector<std::array<int, 2>> Four{
+      {-2, -6}, {6, -2}, {-6, 2}, {2, 6}};
+  static const std::vector<std::array<int, 2>> Eight{
+      {1, -3}, {-1, 3}, {5, 1}, {-3, -5}, {-5, 5}, {-7, -1}, {3, 7}, {7, -7}};
+  return Samples == 1 ? One : Samples == 2 ? Two : Samples == 4 ? Four : Eight;
+}
+
+enum class VrsDraw {
+  // Two triangles covering the target, split along x + y = 32.
+  Full,
+  // A triangle whose hypotenuse x + y = 31.3 cuts through coarse pixels.
+  Partial,
+  // A triangle past the hypotenuse x + y = 32.7.
+  Flipped,
+  // Points at a few pixel centers.
+  Points,
+  // Full with z sloping across the target, an SV_Depth pixel shader and an
+  // ALWAYS depth test.
+  DepthOutput,
+  // Full with z sloping across the target, a LESS test against 3-pixel
+  // columns of stored depth.
+  DepthTest,
+  // DepthTest with an SV_Depth pixel shader.
+  DepthOutputTest,
+};
+
+constexpr std::array<UINT, 2> VrsPoints[] = {
+    {1, 1}, {6, 3}, {10, 10}, {21, 13}, {30, 29}};
+
+struct VrsCase {
+  std::string Name;
+  D3D12_SHADING_RATE Rate;
+  UINT Samples = 1;
+  VrsDraw Draw = VrsDraw::Full;
+  // Combiners passed with the rate, or none.
+  std::array<D3D12_SHADING_RATE_COMBINER, 2> Combiners{};
+  bool SetCombiners = false;
+  // Whether stock WARP shades at full rate whatever the per-draw rate.
+  bool Fine = false;
+  // Whether the list sets the rate at all.
+  bool SetRate = true;
+  // A second draw of the same geometry after RSSetShadingRate(Second,
+  // nullptr), when set.
+  bool HasSecond = false;
+  D3D12_SHADING_RATE Second = D3D12_SHADING_RATE_1X1;
+  // Whether the second draw shades at full rate.
+  bool SecondFine = false;
+  // Points under a LESS test against the column depths.
+  bool DepthTest = false;
+};
+
+constexpr auto PassThrough = D3D12_SHADING_RATE_COMBINER_PASSTHROUGH;
+constexpr auto Override = D3D12_SHADING_RATE_COMBINER_OVERRIDE;
+constexpr auto CombineMin = D3D12_SHADING_RATE_COMBINER_MIN;
+constexpr auto CombineMax = D3D12_SHADING_RATE_COMBINER_MAX;
+constexpr auto CombineSum = D3D12_SHADING_RATE_COMBINER_SUM;
+
+// Tier 1 has no shading-rate image or SV_ShadingRate output, and stock WARP
+// ignores the combiners: every draw shades at the per-draw rate.
+std::vector<VrsCase> vrsCases() {
+  std::vector<VrsCase> Cases;
+  auto add = [&](std::string Name, D3D12_SHADING_RATE Rate) -> VrsCase & {
+    Cases.push_back({});
+    Cases.back().Name = Name;
+    Cases.back().Rate = Rate;
+    return Cases.back();
+  };
+  add("1x1", D3D12_SHADING_RATE_1X1);
+  add("1x2", D3D12_SHADING_RATE_1X2);
+  add("2x1", D3D12_SHADING_RATE_2X1);
+  add("2x2", D3D12_SHADING_RATE_2X2);
+  add("2x4", D3D12_SHADING_RATE_2X4);
+  add("4x2", D3D12_SHADING_RATE_4X2);
+  add("4x4", D3D12_SHADING_RATE_4X4);
+  add("partial 1x2", D3D12_SHADING_RATE_1X2).Draw = VrsDraw::Partial;
+  add("partial 2x2", D3D12_SHADING_RATE_2X2).Draw = VrsDraw::Partial;
+  add("partial 2x4", D3D12_SHADING_RATE_2X4).Draw = VrsDraw::Partial;
+  add("partial 4x2", D3D12_SHADING_RATE_4X2).Draw = VrsDraw::Partial;
+  add("partial 4x4", D3D12_SHADING_RATE_4X4).Draw = VrsDraw::Partial;
+  add("flipped 1x2", D3D12_SHADING_RATE_1X2).Draw = VrsDraw::Flipped;
+  add("flipped 2x2", D3D12_SHADING_RATE_2X2).Draw = VrsDraw::Flipped;
+  add("flipped 4x4", D3D12_SHADING_RATE_4X4).Draw = VrsDraw::Flipped;
+  add("2 samples 4x4", D3D12_SHADING_RATE_4X4).Samples = 2;
+  add("2 samples 4x2", D3D12_SHADING_RATE_4X2).Samples = 2;
+  add("4 samples 4x4", D3D12_SHADING_RATE_4X4).Samples = 4;
+  add("8 samples 2x2", D3D12_SHADING_RATE_2X2).Samples = 8;
+  {
+    VrsCase &C = add("2 samples partial 2x4", D3D12_SHADING_RATE_2X4);
+    C.Samples = 2;
+    C.Draw = VrsDraw::Partial;
+  }
+  {
+    VrsCase &C = add("4 samples partial 2x2", D3D12_SHADING_RATE_2X2);
+    C.Samples = 4;
+    C.Draw = VrsDraw::Partial;
+  }
+  {
+    VrsCase &C = add("4 samples flipped 2x2", D3D12_SHADING_RATE_2X2);
+    C.Samples = 4;
+    C.Draw = VrsDraw::Flipped;
+  }
+  static const char *const CombinerNames[] = {"passthrough", "override", "min",
+                                              "max", "sum"};
+  for (UINT Slot = 0; Slot < 2; ++Slot)
+    for (auto Combiner :
+         {PassThrough, Override, CombineMin, CombineMax, CombineSum}) {
+      VrsCase &C = add(std::string(Slot ? "image " : "geometry ") +
+                           CombinerNames[Combiner] + " 2x2",
+                       D3D12_SHADING_RATE_2X2);
+      C.Combiners = {PassThrough, PassThrough};
+      C.Combiners[Slot] = Combiner;
+      C.SetCombiners = true;
+    }
+  {
+    // Combiners stay set until the next call that passes them.
+    VrsCase &C = add("combiners kept", D3D12_SHADING_RATE_2X2);
+    C.Combiners = {PassThrough, Override};
+    C.SetCombiners = true;
+    C.HasSecond = true;
+    C.Second = D3D12_SHADING_RATE_4X4;
+  }
+  add("new list after combiners", D3D12_SHADING_RATE_2X2);
+  {
+    VrsCase &C = add("4x4 then 1x2", D3D12_SHADING_RATE_4X4);
+    C.HasSecond = true;
+    C.Second = D3D12_SHADING_RATE_1X2;
+  }
+  // A new command list starts at 1x1.
+  add("new list unset", D3D12_SHADING_RATE_1X1).SetRate = false;
+  {
+    VrsCase &C = add("points 2x2", D3D12_SHADING_RATE_2X2);
+    C.Draw = VrsDraw::Points;
+    C.Fine = true;
+  }
+  add("depth output 2x2", D3D12_SHADING_RATE_2X2).Draw = VrsDraw::DepthOutput;
+  add("depth output 1x1", D3D12_SHADING_RATE_1X1).Draw = VrsDraw::DepthOutput;
+  add("depth test 1x1", D3D12_SHADING_RATE_1X1).Draw = VrsDraw::DepthTest;
+  add("depth test 2x2", D3D12_SHADING_RATE_2X2).Draw = VrsDraw::DepthTest;
+  add("depth test 1x2", D3D12_SHADING_RATE_1X2).Draw = VrsDraw::DepthTest;
+  add("depth output test 2x2", D3D12_SHADING_RATE_2X2).Draw =
+      VrsDraw::DepthOutputTest;
+  add("depth output test 1x1", D3D12_SHADING_RATE_1X1).Draw =
+      VrsDraw::DepthOutputTest;
+  {
+    // Stock clamps 8 samples to 1x1 but still takes its coarse depth path.
+    VrsCase &C = add("8 samples depth test 2x2", D3D12_SHADING_RATE_2X2);
+    C.Samples = 8;
+    C.Draw = VrsDraw::DepthTest;
+  }
+  {
+    VrsCase &C = add("points depth test 2x2", D3D12_SHADING_RATE_2X2);
+    C.Draw = VrsDraw::Points;
+    C.DepthTest = true;
+    C.Fine = true;
+  }
+  return Cases;
+}
+
+// Sloped z of the depth-test triangle at pixel x coordinate \p X.
+float vrsSlopeZ(float X) { return 0.2f + X * 0.0125f; }
+
+float vrsColumnDepth(UINT X) { return X / 3 % 2 ? 0.7f : 0.3f; }
+
+// Under a per-draw rate other than 1x1, stock WARP's coarse depth path
+// passes every triangle sample whatever the comparison and writes 0, unless
+// an SV_Depth shader runs an ALWAYS test, which writes the shader's depth.
+// Points shade and test at full rate.
+HRESULT vrsCase(Context &Ctx, const VrsCase &Case) {
+  Checker Check{std::string("vrs ") + Case.Name};
+  bool DepthOutput = Case.Draw == VrsDraw::DepthOutput ||
+                     Case.Draw == VrsDraw::DepthOutputTest;
+  bool DepthTest = Case.DepthTest || Case.Draw == VrsDraw::DepthTest ||
+                   Case.Draw == VrsDraw::DepthOutputTest;
+  bool Sloped = Case.Draw == VrsDraw::DepthTest || DepthOutput;
+  bool HasDepth = DepthTest || DepthOutput;
+  // Depth planes are read back only for single-sampled targets.
+  bool ReadDepth = HasDepth && Case.Samples == 1;
+  PipelineShape Shape;
+  Shape.PS = DepthOutput ? L"VrsDepthPS" : L"VrsPS";
+  Shape.Samples = Case.Samples;
+  if (Case.Draw == VrsDraw::Points)
+    Shape.Topology = D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
+  if (HasDepth) {
+    Shape.DSV = DXGI_FORMAT_D32_FLOAT;
+    Shape.Depth = depthState(DepthTest ? D3D12_COMPARISON_FUNC_LESS
+                                       : D3D12_COMPARISON_FUNC_ALWAYS,
+                             true, true);
+  }
+  ComPtr<ID3D12PipelineState> Pipeline;
+  HRESULT Result = Ctx.pipeline(Shape, Pipeline);
+  Frame F(Ctx);
+  if (SUCCEEDED(Result))
+    Result = F.begin(Shape.DSV, Case.Samples);
+  ComPtr<ID3D12GraphicsCommandList5> List5;
+  if (SUCCEEDED(Result))
+    Result = check("Query ID3D12GraphicsCommandList5",
+                   F.List->QueryInterface(IID_PPV_ARGS(&List5)));
+  if (FAILED(Result))
+    return Result;
+  if (HasDepth) {
+    std::vector<DepthClear> Clears;
+    for (UINT X = 0; X < Size; X += 3)
+      Clears.push_back({{LONG(X), 0, LONG(std::min(X + 3, Size)), LONG(Size)},
+                        vrsColumnDepth(X),
+                        0});
+    F.clearDepth(Clears);
+  }
+  // COLOR carries each vertex's pixel position. Each triangle has a
+  // coverage test on a sample position.
+  std::vector<Vertex> Vertices;
+  std::vector<std::function<bool(float, float)>> Triangles;
+  auto vertex = [&](float X, float Y) {
+    Vertices.push_back({X, Y, Sloped ? vrsSlopeZ(X) : 0.5f, {X, Y, 0, 0}});
+  };
+  if (Case.Draw == VrsDraw::Points) {
+    for (auto [X, Y] : VrsPoints)
+      vertex(X + 0.5f, Y + 0.5f);
+    F.List->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_POINTLIST);
+  } else if (Case.Draw == VrsDraw::Partial) {
+    // The hypotenuse snaps to 31.30078 in 16.8 fixed point.
+    vertex(0, 0);
+    vertex(31.3f, 0);
+    vertex(0, 31.3f);
+    Triangles.push_back(
+        [](float X, float Y) { return X + Y < 8013.0f / 256.0f; });
+  } else if (Case.Draw == VrsDraw::Flipped) {
+    // The hypotenuse snaps to 32.69922, a left edge.
+    vertex(32, 0.7f);
+    vertex(32, 32);
+    vertex(0.7f, 32);
+    Triangles.push_back(
+        [](float X, float Y) { return X + Y >= 8371.0f / 256.0f; });
+  } else {
+    // The split is the second triangle's left edge.
+    vertex(0, 0);
+    vertex(32, 0);
+    vertex(0, 32);
+    vertex(32, 0);
+    vertex(32, 32);
+    vertex(0, 32);
+    Triangles.push_back([](float X, float Y) { return X + Y < 32; });
+    Triangles.push_back([](float X, float Y) { return X + Y >= 32; });
+  }
+  if (Case.SetRate)
+    List5->RSSetShadingRate(Case.Rate, Case.SetCombiners ? Case.Combiners.data()
+                                                         : nullptr);
+  Result = F.draw(Pipeline.Get(), Vertices);
+  if (SUCCEEDED(Result) && Case.HasSecond) {
+    List5->RSSetShadingRate(Case.Second, nullptr);
+    Result = F.draw(Pipeline.Get(), Vertices);
+  }
+  Plane Target, Counter, Coverage, DepthPlane;
+  if (SUCCEEDED(Result))
+    Result = Case.Samples > 1 ? F.readResolved(Target) : F.readAll(Target);
+  if (SUCCEEDED(Result) && ReadDepth) {
+    F.transition(F.Depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                 D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Result = F.read(F.Depth.Get(), 0, DepthPlane);
+  }
+  if (SUCCEEDED(Result))
+    Result = F.readBuffer(F.UAV.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                          Counter);
+  if (SUCCEEDED(Result)) {
+    F.transition(F.TextureUAV.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Result = F.read(F.TextureUAV.Get(), 0, Coverage);
+  }
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  if (FAILED(Result))
+    return Result;
+
+  const auto &Positions = samplePositions(Case.Samples);
+  UINT S = Case.Samples;
+  auto samplePos = [&](UINT X, UINT Y, UINT Sample) {
+    return std::array<float, 2>{X + 0.5f + Positions[Sample][0] / 16.0f,
+                                Y + 0.5f + Positions[Sample][1] / 16.0f};
+  };
+  // Each draw shades each coarse pixel holding a sample one triangle
+  // covers once per triangle, at the coarse pixel's center. Stock's coarse
+  // SV_Coverage has only bit 0 (sample 0 of the first fine pixel) and, from
+  // two samples, bit 1 (sample 1 of the second fine pixel in the row).
+  std::vector<Color> Want(Size * Size, Black);
+  std::vector<std::uint32_t> WantCoverage(Size * Size, 0);
+  std::vector<bool> Partial(Size * Size, false);
+  std::vector<float> WantDepth(Size * Size);
+  for (UINT Y = 0; Y < Size; ++Y)
+    for (UINT X = 0; X < Size; ++X)
+      WantDepth[Y * Size + X] = vrsColumnDepth(X);
+  std::uint32_t WantCount = 0;
+  auto shade = [&](D3D12_SHADING_RATE Rate, bool Fine) {
+    bool Coarse = !Fine && Rate != D3D12_SHADING_RATE_1X1;
+    CoarseSize C = Fine ? CoarseSize{1, 1} : coarseSize(Rate, S);
+    if (Case.Draw == VrsDraw::Points) {
+      for (auto [X, Y] : VrsPoints) {
+        ++WantCount;
+        WantCoverage[Y * Size + X] |= (1u << S) - 1;
+        float Z = 0.5f;
+        if (DepthTest && !(Z < WantDepth[Y * Size + X]))
+          continue;
+        WantDepth[Y * Size + X] = Z;
+        Want[Y * Size + X] = {X + 0.5f, Y + 0.5f, 1, 17};
+      }
+      return;
+    }
+    for (const auto &Covers : Triangles)
+      for (UINT CY = 0; CY < Size; CY += C.Y)
+        for (UINT CX = 0; CX < Size; CX += C.X) {
+          std::uint32_t Mask = 0;
+          for (UINT FY = 0; FY < C.Y; ++FY)
+            for (UINT FX = 0; FX < C.X; ++FX)
+              for (UINT Sample = 0; Sample < S; ++Sample) {
+                auto [PX, PY] = samplePos(CX + FX, CY + FY, Sample);
+                if (Covers(PX, PY))
+                  Mask |= 1u << ((FY * C.X + FX) * S + Sample);
+              }
+          if (!Mask)
+            continue;
+          ++WantCount;
+          float PosX = CX + C.X / 2.0f, PosY = CY + C.Y / 2.0f;
+          std::uint32_t Bits = Mask;
+          if (Coarse) {
+            Bits = Mask & 1;
+            if (S >= 2 && C.X >= 2 && (Mask >> (S + 1) & 1))
+              Bits |= 2;
+          }
+          WantCoverage[UINT(PosY) * Size + UINT(PosX)] |= Bits;
+          Color Out{PosX, PosY, 1, float(C.X * 16 + C.Y)};
+          float ShaderZ = vrsSlopeZ(PosX);
+          for (UINT FY = 0; FY < C.Y; ++FY)
+            for (UINT FX = 0; FX < C.X; ++FX) {
+              UINT X = CX + FX, Y = CY + FY, I = Y * Size + X;
+              UINT Pixel = (Mask >> ((FY * C.X + FX) * S)) & ((1u << S) - 1);
+              if (!Pixel)
+                continue;
+              float Z = DepthOutput ? ShaderZ
+                        : Sloped    ? vrsSlopeZ(X + 0.5f)
+                                    : 0.5f;
+              if (Coarse && HasDepth) {
+                if (DepthTest || !DepthOutput)
+                  Z = 0;
+              } else if (DepthTest && !(Z < WantDepth[I])) {
+                continue;
+              }
+              if (HasDepth)
+                WantDepth[I] = Z;
+              Want[I] = Out;
+              Partial[I] = Pixel != (1u << S) - 1;
+            }
+        }
+  };
+  shade(Case.SetRate ? Case.Rate : D3D12_SHADING_RATE_1X1, Case.Fine);
+  if (Case.HasSecond)
+    shade(Case.Second, Case.SecondFine);
+
+  for (UINT Y = 0; Y < Size; ++Y)
+    for (UINT X = 0; X < Size; ++X) {
+      UINT I = Y * Size + X;
+      Color W = Want[I], G = Target.color(X, Y);
+      // A resolve averages a partly covered pixel with the clear color.
+      if (!Partial[I] && W != G)
+        Check.fail("color (%u,%u) got (%g %g %g %g) expected (%g %g %g %g)", X,
+                   Y, G[0], G[1], G[2], G[3], W[0], W[1], W[2], W[3]);
+      std::uint32_t GotMask = Coverage.at<std::uint32_t>(X, Y);
+      if (GotMask != WantCoverage[I])
+        Check.fail("coverage (%u,%u) got 0x%x expected 0x%x", X, Y, GotMask,
+                   WantCoverage[I]);
+      if (ReadDepth) {
+        float Got = asFloat(DepthPlane.depth(DepthKind::D32, X, Y));
+        if (std::fabs(Got - WantDepth[I]) > 1e-5f)
+          Check.fail("depth (%u,%u) got %g expected %g", X, Y, Got,
+                     WantDepth[I]);
+      }
+    }
+  std::uint32_t GotCount = Counter.at<std::uint32_t>(0, 0);
+  if (GotCount != WantCount)
+    Check.fail("invocations got %u expected %u", GotCount, WantCount);
+  return Check.result();
+}
+
+HRESULT exerciseVrs(Context &Ctx) {
+  D3D12_FEATURE_DATA_D3D12_OPTIONS6 Options{};
+  HRESULT Status =
+      check("Query options6",
+            Ctx.Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6,
+                                            &Options, sizeof(Options)));
+  if (SUCCEEDED(Status) &&
+      (Options.VariableShadingRateTier != D3D12_VARIABLE_SHADING_RATE_TIER_1 ||
+       !Options.AdditionalShadingRatesSupported))
+    Status = check("VariableShadingRateTier", E_FAIL);
+  if (FAILED(Status))
+    return Status;
+  for (const VrsCase &Case : vrsCases())
+    if (FAILED(vrsCase(Ctx, Case)))
+      Status = E_FAIL;
+  return Status;
+}
+
 struct ModeEntry {
   const wchar_t *Name;
   HRESULT (*Run)(Context &);
@@ -1537,6 +1986,7 @@ constexpr ModeEntry Modes[] = {
     {L"rov", exerciseRov},
     {L"stencil-ref", exerciseStencilRef},
     {L"view-instancing", exerciseViewInstancing},
+    {L"vrs", exerciseVrs},
 };
 } // namespace
 

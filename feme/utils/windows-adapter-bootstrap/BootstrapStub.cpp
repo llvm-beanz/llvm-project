@@ -1401,6 +1401,14 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
       Options33->BarycentricsSupported = TRUE;
       Options33->ViewInstancingTier = D3D12DDI_VIEW_INSTANCING_TIER_1;
     }
+    // Per-draw coarse shading at every rate, as stock WARP does.
+    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0062)) {
+      auto *Options62 =
+          static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0062 *>(Args->pData);
+      Options62->VariableShadingRateTier =
+          D3D12DDI_VARIABLE_SHADING_RATE_TIER_1;
+      Options62->AdditionalShadingRatesSupported = TRUE;
+    }
 #endif
     return RecordResult(S_OK);
   }

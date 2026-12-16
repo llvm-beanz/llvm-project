@@ -277,8 +277,6 @@ const OwnedOption OwnedOptions[] = {
     {"OPTIONS.ConservativeRasterizationTier", 0},
     {"OPTIONS.StandardSwizzle64KBSupported", 0},
     {"OPTIONS4.MSAA64KBAlignedTextureSupported", 0},
-    {"OPTIONS6.AdditionalShadingRatesSupported", 0},
-    {"OPTIONS6.VariableShadingRateTier", 0},
     // Mesh shaders and sampler feedback (W4 rows E1-E6 and F1-F5).
     {"OPTIONS7.MeshShaderTier", 0},
     {"OPTIONS7.SamplerFeedbackTier", 0},

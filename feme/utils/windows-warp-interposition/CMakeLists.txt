@@ -1723,7 +1723,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     endforeach()
     # The raster-feature modes check group C of the W4 acceptance list.
     set(graphics_raster_feature_modes depth-bounds rov stencil-ref
-      view-instancing)
+      view-instancing vrs)
     foreach(feature_mode IN LISTS graphics_raster_feature_modes)
       set(graphics_pipeline_${feature_mode}_source GraphicsRasterFeatures.hlsl)
       set(graphics_pipeline_${feature_mode}_model 6_5)
@@ -1733,6 +1733,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_pipeline_stencil-ref_entries DepthVS StencilRefPS)
     set(graphics_pipeline_view-instancing_entries ViewVS ViewPS ViewIndexVS
       ViewIndexPS ViewGS ViewHS ViewDS)
+    set(graphics_pipeline_vrs_entries DepthVS VrsPS VrsDepthPS)
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)

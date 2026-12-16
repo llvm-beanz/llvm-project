@@ -4449,6 +4449,49 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
     // tiles cannot change the result, which is what makes the parallel
     // dispatch below (roadmap R33, "deterministic parallel tiled
     // schedules") safe). ---
+    // Whether fragments shade per sample; see the pass loop in processTile.
+    bool PerSampleShading =
+        Pipeline.getSampleShadingEnable() ||
+        findElement(FSSig, SignatureDirection::Input,
+                    SignatureSystemValue::SampleIndex) ||
+        (!D3DMultisample &&
+         findElement(FSSig, SignatureDirection::Input,
+                     SignatureSystemValue::SamplePosition)) ||
+        llvm::any_of(FSSig.Elements, [](const SignatureElement &Elt) {
+          return Elt.Direction == SignatureDirection::Input &&
+                 (Elt.Interpolation ==
+                      SignatureInterpolationMode::PerspectiveSample ||
+                  Elt.Interpolation ==
+                      SignatureInterpolationMode::NoPerspectiveSample);
+        });
+    // Direct3D 12 variable-rate shading (tier 1, `RSSetShadingRate`): like
+    // stock WARP, a triangle draw at a per-draw rate other than 1x1 shades
+    // one invocation per coarse pixel, at its center, and replicates the
+    // result to the coarse pixel's covered samples. The rate is clamped so a
+    // coarse pixel spans at most 16 samples. Points and lines shade at full
+    // rate.
+    const bool CoarseDraw = D3DRaster && Draw.D3DShadingRate != 0 &&
+                            RasterClass == RasterPrimitiveClass::Triangle &&
+                            !ForcedSampleCount && !PerSampleShading;
+    int32_t CoarseW = 1, CoarseH = 1;
+    if (CoarseDraw) {
+      uint32_t MaxLogX = RasterSampleCount == 1   ? 2
+                         : RasterSampleCount <= 4 ? 1
+                                                  : 0;
+      uint32_t MaxLogY = RasterSampleCount <= 2   ? 2
+                         : RasterSampleCount == 4 ? 1
+                                                  : 0;
+      CoarseW = 1 << std::min(Draw.D3DShadingRate >> 2 & 3, MaxLogX);
+      CoarseH = 1 << std::min(Draw.D3DShadingRate & 3, MaxLogY);
+    }
+    // Stock's coarse depth path passes every sample whatever the comparison
+    // and stores 0, except that an SV_Depth shader under an ALWAYS test
+    // stores its depth. It leaves stencil untouched.
+    DepthState CoarseDepth = PipelineDepth;
+    CoarseDepth.Compare = CompareOp::Always;
+    const bool CoarseShaderDepth =
+        FSDepthOut && PipelineDepth.Compare == CompareOp::Always;
+
     auto processTile = [&](int32_t TX, int32_t TY) -> Error {
       ArrayRef<uint32_t> Bin = Bins[tileIndex(TX, TY)];
       if (Bin.empty())
@@ -4477,6 +4520,12 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         // primitive's color in `RectangularSmooth` mode (see the merge
         // loop below).
         std::array<float, 4> LineCoverage{1.0f, 1.0f, 1.0f, 1.0f};
+        // Whether each lane is a CoarseW x CoarseH coarse pixel whose
+        // origin is PixelX/PixelY; FineMask then holds bit
+        // `(FineY * CoarseW + FineX) * RasterSampleCount + Sample` for each
+        // covered sample, and SampleMask the union over its fine pixels.
+        bool Coarse = false;
+        std::array<uint32_t, 4> FineMask{};
       };
       std::vector<PendingQuad> Quads;
       std::vector<cpu::FemeFragmentInvocation> QuadInvocations;
@@ -4521,9 +4570,13 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         if (QMinX >= QMaxX || QMinY >= QMaxY)
           continue;
         // Align the 2x2 quad grid globally so adjacent tiles/primitives
-        // share quad boundaries.
-        int32_t QStartX = QMinX - (QMinX & 1);
-        int32_t QStartY = QMinY - (QMinY & 1);
+        // share quad boundaries. A coarse quad is 2x2 coarse pixels; tiles
+        // are a multiple of the largest one.
+        const bool TriCoarse = CoarseDraw && !Tri.IsLine;
+        const int32_t LaneW = TriCoarse ? CoarseW : 1;
+        const int32_t LaneH = TriCoarse ? CoarseH : 1;
+        int32_t QStartX = QMinX - QMinX % (2 * LaneW);
+        int32_t QStartY = QMinY - QMinY % (2 * LaneH);
 
         float Area = edgeFn(Tri.Pos[0], Tri.Pos[1], Tri.Pos[2]);
         // (roadmap F5) Whether a covered sample of this triangle also
@@ -4563,9 +4616,10 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                                                   LineSubPixelPrecisionBits);
         FixedPointEdge Edge2 = makeFixedPointEdge(Tri.Pos[0], Tri.Pos[1],
                                                   LineSubPixelPrecisionBits);
-        for (int32_t QY = QStartY; QY < QMaxY; QY += 2) {
-          for (int32_t QX = QStartX; QX < QMaxX; QX += 2) {
+        for (int32_t QY = QStartY; QY < QMaxY; QY += 2 * LaneH) {
+          for (int32_t QX = QStartX; QX < QMaxX; QX += 2 * LaneW) {
             PendingQuad Quad;
+            Quad.Coarse = TriCoarse;
             Quad.TriIdx = TriIdx;
             Quad.TargetLayer = Tri.TargetLayer;
             cpu::FemeFragmentInvocation Inv{};
@@ -4573,82 +4627,95 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             static constexpr int32_t Dx[4] = {0, 1, 0, 1};
             static constexpr int32_t Dy[4] = {0, 0, 1, 1};
             for (unsigned Lane = 0; Lane != 4; ++Lane) {
-              int32_t PX = QX + Dx[Lane];
-              int32_t PY = QY + Dy[Lane];
+              int32_t PX = QX + Dx[Lane] * LaneW;
+              int32_t PY = QY + Dy[Lane] * LaneH;
               Quad.PixelX[Lane] = PX;
               Quad.PixelY[Lane] = PY;
-              bool InBounds = PX >= Tri.ScissorMinX && PX < Tri.ScissorMaxX &&
-                              PY >= Tri.ScissorMinY && PY < Tri.ScissorMaxY;
-              // Coverage is tested once per sample position (a fixed
-              // offset within the pixel, "Fixed per-pixel sample
-              // offsets" above); with one sample this is exactly the
-              // pixel-center test the single-sample path always used.
               uint32_t SampleMask = 0;
-              if (InBounds) {
-                for (uint32_t S = 0; S != RasterSampleCount; ++S) {
-                  const std::array<float, 2> &Offset =
-                      samplePosition(S, PX, PY);
-                  std::array<float, 2> P{PX + Offset[0], PY + Offset[1]};
-                  // (roadmap L406) The inside test itself is evaluated in
-                  // fixed-point, on the device's own advertised
-                  // `subPixelPrecisionBits` (`fixedPointEdgeFn`, see its
-                  // own comment) rather than unlimited precision: VK-GL-
-                  // CTS's reference rasterizer snaps every vertex to that
-                  // same coarser grid before its own edge test, so a
-                  // sample within a few thousandths of a pixel of a true
-                  // geometric edge must agree with *that* grid's answer,
-                  // not a mathematically "more correct" unlimited-
-                  // precision one (roadmap L402). This also keeps two
-                  // triangles sharing an exact edge from both rounding a
-                  // shared-edge sample to a (spuriously) negative value
-                  // and leaving a crack -- the barycentric weights
-                  // derived from this same sample below stay in `float`
-                  // (this is a coverage decision, not an interpolated
-                  // value).
-                  int64_t Px = toSubpixelCoord(P[0], LineSubPixelPrecisionBits);
-                  int64_t Py = toSubpixelCoord(P[1], LineSubPixelPrecisionBits);
-                  int64_t E0 = evaluateFixedPointEdge(Edge0, Px, Py);
-                  int64_t E1 = evaluateFixedPointEdge(Edge1, Px, Py);
-                  int64_t E2 = evaluateFixedPointEdge(Edge2, Px, Py);
-                  bool In0 =
-                      E0 > 0 ||
-                      (E0 == 0 && isTopLeftEdge(Tri.Pos[1], Tri.Pos[2]));
-                  bool In1 =
-                      E1 > 0 ||
-                      (E1 == 0 && isTopLeftEdge(Tri.Pos[2], Tri.Pos[0]));
-                  bool In2 =
-                      E2 > 0 ||
-                      (E2 == 0 && isTopLeftEdge(Tri.Pos[0], Tri.Pos[1]));
-                  if (!(In0 && In1 && In2))
-                    continue;
-                  // (roadmap F5) The stipple test rejects an otherwise-
-                  // covered sample whose position along the line
-                  // (`ArcLength`, interpolated the same way as the
-                  // coverage test's own barycentric weights) falls in
-                  // one of `StipplePattern`'s "off" bits: bit `floor(
-                  // Arc / StippleFactor) % 16` gates this exact sample,
-                  // matching a real stipple's per-sample granularity.
-                  // (roadmap L406) `E0`/`E1`/`E2` are fixed-point
-                  // `int64_t` coverage values; dividing by the
-                  // same-scale `FixedArea` (not the plain float `Area`,
-                  // see its own comment above) recovers the same
-                  // (approximate, interpolation-only) barycentric
-                  // weights this stipple test has always used.
-                  if (NeedsStippleTest) {
-                    float FA = static_cast<float>(FixedArea);
-                    float B0 = static_cast<float>(E0) / FA,
-                          B1 = static_cast<float>(E1) / FA,
-                          B2 = static_cast<float>(E2) / FA;
-                    float Arc = B0 * Tri.ArcLength[0] + B1 * Tri.ArcLength[1] +
-                                B2 * Tri.ArcLength[2];
-                    uint32_t Bit = static_cast<uint32_t>(
-                                       Arc / float(Raster.StippleFactor)) %
-                                   16;
-                    if (((Raster.StipplePattern >> Bit) & 1u) == 0)
+              for (int32_t Fine = 0; Fine != LaneW * LaneH; ++Fine) {
+                int32_t FinePX = PX + Fine % LaneW, FinePY = PY + Fine / LaneW;
+                bool InBounds =
+                    FinePX >= Tri.ScissorMinX && FinePX < Tri.ScissorMaxX &&
+                    FinePY >= Tri.ScissorMinY && FinePY < Tri.ScissorMaxY;
+                // Coverage is tested once per sample position (a fixed
+                // offset within the pixel, "Fixed per-pixel sample
+                // offsets" above); with one sample this is exactly the
+                // pixel-center test the single-sample path always used.
+                uint32_t FineSamples = 0;
+                if (InBounds) {
+                  for (uint32_t S = 0; S != RasterSampleCount; ++S) {
+                    const std::array<float, 2> &Offset =
+                        samplePosition(S, FinePX, FinePY);
+                    std::array<float, 2> P{FinePX + Offset[0],
+                                           FinePY + Offset[1]};
+                    // (roadmap L406) The inside test itself is evaluated in
+                    // fixed-point, on the device's own advertised
+                    // `subPixelPrecisionBits` (`fixedPointEdgeFn`, see its
+                    // own comment) rather than unlimited precision: VK-GL-
+                    // CTS's reference rasterizer snaps every vertex to that
+                    // same coarser grid before its own edge test, so a
+                    // sample within a few thousandths of a pixel of a true
+                    // geometric edge must agree with *that* grid's answer,
+                    // not a mathematically "more correct" unlimited-
+                    // precision one (roadmap L402). This also keeps two
+                    // triangles sharing an exact edge from both rounding a
+                    // shared-edge sample to a (spuriously) negative value
+                    // and leaving a crack -- the barycentric weights
+                    // derived from this same sample below stay in `float`
+                    // (this is a coverage decision, not an interpolated
+                    // value).
+                    int64_t Px =
+                        toSubpixelCoord(P[0], LineSubPixelPrecisionBits);
+                    int64_t Py =
+                        toSubpixelCoord(P[1], LineSubPixelPrecisionBits);
+                    int64_t E0 = evaluateFixedPointEdge(Edge0, Px, Py);
+                    int64_t E1 = evaluateFixedPointEdge(Edge1, Px, Py);
+                    int64_t E2 = evaluateFixedPointEdge(Edge2, Px, Py);
+                    bool In0 = E0 > 0 || (E0 == 0 && isTopLeftEdge(Tri.Pos[1],
+                                                                   Tri.Pos[2]));
+                    bool In1 = E1 > 0 || (E1 == 0 && isTopLeftEdge(Tri.Pos[2],
+                                                                   Tri.Pos[0]));
+                    bool In2 = E2 > 0 || (E2 == 0 && isTopLeftEdge(Tri.Pos[0],
+                                                                   Tri.Pos[1]));
+                    if (!(In0 && In1 && In2))
                       continue;
+                    // (roadmap F5) The stipple test rejects an otherwise-
+                    // covered sample whose position along the line
+                    // (`ArcLength`, interpolated the same way as the
+                    // coverage test's own barycentric weights) falls in
+                    // one of `StipplePattern`'s "off" bits: bit `floor(
+                    // Arc / StippleFactor) % 16` gates this exact sample,
+                    // matching a real stipple's per-sample granularity.
+                    // (roadmap L406) `E0`/`E1`/`E2` are fixed-point
+                    // `int64_t` coverage values; dividing by the
+                    // same-scale `FixedArea` (not the plain float `Area`,
+                    // see its own comment above) recovers the same
+                    // (approximate, interpolation-only) barycentric
+                    // weights this stipple test has always used.
+                    if (NeedsStippleTest) {
+                      float FA = static_cast<float>(FixedArea);
+                      float B0 = static_cast<float>(E0) / FA,
+                            B1 = static_cast<float>(E1) / FA,
+                            B2 = static_cast<float>(E2) / FA;
+                      float Arc = B0 * Tri.ArcLength[0] +
+                                  B1 * Tri.ArcLength[1] + B2 * Tri.ArcLength[2];
+                      uint32_t Bit = static_cast<uint32_t>(
+                                         Arc / float(Raster.StippleFactor)) %
+                                     16;
+                      if (((Raster.StipplePattern >> Bit) & 1u) == 0)
+                        continue;
+                    }
+                    FineSamples |= (1u << S);
                   }
-                  SampleMask |= (1u << S);
                 }
+                if (!TriCoarse) {
+                  SampleMask = FineSamples;
+                  break;
+                }
+                FineSamples &= Pipeline.getSampleMask();
+                Quad.FineMask[Lane] |= FineSamples
+                                       << (Fine * RasterSampleCount);
+                SampleMask |= FineSamples;
               }
               // (roadmap L113) A static `VkSampleMask`
               // (`VkPipelineMultisampleStateCreateInfo::pSampleMask`)
@@ -4674,7 +4741,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               // are still evaluated once, at the pixel center: only the
               // coverage test itself is per-sample (see the file
               // comment above's precision scope note).
-              std::array<float, 2> Center{PX + 0.5f, PY + 0.5f};
+              std::array<float, 2> Center{PX + 0.5f * LaneW, PY + 0.5f * LaneH};
               Quad.Bary0[Lane] = edgeFn(Tri.Pos[1], Tri.Pos[2], Center) / Area;
               Quad.Bary1[Lane] = edgeFn(Tri.Pos[2], Tri.Pos[0], Center) / Area;
               Quad.Bary2[Lane] = edgeFn(Tri.Pos[0], Tri.Pos[1], Center) / Area;
@@ -4773,6 +4840,10 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                   std::clamp(Quad.PixelY[Lane], 0,
                              static_cast<int32_t>(ExtentHeight) - 1) +
                   0.5f;
+              if (Quad.Coarse) {
+                PosX = Quad.PixelX[Lane] + 0.5f * LaneW;
+                PosY = Quad.PixelY[Lane] + 0.5f * LaneH;
+              }
               Inv.Position[Lane][0] = PosX;
               Inv.Position[Lane][1] = PosY;
               Inv.Position[Lane][2] = Depth;
@@ -4781,6 +4852,14 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               Inv.SampleIndex[Lane] = 0;
               Inv.Coverage[Lane] = ForcedSampleCount ? Quad.RasterMask[Lane]
                                                      : Quad.SampleMask[Lane];
+              // Stock's coarse SV_Coverage holds only sample 0 of the first
+              // fine pixel and sample 1 of the second.
+              if (Quad.Coarse)
+                Inv.Coverage[Lane] =
+                    (Quad.FineMask[Lane] & 1u) |
+                    (RasterSampleCount >= 2 && LaneW >= 2
+                         ? Quad.FineMask[Lane] >> RasterSampleCount & 2u
+                         : 0u);
               // (Roadmap ENV6(b)(2)(a)) `FullCoverage` always starts
               // identical to `Coverage` above; unlike `Coverage`, it is
               // never subsequently narrowed to a single bit by the
@@ -4829,7 +4908,32 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                                   ? 0
                                   : Draw.ViewIndex;
 
-              if (UseEarlyDepthStencil && Quad.SampleMask[Lane]) {
+              if (UseEarlyDepthStencil && Quad.Coarse &&
+                  Quad.SampleMask[Lane]) {
+                uint32_t Survived = 0, Union = 0;
+                for (int32_t Fine = 0; Fine != LaneW * LaneH; ++Fine) {
+                  for (uint32_t S = 0; S != SampleCount; ++S) {
+                    uint32_t Bit = Fine * SampleCount + S;
+                    if (!((Quad.FineMask[Lane] >> Bit) & 1u))
+                      continue;
+                    Expected<bool> Pass = testDepthStencil(
+                        CoarseDepth, PipelineStencil, DepthAttachment,
+                        StencilAttachment, SampleCount, Tri.FrontFacing,
+                        Quad.PixelX[Lane] + Fine % LaneW,
+                        Quad.PixelY[Lane] + Fine / LaneW, S, 0.0f);
+                    if (!Pass)
+                      return Pass.takeError();
+                    if (*Pass) {
+                      Survived |= 1u << Bit;
+                      Union |= 1u << S;
+                    }
+                  }
+                }
+                Quad.FineMask[Lane] = Survived;
+                Quad.SampleMask[Lane] = Union;
+                if (Survived == 0)
+                  Quad.Coverage &= ~(1u << Lane);
+              } else if (UseEarlyDepthStencil && Quad.SampleMask[Lane]) {
                 int32_t PX = Quad.PixelX[Lane], PY = Quad.PixelY[Lane];
                 uint32_t Survived = 0;
                 for (uint32_t S = 0; S != SampleCount; ++S) {
@@ -4924,20 +5028,6 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       // since a `Sample`-decorated varying is an ordinary user-defined
       // input element, not a `SignatureSystemValue` `findElement` can
       // look up directly.
-      bool PerSampleShading =
-          Pipeline.getSampleShadingEnable() ||
-          findElement(FSSig, SignatureDirection::Input,
-                      SignatureSystemValue::SampleIndex) ||
-          (!D3DMultisample &&
-           findElement(FSSig, SignatureDirection::Input,
-                       SignatureSystemValue::SamplePosition)) ||
-          llvm::any_of(FSSig.Elements, [](const SignatureElement &Elt) {
-            return Elt.Direction == SignatureDirection::Input &&
-                   (Elt.Interpolation ==
-                        SignatureInterpolationMode::PerspectiveSample ||
-                    Elt.Interpolation ==
-                        SignatureInterpolationMode::NoPerspectiveSample);
-          });
       // This project always shades at the full sample rate rather than
       // tracking `minSampleShading`'s fractional value (see
       // `GraphicsPipeline::getSampleShadingEnable`'s comment in
@@ -5413,227 +5503,239 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           for (unsigned Lane = 0; Lane != 4; ++Lane) {
             if (!((Result.SideEffectMask >> Lane) & 1u))
               continue;
-            int32_t PX = Quad.PixelX[Lane];
-            int32_t PY = Quad.PixelY[Lane];
+            // A coarse lane merges its one result into each of its fine
+            // pixels.
+            const int32_t MergeW = Quad.Coarse ? CoarseW : 1;
+            const int32_t MergeH = Quad.Coarse ? CoarseH : 1;
+            for (int32_t Fine = 0; Fine != MergeW * MergeH; ++Fine) {
+              int32_t PX = Quad.PixelX[Lane] + Fine % MergeW;
+              int32_t PY = Quad.PixelY[Lane] + Fine / MergeW;
 
-            // A late depth/stencil test/write happens here, after the
-            // fragment stage ran, using its `SV_Depth`/`SV_StencilRef`
-            // outputs when it wrote them (an early test already handled
-            // the alternative above, per sample, and is not repeated here
-            // -- see "Depth/stencil test/write setup"). Every sample this
-            // lane covers is tested independently: they share the
-            // fragment's one shaded color/depth candidate, but each has
-            // its own stored depth/stencil value and therefore its own
-            // pass/fail result.
-            uint32_t BaseCoverage = PassInvocations[Q].Coverage[Lane];
-            // (roadmap H7n) `alphaToCoverageEnable` clears a sample's
-            // coverage bit before either the depth/stencil test or the
-            // color merge below when the fragment stage's own output at
-            // location 0's alpha component falls below that sample's own
-            // per-sample threshold `(S + 0.5) / SampleCount` -- an evenly
-            // spaced per-sample dither, so `round(alpha * SampleCount)`
-            // samples end up covered for any alpha in `[0, 1]` (e.g. an
-            // `alpha == 0.25` quad covers 1 of 4 samples, not 0 or all 4),
-            // matching "Alpha to Coverage" (`fragops.adoc`)'s own "a
-            // temporary coverage value... derived from the alpha
-            // component of the fragment shader's output at location 0
-            // ... ANDed with the fragment's coverage" without over- or
-            // under-covering at either extreme. Computed once per lane,
-            // ahead of the depth/stencil test below, since a
-            // coverage-culled sample must not be depth/stencil-tested or
-            // -written either -- consistent with `UseEarlyDepthStencil`
-            // being forced off above whenever this is enabled.
-            if (Pipeline.getAlphaToCoverageEnable() && D3DMultisample) {
-              // WARP keeps sample i when alpha exceeds
-              // (dither + 2i + 1) / 2N, dithered over an 8x8 pixel tile,
-              // and skips alpha-to-coverage when the shader writes
-              // SV_Coverage.
-              if (!FSSampleMaskOut) {
+              // A late depth/stencil test/write happens here, after the
+              // fragment stage ran, using its `SV_Depth`/`SV_StencilRef`
+              // outputs when it wrote them (an early test already handled
+              // the alternative above, per sample, and is not repeated here
+              // -- see "Depth/stencil test/write setup"). Every sample this
+              // lane covers is tested independently: they share the
+              // fragment's one shaded color/depth candidate, but each has
+              // its own stored depth/stencil value and therefore its own
+              // pass/fail result.
+              uint32_t BaseCoverage =
+                  Quad.Coarse ? Quad.FineMask[Lane] >> (Fine * SampleCount) &
+                                    ((1u << SampleCount) - 1)
+                              : PassInvocations[Q].Coverage[Lane];
+              // (roadmap H7n) `alphaToCoverageEnable` clears a sample's
+              // coverage bit before either the depth/stencil test or the
+              // color merge below when the fragment stage's own output at
+              // location 0's alpha component falls below that sample's own
+              // per-sample threshold `(S + 0.5) / SampleCount` -- an evenly
+              // spaced per-sample dither, so `round(alpha * SampleCount)`
+              // samples end up covered for any alpha in `[0, 1]` (e.g. an
+              // `alpha == 0.25` quad covers 1 of 4 samples, not 0 or all 4),
+              // matching "Alpha to Coverage" (`fragops.adoc`)'s own "a
+              // temporary coverage value... derived from the alpha
+              // component of the fragment shader's output at location 0
+              // ... ANDed with the fragment's coverage" without over- or
+              // under-covering at either extreme. Computed once per lane,
+              // ahead of the depth/stencil test below, since a
+              // coverage-culled sample must not be depth/stencil-tested or
+              // -written either -- consistent with `UseEarlyDepthStencil`
+              // being forced off above whenever this is enabled.
+              if (Pipeline.getAlphaToCoverageEnable() && D3DMultisample) {
+                // WARP keeps sample i when alpha exceeds
+                // (dither + 2i + 1) / 2N, dithered over an 8x8 pixel tile,
+                // and skips alpha-to-coverage when the shader writes
+                // SV_Coverage.
+                if (!FSSampleMaskOut) {
+                  double Alpha =
+                      FSAlphaToCoverage->ComponentCount == 4
+                          ? FSOutput->readFloat(FSAlphaToCoverage->ElementID, 3,
+                                                Q * 4 + Lane)
+                          : 1.0;
+                  float Dither =
+                      AlphaToCoverageDither[(PY >> 1) & 3][(PX >> 1) & 3]
+                                           [(PY & 1) * 2 + (PX & 1)];
+                  uint32_t AlphaCoverage = 0;
+                  for (uint32_t S = 0; S != SampleCount; ++S)
+                    if (static_cast<float>(Alpha) >
+                        (Dither + 2.0f * S + 1.0f) / (2.0f * SampleCount))
+                      AlphaCoverage |= (1u << S);
+                  BaseCoverage &= AlphaCoverage;
+                }
+              } else if (Pipeline.getAlphaToCoverageEnable()) {
+                // (roadmap H7t) A location-0 output narrower than 4
+                // components (e.g. a `vec3` writing only RGB) has no alpha
+                // of its own to read -- defaults to `1.0` (fully covered),
+                // the same identity value `readFragmentColor` synthesizes
+                // for a missing alpha component elsewhere.
                 double Alpha =
                     FSAlphaToCoverage->ComponentCount == 4
                         ? FSOutput->readFloat(FSAlphaToCoverage->ElementID, 3,
                                               Q * 4 + Lane)
                         : 1.0;
-                float Dither =
-                    AlphaToCoverageDither[(PY >> 1) & 3][(PX >> 1) & 3]
-                                         [(PY & 1) * 2 + (PX & 1)];
                 uint32_t AlphaCoverage = 0;
                 for (uint32_t S = 0; S != SampleCount; ++S)
-                  if (static_cast<float>(Alpha) >
-                      (Dither + 2.0f * S + 1.0f) / (2.0f * SampleCount))
+                  if (Alpha >= (static_cast<double>(S) + 0.5) / SampleCount)
                     AlphaCoverage |= (1u << S);
                 BaseCoverage &= AlphaCoverage;
               }
-            } else if (Pipeline.getAlphaToCoverageEnable()) {
-              // (roadmap H7t) A location-0 output narrower than 4
-              // components (e.g. a `vec3` writing only RGB) has no alpha
-              // of its own to read -- defaults to `1.0` (fully covered),
-              // the same identity value `readFragmentColor` synthesizes
-              // for a missing alpha component elsewhere.
-              double Alpha = FSAlphaToCoverage->ComponentCount == 4
-                                 ? FSOutput->readFloat(
-                                       FSAlphaToCoverage->ElementID, 3,
-                                       Q * 4 + Lane)
-                                 : 1.0;
-              uint32_t AlphaCoverage = 0;
-              for (uint32_t S = 0; S != SampleCount; ++S)
-                if (Alpha >= (static_cast<double>(S) + 0.5) / SampleCount)
-                  AlphaCoverage |= (1u << S);
-              BaseCoverage &= AlphaCoverage;
-            }
-            // (Roadmap L111(b)) An explicit `gl_SampleMask`/`SV_Coverage`
-            // output narrows coverage unconditionally, the same "AND with
-            // the fragment's coverage" rule `alphaToCoverageEnable`'s own
-            // derived mask above follows -- computed here too, ahead of
-            // the depth/stencil test below, for the identical reason (a
-            // coverage-culled sample must not be depth/stencil-tested or
-            // -written either). Only the first (`Row` 0) word is read:
-            // this executor's own per-lane coverage representation
-            // (`FemeFragmentInvocation::Coverage`, `PendingQuad::
-            // SampleMask` above) is already a single `uint32_t`, so a
-            // pipeline needing more than 32 samples' worth of mask bits is
-            // already outside what this executor supports, independent of
-            // this row.
-            if (FSSampleMaskOut)
-              BaseCoverage &= FSOutput->readRaw(FSSampleMaskOut->ElementID, 0,
-                                                Q * 4 + Lane);
-            uint32_t PassMask = BaseCoverage;
-            if (!UseEarlyDepthStencil && NeedsDepthStencil) {
-              float FragDepth = PassInvocations[Q].Position[Lane][2];
-              if (FSDepthOut) {
-                FragDepth =
-                    FSOutput->readFloat(FSDepthOut->ElementID, 0, Q * 4 + Lane);
-                // (roadmap L281) `depthClampEnable`'s clamp choke point
-                // above (`Depth = std::clamp(Depth, Tri.DepthClampLo,
-                // Tri.DepthClampHi)`, before the fragment stage even runs)
-                // only ever covers the rasterizer-interpolated depth --
-                // when the fragment shader itself writes `gl_FragDepth`
-                // (`FSDepthOut` set, this whole late path's *raison
-                // d'etre*), that shader-supplied value fully replaces the
-                // interpolated one above and must be clamped again here,
-                // identically: per the spec's fixed-function ordering,
-                // depth clamping applies to whichever depth value is
-                // actually used for the test/write -- shader-written or
-                // interpolated, it makes no difference -- not only to the
-                // interpolated one that happens to be computed earlier.
-                // `dEQP-VK.glsl.builtin_var.fragdepth.*` (the non-multisample
-                // `*_d32_sfloat`/`*_d24_unorm_s8_uint`-style cases, not
-                // their `_no_depth_clamp` siblings) writes deliberately
-                // out-of-`[0,1]`-range depths specifically to probe this:
-                // without this second clamp, an out-of-range shader depth
-                // was stored as-is instead of clamped, meaning a pixel the
-                // shader legitimately executed at (and marked as executed
-                // via its own separate marker-image write) ended up with a
-                // stored depth the CTS's own reference never matched.
-                if (Pipeline.getRasterState().DepthClampEnable) {
-                  const ScreenTriangle &ClampTri = ScreenTris[Quad.TriIdx];
-                  FragDepth = std::clamp(FragDepth, ClampTri.DepthClampLo,
-                                          ClampTri.DepthClampHi);
+              // (Roadmap L111(b)) An explicit `gl_SampleMask`/`SV_Coverage`
+              // output narrows coverage unconditionally, the same "AND with
+              // the fragment's coverage" rule `alphaToCoverageEnable`'s own
+              // derived mask above follows -- computed here too, ahead of
+              // the depth/stencil test below, for the identical reason (a
+              // coverage-culled sample must not be depth/stencil-tested or
+              // -written either). Only the first (`Row` 0) word is read:
+              // this executor's own per-lane coverage representation
+              // (`FemeFragmentInvocation::Coverage`, `PendingQuad::
+              // SampleMask` above) is already a single `uint32_t`, so a
+              // pipeline needing more than 32 samples' worth of mask bits is
+              // already outside what this executor supports, independent of
+              // this row.
+              if (FSSampleMaskOut)
+                BaseCoverage &= FSOutput->readRaw(FSSampleMaskOut->ElementID, 0,
+                                                  Q * 4 + Lane);
+              uint32_t PassMask = BaseCoverage;
+              if (!UseEarlyDepthStencil && NeedsDepthStencil) {
+                float FragDepth = PassInvocations[Q].Position[Lane][2];
+                if (FSDepthOut) {
+                  FragDepth = FSOutput->readFloat(FSDepthOut->ElementID, 0,
+                                                  Q * 4 + Lane);
+                  // (roadmap L281) `depthClampEnable`'s clamp choke point
+                  // above (`Depth = std::clamp(Depth, Tri.DepthClampLo,
+                  // Tri.DepthClampHi)`, before the fragment stage even runs)
+                  // only ever covers the rasterizer-interpolated depth --
+                  // when the fragment shader itself writes `gl_FragDepth`
+                  // (`FSDepthOut` set, this whole late path's *raison
+                  // d'etre*), that shader-supplied value fully replaces the
+                  // interpolated one above and must be clamped again here,
+                  // identically: per the spec's fixed-function ordering,
+                  // depth clamping applies to whichever depth value is
+                  // actually used for the test/write -- shader-written or
+                  // interpolated, it makes no difference -- not only to the
+                  // interpolated one that happens to be computed earlier.
+                  // `dEQP-VK.glsl.builtin_var.fragdepth.*` (the non-multisample
+                  // `*_d32_sfloat`/`*_d24_unorm_s8_uint`-style cases, not
+                  // their `_no_depth_clamp` siblings) writes deliberately
+                  // out-of-`[0,1]`-range depths specifically to probe this:
+                  // without this second clamp, an out-of-range shader depth
+                  // was stored as-is instead of clamped, meaning a pixel the
+                  // shader legitimately executed at (and marked as executed
+                  // via its own separate marker-image write) ended up with a
+                  // stored depth the CTS's own reference never matched.
+                  if (Pipeline.getRasterState().DepthClampEnable) {
+                    const ScreenTriangle &ClampTri = ScreenTris[Quad.TriIdx];
+                    FragDepth = std::clamp(FragDepth, ClampTri.DepthClampLo,
+                                           ClampTri.DepthClampHi);
+                  }
+                }
+                std::optional<uint8_t> RefOverride;
+                if (FSStencilRefOut)
+                  RefOverride = static_cast<uint8_t>(FSOutput->readRaw(
+                      FSStencilRefOut->ElementID, 0, Q * 4 + Lane));
+                PassMask = 0;
+                for (uint32_t S = 0; S != SampleCount; ++S) {
+                  if (!((BaseCoverage >> S) & 1u))
+                    continue;
+                  Expected<bool> Pass = testDepthStencil(
+                      Quad.Coarse ? CoarseDepth : PipelineDepth,
+                      PipelineStencil, DepthAttachment, StencilAttachment,
+                      SampleCount, PassInvocations[Q].IsFrontFace[Lane] != 0,
+                      PX, PY, S,
+                      Quad.Coarse ? (CoarseShaderDepth ? FragDepth : 0.0f)
+                      : PerSampleDepth && !FSDepthOut
+                          ? sampleDepth(ScreenTris[Quad.TriIdx], PX, PY, S)
+                          : FragDepth,
+                      RefOverride);
+                  if (!Pass)
+                    return Pass.takeError();
+                  if (*Pass)
+                    PassMask |= (1u << S);
                 }
               }
-              std::optional<uint8_t> RefOverride;
-              if (FSStencilRefOut)
-                RefOverride = static_cast<uint8_t>(FSOutput->readRaw(
-                    FSStencilRefOut->ElementID, 0, Q * 4 + Lane));
-              PassMask = 0;
-              for (uint32_t S = 0; S != SampleCount; ++S) {
-                if (!((BaseCoverage >> S) & 1u))
-                  continue;
-                Expected<bool> Pass = testDepthStencil(
-                    PipelineDepth, PipelineStencil, DepthAttachment,
-                    StencilAttachment, SampleCount,
-                    PassInvocations[Q].IsFrontFace[Lane] != 0, PX, PY, S,
-                    PerSampleDepth && !FSDepthOut
-                        ? sampleDepth(ScreenTris[Quad.TriIdx], PX, PY, S)
-                        : FragDepth,
-                    RefOverride);
-                if (!Pass)
-                  return Pass.takeError();
-                if (*Pass)
-                  PassMask |= (1u << S);
-              }
-            }
-            if (PassMask == 0)
-              continue;
-            if (Draw.PassedSampleCounter)
-              *Draw.PassedSampleCounter += llvm::popcount(PassMask);
+              if (PassMask == 0)
+                continue;
+              if (Draw.PassedSampleCounter)
+                *Draw.PassedSampleCounter += llvm::popcount(PassMask);
 
-            for (uint32_t AttIdx = 0; AttIdx != Draw.Attachments.size();
-                 ++AttIdx) {
-              AttachmentView Att = sliceAttachmentLayer(
-                  Draw.Attachments[AttIdx], Quad.TargetLayer);
-              if (Att.Data.empty())
-                // (Roadmap E5) An unused (`VK_NULL_HANDLE`) color slot: the
-                // write is discarded rather than performed.
-                continue;
-              if (FSColors[AttIdx].empty())
-                // (roadmap F8) `vkCmdSetRenderingAttachmentLocations` mapped
-                // no fragment output location onto this attachment: it is
-                // left exactly as it was, the same "nothing to write" case
-                // as an unused slot above.
-                continue;
-              std::array<double, 4> RGBA;
-              // (Roadmap H8p) An integer color attachment reads its
-              // fragment output's raw `UInt`/`SInt` value (`FSColors[
-              // AttIdx]`'s own elements' `ComponentType`, validated to
-              // match the attachment's own format above) rather than
-              // `readFloat`'s IEEE-754 interpretation, and skips every one
-              // of the float-only adjustments below (antialiasing
-              // coverage, `alphaToOneEnable`): neither is defined for an
-              // integer numeric format per spec, matching why blending and
-              // a logic op are restricted the same way elsewhere.
-              if (FSColors[AttIdx].front()->ComponentType !=
-                  SignatureComponentType::Float) {
-                readFragmentColorInt(
-                    *FSOutput, FSColors[AttIdx], Q * 4 + Lane,
-                    cpu::isUnsignedIntegerColorAttachmentFormat(Att.Format),
-                    RGBA, FSColorRows[AttIdx]);
-              } else {
-                readFragmentColor(*FSOutput, FSColors[AttIdx], Q * 4 + Lane,
-                                  RGBA, FSColorRows[AttIdx]);
-                // (roadmap F5) `RectangularSmooth`'s antialiasing coverage
-                // (`Quad.LineCoverage`, `1.0` for every non-line/non-smooth
-                // triangle) multiplies into the written alpha so a
-                // partially-covered edge fragment blends proportionally
-                // rather than writing fully opaque or not at all.
-                // Direct3D scales the first target's alpha only.
-                if (AttIdx == 0 ||
-                    Raster.LineMode != LineRasterizationMode::D3DAntialiased)
-                  RGBA[3] *= Quad.LineCoverage[Lane];
-                // (roadmap H7f) `alphaToOneEnable` forces every color
-                // attachment's own output alpha to the maximum
-                // representable value -- always `1.0` here, since `RGBA`
-                // is this pipeline's uniform float `[0, 1]` representation
-                // regardless of `Att.Format`'s own bit layout (packed to
-                // that format's representation later, in `mergeColor`).
-                // Applied after the line-coverage multiply above, matching
-                // the real spec's own "Multisample Coverage" ordering
-                // (`fragops.adoc`).
-                if (Pipeline.getAlphaToOneEnable())
-                  RGBA[3] = 1.0;
-              }
-              // Only attachment 0 ever has a second source color to read:
-              // Vulkan requires exactly one color attachment for a pipeline
-              // using a dual-source blend factor (see `FSColor1`'s own
-              // comment above).
-              std::array<double, 4> RGBA1{};
-              if (AttIdx == 0 && FSColor1)
-                readFragmentColor(*FSOutput, *FSColor1, Q * 4 + Lane, RGBA1);
-              const BlendState &AttBlend = Pipeline.getColorBlends()[AttIdx];
-              for (uint32_t S = 0; S != SampleCount; ++S) {
-                if (!((PassMask >> S) & 1u))
+              for (uint32_t AttIdx = 0; AttIdx != Draw.Attachments.size();
+                   ++AttIdx) {
+                AttachmentView Att = sliceAttachmentLayer(
+                    Draw.Attachments[AttIdx], Quad.TargetLayer);
+                if (Att.Data.empty())
+                  // (Roadmap E5) An unused (`VK_NULL_HANDLE`) color slot: the
+                  // write is discarded rather than performed.
                   continue;
-                size_t Off = (((size_t)PY * Att.Width + PX) * SampleCount + S) *
-                             ColorElemSizes[AttIdx];
-                if (Error E = mergeColor(
-                        AttBlend, Pipeline.getLogicOpEnable(),
-                        Pipeline.getLogicOp(), Pipeline.getBlendConstants(),
-                        Att.Format, RGBA, RGBA1,
-                        MutableArrayRef(Att.Data.data() + Off,
-                                        ColorElemSizes[AttIdx]),
-                        Pipeline.getTruncateSmallFloats(),
-                        Pipeline.getSinglePrecisionUnorm()))
-                  return E;
+                if (FSColors[AttIdx].empty())
+                  // (roadmap F8) `vkCmdSetRenderingAttachmentLocations` mapped
+                  // no fragment output location onto this attachment: it is
+                  // left exactly as it was, the same "nothing to write" case
+                  // as an unused slot above.
+                  continue;
+                std::array<double, 4> RGBA;
+                // (Roadmap H8p) An integer color attachment reads its
+                // fragment output's raw `UInt`/`SInt` value (`FSColors[
+                // AttIdx]`'s own elements' `ComponentType`, validated to
+                // match the attachment's own format above) rather than
+                // `readFloat`'s IEEE-754 interpretation, and skips every one
+                // of the float-only adjustments below (antialiasing
+                // coverage, `alphaToOneEnable`): neither is defined for an
+                // integer numeric format per spec, matching why blending and
+                // a logic op are restricted the same way elsewhere.
+                if (FSColors[AttIdx].front()->ComponentType !=
+                    SignatureComponentType::Float) {
+                  readFragmentColorInt(
+                      *FSOutput, FSColors[AttIdx], Q * 4 + Lane,
+                      cpu::isUnsignedIntegerColorAttachmentFormat(Att.Format),
+                      RGBA, FSColorRows[AttIdx]);
+                } else {
+                  readFragmentColor(*FSOutput, FSColors[AttIdx], Q * 4 + Lane,
+                                    RGBA, FSColorRows[AttIdx]);
+                  // (roadmap F5) `RectangularSmooth`'s antialiasing coverage
+                  // (`Quad.LineCoverage`, `1.0` for every non-line/non-smooth
+                  // triangle) multiplies into the written alpha so a
+                  // partially-covered edge fragment blends proportionally
+                  // rather than writing fully opaque or not at all.
+                  // Direct3D scales the first target's alpha only.
+                  if (AttIdx == 0 ||
+                      Raster.LineMode != LineRasterizationMode::D3DAntialiased)
+                    RGBA[3] *= Quad.LineCoverage[Lane];
+                  // (roadmap H7f) `alphaToOneEnable` forces every color
+                  // attachment's own output alpha to the maximum
+                  // representable value -- always `1.0` here, since `RGBA`
+                  // is this pipeline's uniform float `[0, 1]` representation
+                  // regardless of `Att.Format`'s own bit layout (packed to
+                  // that format's representation later, in `mergeColor`).
+                  // Applied after the line-coverage multiply above, matching
+                  // the real spec's own "Multisample Coverage" ordering
+                  // (`fragops.adoc`).
+                  if (Pipeline.getAlphaToOneEnable())
+                    RGBA[3] = 1.0;
+                }
+                // Only attachment 0 ever has a second source color to read:
+                // Vulkan requires exactly one color attachment for a pipeline
+                // using a dual-source blend factor (see `FSColor1`'s own
+                // comment above).
+                std::array<double, 4> RGBA1{};
+                if (AttIdx == 0 && FSColor1)
+                  readFragmentColor(*FSOutput, *FSColor1, Q * 4 + Lane, RGBA1);
+                const BlendState &AttBlend = Pipeline.getColorBlends()[AttIdx];
+                for (uint32_t S = 0; S != SampleCount; ++S) {
+                  if (!((PassMask >> S) & 1u))
+                    continue;
+                  size_t Off =
+                      (((size_t)PY * Att.Width + PX) * SampleCount + S) *
+                      ColorElemSizes[AttIdx];
+                  if (Error E = mergeColor(
+                          AttBlend, Pipeline.getLogicOpEnable(),
+                          Pipeline.getLogicOp(), Pipeline.getBlendConstants(),
+                          Att.Format, RGBA, RGBA1,
+                          MutableArrayRef(Att.Data.data() + Off,
+                                          ColorElemSizes[AttIdx]),
+                          Pipeline.getTruncateSmallFloats(),
+                          Pipeline.getSinglePrecisionUnorm()))
+                    return E;
+                }
               }
             }
           }

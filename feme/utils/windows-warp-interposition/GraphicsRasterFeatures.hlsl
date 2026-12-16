@@ -130,3 +130,30 @@ ViewOut ViewHS(InputPatch<ViewOut, 3> P, uint I : SV_OutputControlPointID,
   Out.VSView = (K.PatchView * 16 + P[0].VSView) * 16 + View;
   return Out;
 }
+
+// vrs: each invocation counts itself in VrsCount and ORs its coverage into
+// the texel at its position. It returns the position, whether COLOR (the
+// interpolated vertex position) matches it, and ddx * 16 + ddy of the
+// position, which is the coarse pixel size.
+RWByteAddressBuffer VrsCount : register(u0);
+RWTexture2D<uint> VrsCoverage : register(u1);
+
+float4 vrsShade(VSOut In, uint Coverage) {
+  uint Old;
+  VrsCount.InterlockedAdd(0, 1, Old);
+  InterlockedOr(VrsCoverage[uint2(In.Pos.xy)], Coverage, Old);
+  float Match =
+      abs(In.C.x - In.Pos.x) + abs(In.C.y - In.Pos.y) < 0.01 ? 1.0 : 0.0;
+  return float4(In.Pos.xy, Match,
+                ddx_fine(In.Pos.x) * 16 + ddy_fine(In.Pos.y));
+}
+
+float4 VrsPS(VSOut In, uint Coverage : SV_Coverage) : SV_Target {
+  return vrsShade(In, Coverage);
+}
+
+float4 VrsDepthPS(VSOut In, uint Coverage : SV_Coverage,
+                  out float Depth : SV_Depth) : SV_Target {
+  Depth = In.Pos.z;
+  return vrsShade(In, Coverage);
+}

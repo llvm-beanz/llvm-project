@@ -3720,6 +3720,9 @@ struct GraphicsBindings {
   UINT StencilRef = 0;
   // OMSetDepthBounds' values; the runtime initializes each list to [0, 1].
   float DepthBounds[2] = {0.0f, 1.0f};
+  // RSSetShadingRate's base rate. Like stock at tier 1, the combiners are
+  // ignored.
+  UINT ShadingRate = 0;
   std::array<D3D12DDI_STREAM_OUTPUT_BUFFER_VIEW, 4> StreamOutput{};
   // SetSamplePositions' pattern; a zero count keeps the pipeline's.
   UINT SamplePositionCount = 0;
@@ -6786,6 +6789,19 @@ void APIENTRY setDepthBounds(D3D12DDI_HCOMMANDLIST List, FLOAT Min, FLOAT Max) {
   State->Graphics.DepthBounds[1] = Max;
 }
 
+void APIENTRY
+setShadingRate(D3D12DDI_HCOMMANDLIST List, D3D12DDI_SHADING_RATE_0062 Rate,
+               const D3D12DDI_SHADING_RATE_COMBINER_0062 *Combiners) {
+  bool NeutralCombiners =
+      !Combiners ||
+      (Combiners[0] == D3D12DDI_SHADING_RATE_COMBINER_0062_PASSTHROUGH &&
+       Combiners[1] == D3D12DDI_SHADING_RATE_COMBINER_0062_PASSTHROUGH);
+  auto *State = graphicsList(List, Rate == 0 && NeutralCombiners);
+  if (!State)
+    return;
+  State->Graphics.ShadingRate = static_cast<UINT>(Rate);
+}
+
 // Like stock, the mask is applied in submission order to the queue's state,
 // and a mask naming views past the fourth is ignored.
 void APIENTRY setViewInstanceMask(D3D12DDI_HCOMMANDLIST List, UINT Mask) {
@@ -7845,6 +7861,7 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     Desc.DepthBounds[1] = Bindings.DepthBounds[1];
   }
   Desc.ViewInstanceMask = Queue->ViewInstanceMask;
+  Desc.ShadingRate = Bindings.ShadingRate;
   Desc.SamplePositionCount = Bindings.SamplePositionCount;
   Desc.SamplePositionPixels = Bindings.SamplePositionPixels;
   std::memcpy(Desc.SamplePositions, Bindings.SamplePositions,
@@ -8961,6 +8978,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnOmSetFrontAndBackStencilRef = setFrontAndBackStencil;
     Table.pfnOMSetDepthBounds = setDepthBounds;
     Table.pfnSetViewInstanceMask = setViewInstanceMask;
+    Table.pfnRSSetShadingRate = setShadingRate;
     Table.pfnRSSetDepthBias = setDepthBias;
     Table.pfnIASetIndexBufferStripCutValue = setStripCut;
     Table.pfnSetSamplePositions = setSamplePositions;
@@ -9033,6 +9051,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
           BundleLogged<setFrontAndBackStencil>::call;
       Table.pfnOMSetDepthBounds = BundleLogged<setDepthBounds>::call;
       Table.pfnSetViewInstanceMask = BundleLogged<setViewInstanceMask>::call;
+      Table.pfnRSSetShadingRate = BundleLogged<setShadingRate>::call;
       Table.pfnRSSetDepthBias = setDepthBias;
       Table.pfnIASetIndexBufferStripCutValue = setStripCut;
       Table.pfnIASetIndexBuffer = bundleSetIndexBuffer;

@@ -3035,6 +3035,7 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   // Like stock WARP, view instancing replays the whole draw once per view
   // the mask leaves enabled.
   std::uint64_t Replays = 0;
+  Draw.D3DShadingRate = Desc->ShadingRate;
   for (std::uint32_t View = 0; View < std::max(Object.ViewCount, 1u); ++View) {
     if (Object.ViewMasking && !(Desc->ViewInstanceMask >> View & 1))
       continue;

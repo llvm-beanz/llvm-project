@@ -447,6 +447,10 @@ struct PreparedDraw {
   /// layer. The pixel shader still reads back the indices as written.
   uint32_t D3DViewportOffset = 0;
   uint32_t D3DLayerOffset = 0;
+  /// The Direct3D 12 per-draw shading rate (`D3D12_SHADING_RATE`). Under
+  /// Direct3D rasterization, a value other than 1x1 shades triangles
+  /// coarsely; see `executeDraws`.
+  uint32_t D3DShadingRate = 0;
   /// Programmable sample positions replacing the pipeline's pattern when
   /// CustomSampleCount equals its rasterization sample count. Offsets are
   /// relative to the pixel's top-left corner; pixel (x & 1) + (y & 1) * 2

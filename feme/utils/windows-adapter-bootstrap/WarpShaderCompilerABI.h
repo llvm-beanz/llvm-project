@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 36;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 37;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -401,6 +401,8 @@ struct FeMeWarpDrawDesc {
   float DepthBounds[2] = {0.0f, 1.0f};
   /// The queue's SetViewInstanceMask value for masking pipelines.
   std::uint32_t ViewInstanceMask = 0;
+  /// The list's RSSetShadingRate base rate (D3D12_SHADING_RATE).
+  std::uint32_t ShadingRate = 0;
 };
 /// Borrowed buffer storage; namespaces 1/2/3 are SRV/UAV/CBV.
 /// Kind 0 is raw, kind 1 is structured and kind 2 is typed.
