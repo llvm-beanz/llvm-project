@@ -403,7 +403,8 @@ Value *lowerFragmentInputLoad(CallInst &CI, const SignatureElement &Elt,
         // ordinary-varying path as any other linked input, keyed by
         // `Elt.ElementID` the same way.
         Elt.SystemValue != SignatureSystemValue::ClipDistance &&
-        Elt.SystemValue != SignatureSystemValue::CullDistance) {
+        Elt.SystemValue != SignatureSystemValue::CullDistance &&
+        Elt.SystemValue != SignatureSystemValue::Barycentrics) {
       // (roadmap H7d) A `Position`/`FragCoord` element's `Elt` always
       // describes the *whole* `vec4` builtin (`Elt.FirstComponent == 0`,
       // `Elt.ComponentCount == 4`) -- unlike an ordinary varying, whose
@@ -452,16 +453,34 @@ Value *lowerFragmentInputLoad(CallInst &CI, const SignatureElement &Elt,
           extractLaneOrScalar(Builder, CI.getArgOperand(2), Lane);
       Value *Vertex = extractLaneOrScalar(Builder, CI.getArgOperand(3), Lane);
       auto *VertexConst = dyn_cast<ConstantInt>(Vertex);
-      if (!VertexConst || VertexConst->getZExtValue() != 0) {
+      if (!VertexConst || VertexConst->getZExtValue() > 3) {
         CI.getContext().emitError(
             &CI,
             "feme-cpu-wrap-fragment: synthetic fragment layouts only support "
-            "vertex operand 0");
+            "vertex operand 0, or 1-3 for a per-vertex attribute fetch");
         return nullptr;
       }
-      Value *Addr = computeStageStorageAddress(Builder, FEnv.InputLayout,
-                                               FEnv.Inputs, Elt.ElementID, Elt,
-                                               Row, Component, InvocationIndex);
+      Value *Addr;
+      if (VertexConst->getZExtValue() == 0) {
+        Addr = computeStageStorageAddress(Builder, FEnv.InputLayout,
+                                          FEnv.Inputs, Elt.ElementID, Elt, Row,
+                                          Component, InvocationIndex);
+      } else {
+        // `GetAttributeAtVertex(v)`, canonicalized to vertex operand v+1:
+        // reads the primitive's raw pre-clip vertex v from the per-quad
+        // `VertexInputs` block (slots `6*Quad + 3 + v`, see
+        // `FemeFragmentArgs::VertexInputs`).
+        Value *QuadIndex =
+            Builder.CreateUDiv(InvocationIndex, Builder.getInt32(4));
+        Value *VertexIdx = Builder.CreateAdd(
+            Builder.CreateMul(QuadIndex,
+                              Builder.getInt32(FragmentVertexSlotsPerQuad)),
+            Builder.getInt32(FragmentOriginalVertexSlot +
+                             VertexConst->getZExtValue() - 1));
+        Addr = computeStageStorageAddress(Builder, FEnv.VertexInputLayout,
+                                          FEnv.VertexInputs, Elt.ElementID, Elt,
+                                          Row, Component, VertexIdx);
+      }
       Value *TypedPtr = Builder.CreateBitCast(
           Addr, PointerType::get(Builder.getContext(), 0));
       LaneResult =
@@ -1037,8 +1056,8 @@ Value *lowerFragmentInterpolateAt(CallInst &CI, StageOpKind Kind,
     Value *B2 = Builder.CreateFDiv(
         buildEdgeFn(Builder, X0, Y0, X1, Y1, PointX, PointY), Area);
 
-    Value *VertexBase =
-        Builder.CreateMul(QuadIndex, Builder.getInt32(3));
+    Value *VertexBase = Builder.CreateMul(
+        QuadIndex, Builder.getInt32(FragmentVertexSlotsPerQuad));
     auto LoadVertexValue = [&](unsigned V) {
       Value *InvIdx =
           Builder.CreateAdd(VertexBase, Builder.getInt32(V));

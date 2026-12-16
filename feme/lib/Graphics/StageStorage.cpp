@@ -121,7 +121,8 @@ Expected<StageStorage> buildStageStorage(const EntrySignature &Sig,
     // (roadmap H7x) `Executor.cpp` links `ClipDistance`/`CullDistance`
     // fragment inputs into the ordinary `Varyings` list by `SystemValue`
     // (they carry no `Location` of their own) the same way any other
-    // varying is.
+    // varying is. (W4 slice 2) `SV_Barycentrics` is a synthetic varying in
+    // that same list, so it is storage-backed too.
     //
     // (roadmap H5h) The one geometry-stage caller (`Executor.cpp`'s
     // `executeDraws`, building a geometry entry's own `gl_in[]`-shaped
@@ -147,7 +148,8 @@ Expected<StageStorage> buildStageStorage(const EntrySignature &Sig,
         (Elt.SystemValue == SignatureSystemValue::ClipDistance ||
          Elt.SystemValue == SignatureSystemValue::CullDistance ||
          Elt.SystemValue == SignatureSystemValue::Position ||
-         Elt.SystemValue == SignatureSystemValue::PointSize);
+         Elt.SystemValue == SignatureSystemValue::PointSize ||
+         Elt.SystemValue == SignatureSystemValue::Barycentrics);
     bool IsGeometryInputVertexArrayMember =
         AllInputSystemValuesAreStorageBacked &&
         Direction == SignatureDirection::Input &&

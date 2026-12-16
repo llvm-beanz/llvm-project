@@ -1286,6 +1286,11 @@ struct FemeVertexArgs {
   void *Reserved[4];
 };
 
+/// Invocation slots per quad in `FemeFragmentArgs::VertexInputs`, and the
+/// first slot holding the original (pre-clip) primitive's vertices.
+constexpr uint32_t FragmentVertexSlotsPerQuad = 6;
+constexpr uint32_t FragmentOriginalVertexSlot = 3;
+
 /// The single argument a compiled fragment-stage entry point takes:
 ///
 /// \code
@@ -1326,13 +1331,17 @@ struct FemeFragmentArgs {
   /// from this struct's own former `Reserved[4]` (now `Reserved[1]`).
   const FemeFragmentPrimitive *Primitives;
   /// (Roadmap L115(b)) Structure-of-arrays storage for each covered
-  /// primitive's own 3 vertices' raw (pre-interpolation) input values, with
-  /// 3 invocation slots per quad (vertex 0/1/2, in that order, i.e.
-  /// invocation index `3 * QuadIndex + VertexIndex`) rather than 4 (one per
-  /// lane) -- addressed with `VertexInputLayout` below, *not* `InputLayout`
+  /// primitive's own vertices' raw (pre-interpolation) input values, with
+  /// `FragmentVertexSlotsPerQuad` (6) invocation slots per quad: slots 0-2
+  /// are the rasterized (post-clip, orientation-normalized) triangle's
+  /// vertices, used by pull-model interpolation; slots 3-5
+  /// (`FragmentOriginalVertexSlot + v`, W4 slice 2) are the original
+  /// pre-clip primitive's vertices in assembly order, read by
+  /// `GetAttributeAtVertex(v)`. Addressed with `VertexInputLayout` below,
+  /// *not* `InputLayout`
   /// above: `feme::graphics::buildStageStorage` bakes each element's own
   /// `ComponentStride`/`RowStride` directly from the invocation count it
-  /// is called with (`QuadCount * 3` here vs. `Inputs`'s own
+  /// is called with (`QuadCount * 6` here vs. `Inputs`'s own
   /// `QuadCount * 4`), so the two storage blocks' layouts are only
   /// identical in which `ElementID`s exist, never in their byte strides --
   /// reusing `InputLayout` to address this block silently computed the
@@ -1346,7 +1355,7 @@ struct FemeFragmentArgs {
   /// (Roadmap L115(b) follow-up) Layout describing `VertexInputs` above --
   /// see that field's own comment for why this must be a distinct table
   /// from `InputLayout`, built from the same signature but against
-  /// `VertexInputs`'s own `QuadCount * 3` invocation count. Null under the
+  /// `VertexInputs`'s own `QuadCount * 6` invocation count. Null under the
   /// same condition as `Primitives`/`VertexInputs`.
   const FemeStageLayout *VertexInputLayout;
   /// (Roadmap L115(b)) Fixed per-sample offsets within a pixel (`{x, y}`

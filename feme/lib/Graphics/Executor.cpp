@@ -601,6 +601,10 @@ struct LinkedVarying {
   uint32_t DestFirstComponent = 0;
 };
 
+/// `LinkedVarying::VSElementID` of the synthetic `SV_Barycentrics` varying,
+/// which no pre-rasterization stage writes.
+constexpr uint32_t SyntheticBarycentricsElementID = ~0u;
+
 /// One post-vertex-shader vertex: clip-space position plus every linked
 /// varying's raw 32-bit words (IEEE-754 bits for a `Float` component,
 /// otherwise the integer value), flattened in `LinkedVarying` order. Used
@@ -869,6 +873,10 @@ struct ScreenTriangle {
   /// bias is disabled.
   float DepthBiasOffset = 0.0f;
   std::array<const uint32_t *, 3> Varyings; // pointer into owning storage
+  /// (W4 slice 2) The original (pre-clip, assembly-order) primitive's raw
+  /// vertex varyings, read by `GetAttributeAtVertex`. Null for a point or
+  /// line expansion, where `Varyings` is used instead.
+  std::array<const uint32_t *, 3> OrigVaryings{};
   bool FrontFacing;
   uint32_t PrimitiveID;
   uint32_t TargetLayer = 0;
@@ -2686,6 +2694,17 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                           VSOut->FirstComponent, FSIn.FirstComponent});
       continue;
     }
+    if (FSIn.SystemValue == SignatureSystemValue::Barycentrics) {
+      // (W4 slice 2) `SV_Barycentrics` has no producer: it is a synthetic
+      // varying the triangle setup below seeds with unit vectors at each
+      // original vertex, so clipping and interpolation treat it exactly
+      // like any other `Float` varying.
+      Varyings.push_back({SyntheticBarycentricsElementID, FSIn.ElementID,
+                          FSIn.ComponentCount, FSIn.RowCount,
+                          SignatureComponentType::Float, FSIn.Interpolation, 0,
+                          FSIn.FirstComponent});
+      continue;
+    }
     if (FSIn.SystemValue != SignatureSystemValue::None)
       continue;
     if (!FSIn.Location)
@@ -3359,6 +3378,19 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
     if (Pipeline.getRasterState().DiscardEnable)
       return Error::success();
 
+    std::optional<size_t> BarycentricsOffset;
+    unsigned BarycentricsCount = 0;
+    {
+      size_t Offset = 0;
+      for (const LinkedVarying &LV : Varyings) {
+        if (LV.VSElementID == SyntheticBarycentricsElementID) {
+          BarycentricsOffset = Offset;
+          BarycentricsCount = std::min(LV.ComponentCount, 3u);
+        }
+        Offset += LV.RowCount * LV.ComponentCount;
+      }
+    }
+
     auto vertexAt = [&](uint32_t Flat) {
       RasterVertex V;
       for (unsigned C = 0; C != 4; ++C)
@@ -3377,8 +3409,12 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       for (const LinkedVarying &LV : Varyings)
         for (uint32_t Row = 0; Row != LV.RowCount; ++Row)
           for (uint32_t C = 0; C != LV.ComponentCount; ++C)
-            V.Varyings.push_back(RasterOut->readRaw(
-                LV.VSElementID, LV.SourceFirstComponent + C, Flat, Row));
+            V.Varyings.push_back(
+                LV.VSElementID == SyntheticBarycentricsElementID
+                    ? 0u
+                    : RasterOut->readRaw(LV.VSElementID,
+                                         LV.SourceFirstComponent + C, Flat,
+                                         Row));
       return V;
     };
 
@@ -4042,6 +4078,22 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       // fragments to clip toward regardless).
       if (isCulledByCullDistance(V, CullDistanceCount))
         continue;
+      // (W4 slice 2) Seed `SV_Barycentrics` with unit vectors in assembly
+      // order, and keep the unclipped vertices' raw varyings for
+      // `GetAttributeAtVertex`.
+      if (BarycentricsOffset)
+        for (unsigned K = 0; K != 3; ++K)
+          for (unsigned C = 0; C != BarycentricsCount; ++C) {
+            float One = C == K ? 1.0f : 0.0f;
+            memcpy(&V[K].Varyings[*BarycentricsOffset + C], &One, 4);
+          }
+      auto OrigBits = std::make_unique<SmallVector<uint32_t, 8>>();
+      for (unsigned K = 0; K != 3; ++K)
+        OrigBits->append(V[K].Varyings.begin(), V[K].Varyings.end());
+      std::array<const uint32_t *, 3> OrigVaryings;
+      for (unsigned K = 0; K != 3; ++K)
+        OrigVaryings[K] = OrigBits->data() + K * V[0].Varyings.size();
+      TriVaryingStore.push_back(std::move(OrigBits));
       std::vector<RasterVertex> Clipped = clipTriangle(
           V, Varyings, !Pipeline.getRasterState().depthClipEnabled(),
           ClipDistanceCount);
@@ -4203,6 +4255,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         size_t Stride = Poly[0]->Varyings.size();
         for (unsigned K = 0; K != 3; ++K)
           ST.Varyings[K] = VaryingBits->data() + K * Stride;
+        ST.OrigVaryings = OrigVaryings;
         ST.FrontFacing = FrontFacing;
         ST.PrimitiveID = Primitive->PrimitiveID;
         ST.TargetLayer = Primitive->TargetLayer;
@@ -5184,7 +5237,8 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         // `FragmentWrapper.cpp`'s own consumer of these fields for the
         // actual interpolation math.
         Expected<StageStorage> FSVertexInputs =
-            buildStageStorage(FSSig, SignatureDirection::Input, QuadCount * 3);
+            buildStageStorage(FSSig, SignatureDirection::Input,
+                              QuadCount * cpu::FragmentVertexSlotsPerQuad);
         if (!FSVertexInputs)
           return FSVertexInputs.takeError();
         std::vector<cpu::FemeFragmentPrimitive> Primitives(QuadCount);
@@ -5196,7 +5250,11 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             Prim.VertexPositionXY[V][0] = Tri.Pos[V][0];
             Prim.VertexPositionXY[V][1] = Tri.Pos[V][1];
             Prim.VertexInvW[V] = Tri.InvW[V];
-            uint32_t Invocation = Q * 3 + V;
+            uint32_t Invocation = Q * cpu::FragmentVertexSlotsPerQuad + V;
+            uint32_t OrigInvocation = Q * cpu::FragmentVertexSlotsPerQuad +
+                                      cpu::FragmentOriginalVertexSlot + V;
+            const uint32_t *Orig =
+                Tri.OrigVaryings[V] ? Tri.OrigVaryings[V] : Tri.Varyings[V];
             size_t Idx = 0;
             for (const LinkedVarying &LV : Varyings) {
               for (uint32_t Row = 0; Row != LV.RowCount; ++Row) {
@@ -5205,6 +5263,9 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                                            LV.DestFirstComponent + C,
                                            Invocation, Tri.Varyings[V][Idx],
                                            Row);
+                  FSVertexInputs->writeRaw(LV.FSElementID,
+                                           LV.DestFirstComponent + C,
+                                           OrigInvocation, Orig[Idx], Row);
                 }
               }
             }
@@ -5219,7 +5280,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         cpu::FemeStageLayout FSInLayout = FSInput->layout();
         cpu::FemeStageLayout FSOutLayout = FSOutput->layout();
         // (Roadmap L115(b) follow-up) `FSVertexInputs` above was built
-        // with `QuadCount * 3` invocations, not `FSInput`'s own
+        // with `QuadCount * 6` invocations, not `FSInput`'s own
         // `QuadCount * 4` -- its own `FemeStageElement::ComponentStride`/
         // `RowStride` (baked from that invocation count by
         // `buildStageStorage`) are therefore genuinely different from
