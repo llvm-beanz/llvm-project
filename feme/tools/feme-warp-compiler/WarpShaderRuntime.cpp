@@ -2503,6 +2503,10 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
     Object->Depth.WriteEnable = Desc->DepthEnable && Desc->DepthWrite;
     Object->Depth.Compare = static_cast<CompareOp>(Desc->DepthFunc - 1);
     Object->Depth.SinglePrecisionUnorm = true;
+    // WARP ignores the bounds test unless the depth or stencil test is on.
+    Object->Depth.BoundsTestEnable = Desc->DepthBoundsTestEnable &&
+                                     (Desc->DepthEnable || Desc->StencilEnable);
+    Object->Depth.Direct3DBounds = true;
     Object->Stencil.TestEnable =
         Desc->StencilEnable &&
         graphicsDepthHasStencil(Desc->DepthStencilFormat);
@@ -2790,6 +2794,8 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   }
   Stencil.Front.Reference = static_cast<std::uint8_t>(Desc->StencilRef);
   Stencil.Back.Reference = static_cast<std::uint8_t>(Desc->StencilRef);
+  Depth.MinDepthBounds = Desc->DepthBounds[0];
+  Depth.MaxDepthBounds = Desc->DepthBounds[1];
   // Unbound slots stay in place so targets keep their output locations.
   std::uint32_t TargetCount = HasTarget ? Object.TargetCount : 0;
   std::vector<AttachmentFormat> Formats;

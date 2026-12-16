@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 34;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 35;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -239,6 +239,9 @@ struct FeMeWarpGraphicsPipelineDesc {
   const struct FeMeWarpStreamOutputEntry *StreamOutputEntries = nullptr;
   std::uint32_t StreamOutputStrides[4] = {};
   std::uint32_t RasterizedStream = 0;
+  /// With a depth-stencil target, samples whose stored depth lies outside
+  /// the draw's DepthBounds write neither color nor depth, like stock WARP.
+  std::uint32_t DepthBoundsTestEnable = 0;
 };
 
 /// One stream-output declaration entry, writing ComponentCount dwords of
@@ -385,6 +388,8 @@ struct FeMeWarpDrawDesc {
   std::int8_t SamplePositions[4 * FeMeWarpMaxSamplePositions][2] = {};
   /// Optional counters the draw adds its query statistics into.
   FeMeWarpGraphicsStatistics *Statistics = nullptr;
+  /// OMSetDepthBounds' minimum and maximum, unvalidated.
+  float DepthBounds[2] = {0.0f, 1.0f};
 };
 /// Borrowed buffer storage; namespaces 1/2/3 are SRV/UAV/CBV.
 /// Kind 0 is raw, kind 1 is structured and kind 2 is typed.

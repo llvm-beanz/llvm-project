@@ -277,7 +277,6 @@ const OwnedOption OwnedOptions[] = {
     {"OPTIONS.ROVsSupported", 0},
     {"OPTIONS.ConservativeRasterizationTier", 0},
     {"OPTIONS.StandardSwizzle64KBSupported", 0},
-    {"OPTIONS2.DepthBoundsTestSupported", 0},
     {"OPTIONS3.ViewInstancingTier", 0},
     {"OPTIONS4.MSAA64KBAlignedTextureSupported", 0},
     {"OPTIONS6.AdditionalShadingRatesSupported", 0},

@@ -382,6 +382,13 @@ struct DepthState {
   /// 2^24 - 1 rounded half to even, like D3D12 WARP, instead of the exact
   /// product rounded to nearest.
   bool SinglePrecisionUnorm = false;
+  /// D3D12 WARP's depth bounds test instead of Vulkan's: the bounds are
+  /// quantized to a fixed-point attachment's grid (NaN converting to zero),
+  /// the depth comparison only selects the stencil op, and the bounds
+  /// result alone gates the color and depth writes. With the depth test
+  /// disabled, an out-of-bounds sample that passes the stencil test keeps
+  /// its stencil value.
+  bool Direct3DBounds = false;
 };
 
 /// How a line primitive's width is turned into covered pixels, matching

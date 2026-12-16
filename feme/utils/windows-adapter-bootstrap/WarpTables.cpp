@@ -2907,7 +2907,6 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   if ((!HasDepth && (Depth->Desc.DepthEnable || Depth->Desc.StencilEnable ||
                      Raster->Desc.DepthBias || Raster->Desc.DepthBiasClamp ||
                      Raster->Desc.SlopeScaledDepthBias)) ||
-      Depth->Desc.DepthBoundsTestEnable ||
       Raster->Desc.ConservativeRasterizationMode !=
           D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_OFF)
     return E_NOTIMPL;
@@ -3062,6 +3061,7 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       Out.DepthWrite =
           State.DepthWriteMask == D3D12DDI_DEPTH_WRITE_MASK_ALL ? 1 : 0;
       Out.DepthFunc = State.DepthFunc;
+      Out.DepthBoundsTestEnable = State.DepthBoundsTestEnable != FALSE;
       Out.StencilEnable = State.StencilEnable != FALSE;
       Out.StencilReadMask = State.FrontFaceStencilReadMask;
       Out.StencilWriteMask = State.FrontFaceStencilWriteMask;
@@ -3701,6 +3701,8 @@ struct GraphicsBindings {
   bool HasDepth = false;
   RenderTargetBinding Depth{};
   UINT StencilRef = 0;
+  // OMSetDepthBounds' values; the runtime initializes each list to [0, 1].
+  float DepthBounds[2] = {0.0f, 1.0f};
   std::array<D3D12DDI_STREAM_OUTPUT_BUFFER_VIEW, 4> StreamOutput{};
   // SetSamplePositions' pattern; a zero count keeps the pipeline's.
   UINT SamplePositionCount = 0;
@@ -6757,6 +6759,15 @@ void APIENTRY setFrontAndBackStencil(D3D12DDI_HCOMMANDLIST List, UINT Front,
   setStencil(List, Front);
 }
 
+// Like stock, the bounds are stored unvalidated.
+void APIENTRY setDepthBounds(D3D12DDI_HCOMMANDLIST List, FLOAT Min, FLOAT Max) {
+  auto *State = graphicsList(List, Min == 0.0f && Max == 1.0f);
+  if (!State)
+    return;
+  State->Graphics.DepthBounds[0] = Min;
+  State->Graphics.DepthBounds[1] = Max;
+}
+
 // The dynamic depth bias and strip cut only apply to pipelines created with
 // the matching dynamic flags, which pipeline creation refuses; the runtime's
 // list initialization reaches these DDIs regardless.
@@ -7795,6 +7806,8 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     Desc.DepthStencilReadOnly = Depth.ReadOnly;
     Desc.StencilRef = Bindings.StencilRef;
     Desc.DepthStencilSampleCount = Depth.Samples;
+    Desc.DepthBounds[0] = Bindings.DepthBounds[0];
+    Desc.DepthBounds[1] = Bindings.DepthBounds[1];
   }
   Desc.SamplePositionCount = Bindings.SamplePositionCount;
   Desc.SamplePositionPixels = Bindings.SamplePositionPixels;
@@ -8906,6 +8919,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnOmSetBlendFactor = setBlend;
     Table.pfnOmSetStencilRef = setStencil;
     Table.pfnOmSetFrontAndBackStencilRef = setFrontAndBackStencil;
+    Table.pfnOMSetDepthBounds = setDepthBounds;
     Table.pfnRSSetDepthBias = setDepthBias;
     Table.pfnIASetIndexBufferStripCutValue = setStripCut;
     Table.pfnSetSamplePositions = setSamplePositions;
@@ -8976,6 +8990,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnOmSetStencilRef = BundleLogged<setStencil>::call;
       Table.pfnOmSetFrontAndBackStencilRef =
           BundleLogged<setFrontAndBackStencil>::call;
+      Table.pfnOMSetDepthBounds = BundleLogged<setDepthBounds>::call;
       Table.pfnRSSetDepthBias = setDepthBias;
       Table.pfnIASetIndexBufferStripCutValue = setStripCut;
       Table.pfnIASetIndexBuffer = bundleSetIndexBuffer;

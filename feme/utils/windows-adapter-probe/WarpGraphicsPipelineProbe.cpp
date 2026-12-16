@@ -72,6 +72,11 @@ bool isGraphicsCorpusMode(const wchar_t *Mode);
 HRESULT exerciseGraphicsCorpus(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                                const wchar_t *Mode, const wchar_t *Prefix);
 bool isGraphicsShaderModelMode(const wchar_t *Mode);
+bool isGraphicsRasterFeaturesMode(const wchar_t *Mode);
+HRESULT exerciseGraphicsRasterFeatures(ID3D12Device *Device,
+                                       ID3D12CommandQueue *Queue,
+                                       const wchar_t *Mode,
+                                       const wchar_t *Prefix);
 HRESULT exerciseGraphicsShaderModel(ID3D12Device *Device,
                                     ID3D12CommandQueue *Queue,
                                     const wchar_t *Mode, const wchar_t *Prefix);
@@ -1479,6 +1484,9 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
     Result = exerciseGraphicsCorpus(Device, Ctx.Queue.Get(), Mode, Prefix);
   else if (isGraphicsShaderModelMode(Mode))
     Result = exerciseGraphicsShaderModel(Device, Ctx.Queue.Get(), Mode, Prefix);
+  else if (isGraphicsRasterFeaturesMode(Mode))
+    Result =
+        exerciseGraphicsRasterFeatures(Device, Ctx.Queue.Get(), Mode, Prefix);
   else
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))

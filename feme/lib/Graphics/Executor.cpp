@@ -1335,14 +1335,37 @@ testDepthStencil(const DepthState &Depth, const StencilState &Stencil,
   // (`Za` in the spec's own terms), not the incoming fragment's own
   // `NewDepth`, against `[MinDepthBounds, MaxDepthBounds]`. Failing it
   // discards the fragment outright, with no stencil/depth write of any
-  // kind, exactly like every other reject below.
+  // kind, exactly like every other reject below. `Direct3DBounds` instead
+  // keeps the sample through the stencil test; see `DepthState`.
+  bool BoundsPass = true;
   if (Depth.BoundsTestEnable) {
     Expected<float> StoredDepth =
         readDepth(DepthAttachment, SampleCount, PX, PY, Sample);
     if (!StoredDepth)
       return StoredDepth.takeError();
-    if (*StoredDepth < Depth.MinDepthBounds ||
-        *StoredDepth > Depth.MaxDepthBounds)
+    float Min = Depth.MinDepthBounds, Max = Depth.MaxDepthBounds;
+    // WARP reads a NaN bound as zero and compares fixed-point depth as
+    // integers against bounds converted like stored depth.
+    if (Depth.Direct3DBounds) {
+      bool Fixed =
+          DepthAttachment.Format != cpu::ResourceFormat::D32_FLOAT &&
+          DepthAttachment.Format != cpu::ResourceFormat::D32_FLOAT_S8X24_UINT;
+      for (float *Bound : {&Min, &Max}) {
+        if (std::isnan(*Bound))
+          *Bound = 0.0f;
+        if (!Fixed)
+          continue;
+        Expected<float> Quantized = quantizeDepthForFormat(
+            DepthAttachment.Format, *Bound, Depth.SinglePrecisionUnorm);
+        if (!Quantized)
+          return Quantized.takeError();
+        *Bound = *Quantized;
+      }
+    }
+    BoundsPass = Depth.Direct3DBounds
+                     ? *StoredDepth >= Min && *StoredDepth <= Max
+                     : !(*StoredDepth < Min || *StoredDepth > Max);
+    if (!BoundsPass && !Depth.Direct3DBounds)
       return false;
   }
   StencilFaceState Face = FrontFacing ? Stencil.Front : Stencil.Back;
@@ -1391,6 +1414,23 @@ testDepthStencil(const DepthState &Depth, const StencilState &Stencil,
     if (!NewDepthQuantized)
       return NewDepthQuantized.takeError();
     DepthPass = compareOp(Depth.Compare, *NewDepthQuantized, *OldDepth);
+  }
+
+  // WARP with the bounds test on: the depth comparison only selects the
+  // stencil op, and the bounds result alone decides the color and depth
+  // write. With the depth test off, an out-of-bounds sample that passes
+  // the stencil test keeps its stencil value.
+  if (Depth.BoundsTestEnable && Depth.Direct3DBounds) {
+    if (Stencil.TestEnable && (Depth.TestEnable || BoundsPass))
+      if (Error E = applyFace(DepthPass ? Face.PassOp : Face.DepthFailOp))
+        return std::move(E);
+    if (!BoundsPass)
+      return false;
+    if (Depth.TestEnable && Depth.WriteEnable)
+      if (Error E = writeDepth(DepthAttachment, SampleCount, PX, PY, Sample,
+                               NewDepth, Depth.SinglePrecisionUnorm))
+        return std::move(E);
+    return true;
   }
 
   if (!DepthPass) {

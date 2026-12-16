@@ -470,6 +470,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsMSAAProbe.cpp
   ../windows-adapter-probe/WarpGraphicsGeometryProbe.cpp
   ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsRasterFeaturesProbe.cpp
   ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
   ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
   ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
@@ -567,6 +568,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsMSAAProbe.cpp
     ../windows-adapter-probe/WarpGraphicsGeometryProbe.cpp
     ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsRasterFeaturesProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsRasterFeaturesProbe.cpp
     ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
     ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
     ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
@@ -1719,6 +1722,13 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${sm_mode}_source GraphicsShaderModel.hlsl)
       set(graphics_pipeline_${sm_mode}_model 6_5)
     endforeach()
+    # The raster-feature modes check group C of the W4 acceptance list.
+    set(graphics_raster_feature_modes depth-bounds)
+    foreach(feature_mode IN LISTS graphics_raster_feature_modes)
+      set(graphics_pipeline_${feature_mode}_source GraphicsRasterFeatures.hlsl)
+      set(graphics_pipeline_${feature_mode}_model 6_5)
+    endforeach()
+    set(graphics_pipeline_depth-bounds_entries DepthVS ColorPS)
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)
@@ -1735,7 +1745,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         ${graphics_geometry_modes} ${graphics_tessellation_modes}
         ${graphics_query_modes} ${graphics_indirect_modes}
         ${graphics_cache_modes} ${graphics_input_modes} caps ddi-caps corpus
-        ${graphics_shader_model_modes} ${graphics_sm65_modes})
+        ${graphics_shader_model_modes} ${graphics_sm65_modes}
+        ${graphics_raster_feature_modes})
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")

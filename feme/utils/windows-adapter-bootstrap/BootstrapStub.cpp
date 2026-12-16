@@ -1378,6 +1378,9 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     Options
         ->VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation =
         TRUE;
+    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0025))
+      static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0025 *>(Args->pData)
+          ->DepthBoundsTestSupported = TRUE;
     if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0027))
       static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0027 *>(Args->pData)
           ->ProgrammableSamplePositionsTier =
