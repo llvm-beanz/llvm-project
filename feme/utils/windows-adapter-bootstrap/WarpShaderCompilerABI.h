@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 33;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 34;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -276,6 +276,23 @@ struct FeMeWarpStreamOutputStatistics {
   std::uint64_t PrimitivesStorageNeeded = 0;
 };
 
+/// Graphics query counters a draw adds into: the pipeline statistics in
+/// D3D12_QUERY_DATA_PIPELINE_STATISTICS order without CSInvocations, then
+/// the samples that passed every per-sample test, for occlusion queries.
+struct FeMeWarpGraphicsStatistics {
+  std::uint64_t IAVertices = 0;
+  std::uint64_t IAPrimitives = 0;
+  std::uint64_t VSInvocations = 0;
+  std::uint64_t GSInvocations = 0;
+  std::uint64_t GSPrimitives = 0;
+  std::uint64_t CInvocations = 0;
+  std::uint64_t CPrimitives = 0;
+  std::uint64_t PSInvocations = 0;
+  std::uint64_t HSInvocations = 0;
+  std::uint64_t DSInvocations = 0;
+  std::uint64_t PassedSamples = 0;
+};
+
 /// Borrowed vertex buffer storage, already clipped to the bound view size.
 struct FeMeWarpVertexBufferView {
   const void *Data = nullptr;
@@ -366,6 +383,8 @@ struct FeMeWarpDrawDesc {
   std::uint32_t SamplePositionCount = 0;
   std::uint32_t SamplePositionPixels = 0;
   std::int8_t SamplePositions[4 * FeMeWarpMaxSamplePositions][2] = {};
+  /// Optional counters the draw adds its query statistics into.
+  FeMeWarpGraphicsStatistics *Statistics = nullptr;
 };
 /// Borrowed buffer storage; namespaces 1/2/3 are SRV/UAV/CBV.
 /// Kind 0 is raw, kind 1 is structured and kind 2 is typed.

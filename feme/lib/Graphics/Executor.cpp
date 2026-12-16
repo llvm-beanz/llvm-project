@@ -3277,6 +3277,23 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               ? (AbsPointIndices.empty() ? RasterOutRef.InvocationCount
                                          : AbsPointIndices.size())
               : AbsTriIndices.size() + AbsLineIndices.size();
+    // D3D's clipper drops a primitive wholly outside one of the view
+    // volume's x or y planes before setup, even within the guard band, so
+    // it never counts as a clipper output primitive.
+    auto CountsAsClipped = [&](std::initializer_list<const RasterVertex *> Vs) {
+      if (!D3DRaster)
+        return true;
+      for (unsigned Axis = 0; Axis != 2; ++Axis) {
+        bool AllAbove = true, AllBelow = true;
+        for (const RasterVertex *V : Vs) {
+          AllAbove &= V->Clip[Axis] > V->Clip[3];
+          AllBelow &= V->Clip[Axis] < -V->Clip[3];
+        }
+        if (AllAbove || AllBelow)
+          return false;
+      }
+      return true;
+    };
 
     // (roadmap H21d, widened by roadmap L238) No `VSPosition` means the
     // last pre-rasterization stage never wrote `SV_Position`/
@@ -3995,7 +4012,8 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       // triangles for an `N`-vertex polygon, 0 if fully clipped away) --
       // counted here, before the backface-cull test below, since culling
       // is Vulkan's own separate downstream stage.
-      if (Draw.Stats && Clipped.size() >= 3)
+      if (Draw.Stats && Clipped.size() >= 3 &&
+          CountsAsClipped({&V[0], &V[1], &V[2]}))
         Draw.Stats->ClippingPrimitives += Clipped.size() - 2;
       for (size_t I = 1; I + 1 < Clipped.size(); ++I) {
         std::array<const RasterVertex *, 3> Poly = {&Clipped[0], &Clipped[I],
@@ -4188,7 +4206,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         if (!pointPassesDepthClip(
                 V, !Pipeline.getRasterState().depthClipEnabled()))
           continue;
-        if (Draw.Stats)
+        if (Draw.Stats && CountsAsClipped({&V}))
           ++Draw.Stats->ClippingPrimitives;
         std::array<float, 2> P;
         float InvW, Depth;
@@ -4231,7 +4249,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                                !Pipeline.getRasterState().depthClipEnabled());
         if (!ClippedLine)
           continue;
-        if (Draw.Stats)
+        if (Draw.Stats && CountsAsClipped({&V0, &V1}))
           ++Draw.Stats->ClippingPrimitives;
         V0 = (*ClippedLine)[0];
         V1 = (*ClippedLine)[1];
@@ -4553,6 +4571,13 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             }
             if (!AnyCovered)
               continue;
+            // D3D counts pixel shader invocations over each primitive's
+            // covered quads before depth, stencil or discard, and per pixel
+            // even when the shader runs per sample. Only an explicit
+            // [earlydepthstencil] shader counts after the early test, below.
+            if (D3DRaster && Draw.Stats && Pipeline.hasFragmentStage() &&
+                !FSExplicitEarlyFragmentTests)
+              Draw.Stats->FragmentShaderInvocations += 4;
 
             for (unsigned Lane = 0; Lane != 4; ++Lane) {
               float B0 = Quad.Bary0[Lane], B1 = Quad.Bary1[Lane],
@@ -4704,6 +4729,9 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             Inv.SideEffectMask = Quad.Coverage;
             if (Quad.Coverage == 0)
               continue;
+            if (D3DRaster && Draw.Stats && Pipeline.hasFragmentStage() &&
+                FSExplicitEarlyFragmentTests)
+              Draw.Stats->FragmentShaderInvocations += 4;
 
             QuadInvocations.push_back(Inv);
             Quads.push_back(Quad);
@@ -5223,7 +5251,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         // GPUs count helper-invocation lanes too -- the Vulkan spec
         // explicitly permits this), once per `PassSample` when sample
         // shading re-invokes the shader per covered sample.
-        if (Draw.Stats)
+        if (Draw.Stats && !D3DRaster)
           Draw.Stats->FragmentShaderInvocations +=
               static_cast<uint64_t>(QuadCount) * 4;
 
@@ -6662,9 +6690,19 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       if (Draw.Stats) {
         uint64_t TotalPatches =
             static_cast<uint64_t>(PatchesPerInstance) * Cmd.InstanceCount;
+        // D3D shades every vertex of every tessellated primitive, without
+        // reuse between primitives sharing a domain point.
+        uint64_t DomainInvocations = TotalPoints;
+        if (Pipeline.getDirect3DRasterization()) {
+          DomainInvocations = 0;
+          for (const PatchPipelineResult &Patch : Patches)
+            DomainInvocations += Patch.Tessellated.Indices.empty()
+                                     ? Patch.Tessellated.Points.size()
+                                     : Patch.Tessellated.Indices.size();
+        }
         Draw.Stats->InputAssemblyPrimitives += TotalPatches;
         Draw.Stats->TessControlShaderPatches += TotalPatches;
-        Draw.Stats->TessEvalShaderInvocations += TotalPoints;
+        Draw.Stats->TessEvalShaderInvocations += DomainInvocations;
       }
 
       Expected<StageStorage> Flat = buildStageStorage(

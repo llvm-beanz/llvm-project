@@ -5409,8 +5409,9 @@ The controls cover overlapping intervals, 30-thread groups with partial waves,
 count-buffer indirect work, zero dispatches, unpredicated query commands,
 list-boundary predicate reset, full result bytes, partial resolves, guards,
 unchanged arguments, replay and held lifetime. Owned heap/list/allocator/root/PSO
-release remains hardening rather than a public lifetime guarantee. Graphics
-statistics and other query classes remain open.
+release remains hardening rather than a public lifetime guarantee. W3 slice 8
+adds the graphics counters; see the roadmap's "W3 graphics queries and
+predication".
 
 Completed pipeline-statistics slots additionally resolve on a distinct direct
 queue after an explicit producer signal/consumer wait. The producer gate holds
@@ -5428,8 +5429,8 @@ intervals on direct lists. Recorded intervals and initialized slots retain their
 query type; begin/end mismatches and incompatible resolved slot types fail
 explicitly. The admitted headless stream has no raster commands, so its sample
 counter remains zero even when compute invocations occur. Binary results convert
-the interval's sample count to zero or one. Nonzero sample accumulation must be
-connected to W3 raster execution, not inferred from compute invocation counts.
+the interval's sample count to zero or one. W3 slice 8 accumulates nonzero
+sample counts from graphics draws, never from compute invocation counts.
 Sixteen owned/reference normal/held same-queue and direct-queue handoff controls
 cover nested intervals, predicated/direct/indirect compute, exact UINT64 payloads
 and every guard byte, the independent 420-invocation atomic oracle, replay and

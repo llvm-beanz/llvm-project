@@ -5266,7 +5266,7 @@ Scoping rules applied:
 | d5 | Predication `EQUAL_ZERO`/`NOT_EQUAL_ZERO` on a 64-bit value (Context.cpp:8995-9022), applied to Dispatch, DispatchIndirect, ExecuteIndirect, copies, UAV clears, GPU descriptor copies and `ResolveQueryData` (Context.cpp:3011-3122, 5089-5826, 6530-6565, 6911-6943, 8930-8979, 9990) | Covered: dispatch, indirect, buffer copies and UAV clears (`predication_scope`, `image_uav_clear_scope`); `CopyResource`/`CopyTextureRegion` suppression and execution (`os-routed-warp-compiler-{owned,reference}-predicated-texture-copies`). Documented deviation: stock WARP predicates `ResolveQueryData`, but the public contract says query resolves are not predicated, so FeMe keeps them unpredicated (existing stock-deviation controls) |
 | d6 | `ExecuteIndirect` with DISPATCH, CONSTANT and root CBV/SRV/UAV arguments plus count buffer (Device.cpp:10390-10428; CommandList.cpp:1916-1937) | Covered |
 | d7 | Fence create/signal/wait on queues and CPU; shared and native fences (Device.cpp:7704-7925; CommandQueue.cpp:1587-1605) | Covered. CPU/queue waits, ANY/ALL and same-process sharing (`public_fence_event_scope`); cross-process `SHARED` and `SHARED_CROSS_ADAPTER` fences on owned, stock and mixed routes with exact monotonic values, queue and CPU signal/wait both ways, ANY/ALL, 100 ms wait timeouts, a guarded copy held behind an unreached value, and child removal driving the shared fence to UINT64_MAX while the parent stays live (`public_shared_fence_scope`, `*-shared-fence-process-*`); removal wakes CPU-only fence events, then fences stay UINT64_MAX, Signal/Wait return S_OK, new registrations complete at once and `CreateFence` returns `DXGI_ERROR_DEVICE_REMOVED`, matching stock (`public_explicit_removal_scope`) |
-| d8 | Graphics queries/statistics and draw indirect arguments | Deferred: W3 |
+| d8 | Graphics queries/statistics and draw indirect arguments | Covered for queries and statistics by W3 rows E1, E2 and B9 ([W3 graphics queries and predication](#w3-graphics-queries-and-predication)); indirect draw arguments remain W3 row B7 |
 
 **Remaining work:** none for W2. Every row, including c12, is Covered or
 Deferred, and W2 is closed (2026-12-15). The DDI-gated items (a2, a7, and the
@@ -5713,8 +5713,8 @@ DXBC stream output needed raising for DXIL ops 51-53 (`ibfe`, `ubfe` and
 
 Known gaps:
 - D3D12 has no SO overflow predicate, so there is nothing to cover.
-- GS invocation and primitive counts are pipeline statistics (E2), which are
-  still open.
+- GS invocation and primitive counts are pipeline statistics (E2), covered
+  by slice 8 ([W3 graphics queries and predication](#w3-graphics-queries-and-predication)).
 - Stock dereferences a null `BufferFilledSizeLocation`. FeMe writes from
   offset 0 and skips the write-back instead; no test relies on it.
 
@@ -5789,6 +5789,76 @@ passed:
   `-tessellation-domains-dxbc` and `-patch-topologies-dxbc`.
 A deliberate break that rotated each clockwise triangle's vertices (same
 winding, different order) failed both owned `-tessellation-domains` tests.
+
+### W3 graphics queries and predication
+
+Slice 8 connects OCCLUSION, BINARY_OCCLUSION and PIPELINE_STATISTICS heaps
+to graphics draws. Bridge ABI v34 adds an optional `Statistics` accumulator
+to each draw. The queue passes it only while an occlusion or statistics
+interval is open, so other draws pay nothing. Each statistics slot keeps
+every counter at Begin and resolves the full
+`D3D12_QUERY_DATA_PIPELINE_STATISTICS` interval. CSInvocations keeps the W2
+compute counter. Tests: `os-routed-warp-compiler-owned-graphics-occlusion-queries`,
+`-pipeline-statistics` and `-predicated-draws`. Each has a `-reference-`
+twin that runs the same probe and analytic oracles on stock WARP, and both
+pass. The stock behaviour below was observed with those twins.
+
+- **Occlusion (E1).** Queries count samples that pass every per-sample test,
+  and that count is exact. Discard, SV_Coverage, a 0x6 sample mask,
+  sample-rate shading and failing depth or stencil remove samples. Depth-only
+  passes with a null pixel shader count, and a pixel shader's SV_Depth is
+  the depth tested. Clipped geometry counts only its visible samples; culled
+  geometry counts nothing. Intervals span several overlapping draws and
+  instances. Separate command lists resolve slots that earlier lists ended,
+  and slots are reused after a resolve. A binary result is 0 or 1.
+- **Input assembly and vertex shading (E2).** IAVertices is the vertex or
+  index count of every instance. IAPrimitives counts the primitives each
+  topology assembles (one per patch for patch lists), and drops primitives
+  that contain a strip cut. Lists resume after the cut; strips drop every
+  window that contains it. Unused trailing vertices are not counted.
+  VSInvocations follows stock's vertex cache: each assembled primitive
+  queues its vertices into a 512-entry batch, which is flushed before a
+  primitive that does not fit and at the end of each instance. The shader
+  runs once per distinct index value (positions for non-indexed draws) in a
+  batch, and an index past the bound view reads as 0. The runtime reproduces
+  that model, including the eight-entry triangle-strip-adjacency queue,
+  because the executor shades a different vertex set.
+- **Clipper and pixel shader (E2).** CInvocations counts every primitive
+  entering the clipper. CPrimitives omits a primitive wholly outside one
+  viewport x or y plane (despite the guard band) or rejected by the far
+  plane. A triangle clipped by the near plane contributes its fan, and
+  back-face-culled triangles still count. PSInvocations counts 4 per
+  covered 2x2 quad per primitive, so quads shared by two triangles count
+  twice. A pixel shader without `[earlydepthstencil]` counts before depth,
+  stencil, discard and coverage, so depth-failing draws still count. An
+  `[earlydepthstencil]` shader counts after the early test. At MSAA, the
+  count is per pixel even with sample-rate shading. A null pixel shader
+  counts 0.
+- **GS and tessellation (E2).** GSInvocations is input primitives times GS
+  instances and GSPrimitives the emitted primitives; a GS that emits nothing
+  reports 0. HSInvocations counts patches. DSInvocations is the
+  tessellator's de-indexed output, three per triangle with no reuse (18 for
+  an integer factor-2 triangle patch).
+- **Predicated graphics (B9).** DrawInstanced, DrawIndexedInstanced,
+  ClearRenderTargetView, ClearDepthStencilView and ResolveSubresource honour
+  EQUAL_ZERO and NOT_EQUAL_ZERO predicates on zero, one and two. That
+  includes occlusion culling: a predicate resolved from an occlusion or
+  binary-occlusion query skips the draw it guards. Query commands, including
+  ResolveQueryData, stay unpredicated as in W2. Indirect draws do not exist
+  yet; they will honour predication when B7 adds them.
+
+Not covered:
+- PIPELINE_STATISTICS1 (AS and MS invocations) is in DDI 0072 but needs mesh
+  shaders; it belongs to W4.
+- Query results for bundle draws belong to slice 9 (bundles).
+- A draw that the runtime skips (no viewport and no stream output, or no
+  bound target on a targeted pipeline) adds no statistics. Stock still
+  counts its input assembly; no test relies on that.
+
+With every counter wired but the vertex batch raised from 512 to 4096
+entries, the owned `-pipeline-statistics` test failed its `batches` case
+while the reference twin passed. Before the counters were connected, every
+owned case reported zero.
 ### W3 finite acceptance list (from stock WARP)
 
 Like the W2 list, this bounds W3 by what the stock WARP user-mode driver
@@ -5822,7 +5892,7 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 | B6 | `DrawInstanced` and `DrawIndexedInstanced` with start vertex/index, base vertex and start instance (CommandList.cpp:75-128) | Covered (slice 1 and slice 1b, [W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage)): `DrawInstanced` and `DrawIndexedInstanced` with start vertex/index, negative and non-negative base vertex and start instance, matching stock SV_VertexID/SV_InstanceID numbering for both draw kinds (`os-routed-warp-compiler-owned-graphics-topologies` and `-first-triangle`, with `-reference-` controls) |
 | B7 | `ExecuteIndirect` DRAW, DRAW_INDEXED, VERTEX_BUFFER_VIEW and INDEX_BUFFER_VIEW arguments with count buffers (CommandList.cpp:1916-1929; Draw.cpp:3406-3421) | Gap |
 | B8 | Bundles that record and inherit graphics state (CommandQueue.cpp:309-510) | Gap |
-| B9 | Draws and indirect draws honor predication (Draw.cpp:2487, 3174, 3420-3421) | Gap |
+| B9 | Draws and indirect draws honor predication (Draw.cpp:2487, 3174, 3420-3421) | Covered (slice 8, [W3 graphics queries and predication](#w3-graphics-queries-and-predication)): DrawInstanced and DrawIndexedInstanced, plus render-target and depth clears and ResolveSubresource, under EQUAL_ZERO and NOT_EQUAL_ZERO, including occlusion culling from resolved occlusion and binary-occlusion queries (`os-routed-warp-compiler-owned-graphics-predicated-draws`, with a `-reference-` twin). Indirect draws inherit the same skip when B7 adds them |
 | B10 | `SetSamplePositions`, programmable sample positions tier 2 (CommandList.cpp:547-563; Adapter.cpp:3730-3740) | Covered (slice 5, [W3 multisampling](#w3-multisampling)): one-pixel and 2x2 patterns (`-graphics-sample-positions`, plus the owned-only `-graphics-sample-positions-programmable`, because stock miscovers most patterns) |
 | B11 | `OMSetDepthBounds` (CommandList.cpp:526-546) | Deferred: W4 (depth bounds) |
 | C1 | Rasterization: viewport transform, clipping, top-left fill rules, culling and depth clip/clamp (DeviceFunctions.cpp:552-555, 755-765) | Covered (slices 1, 2 and 4, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): viewport transform, clipping, scissor, depth clip and clamp, cull and front-face settings and wireframe; top-left rule with fractional vertices at 8-bit subpixel precision, a watertight mesh, degenerate and NaN or infinite triangles (dropped), one-pixel points, clip-space w < 0 and very large triangles (`os-routed-warp-compiler-{owned,reference}-graphics-raster-rules`, `-cull-fill`) |
@@ -5839,8 +5909,8 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 | D2 | MSAA quality levels (one level for supported formats at 2x/4x/8x/16x, typeless formats inherit from cast formats) and MULTISAMPLE_RENDERTARGET/LOAD/RESOLVE bits (Device.cpp:4321-4380) | Covered (slice 5, `-graphics-msaa-format-support`) |
 | D3 | D16, D24S8, D32 and D32S8X24 DSVs, including read-only depth/stencil DSV flags and typeless SRV aliases (Device.cpp:2871-2878, 4053-4165) | Covered (slice 2, [W3 depth and stencil](#w3-depth-and-stencil)): owned depth-stencil resources and DSVs of all four formats, typed and created as R16/R24G8/R32/R32G8X24_TYPELESS, with mips and 2D arrays; R16_UNORM, R24_UNORM_X8_TYPELESS, X24_TYPELESS_G8_UINT, R32_FLOAT, R32_FLOAT_X8X24_TYPELESS and X32_TYPELESS_G8X24_UINT SRVs sampling the stored planes; per-plane `CopyTextureRegion` readback; stock UNORM quantization and float32 D32 storage; READ_ONLY_DEPTH and READ_ONLY_STENCIL DSVs while a pixel shader samples the same resource. 1D and multisample DSVs return E_NOTIMPL |
 | D4 | Rendering to every stock render-target format, with correct conversion, sRGB and blending | Covered (slice 3, [W3 blending and render targets](#w3-blending-and-render-targets)): clear and draw conversion with readback for every claimed format (`os-routed-warp-compiler-{owned,reference}-graphics-rt-formats`), plus per-format blending including linear-space sRGB (`-graphics-blend`). Remaining: video render-target formats, and R9G9B9E5 and A4B4G4R4, whose public render-target support the runtime withholds from FeMe |
-| E1 | Occlusion and binary-occlusion queries (Query.cpp:1054-1090, 1190-1202) | Gap |
-| E2 | Pipeline-statistics queries: IA vertices/primitives, VS/HS/DS/GS/PS invocations, clipper invocations/primitives (Query.cpp:1108-1133, 1204-1235) | Gap |
+| E1 | Occlusion and binary-occlusion queries (Query.cpp:1054-1090, 1190-1202) | Covered (slice 8, [W3 graphics queries and predication](#w3-graphics-queries-and-predication)): exact per-sample counts with discard, SV_Coverage, sample masks, sample-rate shading, depth and stencil tests, depth-only passes, clipping and culling, across draws, instances and command lists (`os-routed-warp-compiler-owned-graphics-occlusion-queries`, with a `-reference-` twin). Bundle draws belong to slice 9 |
+| E2 | Pipeline-statistics queries: IA vertices/primitives, VS/HS/DS/GS/PS invocations, clipper invocations/primitives (Query.cpp:1108-1133, 1204-1235) | Covered (slice 8, [W3 graphics queries and predication](#w3-graphics-queries-and-predication)): every graphics counter matches stock, including the vertex cache batching, strip cuts, adjacency, clipping, culling, early depth, MSAA, GS and tessellation (`os-routed-warp-compiler-owned-graphics-pipeline-statistics`, with a `-reference-` twin). PIPELINE_STATISTICS1 needs mesh shaders (W4) |
 | E3 | Stream-output statistics and overflow queries for streams 0-3 (Query.cpp:1142-1153, 1236-1245) | Covered (slice 6): `-graphics-so-statistics` checks NumPrimitivesWritten and PrimitivesStorageNeeded for streams 0-3 across draws, with overflow, an unbound slot, empty queries and `ResolveQueryData`. D3D12 has no SO overflow predicate |
 | F1 | Graphics options: `OutputMergerLogicOp`, `VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, `ProgrammableSamplePositionsTier` 2 (Adapter.cpp:3730-3740) | Covered (slices 3 to 5): `OutputMergerLogicOp` (`-graphics-logic-op`), `VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation` (`-graphics-viewports`) and `ProgrammableSamplePositionsTier` 2 (`-graphics-sample-positions`) are reported and checked |
 | F2 | Feature-level reporting (Adapter.cpp:4205-4219) | Deferred: W7 (product capability reconciliation) |

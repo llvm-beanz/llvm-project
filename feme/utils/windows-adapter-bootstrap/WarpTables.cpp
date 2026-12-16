@@ -1591,6 +1591,9 @@ struct QueryData {
   bool StreamOutput = false;
   feme::probe::WarpMemoryReservation Charge{};
   std::unique_ptr<QuerySlot[]> Slots;
+  // Pipeline-statistics heaps: each slot's counters at Begin, then its
+  // interval.
+  std::unique_ptr<D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS[]> Pipeline;
 
   UINT resultSize() const {
     if (Statistics)
@@ -1622,7 +1625,9 @@ HRESULT validateQueryHeap(const D3D12DDIARG_CREATE_QUERY_HEAP_0001 *Args) {
   if (!Args || !Args->Count || Args->NodeMask != 1)
     return E_INVALIDARG;
   if constexpr (sizeof(SIZE_T) <= sizeof(UINT))
-    if (Args->Count > std::numeric_limits<SIZE_T>::max() / sizeof(QuerySlot))
+    if (Args->Count > std::numeric_limits<SIZE_T>::max() /
+                          (sizeof(QuerySlot) +
+                           sizeof(D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS)))
       return E_OUTOFMEMORY;
   return Args->Type == D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS ||
                  Args->Type == D3D12DDI_QUERY_HEAP_TYPE_OCCLUSION ||
@@ -1656,9 +1661,13 @@ HRESULT APIENTRY createQueryHeap(D3D12DDI_HDEVICE Device,
   Result = Owner->QueueRemovalResult.load();
   if (FAILED(Result))
     return Result;
+  bool Statistics = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
+  UINT64 SlotSize =
+      sizeof(QuerySlot) +
+      (Statistics ? sizeof(D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS) : 0);
   feme::probe::WarpMemoryReservation Charge;
   Result = Charge.reserve(sizeof(QueryHeap) + sizeof(QueryData) +
-                          UINT64(Args->Count) * sizeof(QuerySlot));
+                          UINT64(Args->Count) * SlotSize);
   if (FAILED(Result))
     return Result;
   auto *Data = new (std::nothrow) QueryData;
@@ -1666,14 +1675,17 @@ HRESULT APIENTRY createQueryHeap(D3D12DDI_HDEVICE Device,
     return E_OUTOFMEMORY;
   Data->Charge.swap(Charge);
   Data->Slots.reset(new (std::nothrow) QuerySlot[Args->Count]);
-  if (!Data->Slots) {
+  if (Statistics)
+    Data->Pipeline.reset(new (
+        std::nothrow) D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS[Args->Count]);
+  if (!Data->Slots || (Statistics && !Data->Pipeline)) {
     delete Data;
     return E_OUTOFMEMORY;
   }
   Data->Count = Args->Count;
   Data->CopyQueue =
       Args->Type == D3D12DDI_QUERY_HEAP_TYPE_0032_COPY_QUEUE_TIMESTAMP;
-  Data->Statistics = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
+  Data->Statistics = Statistics;
   Data->Occlusion = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_OCCLUSION;
   Data->StreamOutput = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_SO_STATISTICS;
   AcquireSRWLockExclusive(&Owner->CpuPageableLock);
@@ -3046,7 +3058,10 @@ struct CommandQueue {
   bool Stopping = false;
   std::atomic<HRESULT> Failure{S_OK};
   UINT64 ComputeInvocations = 0;
-  UINT64 RasterSamples = 0;
+  FeMeWarpGraphicsStatistics GraphicsStatistics{};
+  // Open occlusion and pipeline-statistics queries; draws gather graphics
+  // statistics only while one is open.
+  UINT ActiveGraphicsQueries = 0;
   std::array<FeMeWarpStreamOutputStatistics, 4> StreamOutputStatistics{};
   CommandQueue *Next = nullptr;
   feme::probe::WarpMemoryReservation Charge{};
@@ -7397,6 +7412,8 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     }
     Desc.StreamOutputStatistics = Queue->StreamOutputStatistics.data();
   }
+  if (Queue->ActiveGraphicsQueries)
+    Desc.Statistics = &Queue->GraphicsStatistics;
   const auto *Vertex = Command.StageBindings[0].get();
   const auto *Pixel = Command.StageBindings[1].get();
   const auto *Geometry = Command.StageBindings[2].get();
@@ -7499,9 +7516,16 @@ HRESULT executeRecording(CommandQueue *State,
                               D3D12DDI_RESOURCE_STATE_COPY_DEST);
       if (FAILED(Result))
         continue;
-      UINT64 IntervalValue = Data->Statistics  ? State->ComputeInvocations
-                             : Data->Occlusion ? State->RasterSamples
-                                               : 0;
+      const auto &Graphics = State->GraphicsStatistics;
+      UINT64 IntervalValue = Data->Occlusion ? Graphics.PassedSamples : 0;
+      D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS PipelineValue{};
+      if (Data->Statistics)
+        PipelineValue = {Graphics.IAVertices,      Graphics.IAPrimitives,
+                         Graphics.VSInvocations,   Graphics.GSInvocations,
+                         Graphics.GSPrimitives,    Graphics.CInvocations,
+                         Graphics.CPrimitives,     Graphics.PSInvocations,
+                         Graphics.HSInvocations,   Graphics.DSInvocations,
+                         State->ComputeInvocations};
       UINT64 StorageValue = 0;
       if (Data->StreamOutput &&
           (Command->Type == RecordedCommand::Kind::BeginQuery ||
@@ -7517,8 +7541,13 @@ HRESULT executeRecording(CommandQueue *State,
         auto &Slot = Data->Slots[Command->FirstQuery];
         if (Slot.Active)
           Result = E_INVALIDARG;
-        else
+        else {
           Slot = {IntervalValue, false, true, Command->QueryType, StorageValue};
+          if (Data->Statistics)
+            Data->Pipeline[Command->FirstQuery] = PipelineValue;
+          if (Data->Statistics || Data->Occlusion)
+            ++State->ActiveGraphicsQueries;
+        }
       } else if (Command->Type == RecordedCommand::Kind::EndQuery) {
         auto &Slot = Data->Slots[Command->FirstQuery];
         if (!Slot.Active || Slot.Type != Command->QueryType)
@@ -7527,8 +7556,24 @@ HRESULT executeRecording(CommandQueue *State,
           UINT64 Value = IntervalValue - Slot.Value;
           if (Command->QueryType == D3D12DDI_QUERY_TYPE_BINARY_OCCLUSION)
             Value = Value != 0;
+          if (Data->Statistics) {
+            auto &Begin = Data->Pipeline[Command->FirstQuery];
+            Begin = {PipelineValue.IAVertices - Begin.IAVertices,
+                     PipelineValue.IAPrimitives - Begin.IAPrimitives,
+                     PipelineValue.VSInvocations - Begin.VSInvocations,
+                     PipelineValue.GSInvocations - Begin.GSInvocations,
+                     PipelineValue.GSPrimitives - Begin.GSPrimitives,
+                     PipelineValue.CInvocations - Begin.CInvocations,
+                     PipelineValue.CPrimitives - Begin.CPrimitives,
+                     PipelineValue.PSInvocations - Begin.PSInvocations,
+                     PipelineValue.HSInvocations - Begin.HSInvocations,
+                     PipelineValue.DSInvocations - Begin.DSInvocations,
+                     PipelineValue.CSInvocations - Begin.CSInvocations};
+          }
           Slot = {Value, true, false, Command->QueryType,
                   StorageValue - Slot.Storage};
+          if (Data->Statistics || Data->Occlusion)
+            --State->ActiveGraphicsQueries;
         }
       } else if (Command->Type == RecordedCommand::Kind::Timestamp)
         Data->Slots[Command->FirstQuery] = {
@@ -7545,10 +7590,8 @@ HRESULT executeRecording(CommandQueue *State,
             auto *Target = static_cast<char *>(Destination) +
                            UINT64(I) * Data->resultSize();
             if (Data->Statistics) {
-              D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS Statistics{};
-              Statistics.CSInvocations =
-                  Data->Slots[Command->FirstQuery + I].Value;
-              std::memcpy(Target, &Statistics, sizeof(Statistics));
+              std::memcpy(Target, &Data->Pipeline[Command->FirstQuery + I],
+                          sizeof(D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS));
             } else if (Data->StreamOutput) {
               D3D12DDI_QUERY_DATA_SO_STATISTICS Statistics{};
               Statistics.NumPrimitivesWritten =

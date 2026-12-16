@@ -1933,6 +1933,147 @@ T resolveSamples(llvm::ArrayRef<T> Values, std::uint32_t Mode) {
     Result /= static_cast<T>(Values.size());
   return Result;
 }
+
+/// WARP's input-assembler primitive and vertex shader invocation counts for
+/// one instance of \p Desc. Primitives containing a cut index are dropped;
+/// list topologies resume right after the cut, while strips advance one
+/// vertex at a time. Each assembled primitive queues its vertices into a
+/// 512-entry batch, flushed before a primitive that does not fit and at the
+/// end of the instance, and the vertex shader runs once per distinct index
+/// value in a batch. Indices past the bound view read as zero.
+struct InputAssemblyCounts {
+  std::uint64_t Primitives = 0;
+  std::uint64_t VertexInvocations = 0;
+};
+
+InputAssemblyCounts countInputAssembly(const FeMeWarpDrawDesc &Desc,
+                                       std::optional<std::uint32_t> CutIndex) {
+  constexpr std::uint32_t BatchSize = 512;
+  const std::uint64_t Count = Desc.CountPerInstance;
+  const std::uint32_t Stride = Desc.IndexFormat == DXGI_FORMAT_R16_UINT ? 2 : 4;
+  const std::uint64_t Elements =
+      Desc.Indexed && Desc.IndexData ? Desc.IndexSizeInBytes / Stride : 0;
+  const auto *Bytes = static_cast<const std::uint8_t *>(Desc.IndexData);
+  // The index value at position I, or nothing for a cut.
+  auto Fetch = [&](std::uint64_t I) -> std::optional<std::uint32_t> {
+    if (!Desc.Indexed)
+      return static_cast<std::uint32_t>(I);
+    std::uint64_t Offset = I + Desc.StartVertexOrIndex;
+    if (Offset >= Elements)
+      return 0u;
+    std::uint32_t Value;
+    if (Stride == 2) {
+      std::uint16_t Narrow;
+      std::memcpy(&Narrow, Bytes + Offset * 2, 2);
+      Value = Narrow;
+    } else {
+      std::memcpy(&Value, Bytes + Offset * 4, 4);
+    }
+    if (CutIndex && Value == *CutIndex)
+      return std::nullopt;
+    return Value;
+  };
+  InputAssemblyCounts Result;
+  std::vector<std::uint32_t> Batch;
+  Batch.reserve(BatchSize);
+  auto Flush = [&] {
+    llvm::sort(Batch);
+    Result.VertexInvocations +=
+        std::unique(Batch.begin(), Batch.end()) - Batch.begin();
+    Batch.clear();
+  };
+  // Assembles the primitive at positions First + Offsets[I]; returns the
+  // offset of its first cut index, or N when it was assembled.
+  auto Assemble = [&](std::uint64_t First, const std::uint32_t *Offsets,
+                      std::uint32_t N) -> std::uint32_t {
+    std::array<std::uint32_t, 32> Values;
+    for (std::uint32_t I = 0; I < N; ++I) {
+      auto Value = Fetch(First + Offsets[I]);
+      if (!Value)
+        return I;
+      Values[I] = *Value;
+    }
+    if (N > BatchSize - Batch.size())
+      Flush();
+    Batch.insert(Batch.end(), Values.begin(), Values.begin() + N);
+    ++Result.Primitives;
+    return N;
+  };
+  static constexpr std::uint32_t Sequential[32] = {
+      0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15,
+      16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
+  auto List = [&](std::uint32_t N) {
+    for (std::uint64_t I = 0; I + N <= Count;) {
+      std::uint32_t Cut = Assemble(I, Sequential, N);
+      I += Cut == N ? N : Cut + 1;
+    }
+  };
+  auto Strip = [&](std::uint32_t N) {
+    for (std::uint64_t I = 0; I + N <= Count; ++I)
+      Assemble(I, Sequential, N);
+  };
+  switch (Desc.Topology) {
+  case 1: // POINTLIST
+    List(1);
+    break;
+  case 2: // LINELIST
+    List(2);
+    break;
+  case 3: // LINESTRIP
+    Strip(2);
+    break;
+  case 4: // TRIANGLELIST
+    List(3);
+    break;
+  case 5: // TRIANGLESTRIP
+    Strip(3);
+    break;
+  case 10: // LINELIST_ADJ
+    List(4);
+    break;
+  case 11: // LINESTRIP_ADJ
+    Strip(4);
+    break;
+  case 12: // TRIANGLELIST_ADJ
+    List(6);
+    break;
+  case 13: { // TRIANGLESTRIP_ADJ
+    // An eight-entry queue of positions: a full queue assembles one
+    // triangle and keeps six entries, and a cut or the end of the draw
+    // assembles a last triangle from six or seven queued entries.
+    std::array<std::uint32_t, 8> Queue;
+    std::uint32_t Queued = 0;
+    auto Emit = [&](std::array<std::uint32_t, 6> Offsets) {
+      Assemble(0, Offsets.data(), 6);
+    };
+    auto Reset = [&] {
+      if (Queued >= 6)
+        Emit({Queue[0], Queue[1], Queue[2], Queue[3], Queue[4], Queue[5]});
+      Queued = 0;
+    };
+    for (std::uint32_t I = 0; I < Count; ++I) {
+      if (!Fetch(I)) {
+        Reset();
+        continue;
+      }
+      Queue[Queued++] = I;
+      if (Queued == 8) {
+        Emit({Queue[0], Queue[1], Queue[2], Queue[3], Queue[4], Queue[6]});
+        Queue = {Queue[2], Queue[0], Queue[4], Queue[5],
+                 Queue[6], Queue[7], 0,        0};
+        Queued = 6;
+      }
+    }
+    Reset();
+    break;
+  }
+  default: // 1 to 32 control point patch lists.
+    List(Desc.Topology - 32);
+    break;
+  }
+  Flush();
+  return Result;
+}
 } // namespace
 
 std::int32_t FeMeWarpResolveTexels(const FeMeWarpResolveDesc *Desc) {
@@ -2758,12 +2899,35 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
       }
     return 0;
   };
+  PreparedDraw::PipelineStatsCounters Stats;
+  std::uint64_t PassedSamples = 0;
+  if (Desc->Statistics) {
+    Draw.Stats = &Stats;
+    Draw.PassedSampleCounter = &PassedSamples;
+  }
   if (auto Result = ExecutionStatus())
     return Result;
   if (auto Error = executeDraws(Graphics, Draw)) {
     llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
                                 "FeMe WARP graphics draw: ");
     return CompileFailure;
+  }
+  if (auto *Out = Desc->Statistics) {
+    // Input assembly and vertex shading follow WARP's own batching rather
+    // than the executor's; every instance assembles identically.
+    auto Assembly = countInputAssembly(*Desc, CutIndex);
+    Out->IAVertices +=
+        std::uint64_t(Desc->CountPerInstance) * Desc->InstanceCount;
+    Out->IAPrimitives += Assembly.Primitives * Desc->InstanceCount;
+    Out->VSInvocations += Assembly.VertexInvocations * Desc->InstanceCount;
+    Out->GSInvocations += Stats.GeometryShaderInvocations;
+    Out->GSPrimitives += Stats.GeometryShaderPrimitives;
+    Out->CInvocations += Stats.ClippingInvocations;
+    Out->CPrimitives += Stats.ClippingPrimitives;
+    Out->PSInvocations += Stats.FragmentShaderInvocations;
+    Out->HSInvocations += Stats.TessControlShaderPatches;
+    Out->DSInvocations += Stats.TessEvalShaderInvocations;
+    Out->PassedSamples += PassedSamples;
   }
   if (Desc->StreamOutputStatistics)
     for (std::uint32_t Stream = 0; Stream < 4; ++Stream) {

@@ -472,6 +472,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
   ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
   ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsQueryProbe.cpp
   ../../lib/Graphics/D3DTessellator.cpp)
 target_include_directories(warp-prototype-harness PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
@@ -563,6 +564,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
     ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
     ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsQueryProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsQueryProbe.cpp
     ../../lib/Graphics/D3DTessellator.cpp)
   target_include_directories(warp-compiler-harness PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
@@ -1651,10 +1654,19 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
             "${CMAKE_CURRENT_SOURCE_DIR}/GraphicsTessellation.hlsl")
       endforeach()
     endforeach()
+    set(graphics_query_modes occlusion-queries pipeline-statistics
+      predicated-draws)
+    foreach(query_mode IN LISTS graphics_query_modes)
+      set(graphics_pipeline_${query_mode}_source GraphicsQuery.hlsl)
+      set(graphics_pipeline_${query_mode}_entries QuadVS ColorPS GreenPS
+        DiscardPS CoveragePS SamplePS EarlyPS DepthPS PassGS TwiceGS StripGS
+        InstGS AdjGS NoneGS TriHS TriDS)
+    endforeach()
     foreach(pipeline_mode IN ITEMS topologies linkage bindings depth stencil
         depth-bias depth-output blend logic-op mrt rt-formats
         ${graphics_raster_modes} ${graphics_msaa_modes}
-        ${graphics_geometry_modes} ${graphics_tessellation_modes})
+        ${graphics_geometry_modes} ${graphics_tessellation_modes}
+        ${graphics_query_modes})
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")
