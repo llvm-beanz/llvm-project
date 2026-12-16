@@ -156,6 +156,22 @@ std::optional<WaveBodyEnv> getWaveBodyEnv(Function &F) {
 
 namespace {
 
+/// A widened integer division or remainder still runs in lanes outside the
+/// wave's entry mask, whose operands (e.g. a masked load's zero passthru) can
+/// be zero. The host divide instruction faults on that, so those lanes divide
+/// by one instead; their results are never observed.
+Value *guardDivisor(const BinaryOperator &BO, Value *WideDivisor,
+                    Value *EntryMask, IRBuilder<> &Builder) {
+  if (!BO.isIntDivRem() || !EntryMask || !WideDivisor->getType()->isVectorTy())
+    return WideDivisor;
+  if (auto *C = dyn_cast<Constant>(WideDivisor))
+    if (Constant *Splat = C->getSplatValue(); Splat && !Splat->isNullValue())
+      return WideDivisor;
+  return Builder.CreateSelect(EntryMask, WideDivisor,
+                              ConstantInt::get(WideDivisor->getType(), 1),
+                              "divisor.entry");
+}
+
 /// A shader entry point's thread group dimensions, from `hlsl.numthreads`
 /// (see feme::dxil::MetadataRaisingPass). Defaults to `{1, 1, 1}` if absent
 /// or malformed, matching a single-invocation dispatch rather than failing:
@@ -5093,9 +5109,10 @@ void FunctionWidener::widenVectorElementwise(Instruction &I,
     };
     Value *NewV = nullptr;
     if (auto *BO = dyn_cast<BinaryOperator>(&I)) {
-      NewV = Builder.CreateBinOp(BO->getOpcode(), ComponentOperand(0),
-                                 ComponentOperand(1),
-                                 I.getName() + ".wide" + Twine(C));
+      NewV = Builder.CreateBinOp(
+          BO->getOpcode(), ComponentOperand(0),
+          guardDivisor(*BO, ComponentOperand(1), Env.EntryMask, Builder),
+          I.getName() + ".wide" + Twine(C));
     } else if (auto *Cast = dyn_cast<CastInst>(&I)) {
       NewV = Builder.CreateCast(Cast->getOpcode(), ComponentOperand(0),
                                 WideElemTy, I.getName() + ".wide" + Twine(C));
@@ -5538,8 +5555,10 @@ void FunctionWidener::widenElementwise(Instruction &I, IRBuilder<> &Builder) {
 
   Value *NewI = nullptr;
   if (auto *BO = dyn_cast<BinaryOperator>(&I)) {
-    NewI = Builder.CreateBinOp(BO->getOpcode(), WideOps[0], WideOps[1],
-                               I.getName() + ".wide");
+    NewI = Builder.CreateBinOp(
+        BO->getOpcode(), WideOps[0],
+        guardDivisor(*BO, WideOps[1], Env.EntryMask, Builder),
+        I.getName() + ".wide");
   } else if (auto *Cmp = dyn_cast<CmpInst>(&I)) {
     NewI = Builder.CreateCmp(Cmp->getPredicate(), WideOps[0], WideOps[1],
                              I.getName() + ".wide");
