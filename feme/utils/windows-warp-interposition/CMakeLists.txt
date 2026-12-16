@@ -477,6 +477,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsInputProbe.cpp
   ../windows-adapter-probe/WarpGraphicsIndirectProbe.cpp
   ../windows-adapter-probe/WarpGraphicsCacheProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsShaderModelProbe.cpp
   ../../lib/Graphics/D3DTessellator.cpp)
 target_include_directories(warp-prototype-harness PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
@@ -573,6 +574,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsInputProbe.cpp
     ../windows-adapter-probe/WarpGraphicsIndirectProbe.cpp
     ../windows-adapter-probe/WarpGraphicsCacheProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsShaderModelProbe.cpp
     ../../lib/Graphics/D3DTessellator.cpp)
   target_include_directories(warp-compiler-harness PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
@@ -1697,33 +1699,84 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_pipeline_corpus_entries MeshVS MeshPS ColorVS ColorPS FlatPS
       TintPS FullVS PointVS SpriteGS SpritePS PatchVS QuadHS QuadDS WirePS
       InstanceVS GBufferVS GBufferPS LightPS)
+    # The shader-model modes compile GraphicsShaderModel.hlsl at shader model
+    # 6.5 and compare each operation family with an analytic model.
+    set(graphics_shader_model_modes sm61-view-id sm61-barycentrics
+      sm62-native16 sm62-min-precision sm62-denorm sm60-int64-double sm64-dot
+      sm65-wave-match sm65-refusals)
+    set(graphics_pipeline_sm61-view-id_entries ViewVS ViewPS)
+    set(graphics_pipeline_sm61-barycentrics_entries BaryVS BaryPS
+      BaryLinearPS)
+    set(graphics_pipeline_sm62-native16_entries HalfCS)
+    set(graphics_pipeline_sm62-min-precision_entries MinCS)
+    set(graphics_pipeline_sm62-denorm_entries PreserveCS FtzCS AnyCS)
+    set(graphics_pipeline_sm60-int64-double_entries WideCS)
+    set(graphics_pipeline_sm64-dot_entries HalfDotCS)
+    set(graphics_pipeline_sm65-wave-match_entries WaveCS)
+    set(graphics_pipeline_sm65-refusals_entries MeshMS PayloadMS AmpAS RayQueryCS
+      BaryVS FeedbackPS RayLIB)
+    foreach(sm_mode IN LISTS graphics_shader_model_modes)
+      set(graphics_pipeline_${sm_mode}_source GraphicsShaderModel.hlsl)
+      set(graphics_pipeline_${sm_mode}_model 6_5)
+    endforeach()
+    # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
+    set(graphics_sm65_modes)
+    foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)
+      set(graphics_pipeline_${base_mode}-sm65_source
+        ${graphics_pipeline_${base_mode}_source})
+      set(graphics_pipeline_${base_mode}-sm65_entries
+        ${graphics_pipeline_${base_mode}_entries})
+      set(graphics_pipeline_${base_mode}-sm65_model 6_5)
+      list(APPEND graphics_sm65_modes ${base_mode}-sm65)
+    endforeach()
     foreach(pipeline_mode IN ITEMS topologies linkage bindings depth stencil
         depth-bias depth-output blend logic-op mrt rt-formats
         ${graphics_raster_modes} ${graphics_msaa_modes}
         ${graphics_geometry_modes} ${graphics_tessellation_modes}
         ${graphics_query_modes} ${graphics_indirect_modes}
-        ${graphics_cache_modes} ${graphics_input_modes} caps ddi-caps corpus)
+        ${graphics_cache_modes} ${graphics_input_modes} caps ddi-caps corpus
+        ${graphics_shader_model_modes} ${graphics_sm65_modes})
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")
+      set(model 6_0)
+      if(DEFINED graphics_pipeline_${pipeline_mode}_model)
+        set(model ${graphics_pipeline_${pipeline_mode}_model})
+      endif()
       set(fixtures)
       foreach(entry IN LISTS graphics_pipeline_${pipeline_mode}_entries)
-        set(profile vs_6_0)
+        set(profile vs_${model})
+        set(entry_args -E ${entry})
         if(entry MATCHES "66PS$")
           set(profile ps_6_6)
         elseif(entry MATCHES "PS$")
-          set(profile ps_6_0)
+          set(profile ps_${model})
         elseif(entry MATCHES "CS$")
-          set(profile cs_6_0)
+          set(profile cs_${model})
         elseif(entry MATCHES "GS$")
-          set(profile gs_6_0)
+          set(profile gs_${model})
         elseif(entry MATCHES "HS$")
-          set(profile hs_6_0)
+          set(profile hs_${model})
         elseif(entry MATCHES "DS$")
-          set(profile ds_6_0)
+          set(profile ds_${model})
+        elseif(entry MATCHES "MS$")
+          set(profile ms_${model})
+        elseif(entry MATCHES "AS$")
+          set(profile as_${model})
+        elseif(entry MATCHES "LIB$")
+          # Ray-tracing libraries start at lib_6_3 and export every shader.
+          set(profile lib_6_3)
+          set(entry_args -DLIB)
+        endif()
+        if(entry MATCHES "^Half")
+          list(APPEND entry_args -enable-16bit-types)
+        elseif(entry MATCHES "^Ftz")
+          list(APPEND entry_args -denorm ftz)
+        elseif(entry MATCHES "^Preserve")
+          list(APPEND entry_args -denorm preserve)
         endif()
         add_custom_command(OUTPUT "${prefix}-${entry}.dxil"
-          COMMAND "${FEME_DXC_EXECUTABLE}" -T ${profile} -E ${entry}
+          COMMAND "${FEME_DXC_EXECUTABLE}" -T ${profile} ${entry_args}
             -Fo "${prefix}-${entry}.dxil" "${source}"
           DEPENDS "${source}"
           VERBATIM)
@@ -1741,9 +1794,9 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           endif()
           set(mode "reference-")
         endif()
-        if(pipeline_mode STREQUAL "corpus")
+        if(pipeline_mode MATCHES "^corpus")
           feme_add_probe_test(
-            NAME os-routed-warp-compiler-${owner}-graphics-corpus
+            NAME os-routed-warp-compiler-${owner}-graphics-${pipeline_mode}
             COMMAND warp-compiler-harness "--${mode}graphics-corpus"
               "${prefix}")
           continue()

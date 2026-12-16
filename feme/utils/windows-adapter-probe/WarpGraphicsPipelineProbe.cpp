@@ -27,6 +27,7 @@
 #include <deque>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -70,6 +71,10 @@ HRESULT exerciseGraphicsCache(ID3D12Device *Device, ID3D12CommandQueue *Queue,
 bool isGraphicsCorpusMode(const wchar_t *Mode);
 HRESULT exerciseGraphicsCorpus(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                                const wchar_t *Mode, const wchar_t *Prefix);
+bool isGraphicsShaderModelMode(const wchar_t *Mode);
+HRESULT exerciseGraphicsShaderModel(ID3D12Device *Device,
+                                    ID3D12CommandQueue *Queue,
+                                    const wchar_t *Mode, const wchar_t *Prefix);
 
 namespace {
 constexpr UINT TargetSize = 32;
@@ -1412,8 +1417,15 @@ HRESULT exerciseBindings(Context &Ctx) {
 
 // --[reference-]graphics-pipeline MODE PREFIX, where MODE is topologies,
 // linkage or bindings and PREFIX-<Entry>.dxil holds each fixture entry point.
+// MODE-sm65 runs MODE on fixtures compiled at shader model 6.5.
 HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
                                  const wchar_t *Prefix) {
+  std::wstring BaseMode = Mode;
+  constexpr std::wstring_view SM65 = L"-sm65";
+  if (BaseMode.size() > SM65.size() &&
+      BaseMode.compare(BaseMode.size() - SM65.size(), SM65.size(), SM65) == 0)
+    BaseMode.resize(BaseMode.size() - SM65.size());
+  Mode = BaseMode.c_str();
   Context Ctx;
   Ctx.Device = Device;
   Ctx.Prefix = Prefix;
@@ -1465,6 +1477,8 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
     Result = exerciseGraphicsInput(Device, Ctx.Queue.Get(), Mode, Prefix);
   else if (isGraphicsCorpusMode(Mode))
     Result = exerciseGraphicsCorpus(Device, Ctx.Queue.Get(), Mode, Prefix);
+  else if (isGraphicsShaderModelMode(Mode))
+    Result = exerciseGraphicsShaderModel(Device, Ctx.Queue.Get(), Mode, Prefix);
   else
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))

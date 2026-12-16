@@ -383,8 +383,11 @@ HRESULT queryWavePolicy(ID3D12Device *Device) {
   std::printf("Owned wave policy: min=%u max=%u total=%u ops=%u\n",
               Options.WaveLaneCountMin, Options.WaveLaneCountMax,
               Options.TotalLaneCount, Options.WaveOps);
+  // Like the installed stock binary: four-lane waves, four lanes per logical
+  // processor in total.
+  UINT Total = 4 * GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
   return Options.WaveLaneCountMin == 4 && Options.WaveLaneCountMax == 4 &&
-                 Options.TotalLaneCount == 4 && !Options.WaveOps
+                 Options.TotalLaneCount == Total && Options.WaveOps
              ? S_OK
              : report("Owned wave policy mismatch", E_FAIL);
 }

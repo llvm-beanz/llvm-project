@@ -3,6 +3,7 @@
 // Included by WarpGraphicsCorpusProbe.cpp.
 // clang-format off
     {"OPTIONS.OutputMergerLogicOp", 1ull},
+    {"OPTIONS.DoublePrecisionFloatShaderOps", 1ull},
     {"OPTIONS.MinPrecisionSupport", 3ull},
     {"OPTIONS.PSSpecifiedStencilRefSupported", 1ull},
     {"OPTIONS.ROVsSupported", 1ull},
@@ -11,9 +12,14 @@
     {"OPTIONS.VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation", 1ull},
     {"OPTIONS2.DepthBoundsTestSupported", 1ull},
     {"OPTIONS2.ProgrammableSamplePositionsTier", 2ull},
+    {"OPTIONS1.WaveOps", 1ull},
+    {"OPTIONS1.WaveLaneCountMin", 4ull},
+    {"OPTIONS1.WaveLaneCountMax", 4ull},
+    {"OPTIONS1.Int64ShaderOps", 1ull},
     {"OPTIONS3.ViewInstancingTier", 1ull},
     {"OPTIONS3.BarycentricsSupported", 1ull},
     {"OPTIONS4.MSAA64KBAlignedTextureSupported", 1ull},
+    {"OPTIONS4.Native16BitShaderOpsSupported", 1ull},
     {"OPTIONS5.RenderPassesTier", 0ull},
     {"OPTIONS6.AdditionalShadingRatesSupported", 1ull},
     {"OPTIONS6.PerPrimitiveShadingRateSupportedWithViewportIndexing", 0ull},

@@ -1390,6 +1390,10 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
           ->WriteBufferImmediateQueueFlags =
           D3D12DDI_COMMAND_QUEUE_FLAG_3D | D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE |
           D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
+    // SV_Barycentrics and GetAttributeAtVertex (SM 6.1).
+    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0033))
+      static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0033 *>(Args->pData)
+          ->BarycentricsSupported = TRUE;
 #endif
     return RecordResult(S_OK);
   }
@@ -1414,6 +1418,16 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     // The executor applies the pixel shader's SV_StencilRef output. The
     // runtime reports it only at feature level 11_1 and above.
     Caps->ShaderSpecifiedStencilRef = TRUE;
+    // Like stock, minimum-precision types are computed at 32 bits, which
+    // the 10- and 16-bit minimums permit.
+    Caps->MinPrecision = D3D12DDI_SHADER_MIN_PRECISION_10_BIT |
+                         D3D12DDI_SHADER_MIN_PRECISION_16_BIT;
+    Caps->Doubles = TRUE;
+    if (Args->DataSize >= sizeof(D3D12DDI_SHADER_CAPS_0015))
+      static_cast<D3D12DDI_SHADER_CAPS_0015 *>(Args->pData)->Int64Ops = TRUE;
+    if (Args->DataSize >= sizeof(D3D12DDI_SHADER_CAPS_0042))
+      static_cast<D3D12DDI_SHADER_CAPS_0042 *>(Args->pData)->Native16BitOps =
+          TRUE;
 #endif
     if (Args->DataSize >= sizeof(D3D12DDI_SHADER_CAPS_0012)) {
       // The runtime validates lane limits even with WaveOps disabled.
@@ -1421,6 +1435,13 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
       Shader->WaveLaneCountMin = 4;
       Shader->WaveLaneCountMax = 4;
       Shader->TotalLaneCount = 4;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+      // Waves are always four lanes wide. Like the installed stock binary,
+      // the total is four lanes per logical processor.
+      Shader->WaveOps = TRUE;
+      Shader->TotalLaneCount =
+          4 * std::max<DWORD>(1, GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
+#endif
     }
     return RecordResult(S_OK);
   }
@@ -1436,7 +1457,7 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
         Models->pShaderModelsSupported ? *Models->pNumShaderModelsSupported : 0;
     constexpr UINT ModelCount =
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-        2;
+        7;
 #else
         1;
 #endif
@@ -1444,13 +1465,22 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     if (Models->pShaderModelsSupported) {
       if (Capacity < ModelCount)
         return RecordResult(HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER));
-      // These are accepted input profiles for the partial diagnostic, not
-      // full shader-model or graphics conformance claims.
       Models->pShaderModelsSupported[0] =
           D3D12DDI_SHADER_MODEL_5_1_RELEASE_0011;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
+      // Shader models 6.1 to 6.5 without the DXR library targets (W5).
       Models->pShaderModelsSupported[1] =
           D3D12DDI_SHADER_MODEL_6_0_RELEASE_0011;
+      Models->pShaderModelsSupported[2] =
+          D3D12DDI_SHADER_MODEL_6_1_RELEASE_0033;
+      Models->pShaderModelsSupported[3] =
+          D3D12DDI_SHADER_MODEL_6_2_RELEASE_0042;
+      Models->pShaderModelsSupported[4] =
+          D3D12DDI_SHADER_MODEL_6_3_RELEASE_0054;
+      Models->pShaderModelsSupported[5] =
+          D3D12DDI_SHADER_MODEL_6_4_RELEASE_0062;
+      Models->pShaderModelsSupported[6] =
+          D3D12DDI_SHADER_MODEL_6_5_RELEASE_0071;
 #endif
     }
     return RecordResult(S_OK);

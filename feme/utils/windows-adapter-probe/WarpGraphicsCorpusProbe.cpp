@@ -88,6 +88,7 @@ std::vector<CapValue> optionCaps(ID3D12Device *Device) {
     D3D12_FEATURE_DATA_D3D12_OPTIONS D;
     bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS, D);
     CAP(OPTIONS, OutputMergerLogicOp);
+    CAP(OPTIONS, DoublePrecisionFloatShaderOps);
     CAP(OPTIONS, MinPrecisionSupport);
     CAP(OPTIONS, PSSpecifiedStencilRefSupported);
     CAP(OPTIONS, ROVsSupported);
@@ -103,6 +104,15 @@ std::vector<CapValue> optionCaps(ID3D12Device *Device) {
     CAP(OPTIONS2, ProgrammableSamplePositionsTier);
   }
   {
+    // TotalLaneCount depends on the processor count; exerciseCaps checks it.
+    D3D12_FEATURE_DATA_D3D12_OPTIONS1 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS1, D);
+    CAP(OPTIONS1, WaveOps);
+    CAP(OPTIONS1, WaveLaneCountMin);
+    CAP(OPTIONS1, WaveLaneCountMax);
+    CAP(OPTIONS1, Int64ShaderOps);
+  }
+  {
     D3D12_FEATURE_DATA_D3D12_OPTIONS3 D;
     bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS3, D);
     CAP(OPTIONS3, ViewInstancingTier);
@@ -112,6 +122,7 @@ std::vector<CapValue> optionCaps(ID3D12Device *Device) {
     D3D12_FEATURE_DATA_D3D12_OPTIONS4 D;
     bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS4, D);
     CAP(OPTIONS4, MSAA64KBAlignedTextureSupported);
+    CAP(OPTIONS4, Native16BitShaderOpsSupported);
   }
   {
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 D;
@@ -262,9 +273,6 @@ struct OwnedOption {
   std::uint64_t Value;
 };
 const OwnedOption OwnedOptions[] = {
-    // Shader-model work (W6): minimum precision and barycentrics.
-    {"OPTIONS.MinPrecisionSupport", 0},
-    {"OPTIONS3.BarycentricsSupported", 0},
     // Features not implemented yet (W4).
     {"OPTIONS.ROVsSupported", 0},
     {"OPTIONS.ConservativeRasterizationTier", 0},
@@ -343,6 +351,17 @@ HRESULT exerciseCaps(ID3D12Device *Device) {
       Result = E_FAIL;
     }
   }
+  // Both drivers report four lanes per logical processor.
+  D3D12_FEATURE_DATA_D3D12_OPTIONS1 Wave{};
+  if (FAILED(Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &Wave,
+                                         sizeof(Wave))) ||
+      Wave.TotalLaneCount !=
+          4 * GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)) {
+    std::fprintf(
+        stderr, "Option OPTIONS1.TotalLaneCount: got %u, expected %u\n",
+        Wave.TotalLaneCount, 4 * GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
+    Result = E_FAIL;
+  }
   if (FAILED(Result))
     return check("Graphics caps", Result);
   std::printf("Graphics caps: %zu options and %zu formats match stock WARP "
@@ -364,12 +383,12 @@ struct DDICap {
   std::uint64_t Stock, Owned;
 };
 const DDICap DDICaps[] = {
-    // FeMe stays at shader model 6.0 and feature level 11_0 until W4 slice
-    // 2 (SM) and W7 (feature level).
+    // FeMe stays at feature level 11_0 until W7 and at shader model 6.5 until
+    // W5 (6.6) and W6 (6.7 and 6.8).
     {"FEATURE_LEVELS.MaxSupportedFeatureLevel", D3D_FEATURE_LEVEL_12_1,
      D3D_FEATURE_LEVEL_11_0},
     {"SHADER_MODEL.HighestShaderModel", D3D_SHADER_MODEL_6_8,
-     D3D_SHADER_MODEL_6_0},
+     D3D_SHADER_MODEL_6_5},
     {"ROOT_SIGNATURE.HighestVersion", D3D_ROOT_SIGNATURE_VERSION_1_2,
      D3D_ROOT_SIGNATURE_VERSION_1_2},
     // Mesh and amplification shaders (W4 E rows), sampler feedback (W4 F
