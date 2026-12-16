@@ -70,6 +70,7 @@ bool feme::warp::transport::validStageReflection(
   bool Compute = R.Stage == unsigned(feme::ShaderStage::Compute);
   bool Bindings = R.Stage == unsigned(feme::ShaderStage::Compute) ||
                   R.Stage == unsigned(feme::ShaderStage::Vertex) ||
+                  R.Stage == unsigned(feme::ShaderStage::Geometry) ||
                   R.Stage == unsigned(feme::ShaderStage::Fragment);
   if (R.Stage > unsigned(feme::ShaderStage::Compute) ||
       R.RequiresInvocationMutex || (!Bindings && R.RequirementCount) ||

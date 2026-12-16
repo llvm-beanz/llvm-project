@@ -249,6 +249,9 @@ struct PreparedDraw {
   /// stage's (Direct3D binds each stage through its own root-signature
   /// visibility). Null means the fragment stage also reads `Resources`.
   const cpu::DispatchResources *FragmentResources = nullptr;
+  /// The geometry stage's resources when they differ from the vertex
+  /// stage's, as for `FragmentResources`.
+  const cpu::DispatchResources *GeometryResources = nullptr;
   llvm::ArrayRef<DrawCommand> Draws;
   /// (roadmap H6e) The mesh-pipeline draw commands to execute, used
   /// instead of `Draws` when the bound pipeline runs a mesh stage
@@ -364,6 +367,39 @@ struct PreparedDraw {
     uint64_t *CapturedBytes = nullptr;
   };
   llvm::ArrayRef<XfbCaptureBuffer> XfbBuffers;
+  /// Direct3D stream output, captured from the last pre-rasterization
+  /// stage's output primitives. Unlike `XfbBuffers`, only whole primitives
+  /// are written: a primitive that does not fit in every buffer its stream
+  /// writes is dropped, and still counts towards PrimitivesStorageNeeded.
+  struct D3DStreamOutputEntry {
+    uint32_t Stream = 0;
+    uint32_t OutputSlot = 0;
+    /// The captured output element, or none for a gap.
+    std::optional<uint32_t> ElementID;
+    uint32_t Row = 0;
+    /// Absolute register components [FirstComponent, +ComponentCount).
+    uint32_t FirstComponent = 0;
+    uint32_t ComponentCount = 0;
+  };
+  struct D3DStreamOutputBuffer {
+    /// The bound view's bytes; empty when the slot is unbound.
+    llvm::MutableArrayRef<uint8_t> Data;
+    /// The BufferFilledSize: the byte offset of the next write, read before
+    /// and written after this draw. Null starts at offset zero.
+    uint32_t *FilledSize = nullptr;
+  };
+  struct D3DStreamOutputCounters {
+    uint64_t PrimitivesWritten = 0;
+    uint64_t PrimitivesStorageNeeded = 0;
+  };
+  struct D3DStreamOutputState {
+    llvm::ArrayRef<D3DStreamOutputEntry> Entries;
+    std::array<uint32_t, 4> Strides{};
+    std::array<D3DStreamOutputBuffer, 4> Buffers{};
+    /// Per-stream counters this draw adds into; null when unused.
+    std::array<D3DStreamOutputCounters, 4> *Counters = nullptr;
+  };
+  const D3DStreamOutputState *D3DStreamOutput = nullptr;
   /// (roadmap F8) `vkCmdSetRenderingAttachmentLocations`'s current mapping,
   /// in the same shape `VkRenderingAttachmentLocationInfo::
   /// pColorAttachmentLocations` uses: element `Location` names the

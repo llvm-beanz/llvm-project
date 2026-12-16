@@ -5665,6 +5665,70 @@ passed:
 - A float-average UNORM resolve failed `-msaa-resolve` and `-msaa-depth`.
 - A raster mask that ignored the forced sample count failed `-msaa-forced`.
 - An unlowered op 75 failed `-msaa-views`.
+
+### W3 geometry shaders and stream output
+
+Slice 6 adds geometry shaders and stream output to graphics PSOs, compiled
+from DXIL or DXBC through the worker. Bridge ABI v32 carries the GS stage,
+the stream-output declarations, strides and rasterized stream, the
+`SOSetTargets` views and the SO statistics query heap. The shared graphics
+core (the GS and transform-feedback paths the Vulkan frontend uses) runs the
+stage. Tests: `os-routed-warp-compiler-owned-graphics-geometry-shader`,
+`-gs-instancing`, `-gs-layers`, `-stream-output` and `-so-statistics`,
+plus `-geometry-shader-dxbc` and `-stream-output-dxbc`, which build the
+same fixtures as DXBC. Each has a `-reference-` twin that runs the same
+probe and oracles on stock WARP.
+
+- **Geometry shaders (C6).** Point, line, triangle, line-adjacency and
+  triangle-adjacency inputs from list and strip topologies, including strip
+  cuts and the odd triangles of strips, whose vertex order the oracles take
+  from stock. Point, line-strip and triangle-strip outputs, `maxvertexcount`,
+  `RestartStrip`, SV_PrimitiveID into the GS and from the GS to the pixel
+  shader, and GS bindings with GEOMETRY visibility. GS instancing at 3 and
+  32 instances with SV_GSInstanceID, also combined with draw instancing.
+- **Array indices from the GS (C9).** SV_RenderTargetArrayIndex selects RTV
+  array slices and SV_ViewportArrayIndex selects viewports
+  (`-gs-layers`).
+- **Stream output (C7).** PSO declarations with semantic, component ranges
+  and output slots, gaps from null semantics, and strides. Up to four
+  buffers and four streams, `RasterizedStream` 0 and 1 and
+  `D3D12_SO_NO_RASTERIZED_STREAM`, and VS-only stream output (the runtime
+  passes a null-code GS with the VS output signature). `SOSetTargets` with
+  `BufferFilledSizeLocation`: writes start at the filled size, append across
+  draws and update it, and a primitive that does not fit is dropped whole,
+  as on stock. Six invalid PSO descriptions are rejected on both drivers.
+  Stock links the pixel shader against stream 0 whatever stream is
+  rasterized, so the fixtures put the rasterized semantics in stream 0's
+  signature too.
+- **SO statistics (E3).** `SO_STATISTICS_STREAM0`..`3` queries report
+  NumPrimitivesWritten and PrimitivesStorageNeeded across draws, including
+  overflow and an unbound slot, and `ResolveQueryData` copies them.
+- **SO_BUFFER format support (D1).** The runtime derives SO_BUFFER from the
+  driver's buffer bits. Both drivers report it for the 32-bit float and
+  integer formats checked and not for R16G16B16A16_FLOAT, R8G8B8A8_UNORM or
+  D32_FLOAT.
+
+DXBC stream output needed raising for DXIL ops 51-53 (`ibfe`, `ubfe` and
+`bfi`), which become Direct3D's shift-and-mask definitions.
+
+Known gaps:
+- D3D12 has no SO overflow predicate, so there is nothing to cover.
+- GS invocation and primitive counts are pipeline statistics (E2), which are
+  still open.
+- Stock dereferences a null `BufferFilledSizeLocation`. FeMe writes from
+  offset 0 and skips the write-back instead; no test relies on it.
+
+Before their fixes, four owned tests failed while their reference twins
+passed:
+- Odd strip-adjacency triangles in the wrong vertex order failed
+  `-geometry-shader`.
+- Rejecting the null-code VS-only SO shader failed `-stream-output`.
+- Linking the rasterizer against every stream's outputs drew nothing for
+  rasterized stream 1 in `-stream-output`.
+- An unraised `bfi` failed `-stream-output-dxbc`.
+A deliberate break that dropped the filled-size counter failed the owned
+`-stream-output` and `-so-statistics` tests.
+
 ### W3 finite acceptance list (from stock WARP)
 
 Like the W2 list, this bounds W3 by what the stock WARP user-mode driver
@@ -5691,7 +5755,7 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 | A9 | Primitive topology types and index-buffer strip-cut values (Device.cpp:235-244; CommandList.cpp:1677-1690) | Covered (slices 1b and 4, [W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage)): POINT, LINE and TRIANGLE topology types, and index-buffer strip cuts of 0xFFFF and 0xFFFFFFFF in both index widths, matching stock: a 0xFFFF cut also cuts 32-bit indices of 0xFFFF, a 0xFFFFFFFF cut never matches a 16-bit index, and point lists drop the cut index, with point, line-strip and triangle-strip restarts (`os-routed-warp-compiler-owned-graphics-topologies`, with a `-reference-` control). Slice 4 verifies the provoking vertex and primitive IDs for every list, strip and adjacency topology and indexed strips with cuts (`-graphics-interpolation`), and adds multisample-enabled lines at one sample (`-graphics-lines`). The PATCH type belongs to the tessellation work |
 | A10 | Pipeline libraries and cached PSO blobs (CalcPrivateSize.cpp:796-802; Device.cpp:7381-7479; DeviceDDITables12.cpp:1991-1993) | Gap |
 | B1 | `IASetVertexBuffers`, `IASetIndexBuffer`, `IASetPrimitiveTopology`, including adjacency and patch-list topologies (CommandList.cpp:1630-1690) | Gap. Partially covered (slice 1 and slice 1b, [W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage)): vertex buffers in slots 0-2, 16- and 32-bit index buffers, and point-list, line-list, line-strip, triangle-list and triangle-strip topologies plus their adjacency variants, whose adjacency vertices are ignored without a GS like stock (`os-routed-warp-compiler-owned-graphics-topologies`). Remaining: patch-list topologies (draws reject them with E_NOTIMPL) |
-| B2 | Viewport and scissor arrays (DeviceDDITables12.cpp:15-38; CommandList.cpp:427-450) | Covered (slice 4, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): 16 viewports and scissors selected by SV_ViewportArrayIndex, always-on scissors, indices past the set count or the array, fractional and negative origins, viewports larger than the target, `MinDepth > MaxDepth` and empty scissors, matching stock (`os-routed-warp-compiler-{owned,reference}-graphics-viewports`) |
+| B2 | Viewport and scissor arrays (DeviceDDITables12.cpp:15-38; CommandList.cpp:427-450) | Covered (slice 4, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): 16 viewports and scissors selected by SV_ViewportArrayIndex, always-on scissors, indices past the set count or the array, fractional and negative origins, viewports larger than the target, `MinDepth > MaxDepth` and empty scissors, matching stock (`os-routed-warp-compiler-{owned,reference}-graphics-viewports`). Slice 6 adds the same indices from a geometry shader (`-graphics-gs-layers`) |
 | B3 | `OMSetRenderTargets` with MRT, null RTVs and a DSV (CommandList.cpp:1765-1774) | Covered (slice 1, same tests): one RTV on a 2D texture with a null or explicit view description. Slice 2 ([W3 depth and stencil](#w3-depth-and-stencil)) adds a DSV, alone or with the RTV, including DSV-only rendering with zero RTVs and a null pixel shader. Slice 3 ([W3 blending and render targets](#w3-blending-and-render-targets)) adds eight RTVs of mixed formats, null RTV slots and RTVs of 2D-array mips and slices, 3D W ranges, 1D and 1D-array subresources and buffer element ranges (`os-routed-warp-compiler-{owned,reference}-graphics-mrt`). Multisample views belong to C5 |
 | B4 | `OMSetBlendFactor` and `OMSetStencilRef` (DeviceDDITables12.cpp:96-100, 332-336) | Covered (slice 2, [W3 depth and stencil](#w3-depth-and-stencil)): `OMSetStencilRef` between draws, masked to the stencil width. Slice 3 ([W3 blending and render targets](#w3-blending-and-render-targets)): `OMSetBlendFactor` between draws feeds BLEND_FACTOR and INV_BLEND_FACTOR (`-graphics-blend`). `OMSetBlendFactor(nullptr)` is untested because stock WARP dereferences it |
 | B5 | `ClearRenderTargetView` and `ClearDepthStencilView` with flags and rectangles (CommandList.cpp:132-181) | Gap. Partially covered (slice 1, same tests): `ClearRenderTargetView` of the whole view and with rectangles on all four render-target formats. Slice 2 ([W3 depth and stencil](#w3-depth-and-stencil)) adds `ClearDepthStencilView` with DEPTH, STENCIL and both flags, with rectangles (including one partly outside the view), on every array slice of an array DSV and on all four depth formats. Covered |
@@ -5706,18 +5770,18 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 | C3 | Pixel derivatives, helper lanes and discard | Covered (slice 4, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): coarse and fine derivatives of position and attributes, inside triangles and at edges; discard in part of a quad; helper lanes do not write UAVs (`os-routed-warp-compiler-{owned,reference}-graphics-derivatives`). WaveIsHelperLane needs shader model 6.6 and runs on the reference driver only until FeMe reports 6.6 |
 | C4 | SV_Depth and conservative depth outputs; SV_VertexID and SV_InstanceID; SV_ClipDistance and SV_CullDistance | Covered (slices 1, 1b, 2 and 4): SV_VertexID and SV_InstanceID, SV_Depth and the conservative depth outputs (`-graphics-depth-output`), and up to eight combined SV_ClipDistance and SV_CullDistance values with clip distances read in the pixel shader ([W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation), `os-routed-warp-compiler-{owned,reference}-graphics-clip-distance`) |
 | C5 | MSAA: 2x/4x/8x/16x render targets, sample-rate shading, SV_SampleIndex, SV_Coverage, `ResolveSubresource` and `ResolveSubresourceRegion` (DeviceFunctions.cpp:967-997, 4265-4269; CommandList.cpp:867-884, 930-955) | Covered (slice 5, [W3 multisampling](#w3-multisampling)): `-graphics-msaa-coverage`, `-msaa-shading`, `-msaa-resolve`, `-msaa-depth`, `-msaa-views` and `-msaa-share`. Gaps: R9G9B9E5 MSAA, RT sample position and count (DXIL ops 76/77), InnerCoverage |
-| C6 | Geometry shaders: instancing, adjacency inputs, SV_RenderTargetArrayIndex and SV_ViewportArrayIndex (DeviceFunctions.cpp:4330-4350) | Gap |
-| C7 | Stream output: PSO declarations, `SOSetTargets`, up to four streams, filled-size counters and the rasterized stream (DeviceUMShader.cpp:366-381; Device.cpp:3309-3329; CommandList.cpp:1730-1736) | Gap |
+| C6 | Geometry shaders: instancing, adjacency inputs, SV_RenderTargetArrayIndex and SV_ViewportArrayIndex (DeviceFunctions.cpp:4330-4350) | Covered (slice 6, [W3 geometry shaders and stream output](#w3-geometry-shaders-and-stream-output)): `-graphics-geometry-shader`, `-gs-instancing`, `-gs-layers` and `-geometry-shader-dxbc`. All input and output primitive kinds, strip cuts, SV_PrimitiveID, instancing up to 32 and GEOMETRY-visible bindings, for DXIL and DXBC |
+| C7 | Stream output: PSO declarations, `SOSetTargets`, up to four streams, filled-size counters and the rasterized stream (DeviceUMShader.cpp:366-381; Device.cpp:3309-3329; CommandList.cpp:1730-1736) | Covered (slice 6): `-graphics-stream-output` and `-stream-output-dxbc`. Declarations with gaps and component ranges, four buffers and streams, rasterized stream 0, 1 or none, VS-only SO, filled-size append and write-back, whole-primitive overflow and six rejected descriptions |
 | C8 | Tessellation: HS and DS, tri/quad/isoline domains, all partitioning modes, 1-32 control-point patch lists (DeviceFunctions.cpp:4330-4350) | Gap |
-| C9 | Render-target and viewport array index from any shader feeding the rasterizer (`VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, Adapter.cpp:3730-3740) | Covered (slice 4, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): the option is reported, and the vertex shader's SV_ViewportArrayIndex and SV_RenderTargetArrayIndex select viewports and RTV array slices (`os-routed-warp-compiler-{owned,reference}-graphics-viewports`) |
+| C9 | Render-target and viewport array index from any shader feeding the rasterizer (`VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, Adapter.cpp:3730-3740) | Covered (slice 4, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): the option is reported, and the vertex shader's SV_ViewportArrayIndex and SV_RenderTargetArrayIndex select viewports and RTV array slices (`os-routed-warp-compiler-{owned,reference}-graphics-viewports`). Slice 6 adds the same indices from a geometry shader (`-graphics-gs-layers`) |
 | C10 | Conservative rasterization, VRS, ROVs, mesh/amplification shaders, sampler feedback (Adapter.cpp:3711-3765) | Deferred: W4 |
-| D1 | `CheckFormatSupport` RENDER_TARGET, BLENDABLE, DEPTH_STENCIL, IA vertex/index buffer and SO buffer bits from the format table (Device.cpp:4053-4120) | Gap. Partially covered (slice 1): the driver reports RENDERTARGET for R8G8B8A8_UNORM, B8G8R8A8_UNORM, R16G16B16A16_FLOAT and R32G32B32A32_FLOAT and VERTEX_BUFFER for R32G32, R32G32B32 and R32G32B32A32 FLOAT and R8G8B8A8_UNORM, matching stock's table bits for those formats. `WarpCompilerDDITests` pins the driver bits. `os-routed-warp-compiler-owned-graphics-format-support` (with a reference control) checks the public RENDER_TARGET, IA_VERTEX_BUFFER and IA_INDEX_BUFFER bits; the runtime derives the index-buffer bits and adds feature-level-required bits. Slice 2 ([W3 depth and stencil](#w3-depth-and-stencil)) adds the public DEPTH_STENCIL bit, which the runtime derives: D16_UNORM, D24_UNORM_S8_UINT, D32_FLOAT and D32_FLOAT_S8X24_UINT report it and every other queried format does not, on both drivers (12 claimed formats). This closes the depth-format bits deferred from W2 row b6. Slice 3 ([W3 blending and render targets](#w3-blending-and-render-targets)) reports RENDERTARGET for all 53 non-video stock render-target formats, BLENDABLE for the float and normalized ones and OUTPUT_MERGER_LOGIC_OP for the unsigned integer ones; the probe checks all three public bits for every DXGI format up to A4B4G4R4 on both drivers (53 render targets). Remaining: SO buffer bits (C7), the other vertex-buffer formats (A2) and video render-target formats |
+| D1 | `CheckFormatSupport` RENDER_TARGET, BLENDABLE, DEPTH_STENCIL, IA vertex/index buffer and SO buffer bits from the format table (Device.cpp:4053-4120) | Partially covered (slice 1): the driver reports RENDERTARGET for R8G8B8A8_UNORM, B8G8R8A8_UNORM, R16G16B16A16_FLOAT and R32G32B32A32_FLOAT and VERTEX_BUFFER for R32G32, R32G32B32 and R32G32B32A32 FLOAT and R8G8B8A8_UNORM, matching stock's table bits for those formats. `WarpCompilerDDITests` pins the driver bits. `os-routed-warp-compiler-owned-graphics-format-support` (with a reference control) checks the public RENDER_TARGET, IA_VERTEX_BUFFER and IA_INDEX_BUFFER bits; the runtime derives the index-buffer bits and adds feature-level-required bits. Slice 2 ([W3 depth and stencil](#w3-depth-and-stencil)) adds the public DEPTH_STENCIL bit, which the runtime derives: D16_UNORM, D24_UNORM_S8_UINT, D32_FLOAT and D32_FLOAT_S8X24_UINT report it and every other queried format does not, on both drivers (12 claimed formats). This closes the depth-format bits deferred from W2 row b6. Slice 3 ([W3 blending and render targets](#w3-blending-and-render-targets)) reports RENDERTARGET for all 53 non-video stock render-target formats, BLENDABLE for the float and normalized ones and OUTPUT_MERGER_LOGIC_OP for the unsigned integer ones; the probe checks all three public bits for every DXGI format up to A4B4G4R4 on both drivers (53 render targets). Slice 6 ([W3 geometry shaders and stream output](#w3-geometry-shaders-and-stream-output)) checks the public SO_BUFFER bit, which the runtime derives, for nine formats on both drivers. Remaining: the other vertex-buffer formats (A2) and video render-target formats |
 | D2 | MSAA quality levels (one level for supported formats at 2x/4x/8x/16x, typeless formats inherit from cast formats) and MULTISAMPLE_RENDERTARGET/LOAD/RESOLVE bits (Device.cpp:4321-4380) | Covered (slice 5, `-graphics-msaa-format-support`) |
 | D3 | D16, D24S8, D32 and D32S8X24 DSVs, including read-only depth/stencil DSV flags and typeless SRV aliases (Device.cpp:2871-2878, 4053-4165) | Covered (slice 2, [W3 depth and stencil](#w3-depth-and-stencil)): owned depth-stencil resources and DSVs of all four formats, typed and created as R16/R24G8/R32/R32G8X24_TYPELESS, with mips and 2D arrays; R16_UNORM, R24_UNORM_X8_TYPELESS, X24_TYPELESS_G8_UINT, R32_FLOAT, R32_FLOAT_X8X24_TYPELESS and X32_TYPELESS_G8X24_UINT SRVs sampling the stored planes; per-plane `CopyTextureRegion` readback; stock UNORM quantization and float32 D32 storage; READ_ONLY_DEPTH and READ_ONLY_STENCIL DSVs while a pixel shader samples the same resource. 1D and multisample DSVs return E_NOTIMPL |
 | D4 | Rendering to every stock render-target format, with correct conversion, sRGB and blending | Covered (slice 3, [W3 blending and render targets](#w3-blending-and-render-targets)): clear and draw conversion with readback for every claimed format (`os-routed-warp-compiler-{owned,reference}-graphics-rt-formats`), plus per-format blending including linear-space sRGB (`-graphics-blend`). Remaining: video render-target formats, and R9G9B9E5 and A4B4G4R4, whose public render-target support the runtime withholds from FeMe |
 | E1 | Occlusion and binary-occlusion queries (Query.cpp:1054-1090, 1190-1202) | Gap |
 | E2 | Pipeline-statistics queries: IA vertices/primitives, VS/HS/DS/GS/PS invocations, clipper invocations/primitives (Query.cpp:1108-1133, 1204-1235) | Gap |
-| E3 | Stream-output statistics and overflow queries for streams 0-3 (Query.cpp:1142-1153, 1236-1245) | Gap |
+| E3 | Stream-output statistics and overflow queries for streams 0-3 (Query.cpp:1142-1153, 1236-1245) | Covered (slice 6): `-graphics-so-statistics` checks NumPrimitivesWritten and PrimitivesStorageNeeded for streams 0-3 across draws, with overflow, an unbound slot, empty queries and `ResolveQueryData`. D3D12 has no SO overflow predicate |
 | F1 | Graphics options: `OutputMergerLogicOp`, `VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, `ProgrammableSamplePositionsTier` 2 (Adapter.cpp:3730-3740) | Covered (slices 3 to 5): `OutputMergerLogicOp` (`-graphics-logic-op`), `VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation` (`-graphics-viewports`) and `ProgrammableSamplePositionsTier` 2 (`-graphics-sample-positions`) are reported and checked |
 | F2 | Feature-level reporting (Adapter.cpp:4205-4219) | Deferred: W7 (product capability reconciliation) |
 | G1 | Off-screen rendering corpus compared against stock WARP | Gap |

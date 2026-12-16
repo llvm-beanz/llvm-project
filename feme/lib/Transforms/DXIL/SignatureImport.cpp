@@ -95,6 +95,8 @@ feme::SignatureSystemValue getSystemValue(DXILSemanticKind Kind) {
     return feme::SignatureSystemValue::CullDistance;
   case DXILSemanticKind::PrimitiveID:
     return feme::SignatureSystemValue::PrimitiveID;
+  case DXILSemanticKind::GSInstanceID:
+    return feme::SignatureSystemValue::InvocationID;
   case DXILSemanticKind::SampleIndex:
     return feme::SignatureSystemValue::SampleIndex;
   case DXILSemanticKind::IsFrontFace:
@@ -113,7 +115,6 @@ feme::SignatureSystemValue getSystemValue(DXILSemanticKind Kind) {
   case DXILSemanticKind::Arbitrary:
   case DXILSemanticKind::OutputControlPointID:
   case DXILSemanticKind::DomainLocation:
-  case DXILSemanticKind::GSInstanceID:
   case DXILSemanticKind::InnerCoverage:
   case DXILSemanticKind::Target:
   case DXILSemanticKind::TessFactor:
@@ -209,6 +210,7 @@ enum SignatureElementField : unsigned {
   ColsField = 7,
   StartRowField = 8,
   StartColField = 9,
+  ExtendedPropertiesField = 10,
   NumSignatureElementFields = 11,
 };
 
@@ -270,6 +272,17 @@ convertSignatureElement(const Metadata *RowMD, feme::SignatureDirection Dir,
   Elt.ComponentCount = static_cast<uint32_t>(*Cols);
   Elt.RowCount = static_cast<uint32_t>(*Rows);
   Elt.Interpolation = getInterpolationMode(*InterpMode);
+  // `kDxilSignatureElementOutputStreamTag` (0) names a geometry-shader
+  // output's stream in the element's tag/value property list.
+  if (const auto *Props =
+          Dir == feme::SignatureDirection::Output
+              ? dyn_cast_or_null<MDNode>(
+                    Row->getOperand(ExtendedPropertiesField).get())
+              : nullptr)
+    for (unsigned I = 0, E = Props->getNumOperands(); I + 1 < E; I += 2)
+      if (getMDInt(Props->getOperand(I)) == 0u)
+        if (std::optional<uint64_t> Stream = getMDInt(Props->getOperand(I + 1)))
+          Elt.Stream = static_cast<uint32_t>(*Stream);
   Elt.Frequency = (Dir == feme::SignatureDirection::PatchInput ||
                   Dir == feme::SignatureDirection::PatchOutput)
                      ? feme::SignatureFrequency::PerPatch

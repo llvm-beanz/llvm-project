@@ -99,6 +99,7 @@ std::int32_t feme::warp::validateNormalizedComputeRoot(
   if (!isValidNormalizedRootInput(Root) ||
       (Stage != llvm::dxbc::ShaderVisibility::All &&
        Stage != llvm::dxbc::ShaderVisibility::Vertex &&
+       Stage != llvm::dxbc::ShaderVisibility::Geometry &&
        Stage != llvm::dxbc::ShaderVisibility::Pixel)) {
     llvm::errs() << "FeMe WARP root signature: invalid normalized input\n";
     return InvalidArgument;
@@ -108,6 +109,8 @@ std::int32_t feme::warp::validateNormalizedComputeRoot(
           ? uint32_t(llvm::dxbc::RootFlags::DenyVertexShaderRootAccess)
       : Stage == llvm::dxbc::ShaderVisibility::Pixel
           ? uint32_t(llvm::dxbc::RootFlags::DenyPixelShaderRootAccess)
+      : Stage == llvm::dxbc::ShaderVisibility::Geometry
+          ? uint32_t(llvm::dxbc::RootFlags::DenyGeometryShaderRootAccess)
           : 0;
   if (RequirementCount && (Root->Flags & Deny)) {
     llvm::errs() << "FeMe WARP root signature: stage root access denied\n";

@@ -236,6 +236,37 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig) {
   Changed |= forEachDXOpCall(F, 91, [&](CallInst &CI) { // Coverage
     return raiseSystemValueInput(CI, SignatureSystemValue::Coverage);
   });
+  // Geometry-stage system values and stream operations. MetadataRaising
+  // appended unpacked SV_PrimitiveID/SV_GSInstanceID inputs for the ops.
+  Changed |= forEachDXOpCall(F, 108, [&](CallInst &CI) { // PrimitiveID
+    return raiseSystemValueInput(CI, SignatureSystemValue::PrimitiveID);
+  });
+  Changed |= forEachDXOpCall(F, 100, [&](CallInst &CI) { // GSInstanceID
+    return raiseSystemValueInput(CI, SignatureSystemValue::InvocationID);
+  });
+  auto raiseStreamOp = [](CallInst &CI, bool Emit, bool Cut) {
+    if (CI.arg_size() != 2)
+      return false;
+    std::optional<uint64_t> Stream = getConstInt(CI.getArgOperand(1));
+    if (!Stream)
+      return false;
+    IRBuilder<> B(&CI);
+    if (Emit)
+      createStageStreamEmit(B, static_cast<uint32_t>(*Stream));
+    if (Cut)
+      createStageStreamCut(B, static_cast<uint32_t>(*Stream));
+    CI.eraseFromParent();
+    return true;
+  };
+  Changed |= forEachDXOpCall(F, 97, [&](CallInst &CI) { // EmitStream
+    return raiseStreamOp(CI, /*Emit=*/true, /*Cut=*/false);
+  });
+  Changed |= forEachDXOpCall(F, 98, [&](CallInst &CI) { // CutStream
+    return raiseStreamOp(CI, /*Emit=*/false, /*Cut=*/true);
+  });
+  Changed |= forEachDXOpCall(F, 99, [&](CallInst &CI) { // EmitThenCutStream
+    return raiseStreamOp(CI, /*Emit=*/true, /*Cut=*/true);
+  });
 
   Changed |= forEachDXOpCall(F, 221, [](CallInst &CI) { // IsHelperLane
     IRBuilder<> B(&CI);
@@ -7532,9 +7563,9 @@ bool canonicalizeSPIRVStage(
     addElements(OutputGlobals);
     dxil::setEntrySignature(F, Sig);
     Changed = true;
-  } else if (Stage == ShaderStage::Geometry || Stage == ShaderStage::Mesh ||
-             ((Stage == ShaderStage::Vertex ||
-               Stage == ShaderStage::Fragment) &&
+  } else if (Stage == ShaderStage::Mesh ||
+             ((Stage == ShaderStage::Vertex || Stage == ShaderStage::Fragment ||
+               Stage == ShaderStage::Geometry) &&
               !dxil::getEntrySignature(F))) {
     // (Roadmap H5e-d) A geometry entry compiled from an `emit`-count shape
     // that ends its primitive without ever emitting on that particular
@@ -8215,7 +8246,8 @@ PreservedAnalyses CanonicalizeStagePass::run(Module &M,
     // while discard/derivative/quad-read/helper-lane rewriting -- which
     // needs no signature at all -- still proceeds.
     EntrySignature Sig = dxil::getEntrySignature(*F).value_or(EntrySignature{});
-    if (*Stage == ShaderStage::Vertex || *Stage == ShaderStage::Fragment)
+    if (*Stage == ShaderStage::Vertex || *Stage == ShaderStage::Fragment ||
+        *Stage == ShaderStage::Geometry)
       Changed |= canonicalizeDXILStage(*F, Sig);
     if (*Stage == ShaderStage::Hull)
       Changed |= canonicalizeSPIRVHullStage(*F);

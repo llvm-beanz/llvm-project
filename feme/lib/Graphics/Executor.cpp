@@ -2062,6 +2062,69 @@ static void captureTransformFeedback(llvm::ArrayRef<const SignatureElement *>
           uint64_t(Count) * Progress[BufIdx].Stride;
 }
 
+/// Direct3D stream output of one stream's primitives, each
+/// \p VerticesPerPrimitive consecutive entries of \p Vertices naming rows of
+/// \p Output. A primitive is written only when every buffer the stream
+/// writes has room for all of it; dropped primitives still count as
+/// storage needed. Every buffer the stream writes gets its filled size back,
+/// clamped to the view size.
+static void captureD3DStreamOutput(const PreparedDraw &Draw, uint32_t Stream,
+                                   const StageStorage &Output,
+                                   llvm::ArrayRef<uint32_t> Vertices,
+                                   uint32_t VerticesPerPrimitive) {
+  const PreparedDraw::D3DStreamOutputState &SO = *Draw.D3DStreamOutput;
+  std::array<bool, 4> Used{};
+  for (const auto &Entry : SO.Entries)
+    if (Entry.Stream == Stream && Entry.OutputSlot < 4)
+      Used[Entry.OutputSlot] = true;
+  std::array<uint64_t, 4> Offsets{};
+  for (unsigned Slot = 0; Slot != 4; ++Slot)
+    if (Used[Slot] && SO.Buffers[Slot].FilledSize)
+      Offsets[Slot] = *SO.Buffers[Slot].FilledSize;
+  uint64_t Primitives =
+      VerticesPerPrimitive ? Vertices.size() / VerticesPerPrimitive : 0;
+  uint64_t Written = 0;
+  for (uint64_t P = 0; P != Primitives; ++P) {
+    bool Fits = true;
+    for (unsigned Slot = 0; Slot != 4 && Fits; ++Slot)
+      if (Used[Slot])
+        Fits =
+            Offsets[Slot] + uint64_t(VerticesPerPrimitive) * SO.Strides[Slot] <=
+            SO.Buffers[Slot].Data.size();
+    if (!Fits)
+      continue;
+    ++Written;
+    for (uint32_t V = 0; V != VerticesPerPrimitive; ++V) {
+      uint32_t Flat = Vertices[P * VerticesPerPrimitive + V];
+      std::array<uint64_t, 4> Cursor = Offsets;
+      for (const auto &Entry : SO.Entries) {
+        if (Entry.Stream != Stream || Entry.OutputSlot >= 4)
+          continue;
+        uint64_t &At = Cursor[Entry.OutputSlot];
+        for (uint32_t C = 0; C != Entry.ComponentCount; ++C, At += 4) {
+          if (!Entry.ElementID)
+            continue;
+          uint32_t Bits = Output.readRaw(
+              *Entry.ElementID, Entry.FirstComponent + C, Flat, Entry.Row);
+          std::memcpy(SO.Buffers[Entry.OutputSlot].Data.data() + At, &Bits,
+                      sizeof(Bits));
+        }
+      }
+      for (unsigned Slot = 0; Slot != 4; ++Slot)
+        if (Used[Slot])
+          Offsets[Slot] += SO.Strides[Slot];
+    }
+  }
+  for (unsigned Slot = 0; Slot != 4; ++Slot)
+    if (Used[Slot] && SO.Buffers[Slot].FilledSize)
+      *SO.Buffers[Slot].FilledSize = static_cast<uint32_t>(
+          std::min<uint64_t>(Offsets[Slot], SO.Buffers[Slot].Data.size()));
+  if (SO.Counters && Stream < 4) {
+    (*SO.Counters)[Stream].PrimitivesWritten += Written;
+    (*SO.Counters)[Stream].PrimitivesStorageNeeded += Primitives;
+  }
+}
+
 Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                    uint32_t WorkerCount) {
   const bool D3DRaster = Pipeline.getDirect3DRasterization();
@@ -2363,8 +2426,31 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       return Sig.takeError();
     MeshSig = std::move(*Sig);
   }
+  // A Direct3D geometry stage declares each stream's outputs separately and
+  // only the rasterized stream's reach the rasterizer, so the others are
+  // dropped from the signature rasterization reads and links against.
+  std::optional<EntrySignature> RasterStreamSig;
+  if (!MeshSig && GSSig && D3DRaster) {
+    uint32_t StreamCount =
+        std::max(1u, Pipeline.getGeometryState().StreamCount);
+    for (const SignatureElement &Elt : GSSig->Elements)
+      if (Elt.Direction == SignatureDirection::Output)
+        StreamCount = std::max(StreamCount, Elt.Stream + 1);
+    uint32_t Stream = std::min(Pipeline.getRasterState().RasterizationStream,
+                               StreamCount - 1);
+    if (StreamCount > 1) {
+      RasterStreamSig = *GSSig;
+      llvm::erase_if(RasterStreamSig->Elements,
+                     [Stream](const SignatureElement &Elt) {
+                       return Elt.Direction == SignatureDirection::Output &&
+                              Elt.Stream != Stream;
+                     });
+    }
+  }
   const EntrySignature &RasterSig =
-      MeshSig ? *MeshSig : (GSSig ? *GSSig : PreGeometrySig);
+      MeshSig ? *MeshSig
+              : (RasterStreamSig ? *RasterStreamSig
+                                 : (GSSig ? *GSSig : PreGeometrySig));
 
   // (roadmap H5e-b, narrowed by roadmap H21d) A geometry stage that
   // *cannot* emit a single vertex -- `dEQP-VK.geometry.emit.*_emit_0_end_0`'s
@@ -6438,6 +6524,31 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       captureTransformFeedback(VSOutputElements, *VSOutput, XfbFlatIndices,
                                Draw);
     }
+    // Direct3D stream output without a geometry stage captures stream 0
+    // from the vertex stage's assembled primitives, instance by instance.
+    if (Draw.D3DStreamOutput && !Pipeline.hasTessellationStages() &&
+        !Pipeline.hasGeometryStages()) {
+      llvm::SmallVector<uint32_t, 16> SOVertices;
+      uint32_t SOVerticesPerPrimitive = 1;
+      for (uint32_t Inst = 0; Inst != Cmd.InstanceCount; ++Inst) {
+        uint32_t Base = Inst * PerInstance;
+        if (RasterClass == RasterPrimitiveClass::Triangle) {
+          SOVerticesPerPrimitive = 3;
+          for (std::array<uint32_t, 3> T : TriIndices)
+            SOVertices.append({Base + T[0], Base + T[1], Base + T[2]});
+        } else if (RasterClass == RasterPrimitiveClass::Line) {
+          SOVerticesPerPrimitive = 2;
+          for (std::array<uint32_t, 2> L : LineIndices)
+            SOVertices.append({Base + L[0], Base + L[1]});
+        } else {
+          for (uint32_t J = 0; J != PerInstance; ++J)
+            if (!D3DCut || !IsRestart[J])
+              SOVertices.push_back(Base + J);
+        }
+      }
+      captureD3DStreamOutput(Draw, 0, *VSOutput, SOVertices,
+                             SOVerticesPerPrimitive);
+    }
 
     // --- Tessellation (roadmap H4). ---
     //
@@ -6739,9 +6850,15 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                 Window.push_back(Base + J);
               uint32_t Count = getStripPrimitiveCount(
                   Topology, static_cast<uint32_t>(Window.size()));
-              for (uint32_t P = 0; P != Count; ++P)
-                Primitives.push_back(reorderAdjacency(
-                    splitStripPrimitiveAdjacency(Topology, Window, P)));
+              for (uint32_t P = 0; P != Count; ++P) {
+                SmallVector<uint32_t, 6> Order = reorderAdjacency(
+                    splitStripPrimitiveAdjacency(Topology, Window, P));
+                // Direct3D leads odd triangles with their second vertex,
+                // as it rasterizes them.
+                if (D3DRaster && Order.size() == 6 && (P & 1))
+                  std::rotate(Order.begin(), Order.begin() + 2, Order.end());
+                Primitives.push_back(std::move(Order));
+              }
             }
           } else {
             uint32_t VertsPerPrim = getListPrimitiveVertexCount(Topology);
@@ -6878,10 +6995,16 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         // ordinary running-count numbering `gl_PrimitiveIDIn` uses for a
         // geometry stage with no preceding tessellation.
         bool HavePatchIDs = PrimitivePatchIDs.size() == PrimitiveCount;
+        // Direct3D restarts SV_PrimitiveID at each instance.
+        uint32_t PrimitiveIDPeriod = PrimitiveCount;
+        if (D3DRaster && !TessLink && Cmd.InstanceCount > 1 &&
+            PrimitiveCount % Cmd.InstanceCount == 0)
+          PrimitiveIDPeriod = PrimitiveCount / Cmd.InstanceCount;
         for (uint32_t P = 0; P != PrimitiveCount; ++P)
           for (uint32_t Inv = 0; Inv != Invocations; ++Inv) {
             uint32_t Row = P * Invocations + Inv;
-            PrimitiveIDs[Row] = HavePatchIDs ? PrimitivePatchIDs[P] : P;
+            PrimitiveIDs[Row] =
+                HavePatchIDs ? PrimitivePatchIDs[P] : P % PrimitiveIDPeriod;
             InvocationIDs[Row] = Inv;
           }
         std::vector<cpu::FemeGeometryInvocation> GeomInvocations =
@@ -6904,13 +7027,15 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         cpu::FemeStageLayout GSInLayout = GSInput->layout();
         cpu::FemeStageLayout GSOutLayout = GSScratch->layout();
         cpu::GeometryResources GRes;
-        GRes.ResourceHeap = Draw.Resources.ResourceHeap;
-        GRes.BoundResources = Draw.Resources.BoundResources;
-        GRes.BoundImages = Draw.Resources.BoundImages;
-        GRes.BoundSamplers = Draw.Resources.BoundSamplers;
-        GRes.ImageHeap = Draw.Resources.ImageHeap;
-        GRes.SamplerHeap = Draw.Resources.SamplerHeap;
-        GRes.RootConstants = Draw.Resources.RootConstants;
+        const cpu::DispatchResources &GSResources =
+            Draw.GeometryResources ? *Draw.GeometryResources : Draw.Resources;
+        GRes.ResourceHeap = GSResources.ResourceHeap;
+        GRes.BoundResources = GSResources.BoundResources;
+        GRes.BoundImages = GSResources.BoundImages;
+        GRes.BoundSamplers = GSResources.BoundSamplers;
+        GRes.ImageHeap = GSResources.ImageHeap;
+        GRes.SamplerHeap = GSResources.SamplerHeap;
+        GRes.RootConstants = GSResources.RootConstants;
         GRes.InputLayout = &GSInLayout;
         GRes.Inputs = GSInput->Data.data();
         GRes.OutputLayout = &GSOutLayout;
@@ -7090,6 +7215,50 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               makeSequentialXfbIndices(
                   static_cast<uint32_t>(Combined.getVertices(Stream).size())),
               Draw);
+        }
+
+      // Direct3D stream output captures every stream's strips as lists, in
+      // Direct3D's strip order: odd triangles are {n, n + 2, n + 1}.
+      if (Draw.D3DStreamOutput)
+        for (uint32_t Stream = 0; Stream != 4; ++Stream) {
+          llvm::SmallVector<uint32_t, 16> SOVertices;
+          uint32_t SOVerticesPerPrimitive = 1;
+          if (Stream < StreamCount) {
+            llvm::ArrayRef<StreamStrip> Strips = Combined.getStrips(Stream);
+            switch (GState.OutputPrimitive) {
+            case GeometryOutputPrimitive::Points:
+              for (uint32_t I = 0, E = Combined.getVertices(Stream).size();
+                   I != E; ++I)
+                SOVertices.push_back(I);
+              break;
+            case GeometryOutputPrimitive::LineStrip:
+              SOVerticesPerPrimitive = 2;
+              for (const StreamStrip &S : Strips)
+                for (uint32_t I = S.Begin; I + 2 <= S.End; ++I)
+                  SOVertices.append({I, I + 1});
+              break;
+            case GeometryOutputPrimitive::TriangleStrip:
+              SOVerticesPerPrimitive = 3;
+              for (const StreamStrip &S : Strips)
+                for (uint32_t I = S.Begin; I + 3 <= S.End; ++I) {
+                  if ((I - S.Begin) % 2 == 0)
+                    SOVertices.append({I, I + 1, I + 2});
+                  else
+                    SOVertices.append({I, I + 2, I + 1});
+                }
+              break;
+            }
+          }
+          if (SOVertices.empty() || Stream == RasterizationStream) {
+            captureD3DStreamOutput(Draw, Stream, GeomStreamOutput, SOVertices,
+                                   SOVerticesPerPrimitive);
+            continue;
+          }
+          Expected<StageStorage> StreamOutput = flattenStream(Stream);
+          if (!StreamOutput)
+            return StreamOutput.takeError();
+          captureD3DStreamOutput(Draw, Stream, *StreamOutput, SOVertices,
+                                 SOVerticesPerPrimitive);
         }
     }
 

@@ -1592,8 +1592,16 @@ struct GraphicsSlot {
 struct GraphicsPipelineObject {
   CompilerMemoryLease Charge;
   std::atomic<std::uint32_t> References{1};
-  llvm::IntrusiveRefCntPtr<SharedShader> Vertex, Pixel;
+  llvm::IntrusiveRefCntPtr<SharedShader> Vertex, Pixel, Geometry;
+  feme::graphics::GeometryState GeometryState;
   feme::graphics::RasterState Raster;
+  // Stream output resolved against the last pre-rasterization stage.
+  bool HasStreamOutput = false;
+  std::uint32_t StreamOutputCount = 0;
+  std::array<feme::graphics::PreparedDraw::D3DStreamOutputEntry,
+             FeMeWarpMaxStreamOutputEntries>
+      StreamOutput{};
+  std::array<std::uint32_t, 4> StreamOutputStrides{};
   std::uint32_t SampleMask = 0xffffffffu;
   std::uint32_t SampleCount = 1;
   bool CenterPattern = false;
@@ -1613,9 +1621,151 @@ struct GraphicsPipelineObject {
   std::array<GraphicsInputElement, FeMeWarpMaxInputElements> Elements{};
   std::array<GraphicsSlot, FeMeWarpMaxVertexBuffers> Slots{};
   GraphicsPipelineObject(CompilerMemoryLease &&Charge, SharedShader *Vertex,
-                         SharedShader *Pixel)
-      : Charge(std::move(Charge)), Vertex(Vertex), Pixel(Pixel) {}
+                         SharedShader *Pixel, SharedShader *Geometry)
+      : Charge(std::move(Charge)), Vertex(Vertex), Pixel(Pixel),
+        Geometry(Geometry) {}
 };
+
+// D3D links by semantic; the shared executor links by register and column.
+// The D3D12 runtime only accepts consumer inputs at the same register and
+// columns as their producer outputs, so the two agree. System values need no
+// producer output: the executor links or generates them itself.
+std::int32_t checkStageLinkage(const feme::EntrySignature &Producer,
+                               const feme::EntrySignature &Consumer,
+                               llvm::StringRef ProducerName,
+                               llvm::StringRef ConsumerName) {
+  using feme::SignatureDirection;
+  using feme::SignatureSystemValue;
+  for (const auto &Input : Consumer.Elements) {
+    if (Input.Direction != SignatureDirection::Input ||
+        Input.SystemValue != SignatureSystemValue::None)
+      continue;
+    const feme::SignatureElement *Output = nullptr;
+    for (const auto &Candidate : Producer.Elements)
+      if (Candidate.Direction == SignatureDirection::Output &&
+          Candidate.SystemValue == SignatureSystemValue::None &&
+          llvm::StringRef(Candidate.SemanticName)
+              .equals_insensitive(Input.SemanticName) &&
+          Candidate.SemanticIndex == Input.SemanticIndex)
+        Output = &Candidate;
+    if (!Output) {
+      llvm::errs() << "FeMe WARP graphics pipeline: " << ConsumerName
+                   << " input " << Input.SemanticName << Input.SemanticIndex
+                   << " has no " << ProducerName << " output\n";
+      return InvalidArgument;
+    }
+    if (Output->Location != Input.Location ||
+        Output->FirstComponent != Input.FirstComponent ||
+        Output->RowCount != Input.RowCount) {
+      llvm::errs() << "FeMe WARP graphics pipeline: repacked stage linkage "
+                      "is not implemented\n";
+      return NotImplemented;
+    }
+  }
+  return 0;
+}
+
+// Maps a stream-output entry's D3D10_SB_NAME to the system value it captures.
+std::optional<feme::SignatureSystemValue>
+streamOutputSystemValue(std::uint32_t Name) {
+  using feme::SignatureSystemValue;
+  switch (Name) {
+  case 0:
+    return SignatureSystemValue::None;
+  case 1:
+    return SignatureSystemValue::Position;
+  case 2:
+    return SignatureSystemValue::ClipDistance;
+  case 3:
+    return SignatureSystemValue::CullDistance;
+  case 4:
+    return SignatureSystemValue::RenderTargetArrayIndex;
+  case 5:
+    return SignatureSystemValue::ViewportArrayIndex;
+  case 7:
+    return SignatureSystemValue::PrimitiveID;
+  }
+  return std::nullopt;
+}
+
+// Resolves each declaration entry to an output element of the last
+// pre-rasterization stage, by semantic, row and register components.
+std::int32_t resolveStreamOutput(GraphicsPipelineObject &Object,
+                                 const FeMeWarpGraphicsPipelineDesc &Desc,
+                                 const feme::EntrySignature &Last) {
+  if (!Desc.StreamOutputEntryCount)
+    return 0;
+  if (Desc.StreamOutputEntryCount > FeMeWarpMaxStreamOutputEntries ||
+      !Desc.StreamOutputEntries)
+    return InvalidArgument;
+  std::array<std::uint32_t, 4> SlotBytes{};
+  std::array<std::uint32_t, 4> SlotStream{~0u, ~0u, ~0u, ~0u};
+  for (std::uint32_t I = 0; I < Desc.StreamOutputEntryCount; ++I) {
+    const auto &In = Desc.StreamOutputEntries[I];
+    auto &Out = Object.StreamOutput[I];
+    if (In.Stream >= 4 || In.OutputSlot >= 4 || !In.ComponentCount ||
+        In.StartComponent + In.ComponentCount > 4 ||
+        (!Object.Geometry && In.Stream) ||
+        (SlotStream[In.OutputSlot] != ~0u &&
+         SlotStream[In.OutputSlot] != In.Stream))
+      return InvalidArgument;
+    SlotStream[In.OutputSlot] = In.Stream;
+    Out.Stream = In.Stream;
+    Out.OutputSlot = In.OutputSlot;
+    Out.FirstComponent = In.StartComponent;
+    Out.ComponentCount = In.ComponentCount;
+    SlotBytes[In.OutputSlot] += 4 * In.ComponentCount;
+    Out.ElementID.reset();
+    if (In.Register == FeMeWarpStreamOutputGap)
+      continue;
+    std::optional<feme::SignatureSystemValue> SystemValue =
+        streamOutputSystemValue(In.SystemValue);
+    if (!SystemValue)
+      return InvalidArgument;
+    std::uint32_t SystemRows = 0;
+    for (const auto &Element : Last.Elements) {
+      if (Element.Direction != feme::SignatureDirection::Output ||
+          Element.Stream != In.Stream || Element.SystemValue != *SystemValue)
+        continue;
+      std::uint32_t Row;
+      if (*SystemValue == feme::SignatureSystemValue::None) {
+        if (!Element.Location || In.Register < *Element.Location ||
+            In.Register - *Element.Location >= Element.RowCount)
+          continue;
+        Row = In.Register - *Element.Location;
+      } else {
+        // System values carry no packed register; the DDI names their rows
+        // in declaration order instead.
+        SystemRows += Element.RowCount;
+        if (In.SystemValueRow >= SystemRows)
+          continue;
+        Row = In.SystemValueRow - (SystemRows - Element.RowCount);
+      }
+      if (In.StartComponent < Element.FirstComponent ||
+          In.StartComponent + In.ComponentCount >
+              Element.FirstComponent + Element.ComponentCount)
+        continue;
+      Out.ElementID = Element.ElementID;
+      Out.Row = Row;
+      break;
+    }
+    if (!Out.ElementID) {
+      llvm::errs() << "FeMe WARP graphics pipeline: stream output register "
+                   << In.Register << " has no shader output\n";
+      return InvalidArgument;
+    }
+  }
+  for (std::uint32_t Slot = 0; Slot < 4; ++Slot) {
+    std::uint32_t Stride = Desc.StreamOutputStrides[Slot];
+    if (Stride % 4 || Stride > 2048 ||
+        (SlotStream[Slot] != ~0u && Stride < SlotBytes[Slot]))
+      return InvalidArgument;
+    Object.StreamOutputStrides[Slot] = Stride;
+  }
+  Object.HasStreamOutput = true;
+  Object.StreamOutputCount = Desc.StreamOutputEntryCount;
+  return 0;
+}
 
 std::int32_t linkGraphicsInputs(GraphicsPipelineObject &Object,
                                 const FeMeWarpGraphicsPipelineDesc &Desc) {
@@ -1658,6 +1808,23 @@ std::int32_t linkGraphicsInputs(GraphicsPipelineObject &Object,
     if (Consumed[I])
       Object.Elements[Count++] = Object.Elements[I];
   Object.ElementCount = Count;
+  std::optional<feme::EntrySignature> GeometrySignature;
+  if (Object.Geometry) {
+    auto Signature = feme::graphics::getStageSignature(*Object.Geometry->Stage);
+    if (!Signature) {
+      llvm::consumeError(Signature.takeError());
+      llvm::errs() << "FeMe WARP graphics pipeline: missing stage signature\n";
+      return InvalidArgument;
+    }
+    GeometrySignature = std::move(*Signature);
+    if (auto Result = checkStageLinkage(*VertexSignature, *GeometrySignature,
+                                        "vertex", "geometry"))
+      return Result;
+  }
+  const feme::EntrySignature &Last =
+      GeometrySignature ? *GeometrySignature : *VertexSignature;
+  if (auto Result = resolveStreamOutput(Object, Desc, Last))
+    return Result;
   if (!Object.Pixel)
     return 0;
   auto PixelSignature = feme::graphics::getStageSignature(*Object.Pixel->Stage);
@@ -1666,38 +1833,8 @@ std::int32_t linkGraphicsInputs(GraphicsPipelineObject &Object,
     llvm::errs() << "FeMe WARP graphics pipeline: missing stage signature\n";
     return InvalidArgument;
   }
-
-  // D3D links by semantic; the shared executor links by register and column.
-  // The D3D12 runtime only accepts pixel inputs at the same register and
-  // columns as their vertex outputs, so the two agree. Rasterizer-generated
-  // system values need no vertex output.
-  for (const auto &Input : PixelSignature->Elements) {
-    if (Input.Direction != SignatureDirection::Input ||
-        Input.SystemValue != SignatureSystemValue::None)
-      continue;
-    const feme::SignatureElement *Producer = nullptr;
-    for (const auto &Output : VertexSignature->Elements)
-      if (Output.Direction == SignatureDirection::Output &&
-          Output.SystemValue == SignatureSystemValue::None &&
-          llvm::StringRef(Output.SemanticName)
-              .equals_insensitive(Input.SemanticName) &&
-          Output.SemanticIndex == Input.SemanticIndex)
-        Producer = &Output;
-    if (!Producer) {
-      llvm::errs() << "FeMe WARP graphics pipeline: pixel input "
-                   << Input.SemanticName << Input.SemanticIndex
-                   << " has no vertex output\n";
-      return InvalidArgument;
-    }
-    if (Producer->Location != Input.Location ||
-        Producer->FirstComponent != Input.FirstComponent ||
-        Producer->RowCount != Input.RowCount) {
-      llvm::errs() << "FeMe WARP graphics pipeline: repacked stage linkage "
-                      "is not implemented\n";
-      return NotImplemented;
-    }
-  }
-  return 0;
+  return checkStageLinkage(Last, *PixelSignature,
+                           GeometrySignature ? "geometry" : "vertex", "pixel");
 }
 // Blending needs a blendable target, logic ops an unsigned integer one, and
 // dual-source factors a single target. Logic ops apply to every bound target,
@@ -1886,6 +2023,10 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
       Desc->DepthWrite > 1 || Desc->DepthFunc < 1 || Desc->DepthFunc > 8 ||
       Desc->StencilEnable > 1 || Desc->StencilReadMask > 0xff ||
       Desc->StencilWriteMask > 0xff ||
+      (Desc->RasterizedStream > 3 &&
+       Desc->RasterizedStream != FeMeWarpNoRasterizedStream) ||
+      (!Desc->GeometryShader && Desc->RasterizedStream &&
+       Desc->RasterizedStream != FeMeWarpNoRasterizedStream) ||
       llvm::any_of(std::array{Desc->FrontFace, Desc->BackFace},
                    [](const FeMeWarpStencilFace &Face) {
                      return Face.FailOp < 1 || Face.FailOp > 8 ||
@@ -1901,11 +2042,27 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   auto *Pixel = PixelShader
                     ? static_cast<CompiledShader *>(PixelShader)->Storage.get()
                     : nullptr;
+  auto *Geometry =
+      Desc->GeometryShader
+          ? static_cast<CompiledShader *>(Desc->GeometryShader)->Storage.get()
+          : nullptr;
   if (Vertex->Stage->getStage() != feme::ShaderStage::Vertex ||
-      (Pixel && Pixel->Stage->getStage() != feme::ShaderStage::Fragment)) {
-    llvm::errs() << "FeMe WARP compiler: graphics pipeline requires vertex "
-                    "and pixel stages\n";
+      (Pixel && Pixel->Stage->getStage() != feme::ShaderStage::Fragment) ||
+      (Geometry &&
+       Geometry->Stage->getStage() != feme::ShaderStage::Geometry)) {
+    llvm::errs() << "FeMe WARP compiler: graphics pipeline requires vertex, "
+                    "geometry and pixel stages\n";
     return InvalidArgument;
+  }
+  std::optional<feme::graphics::GeometryState> GeometryState;
+  if (Geometry) {
+    auto GroupSize = Geometry->Stage->getGroupSize();
+    GeometryState = feme::warp::decodeGeometryState(
+        {GroupSize[0], GroupSize[1], GroupSize[2]});
+    if (!GeometryState) {
+      llvm::errs() << "FeMe WARP compiler: invalid geometry stage state\n";
+      return InvalidArgument;
+    }
   }
   // Graphics stages bind through materialized heaps only: no inline root
   // constants, native heap indexing or runtime-sized ranges yet.
@@ -1930,10 +2087,11 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   // Render targets need a pixel shader; without one, only depth-stencil
   // work remains. A pipeline with neither runs its pixel shader for UAVs.
   if (!BindingsSupported(Vertex) || !BindingsSupported(Pixel) ||
+      !BindingsSupported(Geometry) ||
       (Target && (!Pixel || !FormatsSupported)) ||
       (DepthTarget && graphicsDepthFormat(Desc->DepthStencilFormat) ==
                           feme::cpu::ResourceFormat::Unknown) ||
-      (!Target && !DepthTarget && !Pixel)) {
+      (!Target && !DepthTarget && !Pixel && !Desc->StreamOutputEntryCount)) {
     llvm::errs() << "FeMe WARP compiler: graphics pipeline shape is not "
                     "implemented\n";
     return NotImplemented;
@@ -1956,8 +2114,9 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   if (auto Admitted = Charge.reserve(Vertex->Charge.callbacks(),
                                      sizeof(GraphicsPipelineObject)))
     return Admitted;
-  auto Object = std::unique_ptr<GraphicsPipelineObject>(new (
-      std::nothrow) GraphicsPipelineObject(std::move(Charge), Vertex, Pixel));
+  auto Object = std::unique_ptr<GraphicsPipelineObject>(
+      new (std::nothrow)
+          GraphicsPipelineObject(std::move(Charge), Vertex, Pixel, Geometry));
   if (!Object) {
     llvm::errs() << "FeMe WARP compiler: graphics pipeline allocation failed\n";
     return OutOfMemory;
@@ -1967,6 +2126,8 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
     Object->Elements[I] = {0, typedBufferFormat(Element.Format),
                            Element.InputSlot, Element.AlignedByteOffset};
   }
+  if (GeometryState)
+    Object->GeometryState = *GeometryState;
   if (auto Result = linkGraphicsInputs(*Object, *Desc))
     return Result;
   // One slot advances at one rate; the shared executor binds per slot.
@@ -2008,6 +2169,10 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   Object->Raster.LineMode = LineModes[Desc->Raster.LineMode];
   if (Desc->Raster.Wireframe)
     Object->Raster.Polygon = PolygonMode::Line;
+  if (Desc->RasterizedStream == FeMeWarpNoRasterizedStream)
+    Object->Raster.DiscardEnable = true;
+  else
+    Object->Raster.RasterizationStream = Desc->RasterizedStream;
   Object->SampleMask = Desc->Raster.SampleMask;
   Object->SampleCount = Desc->Raster.SampleCount;
   Object->CenterPattern = Desc->Raster.CenterPattern != 0;
@@ -2064,16 +2229,19 @@ void FeMeWarpDestroyGraphicsPipeline(void *Pipeline) {
 }
 
 static SharedShader *graphicsStage(void *Pipeline, std::uint32_t Stage) {
-  if (!Pipeline || Stage > 1)
+  if (!Pipeline || Stage > 2)
     return nullptr;
   auto &Object = *static_cast<GraphicsPipelineObject *>(Pipeline);
-  return Stage ? Object.Pixel.get() : Object.Vertex.get();
+  return Stage == 2 ? Object.Geometry.get()
+         : Stage    ? Object.Pixel.get()
+                    : Object.Vertex.get();
 }
 
-// A depth-only pipeline's absent pixel stage binds nothing.
+// A depth-only pipeline's absent pixel stage, or an absent geometry stage,
+// binds nothing.
 static bool absentPixelStage(void *Pipeline, std::uint32_t Stage) {
-  return Pipeline && Stage == 1 &&
-         !static_cast<GraphicsPipelineObject *>(Pipeline)->Pixel;
+  return Pipeline && (Stage == 1 || Stage == 2) &&
+         !graphicsStage(Pipeline, Stage);
 }
 
 std::int32_t
@@ -2126,7 +2294,8 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     llvm::errs() << "FeMe WARP graphics draw: invalid descriptor\n";
     return InvalidArgument;
   }
-  for (const auto *Stage : {Desc->VertexBindings, Desc->PixelBindings})
+  for (const auto *Stage :
+       {Desc->VertexBindings, Desc->PixelBindings, Desc->GeometryBindings})
     if (Stage && (!validDispatchInputs(Stage) || Stage->ExecutionFlags ||
                   Stage->ValidateDescriptorBinding)) {
       llvm::errs() << "FeMe WARP graphics draw: invalid stage bindings\n";
@@ -2192,10 +2361,15 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     HasTarget = true;
   }
   bool HasDepth = Object.DepthFormat && Desc->DepthStencil;
-  // Without a bound target, only a target-less pipeline's UAV writes remain.
+  // Without a bound target, only a target-less pipeline's UAV writes and
+  // stream output remain.
+  RasterState Raster = Object.Raster;
   if (!HasTarget && !HasDepth &&
-      (Object.TargetCount || Object.DepthFormat || !Desc->ViewportCount))
-    return 0;
+      (Object.TargetCount || Object.DepthFormat || !Desc->ViewportCount)) {
+    if (!Object.HasStreamOutput)
+      return 0;
+    Raster.DiscardEnable = true;
+  }
   auto DepthFormat = graphicsDepthFormat(Object.DepthFormat);
   if (HasDepth && (Desc->DepthStencilFormat != Object.DepthFormat ||
                    !Desc->DepthStencilWidth || !Desc->DepthStencilHeight ||
@@ -2310,7 +2484,7 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   }
   GraphicsPipeline Graphics(
       Object.Vertex->Stage, Object.Pixel ? Object.Pixel->Stage : nullptr,
-      Topology, Object.Raster, Depth, BlendMode::Replace, Object.SampleCount,
+      Topology, Raster, Depth, BlendMode::Replace, Object.SampleCount,
       std::move(Formats), Stencil,
       std::vector<BlendState>(Object.Blends.begin(),
                               Object.Blends.begin() + TargetCount),
@@ -2328,6 +2502,8 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   Graphics.setDirect3DMultisample(true);
   Graphics.setCenterSamplePattern(Object.CenterPattern);
   Graphics.setForcedSampleCount(Object.ForcedSampleCount);
+  if (Object.Geometry)
+    Graphics.setGeometryStage(Object.Geometry->Stage, Object.GeometryState);
   DepthStencilAttachment DepthStencil;
   if (HasDepth) {
     AttachmentView View;
@@ -2414,9 +2590,9 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   // Each stage materializes its own heaps from the shared binding preparation;
   // an absent descriptor binds nothing.
   const FeMeWarpDispatchDesc Unbound;
-  CompilerDispatchWorkspace VertexStorage, PixelStorage;
+  CompilerDispatchWorkspace VertexStorage, PixelStorage, GeometryStorage;
   std::atomic<std::int32_t> AccessFailure{0};
-  feme::cpu::DispatchResources PixelResources;
+  feme::cpu::DispatchResources PixelResources, GeometryResources;
   if (auto Result = prepareStageBindings(
           Object.Vertex->Stage->getResourceInfo(),
           Desc->VertexBindings ? Desc->VertexBindings : &Unbound, nullptr,
@@ -2430,8 +2606,34 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
       return Result;
     Draw.FragmentResources = &PixelResources;
   }
+  if (Object.Geometry) {
+    if (auto Result = prepareStageBindings(
+            Object.Geometry->Stage->getResourceInfo(),
+            Desc->GeometryBindings ? Desc->GeometryBindings : &Unbound, nullptr,
+            GeometryStorage, AccessFailure, GeometryResources))
+      return Result;
+    Draw.GeometryResources = &GeometryResources;
+  }
+  PreparedDraw::D3DStreamOutputState StreamOutput;
+  std::array<PreparedDraw::D3DStreamOutputCounters, 4> StreamOutputCounters{};
+  if (Object.HasStreamOutput) {
+    StreamOutput.Entries = llvm::ArrayRef(Object.StreamOutput)
+                               .take_front(Object.StreamOutputCount);
+    StreamOutput.Strides = Object.StreamOutputStrides;
+    for (std::uint32_t Slot = 0; Slot < 4; ++Slot) {
+      const auto &Target = Desc->StreamOutputTargets[Slot];
+      if (Target.Data)
+        StreamOutput.Buffers[Slot].Data =
+            llvm::MutableArrayRef(static_cast<std::uint8_t *>(Target.Data),
+                                  static_cast<std::size_t>(Target.SizeInBytes));
+      StreamOutput.Buffers[Slot].FilledSize = Target.FilledSize;
+    }
+    StreamOutput.Counters = &StreamOutputCounters;
+    Draw.D3DStreamOutput = &StreamOutput;
+  }
   auto ExecutionStatus = [&]() -> std::int32_t {
-    for (const auto *Stage : {Desc->VertexBindings, Desc->PixelBindings})
+    for (const auto *Stage :
+         {Desc->VertexBindings, Desc->PixelBindings, Desc->GeometryBindings})
       if (Stage && Stage->ValidateExecutionState) {
         auto Result =
             Stage->ValidateExecutionState(Stage->ExecutionStateContext);
@@ -2447,6 +2649,13 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
                                 "FeMe WARP graphics draw: ");
     return CompileFailure;
   }
+  if (Desc->StreamOutputStatistics)
+    for (std::uint32_t Stream = 0; Stream < 4; ++Stream) {
+      Desc->StreamOutputStatistics[Stream].PrimitivesWritten +=
+          StreamOutputCounters[Stream].PrimitivesWritten;
+      Desc->StreamOutputStatistics[Stream].PrimitivesStorageNeeded +=
+          StreamOutputCounters[Stream].PrimitivesStorageNeeded;
+    }
   if (auto Result = AccessFailure.load()) {
     llvm::errs() << "FeMe WARP graphics draw: executed shader validation "
                     "failed: "
@@ -2505,6 +2714,8 @@ FeMeWarpValidateNormalizedComputeRoot(void *Shader,
                 ? llvm::dxbc::ShaderVisibility::Vertex
             : Stage == feme::ShaderStage::Fragment
                 ? llvm::dxbc::ShaderVisibility::Pixel
+            : Stage == feme::ShaderStage::Geometry
+                ? llvm::dxbc::ShaderVisibility::Geometry
                 : llvm::dxbc::ShaderVisibility::All);
 }
 

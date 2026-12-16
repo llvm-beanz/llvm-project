@@ -45,6 +45,10 @@ HRESULT exerciseGraphicsRaster(ID3D12Device *Device, ID3D12CommandQueue *Queue,
 bool isGraphicsMSAAMode(const wchar_t *Mode);
 HRESULT exerciseGraphicsMSAA(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                              const wchar_t *Mode, const wchar_t *Prefix);
+bool isGraphicsGeometryMode(const wchar_t *Mode);
+HRESULT exerciseGraphicsGeometry(ID3D12Device *Device,
+                                 ID3D12CommandQueue *Queue, const wchar_t *Mode,
+                                 const wchar_t *Prefix);
 
 namespace {
 constexpr UINT TargetSize = 32;
@@ -1425,6 +1429,8 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
     Result = exerciseGraphicsRaster(Device, Ctx.Queue.Get(), Mode, Prefix);
   else if (isGraphicsMSAAMode(Mode))
     Result = exerciseGraphicsMSAA(Device, Ctx.Queue.Get(), Mode, Prefix);
+  else if (isGraphicsGeometryMode(Mode))
+    Result = exerciseGraphicsGeometry(Device, Ctx.Queue.Get(), Mode, Prefix);
   else
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))

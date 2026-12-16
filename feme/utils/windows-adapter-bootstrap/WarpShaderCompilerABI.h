@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 31;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 32;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -193,13 +193,13 @@ struct FeMeWarpRenderTargetBlend {
   std::uint32_t WriteMask = 0xf;
 };
 
-/// Vertex plus optional pixel pipeline writing up to eight render targets and
-/// an optional depth-stencil target. Raster.Topology is ignored: draws supply
-/// the D3D primitive topology. A zero RenderTargetFormats entry or
-/// DepthStencilFormat binds no such target; a pipeline without a pixel shader
-/// must write depth or stencil only. Blend holds one resolved entry per
-/// target. DepthFunc is a D3D12 comparison function; the bias fields follow
-/// D3D12_RASTERIZER_DESC.
+/// Vertex plus optional geometry and pixel pipeline writing up to eight render
+/// targets, an optional depth-stencil target and optional stream output.
+/// Raster.Topology is ignored: draws supply the D3D primitive topology. A zero
+/// RenderTargetFormats entry or DepthStencilFormat binds no such target; a
+/// pipeline without a pixel shader must write depth or stencil only, or stream
+/// output. Blend holds one resolved entry per target. DepthFunc is a D3D12
+/// comparison function; the bias fields follow D3D12_RASTERIZER_DESC.
 struct FeMeWarpGraphicsPipelineDesc {
   std::uint32_t Size = sizeof(FeMeWarpGraphicsPipelineDesc);
   FeMeWarpVertexPipelineDesc Raster;
@@ -221,6 +221,49 @@ struct FeMeWarpGraphicsPipelineDesc {
   std::int32_t DepthBias = 0;
   float DepthBiasClamp = 0.0f;
   float SlopeScaledDepthBias = 0.0f;
+  /// Optional borrowed geometry shader, retained by the pipeline.
+  void *GeometryShader = nullptr;
+  /// Stream output from the last pre-rasterization stage. RasterizedStream
+  /// is D3D12's, with FeMeWarpNoRasterizedStream rasterizing nothing.
+  std::uint32_t StreamOutputEntryCount = 0;
+  const struct FeMeWarpStreamOutputEntry *StreamOutputEntries = nullptr;
+  std::uint32_t StreamOutputStrides[4] = {};
+  std::uint32_t RasterizedStream = 0;
+};
+
+/// One stream-output declaration entry, writing ComponentCount dwords of
+/// output register Register from component StartComponent, as the DDI
+/// declares it. Register FeMeWarpStreamOutputGap is a gap of ComponentCount
+/// dwords. SystemValue is the D3D10_SB_NAME the output signature gives that
+/// register (0 for an ordinary varying, which is matched by its packed
+/// register); a system value is matched by name instead, with
+/// SystemValueRow selecting among the registers that carry it.
+struct FeMeWarpStreamOutputEntry {
+  std::uint32_t Stream = 0;
+  std::uint32_t OutputSlot = 0;
+  std::uint32_t Register = 0;
+  std::uint32_t StartComponent = 0;
+  std::uint32_t ComponentCount = 0;
+  std::uint32_t SystemValue = 0;
+  std::uint32_t SystemValueRow = 0;
+};
+
+inline constexpr std::uint32_t FeMeWarpMaxStreamOutputEntries = 512;
+inline constexpr std::uint32_t FeMeWarpStreamOutputGap = 0xffffffffu;
+inline constexpr std::uint32_t FeMeWarpNoRasterizedStream = 0xffffffffu;
+
+/// One borrowed stream-output target. FilledSize is the BufferFilledSize
+/// counter: the draw starts writing at that offset and stores the new one.
+struct FeMeWarpStreamOutputTarget {
+  void *Data = nullptr;
+  std::uint64_t SizeInBytes = 0;
+  std::uint32_t *FilledSize = nullptr;
+};
+
+/// Per-stream counters a draw adds its stream-output primitives into.
+struct FeMeWarpStreamOutputStatistics {
+  std::uint64_t PrimitivesWritten = 0;
+  std::uint64_t PrimitivesStorageNeeded = 0;
 };
 
 /// Borrowed vertex buffer storage, already clipped to the bound view size.
@@ -286,6 +329,11 @@ struct FeMeWarpDrawDesc {
   /// callback null. Execution state is polled before and after the draw.
   const struct FeMeWarpDispatchDesc *VertexBindings = nullptr;
   const struct FeMeWarpDispatchDesc *PixelBindings = nullptr;
+  const struct FeMeWarpDispatchDesc *GeometryBindings = nullptr;
+  /// Stream-output targets of a pipeline with a stream-output declaration,
+  /// and optional per-stream counters (four entries) added into.
+  FeMeWarpStreamOutputTarget StreamOutputTargets[4] = {};
+  FeMeWarpStreamOutputStatistics *StreamOutputStatistics = nullptr;
   void *DepthStencil = nullptr;
   std::uint64_t DepthStencilSizeInBytes = 0;
   std::uint32_t DepthStencilFormat = 0;
@@ -512,8 +560,8 @@ FeMeWarpRetainGraphicsPipeline(void *Pipeline, void **Retained);
 FEME_WARP_COMPILER_API void FeMeWarpDestroyGraphicsPipeline(void *Pipeline);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpDrawGraphics(void *Pipeline, const FeMeWarpDrawDesc *Desc);
-/// Stage 0 is the vertex shader and 1 the pixel shader of a graphics
-/// pipeline. Return S_FALSE at the end.
+/// Stage 0 is the vertex shader, 1 the pixel shader and 2 the geometry shader
+/// of a graphics pipeline. Return S_FALSE at the end.
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpGetGraphicsBindingRequirement(void *Pipeline, std::uint32_t Stage,
                                       std::uint32_t Index,

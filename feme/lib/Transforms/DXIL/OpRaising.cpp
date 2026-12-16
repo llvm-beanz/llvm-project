@@ -226,6 +226,50 @@ bool raiseBitcastCall(CallInst &CI, unsigned Opcode) {
   return true;
 }
 
+/// Raises `Ibfe` (51), `Ubfe` (52) and `Bfi` (53), which have no LLVM
+/// intrinsic, to the shifts and masks Direct3D defines them by. Width and
+/// offset use their low five bits.
+bool raiseBitFieldCall(CallInst &CI, unsigned Opcode) {
+  if (CI.arg_size() != (Opcode == 53 ? 5u : 4u) ||
+      !CI.getType()->isIntegerTy(32))
+    return false;
+  IRBuilder<> B(&CI);
+  Type *Ty = CI.getType();
+  Constant *Low5 = ConstantInt::get(Ty, 31);
+  Constant *ThirtyTwo = ConstantInt::get(Ty, 32);
+  Constant *Zero = ConstantInt::get(Ty, 0);
+  Value *Width = B.CreateAnd(CI.getArgOperand(1), Low5);
+  Value *Offset = B.CreateAnd(CI.getArgOperand(2), Low5);
+  Value *Source = CI.getArgOperand(3);
+  Value *Result;
+  if (Opcode == 53) {
+    Value *Ones = B.CreateSub(B.CreateShl(ConstantInt::get(Ty, 1), Width),
+                              ConstantInt::get(Ty, 1));
+    Value *Mask = B.CreateShl(Ones, Offset);
+    Value *Inserted = B.CreateAnd(B.CreateShl(Source, Offset), Mask);
+    Value *Kept = B.CreateAnd(CI.getArgOperand(4), B.CreateNot(Mask));
+    Result = B.CreateOr(Inserted, Kept);
+  } else {
+    bool Signed = Opcode == 51;
+    Value *End = B.CreateAdd(Width, Offset);
+    // Left-align the field, then shift it down; a field reaching bit 31
+    // is only shifted down by its offset. The shift amounts stay below 32
+    // whenever their result is selected.
+    Value *Up =
+        B.CreateShl(Source, B.CreateAnd(B.CreateSub(ThirtyTwo, End), Low5));
+    Value *Down = B.CreateAnd(B.CreateSub(ThirtyTwo, Width), Low5);
+    Value *Inside = Signed ? B.CreateAShr(Up, Down) : B.CreateLShr(Up, Down);
+    Value *Tail =
+        Signed ? B.CreateAShr(Source, Offset) : B.CreateLShr(Source, Offset);
+    Result = B.CreateSelect(B.CreateICmpULT(End, ThirtyTwo), Inside, Tail);
+    Result = B.CreateSelect(B.CreateICmpEQ(Width, Zero), Zero, Result);
+  }
+  Result->takeName(&CI);
+  CI.replaceAllUsesWith(Result);
+  CI.eraseFromParent();
+  return true;
+}
+
 /// Maps a DXIL `dxil::ElementType` (the wire-format element type encoded in
 /// `AnnotateHandle`'s `ResourceProperties` operand, see
 /// `llvm/include/llvm/Support/DXILABI.h`) to the LLVM scalar type used as a
@@ -2698,6 +2742,11 @@ PreservedAnalyses OpRaisingPass::run(Module &M, ModuleAnalysisManager &AM) {
 
       if (Opcode == 126 || Opcode == 127) {
         Changed |= raiseBitcastCall(*CI, Opcode);
+        continue;
+      }
+
+      if (Opcode >= 51 && Opcode <= 53) { // Ibfe, Ubfe, Bfi
+        Changed |= raiseBitFieldCall(*CI, Opcode);
         continue;
       }
 

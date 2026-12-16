@@ -467,6 +467,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsProbe.cpp
   ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp
   ../windows-adapter-probe/WarpGraphicsMSAAProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsGeometryProbe.cpp
   ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
   ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
   ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp)
@@ -555,6 +556,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsProbe.cpp
     ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp
     ../windows-adapter-probe/WarpGraphicsMSAAProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsGeometryProbe.cpp
     ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
     ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
     ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp)
@@ -1593,9 +1595,36 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${msaa_mode}_source GraphicsMSAA.hlsl)
       set(graphics_pipeline_${msaa_mode}_entries ${graphics_msaa_entries})
     endforeach()
+    set(graphics_geometry_entries PassVS InstVS ColorPS PointGS LineGS
+      LineAdjGS TriGS TriAdjGS Inst32GS Inst3GS PointOutGS LineOutGS PrimOutGS
+      PrimPS LayerGS LayerPS BindGS StripGS LineStripGS StreamsGS Stream1PS
+      Stream0PS)
+    set(graphics_geometry_modes geometry-shader gs-instancing gs-layers
+      stream-output so-statistics)
+    foreach(geometry_mode IN LISTS graphics_geometry_modes)
+      set(graphics_pipeline_${geometry_mode}_source GraphicsGeometry.hlsl)
+      set(graphics_pipeline_${geometry_mode}_entries
+        ${graphics_geometry_entries})
+    endforeach()
+    # The -dxbc modes compile GraphicsGeometry.hlsl with the shader model 5
+    # profiles at run time, so PREFIX is the source itself.
+    foreach(geometry_mode IN ITEMS geometry-shader stream-output)
+      foreach(owner IN ITEMS owned reference)
+        set(mode "")
+        if(owner STREQUAL "reference")
+          set(mode "reference-")
+        endif()
+        feme_add_probe_test(
+          NAME os-routed-warp-compiler-${owner}-graphics-${geometry_mode}-dxbc
+          COMMAND warp-compiler-harness "--${mode}graphics-pipeline"
+            ${geometry_mode}-dxbc
+            "${CMAKE_CURRENT_SOURCE_DIR}/GraphicsGeometry.hlsl")
+      endforeach()
+    endforeach()
     foreach(pipeline_mode IN ITEMS topologies linkage bindings depth stencil
         depth-bias depth-output blend logic-op mrt rt-formats
-        ${graphics_raster_modes} ${graphics_msaa_modes})
+        ${graphics_raster_modes} ${graphics_msaa_modes}
+        ${graphics_geometry_modes})
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")
@@ -1608,6 +1637,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           set(profile ps_6_0)
         elseif(entry MATCHES "CS$")
           set(profile cs_6_0)
+        elseif(entry MATCHES "GS$")
+          set(profile gs_6_0)
         endif()
         add_custom_command(OUTPUT "${prefix}-${entry}.dxil"
           COMMAND "${FEME_DXC_EXECUTABLE}" -T ${profile} -E ${entry}

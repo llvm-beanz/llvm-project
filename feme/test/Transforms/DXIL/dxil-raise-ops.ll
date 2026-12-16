@@ -212,6 +212,43 @@ define i1 @is_normal_f32(float %a) {
   ret i1 %1
 }
 
+; The bitfield ops have no intrinsic; they become Direct3D's shift-and-mask
+; definitions, using the low five bits of the width and offset.
+; CHECK-LABEL: define i32 @ubfe_i32(
+define i32 @ubfe_i32(i32 %w, i32 %o, i32 %v) {
+  ; CHECK-NOT: dx.op
+  ; CHECK: and i32 %w, 31
+  ; CHECK: and i32 %o, 31
+  ; CHECK: lshr i32
+  ; CHECK: lshr i32 %v,
+  ; CHECK: select i1
+  ; CHECK: select i1
+  %1 = call i32 @dx.op.tertiary.i32(i32 52, i32 %w, i32 %o, i32 %v)
+  ret i32 %1
+}
+
+; CHECK-LABEL: define i32 @ibfe_i32(
+define i32 @ibfe_i32(i32 %w, i32 %o, i32 %v) {
+  ; CHECK-NOT: dx.op
+  ; CHECK: ashr i32
+  ; CHECK: ashr i32 %v,
+  %1 = call i32 @dx.op.tertiary.i32(i32 51, i32 %w, i32 %o, i32 %v)
+  ret i32 %1
+}
+
+; CHECK-LABEL: define i32 @bfi_i32(
+define i32 @bfi_i32(i32 %w, i32 %o, i32 %v, i32 %base) {
+  ; CHECK-NOT: dx.op
+  ; CHECK: [[ONES:%.*]] = sub i32 {{.*}}, 1
+  ; CHECK: [[MASK:%.*]] = shl i32 [[ONES]],
+  ; CHECK: [[FIELD:%.*]] = and i32 {{.*}}, [[MASK]]
+  ; CHECK: [[INV:%.*]] = xor i32 [[MASK]], -1
+  ; CHECK: [[KEPT:%.*]] = and i32 %base, [[INV]]
+  ; CHECK: or i32 [[FIELD]], [[KEPT]]
+  %1 = call i32 @dx.op.quaternary.i32(i32 53, i32 %w, i32 %o, i32 %v, i32 %base)
+  ret i32 %1
+}
+
 ; An opcode this pass does not (yet) cover -- a resource-handle op, left for
 ; a later change per feme/docs/Design.md -- must be left as an unmodified
 ; `dx.op.*` call rather than erroring, since op raising is expected to grow
@@ -235,6 +272,7 @@ declare i32 @dx.op.unaryBits.i32(i32, i32)
 declare i32 @dx.op.binary.i32(i32, i32, i32)
 declare float @dx.op.tertiary.f32(i32, float, float, float)
 declare i32 @dx.op.tertiary.i32(i32, i32, i32, i32)
+declare i32 @dx.op.quaternary.i32(i32, i32, i32, i32, i32)
 declare float @dx.op.dot3.f32(i32, float, float, float, float, float, float)
 declare half @dx.op.dot.v2f16(i32, <2 x half>, <2 x half>)
 declare double @dx.op.makeDouble.f64(i32, i32, i32)

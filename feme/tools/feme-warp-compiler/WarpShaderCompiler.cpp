@@ -314,6 +314,17 @@ compileStage(feme::Context &Context, feme::Module Module,
       }
       return Manager;
     };
+  std::optional<feme::graphics::GeometryState> Geometry;
+  if (Stage == feme::ShaderStage::Geometry) {
+    for (const auto &F : Module.getLLVMModule())
+      if (feme::getShaderStage(F) == Stage)
+        Geometry = feme::graphics::getGeometryState(F);
+    if (!Geometry || !feme::warp::decodeGeometryState(
+                         feme::warp::encodeGeometryState(*Geometry))) {
+      llvm::errs() << "FeMe WARP shader compiler: unsupported geometry state\n";
+      return CompileFailure;
+    }
+  }
   auto Result = feme::cpu::CompiledStage::create(
       Context, std::move(Module), Options, std::move(CreateMemoryManager),
       EmitUnwindTables, std::move(NotifyLoaded), std::move(LookupSymbol));
@@ -328,6 +339,8 @@ compileStage(feme::Context &Context, feme::Module Module,
     llvm::errs() << "FeMe WARP shader compiler: missing native entry point\n";
     return CompileFailure;
   }
+  if (Geometry)
+    (*Result)->GroupSize = feme::warp::encodeGeometryState(*Geometry);
   Bytes = 0;
   const auto &Native = **Result;
   const auto &Resources = Native.getResourceInfo();
@@ -445,7 +458,7 @@ std::int32_t feme::warp::compileDXILProgram(
   std::size_t Bytes = static_cast<std::size_t>(Count) * sizeof(*Program);
   if (Header.Size != Count || Header.getMajorVersion() != 6 ||
       (Header.ShaderKind != 0 && Header.ShaderKind != 1 &&
-       Header.ShaderKind != 5) ||
+       Header.ShaderKind != 2 && Header.ShaderKind != 5) ||
       Header.Unused || std::memcmp(Header.Bitcode.Magic, "DXIL", 4) ||
       Header.Bitcode.MajorVersion != 1 || Header.Bitcode.Unused ||
       Header.Bitcode.Offset < sizeof(Header.Bitcode) ||
@@ -477,10 +490,10 @@ std::int32_t feme::warp::compileDXILProgram(
   auto *Minor = Kind ? llvm::mdconst::dyn_extract<llvm::ConstantInt>(
                            Description->getOperand(2))
                      : nullptr;
-  constexpr llvm::StringLiteral KindNames[] = {"ps", "vs", "", "", "", "cs"};
+  constexpr llvm::StringLiteral KindNames[] = {"ps", "vs", "gs", "", "", "cs"};
   constexpr feme::ShaderStage KindStages[] = {
       feme::ShaderStage::Fragment, feme::ShaderStage::Vertex,
-      feme::ShaderStage::Fragment, feme::ShaderStage::Fragment,
+      feme::ShaderStage::Geometry, feme::ShaderStage::Fragment,
       feme::ShaderStage::Fragment, feme::ShaderStage::Compute};
   if (!Kind || Kind->getString() != KindNames[Header.ShaderKind] || !Major ||
       !Minor || !Major->getType()->isIntegerTy(32) ||

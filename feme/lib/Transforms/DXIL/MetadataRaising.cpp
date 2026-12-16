@@ -15,6 +15,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/ADT/bit.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/Metadata.h"
@@ -23,6 +24,7 @@
 #include "llvm/TargetParser/Triple.h"
 #include <algorithm>
 #include <optional>
+#include <string>
 
 using namespace llvm;
 using namespace feme::dxil;
@@ -35,6 +37,7 @@ namespace {
 /// -- so hard-coding the handful this pass consumes is safe.
 enum EntryPropTag : unsigned {
   ShaderFlagsTag = 0,
+  GSStateTag = 1,
   NumThreadsTag = 4,
   ShaderKindTag = 8,
   WaveSizeTag = 11,
@@ -145,6 +148,67 @@ std::optional<ShaderModel> getShaderModel(const Module &M) {
   return ShaderModel{*Env, *Major, *Minor};
 }
 
+/// Records DXIL's geometry-shader state tuple (`kDxilGSStateTag`:
+/// input primitive, max vertex count, active stream mask, output topology,
+/// instance count) as the `feme.geometry.*` attributes
+/// `feme::graphics::getGeometryState` reads back (spelled out here since
+/// FeMeTransformsDXIL does not link FeMeGraphics).
+void applyGeometryState(Function &F, const MDNode *State) {
+  if (!State || State->getNumOperands() != 5)
+    return;
+  std::optional<uint64_t> Input = getMDInt(State->getOperand(0));
+  std::optional<uint64_t> MaxVertices = getMDInt(State->getOperand(1));
+  std::optional<uint64_t> StreamMask = getMDInt(State->getOperand(2));
+  std::optional<uint64_t> Topology = getMDInt(State->getOperand(3));
+  std::optional<uint64_t> Instances = getMDInt(State->getOperand(4));
+  if (!Input || !MaxVertices || !StreamMask || !Topology || !Instances)
+    return;
+  StringRef InputName;
+  switch (*Input) {
+  case 1:
+    InputName = "points";
+    break;
+  case 2:
+    InputName = "lines";
+    break;
+  case 3:
+    InputName = "triangles";
+    break;
+  case 6:
+    InputName = "lines_adjacency";
+    break;
+  case 7:
+    InputName = "triangles_adjacency";
+    break;
+  default:
+    return;
+  }
+  StringRef OutputName;
+  switch (*Topology) {
+  case 1:
+    OutputName = "points";
+    break;
+  case 3:
+    OutputName = "line_strip";
+    break;
+  case 5:
+    OutputName = "triangle_strip";
+    break;
+  default:
+    return;
+  }
+  F.addFnAttr("feme.geometry.input_primitive", InputName);
+  F.addFnAttr("feme.geometry.output_primitive", OutputName);
+  F.addFnAttr("feme.geometry.max_output_vertices",
+              std::to_string(*MaxVertices));
+  F.addFnAttr("feme.geometry.invocations",
+              std::to_string(std::max<uint64_t>(*Instances, 1)));
+  // A stream count of 0 means "stream 0 only" (see `GeometryState`).
+  if (*StreamMask > 1)
+    F.addFnAttr("feme.geometry.stream_count",
+                std::to_string(64 - llvm::countl_zero(*StreamMask)));
+}
+
 /// Applies the `hlsl.*` function attributes described by an entry point's
 /// flat tag/value property list \p Props to \p F, records its root
 /// signature bytes (if any -- see `feme::dxil::setRootSignature`), and
@@ -176,6 +240,11 @@ std::optional<Triple::EnvironmentType> applyEntryProps(Function &F,
       if (std::optional<uint64_t> Flags = getMDInt(Value);
           Flags && (*Flags & ForceEarlyDepthStencil))
         F.addFnAttr("feme.fragment.early_fragment_tests");
+      continue;
+    }
+
+    if (*Tag == GSStateTag) {
+      applyGeometryState(F, dyn_cast_or_null<MDNode>(Value));
       continue;
     }
 
@@ -278,6 +347,35 @@ void appendUnpackedFragmentInputs(const Module &M, feme::EntrySignature &Sig) {
          feme::SignatureSystemValue::Coverage);
 }
 
+/// The geometry-stage counterpart: SV_PrimitiveID and SV_GSInstanceID are
+/// read through the PrimitiveID/GSInstanceID ops, not LoadInput.
+void appendUnpackedGeometryInputs(const Module &M, feme::EntrySignature &Sig) {
+  auto Append = [&](StringRef OpName, StringRef Semantic,
+                    feme::SignatureSystemValue SV) {
+    const Function *Op = M.getFunction(OpName);
+    if (!Op || Op->use_empty())
+      return;
+    for (const feme::SignatureElement &E : Sig.Elements)
+      if (E.Direction == feme::SignatureDirection::Input && E.SystemValue == SV)
+        return;
+    uint32_t NextID = 0;
+    for (const feme::SignatureElement &E : Sig.Elements)
+      NextID = std::max(NextID, E.ElementID + 1);
+    feme::SignatureElement Elt;
+    Elt.ElementID = NextID;
+    Elt.Direction = feme::SignatureDirection::Input;
+    Elt.SemanticName = Semantic.str();
+    Elt.SystemValue = SV;
+    Elt.ComponentType = feme::SignatureComponentType::UInt;
+    Elt.Interpolation = feme::SignatureInterpolationMode::Flat;
+    Sig.Elements.push_back(std::move(Elt));
+  };
+  Append("dx.op.primitiveID.i32", "SV_PrimitiveID",
+         feme::SignatureSystemValue::PrimitiveID);
+  Append("dx.op.gsInstanceID.i32", "SV_GSInstanceID",
+         feme::SignatureSystemValue::InvocationID);
+}
+
 } // namespace
 
 PreservedAnalyses MetadataRaisingPass::run(Module &M, ModuleAnalysisManager &) {
@@ -341,6 +439,8 @@ PreservedAnalyses MetadataRaisingPass::run(Module &M, ModuleAnalysisManager &) {
           feme::dxil::convertEntrySignature(Signatures, *Stage);
       if (*Stage == feme::ShaderStage::Fragment)
         appendUnpackedFragmentInputs(M, Sig);
+      if (*Stage == feme::ShaderStage::Geometry)
+        appendUnpackedGeometryInputs(M, Sig);
       feme::dxil::setEntrySignature(*F, Sig);
     }
   }

@@ -12,6 +12,7 @@
 
 #include "WarpCompilerMemory.h"
 #include "WarpRootValidation.h"
+#include "feme/Graphics/Geometry.h"
 #include "feme/Target/CPU/ExecutableStage.h"
 #include "feme/Transforms/DXIL/RootBindingPlan.h"
 #include "llvm/ADT/IntrusiveRefCntPtr.h"
@@ -25,10 +26,40 @@
 
 namespace feme::warp {
 
+/// A geometry stage has no group dimensions, so its declared
+/// `GeometryState` travels in them instead; the existing reflection and
+/// artifact transports then retain it without a separate wire field.
+inline std::array<std::uint32_t, 3>
+encodeGeometryState(const graphics::GeometryState &State) {
+  return {0x10000u | std::uint32_t(State.InputPrimitive) |
+              (std::uint32_t(State.OutputPrimitive) << 8),
+          State.MaxOutputVertices,
+          State.Invocations | (State.StreamCount << 16)};
+}
+
+inline std::optional<graphics::GeometryState>
+decodeGeometryState(std::array<std::uint32_t, 3> Words) {
+  auto Input = Words[0] & 0xff, Output = (Words[0] >> 8) & 0xff;
+  auto Invocations = Words[2] & 0xffff, Streams = Words[2] >> 16;
+  if ((Words[0] >> 16) != 1 ||
+      Input > unsigned(graphics::GeometryInputPrimitive::TrianglesAdjacency) ||
+      Output > unsigned(graphics::GeometryOutputPrimitive::TriangleStrip) ||
+      !Words[1] || Words[1] > 1024 || !Invocations || Invocations > 32 ||
+      Streams > 4)
+    return std::nullopt;
+  graphics::GeometryState State;
+  State.InputPrimitive = graphics::GeometryInputPrimitive(Input);
+  State.OutputPrimitive = graphics::GeometryOutputPrimitive(Output);
+  State.MaxOutputVertices = Words[1];
+  State.Invocations = Invocations;
+  State.StreamCount = Streams;
+  return State;
+}
+
 /// Stages whose resource bindings the runtime admits against a root signature.
 inline bool stageHasBindings(ShaderStage Stage) {
   return Stage == ShaderStage::Compute || Stage == ShaderStage::Vertex ||
-         Stage == ShaderStage::Fragment;
+         Stage == ShaderStage::Geometry || Stage == ShaderStage::Fragment;
 }
 
 struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
