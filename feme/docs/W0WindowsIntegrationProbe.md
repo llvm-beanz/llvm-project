@@ -68,6 +68,16 @@ vertex-only shared graphics pipelines alive after a DDI shader handle dies.
 | Removal | `GetDeviceRemovedReason` returns `S_OK` |
 | Regressions | 64/64 callback tests, 37/37 OS-routing tests, generated compute/vertex native compiler and DDI ownership tests |
 
+**W4 update (DDI migration).** The table above records the W0 measurement at
+DDI 0072. W4 slice 1 deliberately moved every FeMe WARP package shim to DDI
+0110, the version stock WARP negotiates ([W4 DDI migration](WARPRoadmap.md#w4-ddi-migration)).
+The runtime now creates the device at interface `0x000c0050`, build
+`0x006e0000`, and fills the 0109 core table. The W0 probes assert the new
+values: the bootstrap core-table fill size is `D3D12DDI_DEVICE_FUNCS_CORE_0109`,
+the prototype probe requires DDI 0110 and the six options the runtime adds
+(OPTIONS_0090, _0091, _0093, _0102, _0109 and _0110), and the boundary caps
+count rises from 14 to 22 (rejection) and from 16 to 24 (owned).
+
 The full assertions-enabled, cached, PCH-disabled `check-feme` also passes:
 4397 passed, 15 skipped and 10 unsupported. `vulkaninfo --summary` identifies
 the selected ICD as FeMe CPU Vulkan Device before that gate. The final positive

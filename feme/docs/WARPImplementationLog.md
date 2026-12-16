@@ -14983,6 +14983,15 @@ Depends on W3. Existing Vulkan mesh support is a starting point, not D3D Tier 1.
 | W4(b) | Implement shared mechanics plus D3D mappings for VRS Tier 2, sampler feedback Tier 0.9, conservative raster Tier 3, Tiled Resources Tier 3 and depth bounds. Test rate combiners/coverage, feedback encoding/resolve and sparse/null/packed-mip behavior rather than inferring support from CPU memory. |
 | W4(c) | Close binding Tier 3, Root Signature 1.1, required formats/casting, wave/int64 behavior, `WriteBufferImmediate`, copy-queue timestamps and GPU-VA minima. Generate a gap report against the complete selected FL 12_2 table; keep direct heap indexing on the separate SM 6.6 track. |
 
+**W4 slice 1 (DDI migration, 2026-12-17).** The WARP package negotiates DDI
+0110 and fills the 0109 core, 0108 list and type-27 0096 extended-features
+tables. Unimplemented entries refuse cleanly, and caps report FeMe's real
+values. The shader-visible sampler limit rises to the runtime's 0110 minimum
+of 4000. ALPHA_FACTOR blending, A4B4G4R4 and root signature 1.2 become
+reachable and pass. New rows A8 to A13 track the options the runtime forces
+on for 0110 drivers. Evidence:
+[W4 DDI migration](WARPRoadmap.md#w4-ddi-migration).
+
 ### W5: Shared ray tracing and DXR 1.1
 
 Depends on W4 for product closure; portable BVH work can start after WS1.

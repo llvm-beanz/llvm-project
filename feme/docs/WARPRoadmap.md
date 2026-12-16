@@ -512,7 +512,7 @@ exceptions.
 | ~~W1 — Device and headless compute~~ | **Complete** | Owned queues/lists/PSOs, grouped DXBC/DXIL dispatch, raw root buffers, copy/readback, monitored fences, pending teardown, exact exports and DXC/Vulkan coexistence; versioned internal capability inventory. |
 | ~~W2 — Binding, resources, synchronization~~ | **Complete** | Closed 2026-12-15 against the [finite acceptance list](#w2-finite-acceptance-list-from-stock-warp) derived from stock WARP: binding, resources/views/formats, bounded residency admission, synchronization, queries, predication and indirect dispatch are Covered with owned and stock-reference controls. DDI-gated items (a2, a7, R9G9B9E5/A4B4G4R4 typed UAVs) move to W6/W7; graphics, tiled and presentation items move to W3, W4 and W6. |
 | ~~W3 — Conventional graphics~~ | **Complete** | Closed 2026-12-16 against the [finite acceptance list](#w3-finite-acceptance-list-from-stock-warp) derived from stock WARP: PSOs with every stage, input assembly, rasterization, interpolation, depth/stencil, blending, logic ops, MSAA, geometry shaders, stream output, tessellation, graphics queries, predication, indirect draws, bundles, pipeline libraries, graphics caps and an off-screen corpus are Covered with owned and stock-reference controls. Advanced features (conservative rasterization, depth bounds, VRS, ROVs, tiled resources, sampler feedback) move to W4; SM 6.6 items to W6; feature level 11_1, DDI-gated options and formats, and the Vulkan corpus comparison to W7. |
-| W4 — FL 12_2 advanced graphics/resources | **In progress** | Opened 2026-12-17 against the [finite acceptance list](#w4-finite-acceptance-list-from-stock-warp) derived from stock WARP. Decisions: migrate the DDI from 0072 to 0110, the version stock negotiates (W4-D1); report SM 6.5 with all of 6.1 to 6.5 except the DXR ops (W4-D2); keep feature-level reporting in W7 (W4-D3). No row is implemented yet. |
+| W4 — FL 12_2 advanced graphics/resources | **In progress** | Opened 2026-12-17 against the [finite acceptance list](#w4-finite-acceptance-list-from-stock-warp) derived from stock WARP. Decisions: migrate the DDI from 0072 to 0110, the version stock negotiates (W4-D1); report SM 6.5 with all of 6.1 to 6.5 except the DXR ops (W4-D2); keep feature-level reporting in W7 (W4-D3). Slice 1 ([W4 DDI migration](#w4-ddi-migration)) negotiates DDI 0110 and closes group A except A4 (tile mappings, with D3); rows A8 to A13 track the work the runtime now advertises for every 0110 driver. |
 | W5 — DXR 1.1 | **Open** | Portable acceleration-structure planning exists; no BVH/ray execution, DXR objects, or ray conformance evidence. |
 | W6 — Presentation and modern options | **Open** | Portable enhanced-barrier and presentation contracts exist; no enhanced-barrier execution, DXGI presentation, or modern-profile implementation. |
 | W7 — Product/conformance evidence | **Open** | No complete capability profile, applicable Direct3D conformance result, or release evidence. |
@@ -5249,20 +5249,20 @@ Scoping rules applied:
 | Id | Item (stock WARP evidence) | FeMe status |
 |---|---|---|
 | a1 | Root signature 1.0 and 1.1 creation, all parameter types (tables, 32-bit constants, root CBV/SRV/UAV), register spaces, compute `ALL` visibility (DeviceFunctions.cpp:6394-6413; misc.cpp:1360-1488) | Covered (W2(a) boundary row) |
-| a2 | Root signature 1.2: static-sampler `NON_NORMALIZED_COORDINATES` flag and `OPAQUE_BLACK_UINT`/`OPAQUE_WHITE_UINT` border colors (misc.cpp:1162-1218) | **Deferred: W6/W7.** Root signature 1.2 needs runtime DDI 0100; FeMe's WARP package pins DDI 0072, so creation still accepts only 1.0/1.1 (WarpTables.cpp:604) and rejects 1.2 cleanly until the DDI migration |
+| a2 | Root signature 1.2: static-sampler `NON_NORMALIZED_COORDINATES` flag and `OPAQUE_BLACK_UINT`/`OPAQUE_WHITE_UINT` border colors (misc.cpp:1162-1218) | **Deferred: W4 (row A12).** Root signature 1.2 is reachable since the W4 DDI migration ([W4 DDI migration](#w4-ddi-migration)): `os-routed-warp-compiler-{owned,reference}-graphics-ddi-caps` serializes and creates a 1.2 root signature with a `STATIC_SAMPLER_DESC1` on both drivers. The `NON_NORMALIZED_COORDINATES` flag and the UINT border colors are still refused with E_NOTIMPL at creation, without device removal, until W4 row A12 implements them |
 | a3 | Range flags `DESCRIPTORS_VOLATILE`, `DATA_VOLATILE`, `DATA_STATIC`, `DATA_STATIC_WHILE_SET_AT_EXECUTE`, `DESCRIPTORS_STATIC_KEEPING_BUFFER_BOUNDS_CHECKS` and root-descriptor data flags, 1.0 volatile defaults (misc.cpp:1224-1249, 1401-1480) | Covered: `os-routed-warp-compiler-{owned,reference}-range-flags` run 78 cases: 1.0 defaults, NONE, DESCRIPTORS_VOLATILE, each DATA_* flag, DESCRIPTORS_VOLATILE with DATA_VOLATILE or DATA_STATIC_WHILE_SET_AT_EXECUTE, and KEEPING_BUFFER_BOUNDS_CHECKS alone or with each DATA_* flag, against CBV, buffer SRV, texture SRV, buffer UAV and texture UAV tables; NONE/DESCRIPTORS_VOLATILE/1.0 sampler tables; and 1.0/NONE/each data flag on root CBV/SRV/UAV. Volatile descriptors and non-static data are written after Close and read at execution; DATA_STATIC data is written before recording; out-of-bounds buffer and texture reads return 0 and OOB UAV writes drop for every flag set, as stock WARP never specializes on the flags. 26 illegal sets (sampler DATA_* or bounds flags, DESCRIPTORS_VOLATILE with DATA_STATIC or bounds, two data flags) are rejected without device removal |
 | a4 | Unbounded ranges pass `NumDescriptors` through unchanged (misc.cpp:1401-1417) | Covered (public tier3 unbounded tables) |
 | a5 | Static samplers: filter, comparison, address U/V/W, LOD bias/min/max, max anisotropy, transparent/opaque border colors (misc.cpp:1158-1207) | Covered (`sampler_scope`, `native_comparison_sampler_scope`, `native_anisotropic_sampler_scope`, mirrored scopes, profile242); the option-2 filter-mode exception remains |
 | a6 | Shader-visible CBV/SRV/UAV and sampler heaps; at most two bound (misc.cpp:1907-1948; CommandList.cpp:1285-1308) | Covered |
-| a7 | Heap size limits: view and sampler heaps are each 128 MiB / 64-byte descriptors = 2,097,152, and the static-sampler sampler limit equals the sampler limit (Adapter.cpp:3433-3439; PixelJit.h:1567) | **Deferred: W6/W7.** The heap-size caps are reported through DDI 0102 options; under the pinned DDI 0072 the runtime applies its own tier limits, so FeMe's 1,000,000 view / 2048 sampler limits stay until the DDI migration |
+| a7 | Heap size limits: view and sampler heaps are each 128 MiB / 64-byte descriptors = 2,097,152, and the static-sampler sampler limit equals the sampler limit (Adapter.cpp:3433-3439; PixelJit.h:1567) | **Deferred: W7.** The heap-size caps are reachable through OPTIONS_0102 since the W4 DDI migration. FeMe reports the limits its descriptor-heap creation enforces: 4000 sampler, 4000 static-sampler and 1,000,000 view descriptors, the minimums the runtime requires at 0110 (the shader-visible sampler limit rose from 2048 to 4000). Stock reports 2,097,152 for each. `-graphics-ddi-caps` creates the largest reported sampler heap and checks one more is refused. Raising the limits to stock's is W7 |
 | a8 | `CopyDescriptors`, `CopyDescriptorsSimple` (Device.cpp:10131-10234) | Covered |
 | a9 | Compute root-signature, table, partial 32-bit constant, and root CBV/SRV/UAV setters (CommandList.cpp:1312-1639) | Covered |
 | b1 | CBV creation and null CBV (DeviceDDITables12.cpp:1566-1570) | Covered |
 | b2 | SRV: typed/raw/structured buffer; 1D, 1D array, 2D, 2D array, 3D, cube, cube array; `MostDetailedMip`, `MipLevels`, `ResourceMinLODClamp`, array range, `PlaneSlice`, component mapping; range validation (ResourceViews.cpp:517-746) | Covered for admitted formats; extends with b5/b6 |
 | b3 | UAV: typed/raw/structured buffer with counter resource and `CounterOffsetInBytes` (Device.cpp:5824-5842); 1D, 1D array, 2D, 2D array, 3D textures with `FirstWSlice`/`WSize`/`PlaneSlice`; out-of-range buffer views rejected (ResourceViews.cpp:1905-2081) | Covered: `os-routed-warp-compiler-{owned,reference}-structured-append-consume` append and consume 12/24/36/48/64-byte structs of float/int/uint scalars and 2-4 component vectors, 0-3 records per lane, through `Append`/`Consume` and `IncrementCounter`/`DecrementCounter`, with the counter in a separate resource at offset 8192 or inside the payload resource at offset 4096; checks counter snapshots, exact record bits, LIFO consumption and every guard byte; the root UAV output base is 4-12 bytes past a stride multiple, and the same probes run root SRV/UAV structured copies at strides 12/20/36/64 with bases 4 or 8 bytes past a stride multiple, as stock WARP accepts any root view address (HW\misc.cpp:1789-1880) |
 | b4 | Null SRV/UAV descriptors (Device.cpp:2460-2484) | Covered |
-| b5 | Typed UAV formats: every table row with `TypedUnorderedAccessView` other than N/A (Device.cpp:4228-4234; FormatDesc.cpp table). Beyond FeMe's 26: R8/RG8/RGBA8/R16/RG16/RGBA16 SNORM, RG8/R16/RG16/RGBA16 UNORM, R10G10B10A2 UNORM/UINT, R11G11B10 FLOAT, A8 UNORM, B10G10R10A2 UNORM, B5G5R5X1/B4G4R4X4 UNORM, and the optional R9G9B9E5_SHAREDEXP, B5G6R5, B5G5R5A1, B8G8R8A8, B4G4R4A4, A4B4G4R4 UNORM | Covered except R9G9B9E5_SHAREDEXP and A4B4G4R4 UNORM (`format_support_scope`; `os-routed-warp-compiler-owned-format-support`, `os-routed-warp-compiler-reference-format-support`, `feme-warp-compiler-test --ddi`). Every listed format plus the 26 earlier ones executes typed buffer/texture UAV load and store with stock clamping and saturation, and stock WARP passes the same round trips. **Deferred: W6/W7** (with a2/a7): FeMe reports and implements R9G9B9E5 buffer/typed-UAV and A4B4G4R4, but at the pinned DDI 0072 the D3D12 runtime drops R9G9B9E5 buffer/UAV bits and never queries the driver for A4B4G4R4, so neither is reachable through the public API until the DDI migration |
-| b6 | `CheckFormatSupport` reports sample, gather, buffer, typed-UAV read/write and display bits from the format table (Device.cpp:4169-4250) | Covered for sample, gather, buffer and typed-UAV bits (`format_support_scope`, `gather_scope`; same probes plus DDI expectations in WarpCompilerDDITests.cpp). The owned and reference probes query every format up to A4B4G4R4 and round-trip the 52 formats FeMe reports, including per-format GatherRed/Green/Blue/Alpha. BUFFER: UNKNOWN, RGB32, B8G8R8X8_UNORM and the typed-UAV set. UAV_READS/UAV_WRITES: the b5 set. SHADER_SAMPLE and SHADER_GATHER: float/normalized typed formats, RGB32_FLOAT, RGBA8/BGRA8 SRGB, B8G8R8X8 UNORM/SRGB (alpha reads as one), BC1-BC7, R8G8_B8G8/G8R8_G8B8 UNORM and the R24_UNORM_X8_TYPELESS/R32_FLOAT_X8X24_TYPELESS depth-plane views; like stock, integer formats (including the X24_TYPELESS_G8_UINT/X32_TYPELESS_G8X24_UINT stencil views) get no gather bit. Depth-plane and packed 4:2:2 SRVs execute in `os-routed-warp-compiler-owned-video-depth-formats` and its reference twin (`video_depth_view_scope`): depth and stencil plane views of D24S8/R24G8 and D32S8/R32G8X24 resources, D32 as R32_FLOAT and D16 as R16_UNORM, populated by per-plane footprint copies, plus R8G8_B8G8/G8R8_G8B8 load, sample and gather across mips through a runtime pixel-pair decoder. The public format query of every listed format matches stock (79 formats reported; the runtime adds the same derived bits). Stock reports no sample, buffer or typed-UAV bits for palette (P8, A8P8, AI44, IA44) or private formats, so none are needed. Display (W6) bits are tracked elsewhere. Render-target, blend, MSAA, depth-stencil and vertex-buffer bits are W3; the DEPTH_STENCIL bit is covered by W3 row D1 |
+| b5 | Typed UAV formats: every table row with `TypedUnorderedAccessView` other than N/A (Device.cpp:4228-4234; FormatDesc.cpp table). Beyond FeMe's 26: R8/RG8/RGBA8/R16/RG16/RGBA16 SNORM, RG8/R16/RG16/RGBA16 UNORM, R10G10B10A2 UNORM/UINT, R11G11B10 FLOAT, A8 UNORM, B10G10R10A2 UNORM, B5G5R5X1/B4G4R4X4 UNORM, and the optional R9G9B9E5_SHAREDEXP, B5G6R5, B5G5R5A1, B8G8R8A8, B4G4R4A4, A4B4G4R4 UNORM | Covered except R9G9B9E5_SHAREDEXP (`format_support_scope`; `os-routed-warp-compiler-owned-format-support`, `os-routed-warp-compiler-reference-format-support`, `feme-warp-compiler-test --ddi`). Every listed format plus the 26 earlier ones executes typed buffer/texture UAV load and store with stock clamping and saturation, and stock WARP passes the same round trips. A4B4G4R4 UNORM, which the runtime did not query at DDI 0072, became reachable with the W4 DDI migration ([W4 DDI migration](#w4-ddi-migration)) and round-trips through typed buffer and texture UAVs on both drivers. **Deferred: W7**: FeMe reports and implements R9G9B9E5 buffer/typed-UAV, but even at DDI 0110 the D3D12 runtime drops those bits, so the format is not reachable through the public API |
+| b6 | `CheckFormatSupport` reports sample, gather, buffer, typed-UAV read/write and display bits from the format table (Device.cpp:4169-4250) | Covered for sample, gather, buffer and typed-UAV bits (`format_support_scope`, `gather_scope`; same probes plus DDI expectations in WarpCompilerDDITests.cpp). The owned and reference probes query every format up to A4B4G4R4 and round-trip the 53 formats FeMe reports, including per-format GatherRed/Green/Blue/Alpha. BUFFER: UNKNOWN, RGB32, B8G8R8X8_UNORM and the typed-UAV set. UAV_READS/UAV_WRITES: the b5 set. SHADER_SAMPLE and SHADER_GATHER: float/normalized typed formats, RGB32_FLOAT, RGBA8/BGRA8 SRGB, B8G8R8X8 UNORM/SRGB (alpha reads as one), BC1-BC7, R8G8_B8G8/G8R8_G8B8 UNORM and the R24_UNORM_X8_TYPELESS/R32_FLOAT_X8X24_TYPELESS depth-plane views; like stock, integer formats (including the X24_TYPELESS_G8_UINT/X32_TYPELESS_G8X24_UINT stencil views) get no gather bit. Depth-plane and packed 4:2:2 SRVs execute in `os-routed-warp-compiler-owned-video-depth-formats` and its reference twin (`video_depth_view_scope`): depth and stencil plane views of D24S8/R24G8 and D32S8/R32G8X24 resources, D32 as R32_FLOAT and D16 as R16_UNORM, populated by per-plane footprint copies, plus R8G8_B8G8/G8R8_G8B8 load, sample and gather across mips through a runtime pixel-pair decoder. The public format query of every listed format matches stock (80 formats reported; the runtime adds the same derived bits). Stock reports no sample, buffer or typed-UAV bits for palette (P8, A8P8, AI44, IA44) or private formats, so none are needed. Display (W6) bits are tracked elsewhere. Render-target, blend, MSAA, depth-stencil and vertex-buffer bits are W3; the DEPTH_STENCIL bit is covered by W3 row D1 |
 | b7 | 32-bit integer atomics (add, and/or/xor, min/max signed/unsigned, exchange, compare-exchange/store) on raw, structured and typed R32 resources and groupshared (JIT ShaderInstructions.cpp:4196-4317, 13664-13766) | Covered (`native_buffer_atomic_scope`, `buffer_atomic_contention_scope`, `native_image_atomic_scope`); 64-bit forms are W6 |
 | b8 | Out-of-range source-mip loads return zero; view ranges validated (ResourceViews.cpp:590-695, 1979-2008; ShaderInstructions.cpp:2531) | Covered |
 | b9 | Video formats with typed SRV/UAV rows: packed AYUV, Y410, Y416, YUY2, Y210, Y216 and planar P208, V208, V408 (FormatDesc.cpp table) | Covered (`video_depth_view_scope`, `unsupported_planar_format_scope`; `os-routed-warp-compiler-owned-video-depth-formats`, `os-routed-warp-compiler-reference-video-depth-formats`, `os-routed-warp-compiler-owned-format-support`, `feme-warp-compiler-test --ddi`). Like stock, the packed formats are viewed only through their RGBA aliases: AYUV/YUY2 as RGBA8 UNORM/UINT, Y410 as R10G10B10A2 UNORM/UINT and Y416/Y210/Y216 as RGBA16 UNORM/UINT, with YUY2/Y210/Y216 views at half width (one texel per pixel pair, single-mip resources). Alias SRVs and typed UAVs of all six, plus NV12/P010/P016 per-plane SRVs and typed UAVs, pass the same 34 load, sample, gather and UAV-store cases on owned and stock WARP. Stock samples Y210/Y216 alias views with pixel-width coordinates (reading past the row), so those cases check loads only. Stock cannot create P208, V208, V408 or NV11 resources and reports NOT_SUPPORTED for them; FeMe matches, and the existing unsupported-planar probes check that creation fails without device removal |
@@ -5292,6 +5292,8 @@ Scoping rules applied:
 **Remaining work:** none for W2. Every row, including c12, is Covered or
 Deferred, and W2 is closed (2026-12-15). The DDI-gated items (a2, a7, and the
 R9G9B9E5/A4B4G4R4 part of b5) move to the W6/W7 DDI migration.
+The W4 DDI migration made them reachable: A4B4G4R4 is Covered, a2 moves to
+W4 row A12, and a7 and R9G9B9E5 stay deferred to W7.
 
 ### W3 first triangle
 
@@ -5481,8 +5483,9 @@ the bit pattern of the cleared destination and the shader output.
   destination, for colour and alpha separately, including SRC_ALPHA_SAT,
   BLEND_FACTOR/INV_BLEND_FACTOR set by `OMSetBlendFactor` between draws and
   the dual-source SRC1 factors fed by SV_Target1, and all five operations;
-  77 cases on stock and 69 on FeMe, whose pinned DDI 0072 predates
-  ALPHA_FACTOR (the probe reads `AlphaBlendFactorSupported`). Further
+  77 cases on stock and, at the original DDI 0072, 69 on FeMe, which then
+  lacked ALPHA_FACTOR (the probe reads `AlphaBlendFactorSupported`; since
+  the W4 DDI migration FeMe runs all 77). Further
   cases cover partial write masks, independent blending across targets,
   sample masks 0, 1 and ~1 and alpha-to-coverage at alpha 0 and 1 on a
   single-sample target. The shared executor gains a
@@ -5516,9 +5519,10 @@ the bit pattern of the cleared destination and the shader output.
   `WarpCompilerDDITests` pins these bits and the format-support probe
   checks the public bits for every DXGI format up to A4B4G4R4.
   `-graphics-rt-formats` clears and draws every claimed format and reads it
-  back: 53 rendered on stock, and 51 on FeMe because the runtime withholds
+  back: 53 rendered on stock, and 51 on FeMe because the runtime withheld
   public render-target support for R9G9B9E5 and A4B4G4R4 from the owned
-  driver. Render-target clears encode sRGB and truncate integer channels.
+  driver at DDI 0072. Since the W4 DDI migration FeMe renders 52; only
+  R9G9B9E5 stays withheld. Render-target clears encode sRGB and truncate integer channels.
 
 A deliberately broken blend-factor mapping (SRC_COLOR read as DEST_COLOR)
 fails the owned blend test across the factor matrix and the per-format
@@ -6031,10 +6035,10 @@ the same probe on stock WARP.
   - Stock reports the four 16-bit packed formats (B5G6R5, B5G5R5A1,
     B4G4R4A4, A4B4G4R4) but fetches (0,0,0,1) from them.
 
-  The runtime withholds A4B4G4R4's vertex-buffer bit from FeMe, as it
-  withholds its render-target bit (the DDI-version gate noted in W2 b5).
-  The probe therefore skips that format on FeMe, and it stays unverified
-  until the W6/W7 DDI migration.
+  At DDI 0072 the runtime withheld A4B4G4R4's vertex-buffer bit from FeMe,
+  as it withheld its render-target bit (the DDI-version gate noted in W2
+  b5). The W4 DDI migration exposes both, and the probe now fetches
+  A4B4G4R4 on both drivers.
 - **Instancing.** The probe covers step rates 1, 2, 3 and 0, start-instance
   offsets, indexed draws, and several per-instance slots next to
   per-vertex ones. Per-instance data is fetched at
@@ -6156,8 +6160,9 @@ It was then either matched exactly by an owned test with a
   - R9G9B9E5_SHAREDEXP rendering, multisampling and resolve go to W7. Stock
     reports them (Support1 0x02ecd3f1), but at DDI 0072 the runtime
     withholds every bit beyond sampling from FeMe. FeMe sees 0x008013f0,
-    so the format cannot be created as a render target. A4B4G4R4 is
-    gated the same way.
+    so the format cannot be created as a render target. A4B4G4R4 was
+    gated the same way at 0072; the W4 DDI migration exposes it, while
+    R9G9B9E5 stays withheld at 0110.
   - Cross-driver MS sharing goes to W4. W2 row c11 measured only
     single-sample stock export layouts, so FeMe keeps refusing stock MS
     exports without device removal. Stock importing FeMe MS exports is
@@ -6207,7 +6212,9 @@ therefore compares against golden tables captured from stock WARP with the
     sampler-feedback tiers, `OPTIONS9`, `OPTIONS12` (the query fails),
     `OPTIONS13` to `OPTIONS16`, `OPTIONS19` and `OPTIONS21`
     `ExecuteIndirectTier` (1.0 rather than 1.1). The R9G9B9E5 and
-    A4B4G4R4 bits are also withheld at 0072.
+    A4B4G4R4 bits are also withheld at 0072. The W4 DDI migration makes
+    these fields reachable; W4 row A6 and `-graphics-ddi-caps` record
+    FeMe's answers.
   - Deferred to W4: conservative rasterization, depth bounds, ROVs, VRS,
     view instancing, standard 64KB swizzle, 64KB-aligned MSAA textures, the
     TILED bit on 84 formats and the sampler-feedback formats.
@@ -6262,7 +6269,7 @@ twin passed.
 
 - W4: conservative rasterization and InnerCoverage (C10), depth bounds (B11), VRS, ROVs, view instancing, mesh and amplification shaders with PIPELINE_STATISTICS1, sampler feedback, tiled resources, the 64KB swizzle and MSAA alignment caps, and cross-driver MS sharing.
 - W6: SM 6.6 heap indexing and WaveIsHelperLane, barycentrics and minimum precision.
-- W7: feature level 11_1 and above (F2), with `ForcedSampleCount` 16 and `PSSpecifiedStencilRefSupported`; ALPHA_FACTOR blending (DDI 0092); R9G9B9E5 and A4B4G4R4 rendering; the options the runtime takes from DDI revisions after 0072; and the Vulkan-frontend corpus comparison.
+- W7: feature level 11_1 and above (F2), with `ForcedSampleCount` 16 and `PSSpecifiedStencilRefSupported`; R9G9B9E5 rendering (ALPHA_FACTOR blending and A4B4G4R4 closed with the [W4 DDI migration](#w4-ddi-migration)); the options the runtime takes from DDI revisions after 0072; and the Vulkan-frontend corpus comparison.
 
 Revised at W4 opening ([W4 finite acceptance list](#w4-finite-acceptance-list-from-stock-warp)): barycentrics and minimum precision move from W6 to W4 (W4-D2). The DDI migration from 0072 to 0110 is W4 (W4-D1); matching stock on options outside W4 that the runtime takes from later DDI revisions stays W7.
 
@@ -6280,8 +6287,8 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 | ID | Stock WARP behavior (citation) | Status |
 |---|---|---|
 | A1 | Graphics PSOs with VS and PS (DeviceFunctions.cpp:4258-4350) | Covered. Slice 1 ([W3 first triangle](#w3-first-triangle)): DXIL and SM5 DXBC VS plus PS PSOs compile through the production worker and draw (`os-routed-warp-compiler-owned-graphics-first-triangle` and `-dxbc`, with `-reference-` controls; native `Tools/warp-compiler-graphics.hlsl`). Slice 1b ([W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage), `-graphics-bindings`): VS/PS resource bindings through graphics root signatures with per-stage visibility. GS, HS and DS: slices 6 and 7 (`-graphics-geometry-shader`, `-graphics-gs-instancing`, `-graphics-gs-layers`, `-graphics-stream-output`, `-graphics-tessellation-pipeline`, `-graphics-tessellation-domains` and `-graphics-patch-topologies`). Graphics PSOs on bundles: slice 9 (`-graphics-bundles`). Cleanup part A ([W3 cleanup part A](#w3-cleanup-part-a)): unbounded descriptor ranges in every graphics stage (`-graphics-unbounded-tables`), and VS-plus-input-layout pipelines without a PS (`-graphics-vertex-formats`, `-graphics-instancing` and the `vertex-only` case of `-graphics-pipeline-statistics`). No D3D input produces the native root-constant layout (D3D root constants arrive as constant buffers). Native heap-indexed layouts (SM 6.6 `ResourceDescriptorHeap`/`SamplerDescriptorHeap`) are deferred to W6, since FeMe reports SM 6.0 |
-| A2 | Input layouts: element formats, slots, offsets, APPEND_ALIGNED, per-instance data and step rates (Context.cpp:1208-1234; DeviceFunctions.cpp:4290-4305) | Covered. Slice 1 covered four FLOAT/UNORM formats at step rate 1. Cleanup part A ([W3 cleanup part A](#w3-cleanup-part-a)) adds stock's 48 vertex formats with exact decoded values (`os-routed-warp-compiler-{owned,reference}-graphics-vertex-formats`). Missing components read (0,0,0,1), and stock's reciprocal SNORM scaling is matched. `-graphics-instancing` covers step rates 0 to 3, start instances, indexed draws, multiple per-instance slots beside per-vertex slots, and the runtime's E_INVALIDARG for slots that mix classifications or step rates. Stock deviations FeMe matches: the 16-bit packed formats fetch (0,0,0,1). The runtime withholds A4B4G4R4's vertex-buffer bit from FeMe (DDI-version gate, deferred to W7), so that format is unverified on FeMe |
-| A3 | Blend state: independent blend, all factors and ops, dual-source, write masks, sample mask, alpha-to-coverage (DeviceFunctions.cpp:4280-4290; Device.cpp:3153-3161) | Covered (slice 3, [W3 blending and render targets](#w3-blending-and-render-targets)): every factor and operation for colour and alpha, SRC_ALPHA_SAT, blend-factor and dual-source SRC1 factors, write masks, independent blending, sample masks and alpha-to-coverage on single-sample targets, with stock's PSO rejections (`os-routed-warp-compiler-{owned,reference}-graphics-blend`). Multisample alpha-to-coverage is covered by C5 (`-graphics-msaa-coverage`). Deferred to W7: ALPHA_FACTOR and INV_ALPHA_FACTOR, which need DDI 0092 (FeMe pins 0072 and does not report `AlphaBlendFactorSupported`) |
+| A2 | Input layouts: element formats, slots, offsets, APPEND_ALIGNED, per-instance data and step rates (Context.cpp:1208-1234; DeviceFunctions.cpp:4290-4305) | Covered. Slice 1 covered four FLOAT/UNORM formats at step rate 1. Cleanup part A ([W3 cleanup part A](#w3-cleanup-part-a)) adds stock's 48 vertex formats with exact decoded values (`os-routed-warp-compiler-{owned,reference}-graphics-vertex-formats`). Missing components read (0,0,0,1), and stock's reciprocal SNORM scaling is matched. `-graphics-instancing` covers step rates 0 to 3, start instances, indexed draws, multiple per-instance slots beside per-vertex slots, and the runtime's E_INVALIDARG for slots that mix classifications or step rates. Stock deviations FeMe matches: the 16-bit packed formats fetch (0,0,0,1). A4B4G4R4's vertex-buffer bit, withheld at DDI 0072, is exposed by the [W4 DDI migration](#w4-ddi-migration), and FeMe fetches that format like stock |
+| A3 | Blend state: independent blend, all factors and ops, dual-source, write masks, sample mask, alpha-to-coverage (DeviceFunctions.cpp:4280-4290; Device.cpp:3153-3161) | Covered (slice 3, [W3 blending and render targets](#w3-blending-and-render-targets)): every factor and operation for colour and alpha, SRC_ALPHA_SAT, blend-factor and dual-source SRC1 factors, write masks, independent blending, sample masks and alpha-to-coverage on single-sample targets, with stock's PSO rejections (`os-routed-warp-compiler-{owned,reference}-graphics-blend`). Multisample alpha-to-coverage is covered by C5 (`-graphics-msaa-coverage`). ALPHA_FACTOR and INV_ALPHA_FACTOR, deferred to W7 at DDI 0072, are Covered since the [W4 DDI migration](#w4-ddi-migration): the runtime reports `AlphaBlendFactorSupported` and the owned blend matrix runs stock's 77 cases |
 | A4 | Output-merger logic ops (`OutputMergerLogicOp`, Adapter.cpp:3730-3740) | Covered (slice 3, [W3 blending and render targets](#w3-blending-and-render-targets)): all 16 operations, masked and unmasked, on all 11 unsigned integer render-target formats, with stock's rejections on float and signed targets (`os-routed-warp-compiler-{owned,reference}-graphics-logic-op`) |
 | A5 | Rasterizer state: fill and cull modes, front-CCW, depth bias/clamp/slope, depth clip (DeviceFunctions.cpp:4270-4280; Device.cpp:3309-3330) | Covered (slices 2 and 4, [W3 depth and stencil](#w3-depth-and-stencil), [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): depth bias, slope and clamp, and depth clip on and off (`-graphics-depth-bias`); solid and wireframe fill with cull none, front and back under both `FrontCounterClockwise` settings (`os-routed-warp-compiler-{owned,reference}-graphics-cull-fill`) |
 | A6 | Line rasterization modes and forced sample count (Device.cpp:3323-3330) | Covered (slices 4 and 5, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation), [W3 multisampling](#w3-multisampling)): aliased, alpha-antialiased and multisample-enabled quadrilateral lines and wireframe, and UAV-only rendering with `ForcedSampleCount` 0 and 1 (`-graphics-lines`). Slice 5 adds `ForcedSampleCount` 2/4/8, and 16 at FL 11_1, plus multisampled quadrilateral lines (`-graphics-msaa-forced`). FeMe reports FL 11_0, so it does not reach forced count 16 |
@@ -6323,9 +6330,85 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 
 **Remaining work:** none for W3. Every row is Covered or Deferred to a named milestone.
 
+### W4 DDI migration
+
+W4 slice 1 closes group A of the
+[W4 finite acceptance list](#w4-finite-acceptance-list-from-stock-warp): FeMe's
+WARP UMD moves from DDI 0072 to 0110, the version stock WARP negotiates with
+the inbox runtime (W4-D1). The shader model stays 6.0 and the feature level
+11_0; raising the shader model is slice 2.
+
+- **Negotiation.** The WARP package shims pin `D3D12DDI_SUPPORTED_0110`. The
+  runtime creates the device at interface `0x000c0050`, build 110.
+- **Tables.** The device core table is `D3D12DDI_DEVICE_FUNCS_CORE_0109`, the
+  direct and bundle list tables are `_FUNCS_3D_0108`, and the extended-features
+  table is the type-27 `_FUNCS_0096`. The queue table stays `_CORE_0001`.
+  - The 0109 resource entries translate `CREATERESOURCE_0109` to the legacy
+    descriptor the resource code keeps. Castable formats, sampler feedback and
+    creation at a chosen virtual address return E_NOTIMPL; no cap advertises
+    them. An initial barrier layout maps to its legacy state. Layouts that
+    name no single state (buffers' undefined layout, the read layouts) start
+    the resource in an internal state that accepts any use and any first
+    barrier. The 0003 entries reject that internal value from callers.
+  - New core entries (mesh, amplification, sampler-feedback UAV, program
+    identifiers, work-graph memory) refuse cleanly through the existing
+    unsupported-entry path. `ImplicitShaderCacheControl` is null, like stock.
+  - New list entries: `DispatchMesh`, `Barrier`, `SetProgram` and
+    `DispatchGraph` record E_NOTIMPL, so Close fails and the list is invalid,
+    without device removal. `OmSetFrontAndBackStencilRef` accepts equal
+    references; `RSSetDepthBias` and `IASetIndexBufferStripCutValue` are
+    no-ops because the dynamic pipeline flags they serve are refused.
+    `OmSetAlphaBlendFactor` is null, like stock's entry.
+- **Caps.** OPTIONS_0090 to _0110, OPTIONS1_0103 and SM6_8_OPTIONS_0110 are
+  answered with FeMe's real values, zero for features it does not implement.
+  Mis-sized queries, OPTIONS_0098 and OPTIONS_0101 return E_UNEXPECTED like
+  stock. The OPTIONS_0102 heap sizes are the limits descriptor-heap creation
+  enforces; the runtime requires at least 4000 samplers and 1,000,000 views
+  at 0110, so the shader-visible sampler limit rises from 2048 to 4000.
+- **Runtime-forced options.** At 0110 the runtime reports nine OPTIONS14 to
+  19 fields as supported for any driver: independent front/back stencil,
+  triangle fans, dynamic strip cut and depth bias, narrow quadrilateral
+  lines, non-normalized samplers, and three behavioural guarantees. FeMe
+  refuses the work they enable cleanly. New rows A8 to A13 implement or
+  verify them.
+- **Features that became reachable.** ALPHA_FACTOR blending (W3 A3): the owned
+  blend matrix runs stock's 77 cases. A4B4G4R4 (W2 b5): it renders, fetches as
+  a vertex format and round-trips through typed UAVs on both drivers;
+  `-graphics-rt-formats` renders 52 formats on FeMe and 53 on stock.
+  Root signature 1.2 creates (W2 a2 moves to A12). The heap sizes are
+  reachable but stay at the runtime's minimums (W2 a7, W7). R9G9B9E5 is still
+  withheld by the runtime at 0110 (W7).
+
+New tests: `os-routed-warp-compiler-{owned,reference}-graphics-ddi-caps`. The
+probe compares 32 public answers that derive from the 0110 caps with each
+driver's expected value. For the owned driver it also reads the bootstrap
+audit, requires the negotiated version `D3D12DDI_SUPPORTED_0110`, and requires
+that the runtime queried each 0110 option and FeMe answered it. On both
+drivers it creates a shader-visible sampler heap of the reported maximum
+size, checks that one more descriptor is refused, and creates a root
+signature 1.2 with a `STATIC_SAMPLER_DESC1`. The format-support twins now
+report 80 formats and round-trip 53. `WarpCompilerDDITests` checks the
+0108 list refusals (`testRefusedListWork`) and the new caps, and the
+bootstrap table and heap tests cover the 0109 layouts.
+
+Deliberate breaks:
+
+- Removing the recording error from the refused list entries fails
+  `warp-compiler-compute.dxasm` in the native suite.
+- Lowering the enforced sampler-heap limit to 3999 fails
+  `os-routed-warp-compiler-owned-graphics-ddi-caps` ("Create largest sampler
+  heap failed: 0x887a0005").
+
+Results: `check-feme` 4641 passed, 0 failed; the native warp-compiler lit suite
+24/24; the package filter `admission|quota|dispatch|graphics` 126/126; the
+W0 filter 11/11; `feme-warp-table-tests` and `feme-warp-heap-tests` pass; the
+full package lit shows only the three known shim-link failures
+(private-ordinal, public-exports and reference forwarding).
+
+Remaining in group A: A4 (tile mappings, with D3) and the new rows A8 to A13.
 ### W4 finite acceptance list (from stock WARP)
 
-**W4 in progress (opened 2026-12-17).** No row is implemented yet. This
+**W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. This
 list bounds W4 by what stock WARP reports and executes for the feature
 level 12_2 advanced graphics and resource features, under the rule that
 FeMe matches stock WARP behavior. Citations are file:line in
@@ -6507,13 +6590,19 @@ the runtime and stock.
 
 | ID | Stock WARP behavior (citation) | Status |
 |---|---|---|
-| A1 | Negotiate DDI 0110: `GetSupportedVersions` lists 0110 as the highest version, and the runtime creates the device at 0110 (Adapter.cpp:1451-1555) | Gap. FeMe pins 0072 (`BootstrapStub.cpp` `getSupportedVersions`). W0 showed 0110 reaching `CreateDevice` |
-| A2 | Device core table at 0110, stock's 0109 table (Adapter.cpp:386-726): the 12 changed signatures and 7 new entries listed under the DDI findings | Gap. FeMe fills `D3D12DDI_DEVICE_FUNCS_CORE_0072` (`WarpTables.cpp` `fillWarpPrototypeTable`, `WarpHeap.cpp` `populateWarpHeapDDIs`, `WarpTableEntries.def`). The changed signatures must accept the new descriptors with every new field honoured or rejected. Mesh, amplification and feedback-UAV entries land with rows E1 and F2. `ImplicitShaderCacheControl` matches stock. `GetProgramIdentifier` and `GetWorkGraphMemoryRequirements` refuse cleanly until W6 (work graphs) |
-| A3 | 3D command-list table at 0108, direct and bundle (Adapter.cpp:735-990): the 8 new entries listed under the DDI findings | Gap. FeMe fills `_FUNCS_3D_0062`. `DispatchMesh` lands with E3. `OmSetFrontAndBackStencilRef`, `RSSetDepthBias` and `IASetIndexBufferStripCutValue` take state FeMe already implements, so they are installed with execution tests. `OmSetAlphaBlendFactor` is installed when W7 reports `AlphaBlendFactorSupported`; `Barrier`, `SetProgram` and `DispatchGraph` are installed in W6. Until then each is unreachable because FeMe reports the option as unsupported, and each refuses cleanly |
-| A4 | Command-queue table `_CORE_0001` with `UpdateTileMappings` and `CopyTileMappings` (CommandQueue.cpp:156-205) | Gap, with D3. The table layout does not change at 0110 |
-| A5 | 0096 extended-features table, type 27 (32 bytes) | Gap. FeMe fills the 0020 table, type 8 |
-| A6 | Every cap the runtime queries at 0110 (listed under the DDI findings): the 0089-sized `D3D12_OPTIONS` (Adapter.cpp:3702-3800), SHADER at 0084 (3268-3358), OPTIONS_0090 to _0110 (3377-3469), OPTIONS1_0103 (4130-4146), SM6_8_OPTIONS_0110 (4375) | Gap. FeMe returns E_NOTIMPL for every cap it does not know. Under W4-D1 each is answered with FeMe's real value: implemented W4 features as their slices land, and zero or not supported otherwise. The 3DPIPELINESUPPORT1 and OPTIONS_0098 fallbacks must match stock's E_UNEXPECTED. The W2 a7 heap-size caps and the W3 OPTIONS12-21 fields become reachable here. Matching stock's values stays W6/W7 (row G10) |
-| A7 | W1 to W3 behaviour unchanged at 0110 | Gap. Every `os-routed-warp-compiler-{owned,reference}-*` probe, the native DDI tests and the W0 boundary checks pass at 0110. The W0 probe records the migration |
+| A1 | Negotiate DDI 0110: `GetSupportedVersions` lists 0110 as the highest version, and the runtime creates the device at 0110 (Adapter.cpp:1451-1555) | Covered (slice 1, [W4 DDI migration](#w4-ddi-migration)). The three WARP package shims pin `D3D12DDI_SUPPORTED_0110`, so `getSupportedVersions` lists 0110 last. `os-routed-warp-compiler-owned-graphics-ddi-caps` reads the bootstrap audit and requires that the runtime created the device at `D3D12DDI_SUPPORTED_0110` (interface `0x000c0050`, build 110); the W0 prototype probe requires the same |
+| A2 | Device core table at 0110, stock's 0109 table (Adapter.cpp:386-726): the 12 changed signatures and 7 new entries listed under the DDI findings | Covered (slice 1). FeMe fills `D3D12DDI_DEVICE_FUNCS_CORE_0109` (`WarpTables.cpp`, `WarpHeap.cpp` `populateWarpHeapDDIs`, `WarpTableEntries.def`). The resource entries that take `D3D12DDIARG_CREATERESOURCE_0109` translate it to the legacy descriptor: castable-format lists, sampler feedback and creation at a chosen virtual address return E_NOTIMPL, and the initial barrier layout maps to the matching legacy state, or to an internal any-state value for layouts that name no single state (buffers' undefined layout and the read layouts). The 0096 sampler descriptor's new flags are refused (A12). Mesh, amplification and sampler-feedback UAV entries refuse cleanly until E1 and F2; `GetProgramIdentifier` and `GetWorkGraphMemoryRequirements` refuse until W6; `ImplicitShaderCacheControl` is null like stock. Tests: `feme-warp-table-tests`, `feme-warp-heap-tests` (0109 layout scenarios), `feme-warp-compiler-test --ddi` and every package probe |
+| A3 | 3D command-list table at 0108, direct and bundle (Adapter.cpp:735-990): the 8 new entries listed under the DDI findings | Covered (slice 1). FeMe fills `_FUNCS_3D_0108` for direct lists and bundles. `DispatchMesh` and `Barrier`, which stock implements, record E_NOTIMPL and make Close fail without device removal until E3 and the enhanced-barrier rows implement them; `SetProgram` and `DispatchGraph` do the same until W6 (`feme-warp-compiler-test --ddi`, `testRefusedListWork`). `OmSetFrontAndBackStencilRef` sets the reference when both faces match and records E_NOTIMPL otherwise (A8). `RSSetDepthBias` and `IASetIndexBufferStripCutValue` are no-ops; the runtime calls them while initializing every list, and they only affect pipelines with the dynamic flags, which creation refuses (A10). `OmSetAlphaBlendFactor` is null, like stock's entry |
+| A4 | Command-queue table `_CORE_0001` with `UpdateTileMappings` and `CopyTileMappings` (CommandQueue.cpp:156-205) | Gap, with D3. The table layout does not change at 0110; slice 1 keeps `_CORE_0001`, whose tile-mapping entries still refuse cleanly |
+| A5 | 0096 extended-features table, type 27 (32 bytes) | Covered (slice 1). `FillDDITable` returns the 32-byte type-27 `D3D12DDI_EXTENDED_FEATURES_FUNCS_0096` table and refuses the 0020 type-8 request with E_NOTIMPL (`feme-warp-table-tests`) |
+| A6 | Every cap the runtime queries at 0110 (listed under the DDI findings): the 0089-sized `D3D12_OPTIONS` (Adapter.cpp:3702-3800), SHADER at 0084 (3268-3358), OPTIONS_0090 to _0110 (3377-3469), OPTIONS1_0103 (4130-4146), SM6_8_OPTIONS_0110 (4375) | Covered (slice 1). `getCaps` answers OPTIONS_0090, _0091, _0093, _0102, _0109, _0110, OPTIONS1_0103 and SM6_8_OPTIONS_0110 with FeMe's real values: zero for unimplemented features; 4000 sampler, 4000 static-sampler and 1,000,000 view descriptors (W2 a7); `SupportedSampleCountsWithNoOutputs` 1; `ExecuteIndirectTier` 1.0 (E4). Like stock, OPTIONS_0098, OPTIONS_0101, mis-sized options and a mis-sized 3DPIPELINESUPPORT1 return E_UNEXPECTED. `os-routed-warp-compiler-{owned,reference}-graphics-ddi-caps` checks 32 public answers against each driver's expected value, requires for the owned driver that the runtime queried each option and FeMe answered it, creates the largest reported sampler heap and checks that one more is refused, and creates a root signature 1.2. `-graphics-caps` stays green (42 options, 118 formats). The runtime queries SM6_8_OPTIONS_0110 only from SM 6.8 drivers, so no public probe reaches it. The runtime reports nine OPTIONS14 to 19 fields for every 0110 driver, whatever the driver says; they become rows A8 to A13. Matching stock on the rest stays with E, F and G10 |
+| A7 | W1 to W3 behaviour unchanged at 0110 | Covered (slice 1). At 0110: `check-feme` 4641 passed, 0 failed; the native warp-compiler lit suite 24/24; the package filter `admission\|quota\|dispatch\|graphics` 126/126 with the new twins; the full package lit with only the three known shim-link failures; the W0 filter 11/11. The W0 probes' 0072 expectations changed deliberately ([W0 note](W0WindowsIntegrationProbe.md)) |
+| A8 | Independent front and back stencil reference and masks: IndependentFrontAndBackStencilRefMaskSupported (OPTIONS14) and OmSetFrontAndBackStencilRef | Gap. The runtime reports the option for every DDI 0110 driver, so both drivers answer 1. FeMe's executor keeps one reference and one mask pair: unequal references record E_NOTIMPL, and unequal back-face masks fail PSO creation with E_NOTIMPL, without device removal |
+| A9 | Triangle fans: TriangleFanSupported (OPTIONS15) | Gap. Reported by the runtime for every 0110 driver. Fan draws record E_NOTIMPL and fail Close; the executor has no fan topology |
+| A10 | Dynamic depth bias and index-buffer strip cut: DynamicDepthBiasSupported (OPTIONS16) and DynamicIndexBufferStripCutSupported (OPTIONS15) | Gap. Reported by the runtime for every 0110 driver. Pipeline creation refuses the dynamic flags with E_NOTIMPL, so RSSetDepthBias and IASetIndexBufferStripCutValue are correct no-ops (A3) |
+| A11 | Narrow quadrilateral lines and non-integral depth bias: NarrowQuadrilateralLinesSupported (OPTIONS19) | Gap. Reported by the runtime for every 0110 driver. PSO creation refuses the narrow line mode and a non-integral DepthBias with E_NOTIMPL |
+| A12 | Non-normalized-coordinate samplers and UINT border colors: NonNormalizedCoordinateSamplersSupported (OPTIONS17), sampler and static-sampler flags (W2 a2) | Gap. Reported by the runtime for every 0110 driver. Root signature 1.2 creation works; the sampler and static-sampler flags return E_NOTIMPL |
+| A13 | MismatchingOutputDimensionsSupported, PointSamplingAddressesNeverRoundUp and AnisoFilterWithPointMipSupported (OPTIONS19) | Gap. Reported by the runtime for every 0110 driver. FeMe has not yet verified these behavioural guarantees against stock |
 | B1 | `SHADER_MODELS` lists 6.1 to 6.5 (Adapter.cpp:4239-4267). The public `HighestShaderModel` is 6.8 | Gap. FeMe lists 5.1 and 6.0. Under W4-D2 it lists 6.1 to 6.5 (`6_5_RELEASE_0071`) once rows B2 to B8 pass. 6.6 and later is W6 |
 | B2 | SM 6.1: `ViewID` (op 138, warp10\JIT\ShaderInstructions.cpp:5529) and barycentrics, `AttributeAtVertex` (op 137, :5528) with SV_Barycentrics, `BarycentricsSupported` (Adapter.cpp:3746) | Gap. FeMe raises neither op. Barycentrics move here from W6 (W4-D2), so FeMe reports `BarycentricsSupported` = 1 like stock |
 | B3 | SM 6.2: native 16-bit ops, `Native16BitOps` (Adapter.cpp:3280, 3311), and minimum precision 10 and 16 bit (3270) | Gap. FeMe reports both 0. Minimum precision moves here from W6 (W4-D2) |
@@ -6556,10 +6645,10 @@ the runtime and stock.
 | G4 | Copy-queue timestamps (Adapter.cpp:3741) | Covered (W2 d4). Both drivers report 1 |
 | G5 | GPU virtual-address bits: the installed binary reports 32 per resource and 47 per process (Adapter.cpp:4226) | Covered for 32 per resource, which FeMe also reports. Stock does not support; FeMe matches for FL 12_2's 40 per resource. The newer source uses 40 on 64-bit builds (Libraries\PixelJIT10\public\PixelJit.h:2219) |
 | G6 | `TypedUAVLoadAdditionalFormats`, `CastingFullyTypedFormatSupported` and `UnalignedBlockTexturesSupported`, which FL 12_2 requires | Covered. Both drivers report 1 |
-| G7 | Relaxed format casting (`RelaxedFormatCastingSupported`, OPTIONS_0090, Adapter.cpp:3377-3388): castable-format lists through the 0109 resource descriptor | Gap. It becomes reachable with A1 |
+| G7 | Relaxed format casting (`RelaxedFormatCastingSupported`, OPTIONS_0090, Adapter.cpp:3377-3388): castable-format lists through the 0109 resource descriptor | Gap. Reachable since slice 1: FeMe reports `RelaxedFormatCastingSupported` 0 (stock 1) and refuses castable-format lists with E_NOTIMPL |
 | G8 | `OutputMergerLogicOp` and `VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, which FL 12_2 requires | Covered (W3 A4, C9) |
 | G9 | Cross-driver MS sharing: stock MS exports open in FeMe and FeMe's open in stock | Gap (W3 C5). FeMe refuses stock MS exports today |
-| G10 | Options reachable at 0110 that are not W4 features: enhanced barriers and the 0102 heap sizes, the other OPTIONS12 to 21 fields, `AlphaBlendFactorSupported`, R9G9B9E5 and A4B4G4R4, work graphs, `RecreateAtTier` | Deferred: W6/W7. A6 answers each with FeMe's real value. Matching stock is W6 (enhanced barriers, work graphs, SM 6.6+) or W7 (W4-D1) |
+| G10 | Options reachable at 0110 that are not W4 features: enhanced barriers and the 0102 heap sizes, the other OPTIONS12 to 21 fields, `AlphaBlendFactorSupported`, R9G9B9E5 and A4B4G4R4, work graphs, `RecreateAtTier` | Deferred: W6/W7. Slice 1 (A6) answers each with FeMe's real value (`-graphics-ddi-caps`). `AlphaBlendFactorSupported` and A4B4G4R4 already pass (W3 A3, W2 b5). The 0102 heap sizes stay at 4000/4000/1,000,000 against stock's 2,097,152 (W2 a7, W7). R9G9B9E5 stays withheld by the runtime (W7). `RecreateAtTier` is 0 on both drivers. Matching stock on the rest is W6 (enhanced barriers, work graphs, SM 6.6+) or W7 (W4-D1) |
 | H1 | Feature-level reporting: the installed binary reports 12_1 through `3DPIPELINESUPPORT` (Adapter.cpp:4163-4183) and fails `3DPIPELINESUPPORT1` | Deferred: W7 (W4-D3). Stock does not support; FeMe matches for 12_2. The newer source reports 12_2 (Adapter.cpp:4190-4220) |
 | H2 | DXR 1.1 (`RaytracingTier` 1.1 in the installed binary; the source says 1.2, Adapter.cpp:3756) and `RayQuery` | Deferred: W5 |
 | H3 | Machine-readable gap report | Gap (final slice). `-graphics-caps` writes a generated JSON report for the owned and reference drivers. For each FL 12_2 requirement and each W4 row it records the requirement and minimum, FeMe's value, stock's value, the row ID and a status: meets, stock limitation, or deferred to Wn. The probe fails if a row whose status is "meets" falls below the FL 12_2 minimum or differs from stock |
