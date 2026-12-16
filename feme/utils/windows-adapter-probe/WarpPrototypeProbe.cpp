@@ -12923,6 +12923,42 @@ HRESULT queryAdmissionCapacity(ID3D12Device *Device, UINT &Count,
   return S_OK;
 }
 
+/// Measures the admission charge of one timestamp-query slot. Query storage
+/// layouts change as query types gain state, so quota fixtures derive slot
+/// counts from this rather than a fixed slot size. A 64 KiB-aligned upload
+/// buffer is the ruler: replacing a 64 KiB holder with a 128 KiB one changes
+/// only its 65536-byte backing charge.
+HRESULT measureQuerySlotBytes(ID3D12Device *Device, UINT &SlotBytes) {
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.SampleDesc.Count = 1;
+  Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  UINT Counts[2] = {};
+  for (UINT I = 0; I < 2; ++I) {
+    Desc.Width = UINT64(I + 1) * 65536;
+    ComPtr<ID3D12Resource> Ruler;
+    HRESULT Result = report(
+        "Admit query slot ruler",
+        Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                        D3D12_RESOURCE_STATE_GENERIC_READ,
+                                        nullptr, IID_PPV_ARGS(&Ruler)));
+    if (SUCCEEDED(Result))
+      Result = queryAdmissionCapacity(Device, Counts[I], 1u << 22);
+    if (FAILED(Result))
+      return Result;
+  }
+  UINT Delta = Counts[0] - Counts[1];
+  if (Counts[0] <= Counts[1] || Delta > 65536 / 8)
+    return report("Query slot ruler did not measure a slot size", E_FAIL);
+  SlotBytes = (65536 + Delta / 2) / Delta;
+  std::printf("Query slot calibration: bytes=%u ruler-slots=%u\n", SlotBytes,
+              Delta);
+  return S_OK;
+}
+
 HRESULT exerciseSubmissionAdmission(ID3D12Device *Device,
                                     UINT QueryLimit = 262144) {
   constexpr UINT Bytes = 256, Guard = 64, ReadbackBytes = Bytes + 2 * Guard;
@@ -13098,12 +13134,26 @@ HRESULT exerciseSubmissionAdmission(ID3D12Device *Device,
   return Result;
 }
 
+// Close-time reservations for the dispatch workspace shader, in Close order.
+// Denials are placed in the middle of each target, so these may drift by up
+// to half the target size (less one query slot) without moving the case.
+constexpr UINT RecordingCellCloseBytes = 40 + 56;
+constexpr UINT CpuDispatchHeapCloseBytes = 120;
+constexpr UINT CompilerArrayCloseBytes = 512;
+constexpr UINT CompilerWorkspaceCloseBytes = 616;
+constexpr UINT RuntimeWorkspaceCloseBytes = 856;
+constexpr UINT CpuDispatchHeapTailBytes = RecordingCellCloseBytes;
+constexpr UINT CompilerWorkspaceTailBytes = CpuDispatchHeapTailBytes +
+                                            CpuDispatchHeapCloseBytes +
+                                            CompilerArrayCloseBytes;
+constexpr UINT RuntimeWorkspaceTailBytes =
+    CompilerWorkspaceTailBytes + CompilerWorkspaceCloseBytes;
+
 HRESULT exerciseDispatchWorkspaceAdmission(ID3D12Device *Device,
                                            ID3D12RootSignature *Root,
-                                           UINT QuerySlack,
+                                           UINT TailBytes, UINT TargetBytes,
                                            const char *DenialLabel,
-                                           bool SharedPressure = false,
-                                           bool FinalCloseCharge = false) {
+                                           bool SharedPressure = false) {
   constexpr char Shader[] = R"(
 ByteAddressBuffer input : register(t0);
 RWByteAddressBuffer output : register(u0);
@@ -13225,6 +13275,10 @@ RWByteAddressBuffer output : register(u0);
   if (FAILED(Result))
     return Result;
   auto Deny = [&](UINT64 High) -> HRESULT {
+    UINT SlotBytes = 0;
+    HRESULT Status = measureQuerySlotBytes(Device, SlotBytes);
+    if (FAILED(Status))
+      return Status;
     UINT64 Low = 0;
     while (Low < High) {
       UINT64 Width = Low + (High - Low + 1) / 2;
@@ -13244,62 +13298,70 @@ RWByteAddressBuffer output : register(u0);
     if (Low <= 65536)
       return report("Insufficient bounded workspace holder allowance", E_FAIL);
     ComPtr<ID3D12Resource> Holder;
-    HRESULT Status =
-        report("Admit dispatch workspace holder",
-               CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, Low - 65536,
-                            D3D12_RESOURCE_FLAG_NONE,
-                            D3D12_RESOURCE_STATE_GENERIC_READ, Holder));
+    Status = report("Admit dispatch workspace holder",
+                    CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, Low - 65536,
+                                 D3D12_RESOURCE_FLAG_NONE,
+                                 D3D12_RESOURCE_STATE_GENERIC_READ, Holder));
     if (FAILED(Status))
       return Status;
     D3D12_QUERY_HEAP_DESC QueryDesc{};
     QueryDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
     UINT QueryLow = 0;
-    Status = queryAdmissionCapacity(Device, QueryLow);
+    Status = queryAdmissionCapacity(Device, QueryLow, 1u << 22);
     if (FAILED(Status))
       return Status;
-    if (QueryLow <= QuerySlack)
-      return report("Insufficient bounded workspace query allowance", E_FAIL);
     ComPtr<ID3D12QueryHeap> Window;
-    if (FinalCloseCharge) {
-      // Close reserves the CPU dispatch heap (120 bytes for this shader)
-      // after the runtime and compiler workspaces, then two immutable
-      // recording cells (96 bytes). Fixed slacks drift whenever any earlier
-      // charge changes, so scan down from an admitted Close to the success
-      // boundary without entering the heap window, then remove enough
-      // 16-byte timestamp slots to deny only the heap: 7-13 slots qualify.
-      constexpr UINT ScanSlots = 64, HeapWindowSlots = 10;
-      if (QueryLow <= QuerySlack + ScanSlots)
-        return report("Insufficient bounded workspace query allowance", E_FAIL);
-      UINT Slack = QuerySlack + ScanSlots;
-      for (;; --Slack) {
-        if (Slack <= QuerySlack)
-          return report("No bounded dispatch workspace success boundary",
-                        E_FAIL);
-        QueryDesc.Count = QueryLow - Slack;
-        Status = Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Window));
-        if (FAILED(Status))
-          return report("Locate dispatch workspace boundary", Status);
-        List->Dispatch(1, 1, 1);
-        HRESULT Closed = List->Close();
-        Window.Reset();
-        List.Reset();
-        if (Device->GetDeviceRemovedReason() != S_OK ||
-            (Closed != S_OK && Closed != E_OUTOFMEMORY))
-          return report("Dispatch workspace boundary was not clean", E_FAIL);
-        Status = Allocator->Reset();
-        if (SUCCEEDED(Status))
-          Status = CreateList();
-        if (FAILED(Status))
-          return report("Recreate dispatch workspace boundary list", Status);
-        if (Closed == E_OUTOFMEMORY)
-          break;
-      }
-      if (Slack == QuerySlack + ScanSlots || Slack < HeapWindowSlots)
-        return report("Dispatch workspace boundary outside bounded scan",
-                      E_FAIL);
-      QuerySlack = Slack + 1 - HeapWindowSlots;
+    // Records a dispatch and closes it with Slack query slots left free.
+    auto TryClose = [&](UINT Slack) -> HRESULT {
+      QueryDesc.Count = QueryLow - Slack;
+      HRESULT Created =
+          Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Window));
+      if (FAILED(Created))
+        return report("Locate dispatch workspace boundary", Created);
+      List->Dispatch(1, 1, 1);
+      HRESULT Closed = List->Close();
+      Window.Reset();
+      List.Reset();
+      if (Device->GetDeviceRemovedReason() != S_OK ||
+          (Closed != S_OK && Closed != E_OUTOFMEMORY))
+        return report("Dispatch workspace boundary was not clean", E_FAIL);
+      HRESULT Recreated = Allocator->Reset();
+      if (SUCCEEDED(Recreated))
+        Recreated = CreateList();
+      if (FAILED(Recreated))
+        return report("Recreate dispatch workspace boundary list", Recreated);
+      return Closed;
+    };
+    // Close reserves, in order, the runtime workspace, the compiler workspace,
+    // the compiler dispatch arrays, the CPU dispatch heap and two immutable
+    // recording cells. Earlier charges and the slot size drift as recording
+    // state grows, so find the smallest admitted slack and place the denial
+    // in the middle of the target reservation, TailBytes before the end.
+    if (QueryLow < 2 || 2 * SlotBytes > TargetBytes)
+      return report("Insufficient bounded workspace query allowance", E_FAIL);
+    UINT Denied = 0, Admitted = QueryLow - 1;
+    Status = TryClose(Admitted);
+    if (Status != S_OK)
+      return report("No bounded dispatch workspace success boundary",
+                    FAILED(Status) && Status != E_OUTOFMEMORY ? Status
+                                                              : E_FAIL);
+    while (Admitted - Denied > 1) {
+      UINT Slack = Denied + (Admitted - Denied) / 2;
+      Status = TryClose(Slack);
+      if (Status == S_OK)
+        Admitted = Slack;
+      else if (Status == E_OUTOFMEMORY)
+        Denied = Slack;
+      else
+        return Status;
     }
-    QueryDesc.Count = QueryLow - QuerySlack;
+    UINT Back = (TailBytes + TargetBytes / 2) / SlotBytes + 1;
+    if (Admitted <= Back)
+      return report("Dispatch workspace boundary outside bounded scan", E_FAIL);
+    std::printf("Dispatch workspace boundary: slot-bytes=%u admitted-slack=%u "
+                "denial-slack=%u\n",
+                SlotBytes, Admitted, Admitted - Back);
+    QueryDesc.Count = QueryLow - (Admitted - Back);
     Status = report("Align dispatch workspace quota",
                     Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Window)));
     if (FAILED(Status))
@@ -13427,12 +13489,15 @@ HRESULT exerciseServiceDispatchAdmission(ID3D12Device *Device) {
   HRESULT Result = createAdmissionRoot(Device, Root);
   if (FAILED(Result))
     return Result;
-  for (const auto &[Slack, Label, FinalCharge] :
-       {std::tuple{256u, "Over-cap service dispatch workspace Close", false},
-        std::tuple{320u, "Over-cap service compiler workspace Close", false},
-        std::tuple{320u, "Over-cap service CPU dispatch heap Close", true}}) {
+  for (const auto &[Tail, Target, Label] :
+       {std::tuple{RuntimeWorkspaceTailBytes, RuntimeWorkspaceCloseBytes,
+                   "Over-cap service dispatch workspace Close"},
+        std::tuple{CompilerWorkspaceTailBytes, CompilerWorkspaceCloseBytes,
+                   "Over-cap service compiler workspace Close"},
+        std::tuple{CpuDispatchHeapTailBytes, CpuDispatchHeapCloseBytes,
+                   "Over-cap service CPU dispatch heap Close"}}) {
     Result = exerciseDispatchWorkspaceAdmission(
-        Device, Root.Get(), Slack, Label, /*SharedPressure=*/true, FinalCharge);
+        Device, Root.Get(), Tail, Target, Label, /*SharedPressure=*/true);
     if (FAILED(Result))
       return Result;
   }
@@ -13663,7 +13728,20 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
   if (FAILED(Result))
     return Result;
   QueryHeap.Reset();
-  Queries.Count = 150000;
+  // Keep one heap above half of the remaining budget so a second cannot fit
+  // while the first heap's storage stays retained by a closed recording.
+  UINT QueryCapacity = 0, QuerySlotBytes = 0;
+  Result = measureQuerySlotBytes(Device, QuerySlotBytes);
+  if (SUCCEEDED(Result))
+    Result = queryAdmissionCapacity(Device, QueryCapacity, 1u << 22);
+  if (FAILED(Result))
+    return Result;
+  // Fixed query windows below were sized in 16-byte slots; keep their bytes.
+  auto QueryWindow = [&](UINT SixteenByteSlots) {
+    return UINT((UINT64(SixteenByteSlots) * 16 + QuerySlotBytes / 2) /
+                QuerySlotBytes);
+  };
+  Queries.Count = QueryCapacity / 4 * 3;
   Result = report("Admit retained query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
@@ -13825,7 +13903,7 @@ RWByteAddressBuffer output : register(u0);
   AdmissionPipelineDesc.pRootSignature = AdmissionRoot.Get();
   AdmissionPipelineDesc.CS = {AdmissionBytecode->GetBufferPointer(),
                               AdmissionBytecode->GetBufferSize()};
-  Queries.Count = 9;
+  Queries.Count = QueryWindow(9);
   Result = report("Admit compiler quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
@@ -14002,7 +14080,7 @@ RWByteAddressBuffer output : register(u0);
     return report("JIT mapping denial was not clean out-of-memory", E_FAIL);
   CodeWindow.Reset();
   QueryHeap.Reset();
-  Queries.Count = 8419;
+  Queries.Count = QueryWindow(8419);
   Result = report("Admit recording quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
@@ -14077,17 +14155,67 @@ RWByteAddressBuffer output : register(u0);
     return Result;
   RecordingList.Reset();
   QueryHeap.Reset();
-  Queries.Count = 7892;
-  Result = report("Align groupshared workspace quota storage",
-                  Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
-  if (FAILED(Result))
-    return Result;
   D3D12_COMPUTE_PIPELINE_STATE_DESC GroupSharedPipelineDesc{};
   GroupSharedPipelineDesc.pRootSignature = AdmissionRoot.Get();
   GroupSharedPipelineDesc.CS = {
       GroupSharedAdmissionBytecode->GetBufferPointer(),
       GroupSharedAdmissionBytecode->GetBufferSize()};
   ComPtr<ID3D12PipelineState> GroupSharedPipeline;
+  // Creation reserves the 32 KiB groupshared owner after its code and
+  // reflection charges, which drift with code generation. Locate the last
+  // admitted creation and deny in the middle of the groupshared reservation.
+  constexpr UINT GroupSharedBytes = 8192 * sizeof(UINT);
+  UINT GroupSharedCapacity = 0;
+  Result = queryAdmissionCapacity(Device, GroupSharedCapacity, 1u << 22);
+  if (FAILED(Result))
+    return Result;
+  auto TryGroupShared = [&](UINT Count) -> HRESULT {
+    QueryHeap.Reset();
+    Queries.Count = Count;
+    HRESULT Created =
+        Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap));
+    if (FAILED(Created))
+      return report("Locate groupshared workspace boundary", Created);
+    Created = Device->CreateComputePipelineState(
+        &GroupSharedPipelineDesc, IID_PPV_ARGS(&GroupSharedPipeline));
+    bool Empty = !GroupSharedPipeline;
+    GroupSharedPipeline.Reset();
+    if (Device->GetDeviceRemovedReason() != S_OK ||
+        !(Created == S_OK && !Empty) && !(Created == E_OUTOFMEMORY && Empty))
+      return report("Groupshared workspace boundary was not clean", E_FAIL);
+    return Created;
+  };
+  UINT GroupSharedAdmitted = 1, GroupSharedDenied = GroupSharedCapacity;
+  Result = TryGroupShared(GroupSharedAdmitted);
+  if (FAILED(Result) && Result != E_OUTOFMEMORY)
+    return Result;
+  // The worker route's parent-side charges can exceed the remaining budget
+  // on their own; any window then yields the required clean denial.
+  if (Result == E_OUTOFMEMORY)
+    GroupSharedAdmitted = GroupSharedDenied = 0;
+  while (GroupSharedDenied - GroupSharedAdmitted > 1) {
+    UINT Count =
+        GroupSharedAdmitted + (GroupSharedDenied - GroupSharedAdmitted) / 2;
+    Result = TryGroupShared(Count);
+    if (Result == S_OK)
+      GroupSharedAdmitted = Count;
+    else if (Result == E_OUTOFMEMORY)
+      GroupSharedDenied = Count;
+    else
+      return Result;
+  }
+  QueryHeap.Reset();
+  UINT GroupSharedBack = GroupSharedBytes / 2 / QuerySlotBytes + 1;
+  if (GroupSharedAdmitted + GroupSharedBack >= GroupSharedCapacity)
+    return report("Groupshared workspace boundary outside bounded scan",
+                  E_FAIL);
+  std::printf("Groupshared workspace boundary: admitted=%u denial=%u\n",
+              GroupSharedAdmitted, GroupSharedAdmitted + GroupSharedBack);
+  Queries.Count = GroupSharedAdmitted + GroupSharedBack;
+  Result = report("Align groupshared workspace quota storage",
+                  Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
+  if (FAILED(Result))
+    return Result;
   Result =
       report("Over-cap pipeline groupshared workspace",
              Device->CreateComputePipelineState(
@@ -14145,19 +14273,20 @@ RWByteAddressBuffer output : register(u0);
     return Result;
   First.Reset();
   Result = exerciseDispatchWorkspaceAdmission(
-      Device, AdmissionRoot.Get(), 256,
+      Device, AdmissionRoot.Get(), RuntimeWorkspaceTailBytes,
+      RuntimeWorkspaceCloseBytes,
       "Over-cap dispatch workspace recording Close");
   if (FAILED(Result))
     return Result;
   Result = exerciseDispatchWorkspaceAdmission(
-      Device, AdmissionRoot.Get(), 320,
+      Device, AdmissionRoot.Get(), CompilerWorkspaceTailBytes,
+      CompilerWorkspaceCloseBytes,
       "Over-cap compiler dispatch workspace recording Close");
   if (FAILED(Result))
     return Result;
   Result = exerciseDispatchWorkspaceAdmission(
-      Device, AdmissionRoot.Get(), 320,
-      "Over-cap CPU dispatch heap recording Close", /*SharedPressure=*/false,
-      /*FinalCloseCharge=*/true);
+      Device, AdmissionRoot.Get(), CpuDispatchHeapTailBytes,
+      CpuDispatchHeapCloseBytes, "Over-cap CPU dispatch heap recording Close");
   if (FAILED(Result))
     return Result;
   // Calibrate compiler phases separately: generated mappings vary by target,

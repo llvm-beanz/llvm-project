@@ -15,7 +15,7 @@
   ],
   "service_dispatch_quota_scope": [
     "profile249 adds a separate service-only dispatch admission gate using precompiled pipelines and the explicit 1 GiB fixture cap",
-    "public shared imports and calibrated upload/query holders force actual runtime workspace, compiler workspace and CPU heap admission denials at command-list Close, with E_OUTOFMEMORY and a healthy device; the CPU heap case derives its query window from the public Close success boundary instead of a fixed slack",
+    "public shared imports and calibrated upload/query holders force actual runtime workspace, compiler workspace and CPU heap admission denials at command-list Close, with E_OUTOFMEMORY and a healthy device; each case measures the query slot charge and derives its query window from the public Close success boundary instead of a fixed slack",
     "after retirement, each original pipeline replays four fenced dispatches with changed input and checked output; the final queued dispatch survives retirement of the public recording and pipeline objects",
     "checks shared payload, guards and backing recovery for each denial and excludes the in-process compatibility compiler; the legacy gate and default routing are unchanged"
   ],

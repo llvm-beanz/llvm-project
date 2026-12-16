@@ -1778,6 +1778,27 @@ Both service-package gates now pass, as does the in-process
 recovery and held replays still pass. Driver and runtime admission code are
 unchanged. This closes finite-list row c12.
 
+W3 broke both gates again without an admission bug. Stream-output queries
+(slice 6) added a `Storage` counter to every query slot, so a timestamp slot
+now charges 24 bytes, and the runtime dispatch workspace grew to 864 bytes.
+The fixture's 16-byte slot counts then overfilled the budget at "Admit
+retained query storage" and moved every later quota window. The driver
+charges the larger slot correctly, so only the fixture changed.
+
+The fixture now measures the slot charge instead of assuming it: replacing a
+64 KiB upload holder with a 128 KiB one changes only the 64 KiB-aligned
+backing, and the drop in query capacity gives the slot size. Retained query
+storage uses three quarters of the measured capacity, and the remaining fixed
+windows keep their original byte sizes. Each dispatch workspace case
+binary-searches the smallest admitted Close slack. It then backs off by the
+reservations after its target plus half the target, so each denial lands in
+the middle of the runtime workspace, compiler workspace or CPU heap. Earlier
+charges may grow freely, and any listed reservation may drift by up to half
+its size. The in-process groupshared case also locates its last admitted
+pipeline creation and denies in the middle of the 32 KiB groupshared
+reservation. On the worker route, parent-side charges already deny that
+pipeline, as before. The denials report `request=864`, `616` and `120`, and
+in-process `32915`.
 ### W2 public parent reflection/adoption quotas (checkpoint308)
 
 Commit61d72409a502 extends the separate service compiler quota control,
