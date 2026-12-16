@@ -891,11 +891,10 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     if (isInterleavedDepthStencil(Args->Format) &&
         (Is3D || (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
       return E_INVALIDARG;
-    // Conventional draws write only linear, single-plane 2D color storage.
+    // Conventional draws write only linear, single-plane color storage.
     if ((Args->Flags & D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET) &&
-        (Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Planar || Block > 1 ||
-         BlockWidth > 1 || isInterleavedDepthStencil(Args->Format) ||
-         isSampledOnlyFormat(Args->Format)))
+        (Planar || Block > 1 || BlockWidth > 1 ||
+         isInterleavedDepthStencil(Args->Format)))
       return E_NOTIMPL;
     // Depth-stencil targets are 2D depth-family textures in implicit storage;
     // the runtime describes them as ROW_MAJOR without a required pitch.

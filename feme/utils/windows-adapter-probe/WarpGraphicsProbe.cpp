@@ -718,8 +718,78 @@ HRESULT exerciseGraphicsFormatSupport(ID3D12Device *Device) {
       {DXGI_FORMAT_D24_UNORM_S8_UINT, false, false, false, true},
       {DXGI_FORMAT_D32_FLOAT, false, false, false, true},
       {DXGI_FORMAT_D32_FLOAT_S8X24_UINT, false, false, false, true}};
+  // Every render-target format, whether it blends, and whether it takes
+  // output-merger logic ops; other formats report none of the three bits.
+  // Video formats are rendered only by stock WARP and go unchecked. The
+  // runtime withholds every R9G9B9E5 and A4B4G4R4 driver bit beyond sampling
+  // from the owned driver, so those two may also report none of the three.
+  struct TargetCase {
+    DXGI_FORMAT Format;
+    bool Blendable;
+    bool LogicOp;
+  };
+  constexpr TargetCase Targets[] = {
+      {DXGI_FORMAT_R32G32B32A32_FLOAT, true, false},
+      {DXGI_FORMAT_R32G32B32A32_UINT, false, true},
+      {DXGI_FORMAT_R32G32B32A32_SINT, false, false},
+      {DXGI_FORMAT_R32G32B32_FLOAT, true, false},
+      {DXGI_FORMAT_R32G32B32_UINT, false, true},
+      {DXGI_FORMAT_R32G32B32_SINT, false, false},
+      {DXGI_FORMAT_R16G16B16A16_FLOAT, true, false},
+      {DXGI_FORMAT_R16G16B16A16_UNORM, true, false},
+      {DXGI_FORMAT_R16G16B16A16_UINT, false, true},
+      {DXGI_FORMAT_R16G16B16A16_SNORM, true, false},
+      {DXGI_FORMAT_R16G16B16A16_SINT, false, false},
+      {DXGI_FORMAT_R32G32_FLOAT, true, false},
+      {DXGI_FORMAT_R32G32_UINT, false, true},
+      {DXGI_FORMAT_R32G32_SINT, false, false},
+      {DXGI_FORMAT_R10G10B10A2_UNORM, true, false},
+      {DXGI_FORMAT_R10G10B10A2_UINT, false, true},
+      {DXGI_FORMAT_R11G11B10_FLOAT, true, false},
+      {DXGI_FORMAT_R8G8B8A8_UNORM, true, false},
+      {DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, true, false},
+      {DXGI_FORMAT_R8G8B8A8_UINT, false, true},
+      {DXGI_FORMAT_R8G8B8A8_SNORM, true, false},
+      {DXGI_FORMAT_R8G8B8A8_SINT, false, false},
+      {DXGI_FORMAT_R16G16_FLOAT, true, false},
+      {DXGI_FORMAT_R16G16_UNORM, true, false},
+      {DXGI_FORMAT_R16G16_UINT, false, true},
+      {DXGI_FORMAT_R16G16_SNORM, true, false},
+      {DXGI_FORMAT_R16G16_SINT, false, false},
+      {DXGI_FORMAT_R32_FLOAT, true, false},
+      {DXGI_FORMAT_R32_UINT, false, true},
+      {DXGI_FORMAT_R32_SINT, false, false},
+      {DXGI_FORMAT_R8G8_UNORM, true, false},
+      {DXGI_FORMAT_R8G8_UINT, false, true},
+      {DXGI_FORMAT_R8G8_SNORM, true, false},
+      {DXGI_FORMAT_R8G8_SINT, false, false},
+      {DXGI_FORMAT_R16_FLOAT, true, false},
+      {DXGI_FORMAT_R16_UNORM, true, false},
+      {DXGI_FORMAT_R16_UINT, false, true},
+      {DXGI_FORMAT_R16_SNORM, true, false},
+      {DXGI_FORMAT_R16_SINT, false, false},
+      {DXGI_FORMAT_R8_UNORM, true, false},
+      {DXGI_FORMAT_R8_UINT, false, true},
+      {DXGI_FORMAT_R8_SNORM, true, false},
+      {DXGI_FORMAT_R8_SINT, false, false},
+      {DXGI_FORMAT_A8_UNORM, true, false},
+      {DXGI_FORMAT_R9G9B9E5_SHAREDEXP, true, false},
+      {DXGI_FORMAT_B5G6R5_UNORM, true, false},
+      {DXGI_FORMAT_B5G5R5A1_UNORM, true, false},
+      {DXGI_FORMAT_B8G8R8A8_UNORM, true, false},
+      {DXGI_FORMAT_B8G8R8X8_UNORM, true, false},
+      {DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, true, false},
+      {DXGI_FORMAT_B8G8R8X8_UNORM_SRGB, true, false},
+      {DXGI_FORMAT_B4G4R4A4_UNORM, true, false},
+      {DXGI_FORMAT_A4B4G4R4_UNORM, true, false}};
+  auto Video = [](UINT Value) {
+    return Value >= DXGI_FORMAT_AYUV && Value <= DXGI_FORMAT_P8;
+  };
   HRESULT Result = S_OK;
-  for (UINT Value = 1; Value <= DXGI_FORMAT_B4G4R4A4_UNORM; ++Value) {
+  for (UINT Value = 1; Value <= DXGI_FORMAT_A4B4G4R4_UNORM; ++Value) {
+    if (Value > DXGI_FORMAT_B4G4R4A4_UNORM &&
+        Value != DXGI_FORMAT_A4B4G4R4_UNORM)
+      continue;
     auto Format = static_cast<DXGI_FORMAT>(Value);
     D3D12_FEATURE_DATA_FORMAT_SUPPORT Support{Format};
     if (FAILED(Device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT,
@@ -747,10 +817,32 @@ HRESULT exerciseGraphicsFormatSupport(ID3D12Device *Device) {
                    Want.IndexBuffer, Want.DepthStencil);
       Result = E_FAIL;
     }
+    if (Video(Value))
+      continue;
+    const TargetCase *Target = nullptr;
+    for (const auto &C : Targets)
+      if (C.Format == Format)
+        Target = &C;
+    bool Blend = Support.Support1 & D3D12_FORMAT_SUPPORT1_BLENDABLE;
+    bool Logic =
+        Support.Support2 & D3D12_FORMAT_SUPPORT2_OUTPUT_MERGER_LOGIC_OP;
+    bool Gated = Value == DXGI_FORMAT_R9G9B9E5_SHAREDEXP ||
+                 Value == DXGI_FORMAT_A4B4G4R4_UNORM;
+    if ((RT != bool(Target) || Blend != (Target && Target->Blendable) ||
+         Logic != (Target && Target->LogicOp)) &&
+        !(Gated && !RT && !Blend && !Logic)) {
+      std::fprintf(stderr,
+                   "Format %u: render target %d blendable %d logic op %d, "
+                   "expected %d %d %d\n",
+                   Value, RT, Blend, Logic, bool(Target),
+                   Target && Target->Blendable, Target && Target->LogicOp);
+      Result = E_FAIL;
+    }
   }
   if (FAILED(Result))
     return check("Graphics format support", Result);
-  std::printf("Graphics format support: %zu claimed formats PASS\n",
-              std::size(Claimed));
+  std::printf("Graphics format support: %zu claimed formats and %zu render "
+              "targets PASS\n",
+              std::size(Claimed), std::size(Targets));
   return S_OK;
 }

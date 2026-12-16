@@ -466,7 +466,8 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpPrototypeProbe.cpp
   ../windows-adapter-probe/WarpGraphicsProbe.cpp
   ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp
-  ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp)
+  ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp)
 target_include_directories(warp-prototype-harness PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}")
 set_target_properties(warp-prototype-harness PROPERTIES
@@ -551,7 +552,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpPrototypeProbe.cpp
     ../windows-adapter-probe/WarpGraphicsProbe.cpp
     ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp
-  ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp)
+    ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp)
   target_include_directories(warp-compiler-harness PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}")
   set_target_properties(warp-compiler-harness PROPERTIES
@@ -789,7 +791,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       NAME os-routed-warp-compiler-${owner}-graphics-format-support
       COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
-        --required "Graphics format support: 12 claimed formats PASS"
+        --required "Graphics format support: 12 claimed formats and 53 render targets PASS"
         "$<TARGET_FILE:warp-compiler-harness>"
         "--${mode}graphics-format-support")
   endforeach()
@@ -1557,8 +1559,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${depth_mode}_source GraphicsDepth.hlsl)
       set(graphics_pipeline_${depth_mode}_entries ${graphics_depth_entries})
     endforeach()
+    set(graphics_blend_entries FullVS FloatPS UintPS IntPS DualPS FloatMRTPS
+      UintMRTPS MixedPS)
+    foreach(blend_mode IN ITEMS blend logic-op mrt rt-formats)
+      set(graphics_pipeline_${blend_mode}_source GraphicsBlend.hlsl)
+      set(graphics_pipeline_${blend_mode}_entries ${graphics_blend_entries})
+    endforeach()
     foreach(pipeline_mode IN ITEMS topologies linkage bindings depth stencil
-        depth-bias depth-output)
+        depth-bias depth-output blend logic-op mrt rt-formats)
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")

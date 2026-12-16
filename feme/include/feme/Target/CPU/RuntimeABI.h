@@ -487,6 +487,8 @@ constexpr bool isIntegerColorAttachmentFormat(ResourceFormat Format) {
   case ResourceFormat::R32_SINT:
   case ResourceFormat::R32G32_UINT:
   case ResourceFormat::R32G32_SINT:
+  case ResourceFormat::R32G32B32_UINT:
+  case ResourceFormat::R32G32B32_SINT:
     return true;
   default:
     return false;
@@ -510,6 +512,7 @@ constexpr bool isUnsignedIntegerColorAttachmentFormat(ResourceFormat Format) {
   case ResourceFormat::R32G32B32A32_UINT:
   case ResourceFormat::R32_UINT:
   case ResourceFormat::R32G32_UINT:
+  case ResourceFormat::R32G32B32_UINT:
     return true;
   default:
     return false;
@@ -520,7 +523,7 @@ constexpr bool isUnsignedIntegerColorAttachmentFormat(ResourceFormat Format) {
 /// `_SINT`), independent of whether it also happens to support
 /// `COLOR_ATTACHMENT_BIT` -- a strict superset of
 /// `isIntegerColorAttachmentFormat`'s own list above, additionally
-/// covering `R10G10B10A2_SINT` and `R32G32B32_{UINT,SINT}` (roadmap
+/// covering `R10G10B10A2_SINT` (roadmap
 /// L251: a genuine attachment clear only ever targets an
 /// attachment-capable format already covered by
 /// `isIntegerColorAttachmentFormat`, but `vkCmdClearColorImage` clears an
@@ -556,8 +559,8 @@ constexpr bool isIntegerResourceFormat(ResourceFormat Format) {
 /// `isIntegerColorAttachmentFormat`. `R10G10B10A2_SINT` is signed (so
 /// stays out of this list, same as its
 /// `isUnsignedIntegerColorAttachmentFormat` sibling above already
-/// excludes it), and `R32G32B32_UINT` is the only additional entry
-/// beyond `isUnsignedIntegerColorAttachmentFormat`'s own list.
+/// excludes it). `R32G32B32_{UINT,SINT}` joined the attachment lists for
+/// Direct3D render targets; Vulkan never admits them as attachments.
 constexpr bool isUnsignedIntegerResourceFormat(ResourceFormat Format) {
   switch (Format) {
   case ResourceFormat::R32G32B32_UINT:

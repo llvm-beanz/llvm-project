@@ -36,6 +36,9 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
 bool isGraphicsDepthMode(const wchar_t *Mode);
 HRESULT exerciseGraphicsDepth(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                               const wchar_t *Mode, const wchar_t *Prefix);
+bool isGraphicsBlendMode(const wchar_t *Mode);
+HRESULT exerciseGraphicsBlend(ID3D12Device *Device, ID3D12CommandQueue *Queue,
+                              const wchar_t *Mode, const wchar_t *Prefix);
 
 namespace {
 constexpr UINT TargetSize = 32;
@@ -1410,6 +1413,8 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
     Result = exerciseBindings(Ctx);
   else if (isGraphicsDepthMode(Mode))
     Result = exerciseGraphicsDepth(Device, Ctx.Queue.Get(), Mode, Prefix);
+  else if (isGraphicsBlendMode(Mode))
+    Result = exerciseGraphicsBlend(Device, Ctx.Queue.Get(), Mode, Prefix);
   else
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))

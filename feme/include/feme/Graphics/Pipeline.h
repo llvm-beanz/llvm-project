@@ -722,6 +722,19 @@ public:
   /// per Vulkan's "sample mask test" (24.7.1) semantics.
   uint32_t getSampleMask() const { return SampleMask; }
 
+  /// Selects where dual-source blend factors read their second source color.
+  /// Vulkan's is location 0's `Index=1` output (the default); Direct3D's is
+  /// the separate `SV_Target1` output, at location 1 with index 0.
+  void setDualSourceAtLocationOne(bool Enable) {
+    DualSourceAtLocationOne = Enable;
+  }
+  bool getDualSourceAtLocationOne() const { return DualSourceAtLocationOne; }
+
+  /// Selects rounding toward zero, rather than to nearest even, when color
+  /// output is packed to `R11G11B10_FLOAT`; WARP truncates.
+  void setTruncateSmallFloats(bool Enable) { TruncateSmallFloats = Enable; }
+  bool getTruncateSmallFloats() const { return TruncateSmallFloats; }
+
   /// Attaches the three compiled stages a tessellation-enabled pipeline
   /// runs between its vertex stage and rasterization -- a hull shader's
   /// control-point phase and patch-constant phase, and a domain shader --
@@ -880,6 +893,8 @@ private:
   /// first word, defaulting to all-1s (no effect) when the pipeline
   /// specified no static sample mask -- see `getSampleMask()`.
   uint32_t SampleMask = ~0u;
+  bool DualSourceAtLocationOne = false;
+  bool TruncateSmallFloats = false;
 };
 
 } // namespace feme::graphics

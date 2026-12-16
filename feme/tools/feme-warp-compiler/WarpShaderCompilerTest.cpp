@@ -962,9 +962,23 @@ static bool testUAVClearPacking() {
         Size || Output != Unchanged)
       return false;
   }
-  return FeMeWarpPackUAVClear(DXGI_FORMAT_R32_FLOAT, 2, Float,
-                              Output.data() + 1, &Size) == E_INVALIDARG &&
-         !Size && Output == Unchanged;
+  if (FeMeWarpPackUAVClear(DXGI_FORMAT_R32_FLOAT, 3, Float, Output.data() + 1,
+                           &Size) != E_INVALIDARG ||
+      Size || Output != Unchanged)
+    return false;
+  // Render-target clears encode sRGB and truncate integer channels.
+  const std::uint8_t Encoded[] = {0, 137, 255, 128};
+  if (FeMeWarpPackUAVClear(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 2, Float,
+                           Output.data() + 1, &Size) != S_OK ||
+      Size != sizeof(Encoded) ||
+      std::memcmp(Output.data() + 1, Encoded, sizeof(Encoded)))
+    return false;
+  const float Fractional[] = {2.75f, 0, 0, 0};
+  std::uint32_t Truncated = 0;
+  return FeMeWarpPackUAVClear(DXGI_FORMAT_R32_UINT, 2, Fractional,
+                              Output.data() + 1, &Size) == S_OK &&
+         Size == 4 && (std::memcpy(&Truncated, Output.data() + 1, 4), true) &&
+         Truncated == 2;
 }
 
 static bool readDXILProgram(const char *Path,
@@ -1018,7 +1032,7 @@ static bool testGraphicsDraw(const std::vector<std::uint32_t> &Vertex,
   Elements[1].AlignedByteOffset = 8;
   FeMeWarpGraphicsPipelineDesc Desc;
   Desc.Raster.Cull = 2;
-  Desc.RenderTargetFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+  Desc.RenderTargetFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
   Desc.ElementCount = 2;
   Desc.Elements = Elements;
   void *Pipeline = nullptr;
@@ -1033,11 +1047,11 @@ static bool testGraphicsDraw(const std::vector<std::uint32_t> &Vertex,
   Passed &= FeMeWarpCreateGraphicsPipeline(PS, VS, &Desc, &Pipeline) ==
                 E_INVALIDARG &&
             !Pipeline;
-  Desc.RenderTargetFormat = DXGI_FORMAT_R10G10B10A2_UNORM;
+  Desc.RenderTargetFormats[0] = DXGI_FORMAT_R1_UNORM;
   Passed &=
       FeMeWarpCreateGraphicsPipeline(VS, PS, &Desc, &Pipeline) == E_NOTIMPL &&
       !Pipeline;
-  Desc.RenderTargetFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+  Desc.RenderTargetFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
   if (!Passed || FeMeWarpCreateGraphicsPipeline(VS, PS, &Desc, &Pipeline) ||
       !Pipeline) {
     std::fprintf(stderr, "graphics pipeline validation failure\n");
@@ -1060,11 +1074,8 @@ static bool testGraphicsDraw(const std::vector<std::uint32_t> &Vertex,
   float Viewport[6] = {0, 0, 8, 8, 0, 1};
   std::memcpy(Draw.Viewport, Viewport, sizeof(Viewport));
   Draw.Scissor[2] = Draw.Scissor[3] = 8;
-  Draw.RenderTarget = Target.data();
-  Draw.RenderTargetSizeInBytes = sizeof(Target);
-  Draw.RenderTargetFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
-  Draw.RenderTargetWidth = Draw.RenderTargetHeight = 8;
-  Draw.RenderTargetRowPitch = 8 * 4;
+  Draw.RenderTargets[0] = {
+      Target.data(), sizeof(Target), DXGI_FORMAT_R8G8B8A8_UNORM, 8, 8, 8 * 4};
   Draw.CountPerInstance = 3;
   Draw.InstanceCount = 1;
   if (FeMeWarpDrawGraphics(Pipeline, &Draw))

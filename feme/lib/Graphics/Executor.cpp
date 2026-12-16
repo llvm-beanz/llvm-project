@@ -1617,7 +1617,13 @@ blendClampRange(cpu::ResourceFormat Format) {
   case cpu::ResourceFormat::R16_FLOAT:
   case cpu::ResourceFormat::R16G16_FLOAT:
   case cpu::ResourceFormat::R11G11B10_FLOAT:
+  case cpu::ResourceFormat::E5B9G9R9_UFLOAT:
     return std::nullopt;
+  case cpu::ResourceFormat::R8_SNORM:
+  case cpu::ResourceFormat::R8G8_SNORM:
+  case cpu::ResourceFormat::R8G8B8A8_SNORM:
+  case cpu::ResourceFormat::R16_SNORM:
+  case cpu::ResourceFormat::R16G16_SNORM:
   case cpu::ResourceFormat::R16G16B16A16_SNORM:
     return std::make_pair(-1.0, 1.0);
   default:
@@ -1693,12 +1699,29 @@ logicOpComponentByteWidth(cpu::ResourceFormat Format) {
   case cpu::ResourceFormat::R32_SINT:
   case cpu::ResourceFormat::R32G32_UINT:
   case cpu::ResourceFormat::R32G32_SINT:
+  case cpu::ResourceFormat::R32G32B32_UINT:
+  case cpu::ResourceFormat::R32G32B32_SINT:
   case cpu::ResourceFormat::R32G32B32A32_UINT:
   case cpu::ResourceFormat::R32G32B32A32_SINT:
     return 4;
   default:
     return std::nullopt;
   }
+}
+
+/// Rounds \p Value toward zero to an unsigned five-bit-exponent float with
+/// \p MantissaBits mantissa bits, so that the nearest-even packing that
+/// follows is exact. Values at or above the largest finite value keep the
+/// default packing.
+double truncateUnsignedMinifloat(double Value, unsigned MantissaBits) {
+  if (!(Value > 0) || Value >= 65536.0)
+    return Value;
+  int Exp = 0;
+  std::frexp(Value, &Exp);
+  // Value lies in [2^(Exp - 1), 2^Exp); denormals share the smallest normal
+  // step.
+  int Step = std::max(Exp - 1, -14) - int(MantissaBits);
+  return std::ldexp(std::trunc(std::ldexp(Value, -Step)), Step);
 }
 
 /// Merges a fragment's new color \p Src into \p Texel (the attachment's
@@ -1717,9 +1740,35 @@ Error mergeColor(const BlendState &Blend, bool LogicOpEnable, LogicOp Logic,
                  const std::array<float, 4> &BlendConstants,
                  cpu::ResourceFormat Format, const std::array<double, 4> &Src,
                  const std::array<double, 4> &Src1,
-                 MutableArrayRef<uint8_t> Texel) {
+                 MutableArrayRef<uint8_t> Texel,
+                 bool TruncateSmallFloats = false) {
   if (LogicOpEnable && formatSupportsLogicOp(Format)) {
     std::optional<unsigned> CompWidth = logicOpComponentByteWidth(Format);
+    if (!CompWidth && Format == cpu::ResourceFormat::R10G10B10A2_UINT) {
+      // Packed fields: apply the op per component, then mask to its width.
+      std::array<double, 4> SrcValues{}, DstValues{};
+      std::array<uint8_t, 4> SrcBytes{};
+      if (Error E = packClearColor(Format, Src, SrcBytes))
+        return E;
+      if (Error E = unpackColor(Format, SrcBytes, SrcValues))
+        return E;
+      if (Error E = unpackColor(Format, Texel, DstValues))
+        return E;
+      constexpr std::array<unsigned, 4> Bits = {10, 10, 10, 2};
+      for (unsigned C = 0; C != 4; ++C)
+        if ((Blend.WriteMask >> C) & 1u) {
+          uint32_t Mask = (1u << Bits[C]) - 1u;
+          uint32_t S = static_cast<uint32_t>(SrcValues[C]);
+          uint32_t D = static_cast<uint32_t>(DstValues[C]);
+          uint32_t R = 0;
+          for (unsigned B = 0; B != 4; ++B)
+            R |= uint32_t(applyLogicOp(Logic, uint8_t(S >> (8 * B)),
+                                       uint8_t(D >> (8 * B))))
+                 << (8 * B);
+          DstValues[C] = static_cast<double>(R & Mask);
+        }
+      return packClearColor(Format, DstValues, Texel);
+    }
     if (!CompWidth)
       return createStringError(inconvertibleErrorCode(),
                                "logic ops are not yet implemented for this "
@@ -1793,6 +1842,9 @@ Error mergeColor(const BlendState &Blend, bool LogicOpEnable, LogicOp Logic,
       if (!((Blend.WriteMask >> C) & 1u))
         Final[C] = Dst[C];
   }
+  if (TruncateSmallFloats && Format == cpu::ResourceFormat::R11G11B10_FLOAT)
+    for (unsigned C = 0; C != 3; ++C)
+      Final[C] = truncateUnsignedMinifloat(Final[C], C == 2 ? 5 : 6);
   return packClearColor(Format, Final, Texel);
 }
 
@@ -2625,7 +2677,16 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
        usesDualSourceBlend(Pipeline.getColorBlends()[0].SrcAlphaFactor) ||
        usesDualSourceBlend(Pipeline.getColorBlends()[0].DstAlphaFactor));
   const SignatureElement *FSColor1 = nullptr;
-  if (NeedsSrc1) {
+  if (NeedsSrc1 && Pipeline.getDualSourceAtLocationOne()) {
+    FSColor1 = findElementByLocation(FSSig, SignatureDirection::Output, 1);
+    if (!FSColor1 || FSColor1->ComponentCount == 0 ||
+        FSColor1->ComponentCount > 4 ||
+        FSColor1->ComponentType != SignatureComponentType::Float)
+      return createStringError(inconvertibleErrorCode(),
+                               "a dual-source blend factor is used but the "
+                               "fragment stage has no floating-point output "
+                               "at location 1");
+  } else if (NeedsSrc1) {
     FSColor1 = findElementByLocation(FSSig, SignatureDirection::Output, 0,
                                      /*Index=*/1);
     if (!FSColor1)
@@ -5042,7 +5103,8 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                         Pipeline.getLogicOp(), Pipeline.getBlendConstants(),
                         Att.Format, RGBA, RGBA1,
                         MutableArrayRef(Att.Data.data() + Off,
-                                        ColorElemSizes[AttIdx])))
+                                        ColorElemSizes[AttIdx]),
+                        Pipeline.getTruncateSmallFloats()))
                   return E;
               }
             }

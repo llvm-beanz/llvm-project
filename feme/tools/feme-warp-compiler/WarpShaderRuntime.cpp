@@ -1321,16 +1321,39 @@ void FeMeWarpDestroyCompiledShader(void *Compiled) {
     static_cast<CompiledShader *>(Compiled)->Release();
 }
 
+// Render targets add the sRGB views typed buffers lack; packing encodes them.
+static feme::cpu::ResourceFormat graphicsTargetFormat(std::uint32_t Format) {
+  switch (Format) {
+  case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+    return feme::cpu::ResourceFormat::R8G8B8A8_UNORM_SRGB;
+  case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+  case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+    return feme::cpu::ResourceFormat::B8G8R8A8_UNORM_SRGB;
+  default:
+    return feme::warp::typedBufferFormat(Format);
+  }
+}
+
+static std::uint32_t graphicsTargetTexelSize(feme::cpu::ResourceFormat Format) {
+  if (Format == feme::cpu::ResourceFormat::R8G8B8A8_UNORM_SRGB ||
+      Format == feme::cpu::ResourceFormat::B8G8R8A8_UNORM_SRGB)
+    return 4;
+  return feme::warp::typedBufferElementSize(Format);
+}
+
+// FloatValues 2 packs a render-target clear: like a float UAV clear, but sRGB
+// views encode and integer formats take the clamped, truncated value.
 std::int32_t FeMeWarpPackUAVClear(std::uint32_t Format,
                                   std::uint32_t FloatValues, const void *Values,
                                   std::uint8_t *Texel,
                                   std::uint32_t *TexelSize) {
   if (TexelSize)
     *TexelSize = 0;
-  auto Typed = typedBufferFormat(Format);
-  std::uint32_t Size = typedBufferElementSize(Typed);
-  if (!Values || !Texel || !TexelSize || FloatValues > 1 || !Size ||
-      (FloatValues && feme::cpu::isIntegerResourceFormat(Typed))) {
+  auto Typed = FloatValues == 2 ? graphicsTargetFormat(Format)
+                                : typedBufferFormat(Format);
+  std::uint32_t Size = graphicsTargetTexelSize(Typed);
+  if (!Values || !Texel || !TexelSize || FloatValues > 2 || !Size ||
+      (FloatValues == 1 && feme::cpu::isIntegerResourceFormat(Typed))) {
     llvm::errs() << "FeMe WARP UAV clear: invalid arguments or typed format\n";
     return InvalidArgument;
   }
@@ -1340,8 +1363,11 @@ std::int32_t FeMeWarpPackUAVClear(std::uint32_t Format,
     std::memcpy(Input.data(), Values, sizeof(Input));
     std::array<double, 4> Color;
     const bool Normalized = isNormalizedFormat(Typed);
+    const bool Integer = feme::cpu::isIntegerResourceFormat(Typed);
     for (std::uint32_t I = 0; I < Color.size(); ++I)
-      Color[I] = Normalized && std::isnan(Input[I]) ? 0.0 : Input[I];
+      Color[I] = (Normalized || Integer) && std::isnan(Input[I]) ? 0.0
+                 : Integer ? std::trunc(double(Input[I]))
+                           : double(Input[I]);
     if (auto Error = feme::graphics::packClearColor(
             Typed, Color, llvm::MutableArrayRef(Packed).take_front(Size))) {
       llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
@@ -1426,10 +1452,88 @@ constexpr std::int32_t NotImplemented = static_cast<std::int32_t>(0x80004001u);
 // vertex-buffer formats outside these sets are E_NOTIMPL at pipeline
 // creation, and the UMD reports no format support bits for them.
 bool isGraphicsTargetFormat(std::uint32_t Format) {
-  return Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
-         Format == DXGI_FORMAT_B8G8R8A8_UNORM ||
-         Format == DXGI_FORMAT_R16G16B16A16_FLOAT ||
-         Format == DXGI_FORMAT_R32G32B32A32_FLOAT;
+  return graphicsTargetFormat(Format) != feme::cpu::ResourceFormat::Unknown;
+}
+
+// D3D12_BLEND values; 12 and 13 are unused.
+std::optional<feme::graphics::BlendFactor>
+graphicsBlendFactor(std::uint32_t B) {
+  using feme::graphics::BlendFactor;
+  switch (B) {
+  case 1:
+    return BlendFactor::Zero;
+  case 2:
+    return BlendFactor::One;
+  case 3:
+    return BlendFactor::SrcColor;
+  case 4:
+    return BlendFactor::OneMinusSrcColor;
+  case 5:
+    return BlendFactor::SrcAlpha;
+  case 6:
+    return BlendFactor::OneMinusSrcAlpha;
+  case 7:
+    return BlendFactor::DstAlpha;
+  case 8:
+    return BlendFactor::OneMinusDstAlpha;
+  case 9:
+    return BlendFactor::DstColor;
+  case 10:
+    return BlendFactor::OneMinusDstColor;
+  case 11:
+    return BlendFactor::SrcAlphaSaturate;
+  case 14:
+    return BlendFactor::ConstantColor;
+  case 15:
+    return BlendFactor::OneMinusConstantColor;
+  case 16:
+    return BlendFactor::Src1Color;
+  case 17:
+    return BlendFactor::OneMinusSrc1Color;
+  case 18:
+    return BlendFactor::Src1Alpha;
+  case 19:
+    return BlendFactor::OneMinusSrc1Alpha;
+  case 20:
+    return BlendFactor::ConstantAlpha;
+  case 21:
+    return BlendFactor::OneMinusConstantAlpha;
+  default:
+    return std::nullopt;
+  }
+}
+
+bool isDualSourceFactor(feme::graphics::BlendFactor F) {
+  using feme::graphics::BlendFactor;
+  return F == BlendFactor::Src1Color || F == BlendFactor::OneMinusSrc1Color ||
+         F == BlendFactor::Src1Alpha || F == BlendFactor::OneMinusSrc1Alpha;
+}
+
+// Translate one target's D3D12 output-merger state; D3D12_LOGIC_OP and the
+// shared LogicOp enumerate the operations in the same order.
+std::int32_t graphicsBlendState(const FeMeWarpRenderTargetBlend &In,
+                                feme::graphics::BlendState &Out) {
+  auto Src = graphicsBlendFactor(In.SrcBlend);
+  auto Dst = graphicsBlendFactor(In.DestBlend);
+  auto SrcAlpha = graphicsBlendFactor(In.SrcBlendAlpha);
+  auto DstAlpha = graphicsBlendFactor(In.DestBlendAlpha);
+  if (In.BlendEnable > 1 || In.LogicOpEnable > 1 || In.WriteMask > 0xf ||
+      In.LogicOp > 15 ||
+      (In.BlendEnable &&
+       (!Src || !Dst || !SrcAlpha || !DstAlpha || In.BlendOp < 1 ||
+        In.BlendOp > 5 || In.BlendOpAlpha < 1 || In.BlendOpAlpha > 5)))
+    return InvalidArgument;
+  Out.BlendEnable = In.BlendEnable != 0;
+  if (Out.BlendEnable) {
+    Out.SrcColorFactor = *Src;
+    Out.DstColorFactor = *Dst;
+    Out.SrcAlphaFactor = *SrcAlpha;
+    Out.DstAlphaFactor = *DstAlpha;
+    Out.ColorOp = static_cast<feme::graphics::BlendOp>(In.BlendOp - 1);
+    Out.AlphaOp = static_cast<feme::graphics::BlendOp>(In.BlendOpAlpha - 1);
+  }
+  Out.WriteMask = static_cast<std::uint8_t>(In.WriteMask);
+  return 0;
 }
 
 feme::cpu::ResourceFormat graphicsDepthFormat(std::uint32_t Format) {
@@ -1489,7 +1593,13 @@ struct GraphicsPipelineObject {
   llvm::IntrusiveRefCntPtr<SharedShader> Vertex, Pixel;
   feme::graphics::RasterState Raster;
   std::uint32_t SampleMask = 0xffffffffu;
-  std::uint32_t TargetFormat = 0;
+  // Formats of targets 0 through TargetCount - 1; zero leaves a slot unbound.
+  std::array<std::uint32_t, FeMeWarpMaxRenderTargets> TargetFormats{};
+  std::uint32_t TargetCount = 0;
+  std::array<feme::graphics::BlendState, FeMeWarpMaxRenderTargets> Blends{};
+  bool LogicOpEnable = false;
+  feme::graphics::LogicOp Logic = feme::graphics::LogicOp::Copy;
+  bool AlphaToCoverage = false;
   std::uint32_t DepthFormat = 0;
   feme::graphics::DepthState Depth;
   feme::graphics::StencilState Stencil;
@@ -1584,6 +1694,61 @@ std::int32_t linkGraphicsInputs(GraphicsPipelineObject &Object,
   }
   return 0;
 }
+// Blending needs a blendable target, logic ops an unsigned integer one, and
+// dual-source factors a single target. Logic ops apply to every bound target,
+// so targets must agree on them.
+std::int32_t graphicsOutputMerger(GraphicsPipelineObject &Object,
+                                  const FeMeWarpGraphicsPipelineDesc &Desc) {
+  using feme::graphics::BlendState;
+  if (Desc.AlphaToCoverage > 1)
+    return InvalidArgument;
+  Object.AlphaToCoverage = Desc.AlphaToCoverage != 0;
+  bool AnyLogic = false, AllLogic = true, DualSource = false;
+  for (std::uint32_t I = 0; I < Object.TargetCount; ++I) {
+    Object.TargetFormats[I] = Desc.RenderTargetFormats[I];
+    if (!Desc.RenderTargetFormats[I])
+      continue;
+    const auto &In = Desc.Blend[I];
+    BlendState &Out = Object.Blends[I];
+    if (auto Result = graphicsBlendState(In, Out))
+      return Result;
+    auto Format = graphicsTargetFormat(Desc.RenderTargetFormats[I]);
+    bool Integer = feme::cpu::isIntegerColorAttachmentFormat(Format);
+    if ((In.BlendEnable && (Integer || In.LogicOpEnable)) ||
+        (In.LogicOpEnable &&
+         !feme::cpu::isUnsignedIntegerColorAttachmentFormat(Format))) {
+      llvm::errs() << "FeMe WARP graphics pipeline: target " << I
+                   << " blend or logic op does not suit its format\n";
+      return InvalidArgument;
+    }
+    if (In.LogicOpEnable) {
+      if (AnyLogic &&
+          Object.Logic != static_cast<feme::graphics::LogicOp>(In.LogicOp))
+        AllLogic = false;
+      AnyLogic = true;
+      Object.Logic = static_cast<feme::graphics::LogicOp>(In.LogicOp);
+    } else {
+      AllLogic = false;
+    }
+    DualSource |=
+        Out.BlendEnable &&
+        llvm::any_of(std::array{Out.SrcColorFactor, Out.DstColorFactor,
+                                Out.SrcAlphaFactor, Out.DstAlphaFactor},
+                     isDualSourceFactor);
+  }
+  if (AnyLogic && !AllLogic) {
+    llvm::errs() << "FeMe WARP graphics pipeline: mixed per-target logic ops "
+                    "are not implemented\n";
+    return NotImplemented;
+  }
+  if (DualSource && Object.TargetCount != 1) {
+    llvm::errs() << "FeMe WARP graphics pipeline: dual-source blending "
+                    "requires one render target\n";
+    return InvalidArgument;
+  }
+  Object.LogicOpEnable = AnyLogic;
+  return 0;
+}
 } // namespace
 
 std::int32_t
@@ -1633,13 +1798,19 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
              return Range.RangeSize == UINT32_MAX;
            });
   };
-  bool Target = Desc->RenderTargetFormat != 0;
+  std::uint32_t TargetCount = 0;
+  bool FormatsSupported = true;
+  for (std::uint32_t I = 0; I < FeMeWarpMaxRenderTargets; ++I)
+    if (Desc->RenderTargetFormats[I]) {
+      TargetCount = I + 1;
+      FormatsSupported &= isGraphicsTargetFormat(Desc->RenderTargetFormats[I]);
+    }
+  bool Target = TargetCount != 0;
   bool DepthTarget = Desc->DepthStencilFormat != 0;
-  // A render target needs a pixel shader; without one, only depth-stencil
+  // Render targets need a pixel shader; without one, only depth-stencil
   // work remains.
   if (!BindingsSupported(Vertex) || !BindingsSupported(Pixel) ||
-      (Target &&
-       (!Pixel || !isGraphicsTargetFormat(Desc->RenderTargetFormat))) ||
+      (Target && (!Pixel || !FormatsSupported)) ||
       (DepthTarget && graphicsDepthFormat(Desc->DepthStencilFormat) ==
                           feme::cpu::ResourceFormat::Unknown) ||
       (!Target && !DepthTarget) || Desc->Raster.Wireframe) {
@@ -1712,7 +1883,9 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   // D3D rasterizes aliased lines with the diamond-exit rule.
   Object->Raster.LineMode = LineRasterizationMode::D3DAliased;
   Object->SampleMask = Desc->Raster.SampleMask;
-  Object->TargetFormat = Desc->RenderTargetFormat;
+  Object->TargetCount = TargetCount;
+  if (auto Result = graphicsOutputMerger(*Object, *Desc))
+    return Result;
   Object->DepthFormat = Desc->DepthStencilFormat;
   if (DepthTarget) {
     Object->Depth.TestEnable = Desc->DepthEnable != 0;
@@ -1866,23 +2039,27 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     return NotImplemented;
   }
   // Absent targets of the pipeline's shape write nothing.
-  bool HasTarget = Object.TargetFormat && Desc->RenderTarget;
+  bool HasTarget = false;
+  for (std::uint32_t I = 0; I < FeMeWarpMaxRenderTargets; ++I) {
+    const auto &View = Desc->RenderTargets[I];
+    if (!View.Data)
+      continue;
+    if (I >= Object.TargetCount || !Object.TargetFormats[I])
+      continue;
+    std::uint64_t TexelSize =
+        graphicsTargetTexelSize(graphicsTargetFormat(Object.TargetFormats[I]));
+    if (View.Format != Object.TargetFormats[I] || !View.Width || !View.Height ||
+        View.RowPitch != View.Width * TexelSize ||
+        View.SizeInBytes < std::uint64_t(View.RowPitch) * View.Height) {
+      llvm::errs() << "FeMe WARP graphics draw: render target " << I
+                   << " does not match the pipeline\n";
+      return InvalidArgument;
+    }
+    HasTarget = true;
+  }
   bool HasDepth = Object.DepthFormat && Desc->DepthStencil;
   if (!HasTarget && !HasDepth)
     return 0;
-  auto Target = typedBufferFormat(Object.TargetFormat);
-  std::uint64_t TexelSize = typedBufferElementSize(Target);
-  if (HasTarget &&
-      (Desc->RenderTargetFormat != Object.TargetFormat ||
-       !Desc->RenderTargetWidth || !Desc->RenderTargetHeight ||
-       Desc->RenderTargetRowPitch != Desc->RenderTargetWidth * TexelSize ||
-       Desc->RenderTargetSizeInBytes <
-           std::uint64_t(Desc->RenderTargetRowPitch) *
-               Desc->RenderTargetHeight)) {
-    llvm::errs() << "FeMe WARP graphics draw: render target does not match "
-                    "the pipeline\n";
-    return InvalidArgument;
-  }
   auto DepthFormat = graphicsDepthFormat(Object.DepthFormat);
   if (HasDepth && (Desc->DepthStencilFormat != Object.DepthFormat ||
                    !Desc->DepthStencilWidth || !Desc->DepthStencilHeight ||
@@ -1972,27 +2149,39 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   }
   Stencil.Front.Reference = static_cast<std::uint8_t>(Desc->StencilRef);
   Stencil.Back.Reference = static_cast<std::uint8_t>(Desc->StencilRef);
+  // Unbound slots stay in place so targets keep their output locations.
+  std::uint32_t TargetCount = HasTarget ? Object.TargetCount : 0;
   std::vector<AttachmentFormat> Formats;
-  if (HasTarget)
-    Formats.push_back(
-        {Target, Desc->RenderTargetWidth, Desc->RenderTargetHeight});
+  std::array<AttachmentView, FeMeWarpMaxRenderTargets> Attachments;
+  for (std::uint32_t I = 0; I < TargetCount; ++I) {
+    const auto &View = Desc->RenderTargets[I];
+    auto Format = graphicsTargetFormat(Object.TargetFormats[I]);
+    Formats.push_back({Format, View.Width, View.Height});
+    if (!View.Data || !Object.TargetFormats[I])
+      continue;
+    auto &Attachment = Attachments[I];
+    Attachment.Data = llvm::MutableArrayRef(
+        static_cast<std::uint8_t *>(View.Data),
+        static_cast<std::size_t>(std::uint64_t(View.RowPitch) * View.Height));
+    Attachment.Format = Format;
+    Attachment.Width = View.Width;
+    Attachment.Height = View.Height;
+  }
   GraphicsPipeline Graphics(
       Object.Vertex->Stage, Object.Pixel ? Object.Pixel->Stage : nullptr,
       Topology, Object.Raster, Depth, BlendMode::Replace, 1, std::move(Formats),
-      Stencil, std::vector<BlendState>(HasTarget ? 1 : 0, BlendState{}),
-      /*LogicOpEnable=*/false, LogicOp::Copy, {0.0f, 0.0f, 0.0f, 0.0f},
-      /*PrimitiveRestartEnable=*/false);
+      Stencil,
+      std::vector<BlendState>(Object.Blends.begin(),
+                              Object.Blends.begin() + TargetCount),
+      Object.LogicOpEnable, Object.Logic,
+      {Desc->BlendFactor[0], Desc->BlendFactor[1], Desc->BlendFactor[2],
+       Desc->BlendFactor[3]},
+      /*PrimitiveRestartEnable=*/false, /*SampleShadingEnable=*/false,
+      /*AlphaToOneEnable=*/false, Object.AlphaToCoverage);
   Graphics.setSampleMask(Object.SampleMask);
-  AttachmentView Attachment;
-  if (HasTarget) {
-    Attachment.Data = llvm::MutableArrayRef(
-        static_cast<std::uint8_t *>(Desc->RenderTarget),
-        static_cast<std::size_t>(std::uint64_t(Desc->RenderTargetRowPitch) *
-                                 Desc->RenderTargetHeight));
-    Attachment.Format = Target;
-    Attachment.Width = Desc->RenderTargetWidth;
-    Attachment.Height = Desc->RenderTargetHeight;
-  }
+  // D3D's SV_Target1 is the second source of dual-source blending.
+  Graphics.setDualSourceAtLocationOne(true);
+  Graphics.setTruncateSmallFloats(true);
   DepthStencilAttachment DepthStencil;
   if (HasDepth) {
     AttachmentView View;
@@ -2017,8 +2206,7 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     Command.VertexIDExcludesVertexOffset = true;
   }
   PreparedDraw Draw;
-  if (HasTarget)
-    Draw.Attachments = llvm::MutableArrayRef(Attachment);
+  Draw.Attachments = llvm::MutableArrayRef(Attachments).take_front(TargetCount);
   Draw.DepthStencil = DepthStencil;
   // D3D viewports grow downward from TopLeftY; the executor follows
   // Vulkan, where a negative height selects the same mapping.

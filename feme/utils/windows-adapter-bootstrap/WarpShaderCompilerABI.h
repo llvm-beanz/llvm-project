@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 28;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 29;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -166,16 +166,36 @@ struct FeMeWarpStencilFace {
   std::uint32_t Func = 8;
 };
 
-/// Vertex plus optional pixel pipeline writing at most one render target and
+inline constexpr std::uint32_t FeMeWarpMaxRenderTargets = 8;
+
+/// One render target's output-merger state. Blends, operations and the logic
+/// operation are D3D12 enum values; WriteMask holds D3D12 color write bits.
+struct FeMeWarpRenderTargetBlend {
+  std::uint32_t BlendEnable = 0;
+  std::uint32_t SrcBlend = 2;
+  std::uint32_t DestBlend = 1;
+  std::uint32_t BlendOp = 1;
+  std::uint32_t SrcBlendAlpha = 2;
+  std::uint32_t DestBlendAlpha = 1;
+  std::uint32_t BlendOpAlpha = 1;
+  std::uint32_t LogicOpEnable = 0;
+  std::uint32_t LogicOp = 4;
+  std::uint32_t WriteMask = 0xf;
+};
+
+/// Vertex plus optional pixel pipeline writing up to eight render targets and
 /// an optional depth-stencil target. Raster.Topology is ignored: draws supply
-/// the D3D primitive topology. A zero RenderTargetFormat or
+/// the D3D primitive topology. A zero RenderTargetFormats entry or
 /// DepthStencilFormat binds no such target; a pipeline without a pixel shader
-/// must write depth or stencil only. DepthFunc is a D3D12 comparison
-/// function; the bias fields follow D3D12_RASTERIZER_DESC.
+/// must write depth or stencil only. Blend holds one resolved entry per
+/// target. DepthFunc is a D3D12 comparison function; the bias fields follow
+/// D3D12_RASTERIZER_DESC.
 struct FeMeWarpGraphicsPipelineDesc {
   std::uint32_t Size = sizeof(FeMeWarpGraphicsPipelineDesc);
   FeMeWarpVertexPipelineDesc Raster;
-  std::uint32_t RenderTargetFormat = 0;
+  std::uint32_t RenderTargetFormats[FeMeWarpMaxRenderTargets] = {};
+  FeMeWarpRenderTargetBlend Blend[FeMeWarpMaxRenderTargets];
+  std::uint32_t AlphaToCoverage = 0;
   std::uint32_t StripCut = 0; // D3D12_INDEX_BUFFER_STRIP_CUT_VALUE.
   std::uint32_t ElementCount = 0;
   const FeMeWarpInputElement *Elements = nullptr;
@@ -200,7 +220,17 @@ struct FeMeWarpVertexBufferView {
   std::uint32_t Stride = 0;
 };
 
-/// One conventional draw into a borrowed render target subresource and/or a
+/// One borrowed, tightly pitched render-target subresource.
+struct FeMeWarpRenderTargetView {
+  void *Data = nullptr;
+  std::uint64_t SizeInBytes = 0;
+  std::uint32_t Format = 0;
+  std::uint32_t Width = 0;
+  std::uint32_t Height = 0;
+  std::uint32_t RowPitch = 0;
+};
+
+/// One conventional draw into borrowed render target subresources and/or a
 /// borrowed depth-stencil subresource. Depth-stencil texels use the pipeline
 /// format's interleaved layout: D24S8 keeps stencil in the high byte and
 /// D32S8X24 keeps it in the low byte of the second word.
@@ -219,12 +249,9 @@ struct FeMeWarpDrawDesc {
   std::uint32_t IndexFormat = 0;
   float Viewport[6] = {};
   std::int32_t Scissor[4] = {};
-  void *RenderTarget = nullptr;
-  std::uint64_t RenderTargetSizeInBytes = 0;
-  std::uint32_t RenderTargetFormat = 0;
-  std::uint32_t RenderTargetWidth = 0;
-  std::uint32_t RenderTargetHeight = 0;
-  std::uint32_t RenderTargetRowPitch = 0;
+  /// Null Data leaves that target unwritten.
+  FeMeWarpRenderTargetView RenderTargets[FeMeWarpMaxRenderTargets] = {};
+  float BlendFactor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
   std::uint32_t Indexed = 0;
   std::uint32_t CountPerInstance = 0;
   std::uint32_t InstanceCount = 0;
