@@ -1,4 +1,4 @@
-//===- WarpTableEntries.def - Public 0072 table entry inventory ------------===//
+//===- WarpTableEntries.def - Public 0109/0108 table entry inventory ------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -123,6 +123,13 @@ WARP_CORE_DDI(pfnSetPipelineStackSize)
 WARP_CORE_DDI(pfnSetBackgroundProcessingMode)
 WARP_CORE_DDI(pfnCalcPrivateAddToStateObjectSize)
 WARP_CORE_DDI(pfnAddToStateObject)
+WARP_CORE_DDI(pfnCreateSamplerFeedbackUnorderedAccessView)
+WARP_CORE_DDI(pfnCreateAmplificationShader)
+WARP_CORE_DDI(pfnCreateMeshShader)
+WARP_CORE_DDI(pfnCalcPrivateMeshShaderSize)
+WARP_CORE_DDI(pfnImplicitShaderCacheControl)
+WARP_CORE_DDI(pfnGetProgramIdentifier)
+WARP_CORE_DDI(pfnGetWorkGraphMemoryRequirements)
 
 WARP_LIST_DDI(pfnCloseCommandList)
 WARP_LIST_DDI(pfnResetCommandList)
@@ -191,3 +198,11 @@ WARP_LIST_DDI(pfnSetPipelineState1)
 WARP_LIST_DDI(pfnDispatchRays)
 WARP_LIST_DDI(pfnRSSetShadingRate)
 WARP_LIST_DDI(pfnRSSetShadingRateImage)
+WARP_LIST_DDI(pfnDispatchMesh)
+WARP_LIST_DDI(pfnBarrier)
+WARP_LIST_DDI(pfnOmSetAlphaBlendFactor)
+WARP_LIST_DDI(pfnOmSetFrontAndBackStencilRef)
+WARP_LIST_DDI(pfnRSSetDepthBias)
+WARP_LIST_DDI(pfnIASetIndexBufferStripCutValue)
+WARP_LIST_DDI(pfnSetProgram)
+WARP_LIST_DDI(pfnDispatchGraph)

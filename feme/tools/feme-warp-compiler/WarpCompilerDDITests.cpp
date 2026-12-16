@@ -323,7 +323,7 @@ struct Storage {
 struct QueueTeardown {
   D3D12DDI_HDEVICE Device;
   D3D12DDI_HCOMMANDQUEUE Queue;
-  const D3D12DDI_DEVICE_FUNCS_CORE_0072 *Core;
+  const D3D12DDI_DEVICE_FUNCS_CORE_0109 *Core;
 };
 
 DWORD WINAPI measureThreadStack(void *Argument) {
@@ -360,10 +360,10 @@ void APIENTRY setListError(D3D12DDI_HRTCOMMANDLIST List, HRESULT Result) {
 }
 
 bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
-                               const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
+                               const D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core) {
   bool Good = true;
   D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 Info{};
-  D3D12DDIARG_CREATERESOURCE_0003 Desc{};
+  D3D12DDIARG_CREATERESOURCE_0109 Desc{};
   Desc.Width = 131;
   Desc.Height = 7;
   Desc.DepthOrArraySize = 3;
@@ -589,7 +589,7 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
 }
 
 bool testQueueWorkerFailure(D3D12DDI_HDEVICE SourceDevice,
-                            const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
+                            const D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core,
                             bool Canceled = false,
                             bool CompletionRemoved = false,
                             bool CallbackRemoved = false) {
@@ -604,7 +604,7 @@ bool testQueueWorkerFailure(D3D12DDI_HDEVICE SourceDevice,
   D3D12DDI_HDEVICE Device{&Owner};
   NextFence = 0;
   FenceValues[0] = FenceValues[1] = 0;
-  D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
+  D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Lists{};
   D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001 Queues{};
   if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D,
                                           &Lists, sizeof(Lists), 0) != S_OK ||
@@ -739,9 +739,90 @@ bool testQueueWorkerFailure(D3D12DDI_HDEVICE SourceDevice,
   Core.pfnDestroyCommandPool(Device, Pool);
   return Good;
 }
+// DDI 0108 work entries FeMe does not implement yet refuse the list: the
+// error is reported, later recording is dropped, and execution rejects it.
+bool testRefusedListWork(D3D12DDI_HDEVICE Device,
+                         const D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core) {
+  auto &Owner =
+      *static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  D3D12DDI_HRTTABLE RuntimeTables[2] = {{&Owner}, {&Owner}};
+  auto *SavedTables = Owner.CommandListTables;
+  Owner.CommandListTables = RuntimeTables;
+  D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Lists{};
+  D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001 Queues{};
+  if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D,
+                                          &Lists, sizeof(Lists), 0) != S_OK ||
+      feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_QUEUE_3D,
+                                          &Queues, sizeof(Queues), 0) != S_OK)
+    return false;
+  D3D12DDIARG_CREATECOMMANDQUEUE_0050 QueueArgs{};
+  QueueArgs.NodeMask = 1;
+  QueueArgs.QueueFlags = D3D12DDI_COMMAND_QUEUE_FLAG_3D |
+                         D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE |
+                         D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
+  NextFence = 0;
+  Storage QueueStorage(Core.pfnCalcPrivateCommandQueueSize(Device, &QueueArgs));
+  D3D12DDI_HCOMMANDQUEUE Queue{QueueStorage.data()};
+  if (Core.pfnCreateCommandQueue(Device, &QueueArgs, Queue,
+                                 {Device.pDrvPrivate}) != S_OK)
+    return false;
+  D3D12DDIARG_CREATE_COMMAND_POOL_0040 PoolArgs{};
+  Storage PoolStorage(Core.pfnCalcPrivateCommandPoolSize(Device, &PoolArgs));
+  D3D12DDI_HCOMMANDPOOL_0040 Pool{PoolStorage.data()};
+  D3D12DDIARG_CREATE_COMMAND_RECORDER_0040 RecorderArgs{};
+  RecorderArgs.QueueFlags = QueueArgs.QueueFlags;
+  Storage RecorderStorage(
+      Core.pfnCalcPrivateCommandRecorderSize(Device, &RecorderArgs));
+  D3D12DDI_HCOMMANDRECORDER_0040 Recorder{RecorderStorage.data()};
+  D3D12DDIARG_CREATE_COMMAND_LIST_0040 ListArgs{};
+  ListArgs.NodeMask = 1;
+  ListArgs.QueueFlags = QueueArgs.QueueFlags;
+  Storage ListStorage(Core.pfnCalcPrivateCommandListSize(Device, &ListArgs));
+  D3D12DDI_HCOMMANDLIST List{ListStorage.data()};
+  bool Good =
+      Core.pfnCreateCommandPool(Device, &PoolArgs, Pool) == S_OK &&
+      Core.pfnCreateCommandRecorder(Device, &RecorderArgs, Recorder) == S_OK;
+  if (Good) {
+    Core.pfnCommandRecorderSetCommandPoolAsTarget(Device, Recorder, Pool);
+    Good = Core.pfnCreateCommandList(Device, &ListArgs, List,
+                                     {Device.pDrvPrivate}) == S_OK;
+  }
+  D3D12DDIARG_RESETCOMMANDLIST_0040 Reset{};
+  Reset.hDrvCommandRecorder = Recorder;
+  auto Refused = [&](auto Record) {
+    Lists.pfnResetCommandList(List, &Reset);
+    LastError = S_OK;
+    Record();
+    bool Reported = LastError == E_NOTIMPL;
+    Lists.pfnCloseCommandList(List);
+    LastError = S_OK;
+    Queues.pfnExecuteCommandLists(Queue, 1, &List);
+    return Reported && LastError == E_INVALIDARG;
+  };
+  if (Good) {
+    Good &= Refused([&] { Lists.pfnDispatchMesh(List, 1, 1, 1); });
+    Good &= Refused([&] { Lists.pfnBarrier(List, 0, nullptr); });
+    Good &= Refused([&] { Lists.pfnSetProgram(List, nullptr); });
+    Good &= Refused([&] { Lists.pfnDispatchGraph(List, nullptr); });
+    // Reset clears the refusal.
+    Lists.pfnResetCommandList(List, &Reset);
+    LastError = S_OK;
+    Lists.pfnCloseCommandList(List);
+    Good &= LastError == S_OK;
+  }
+  Core.pfnDestroyCommandList(Device, List);
+  Core.pfnDestroyCommandRecorder(Device, Recorder);
+  Core.pfnDestroyCommandPool(Device, Pool);
+  Core.pfnDestroyCommandQueue(Device, Queue);
+  Owner.CommandListTables = SavedTables;
+  if (!Good)
+    std::fprintf(stderr, "refused DDI 0108 list work was not rejected\n");
+  return Good;
+}
+
 bool testSamplerDescriptors(D3D12DDI_HDEVICE Device,
                             D3D12DDI_HDEVICE OtherDevice,
-                            const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
+                            const D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core) {
   D3D12DDIARG_CREATE_DESCRIPTOR_HEAP_0001 HeapArgs{};
   HeapArgs.Type = D3D12DDI_DESCRIPTOR_HEAP_TYPE_SAMPLER;
   HeapArgs.NumDescriptors = 2;
@@ -761,12 +842,12 @@ bool testSamplerDescriptors(D3D12DDI_HDEVICE Device,
   auto CPU = Core.pfnGetCPUDescriptorHandleForHeapStart(Device, CPUHeap);
   auto GPU = Core.pfnGetCPUDescriptorHandleForHeapStart(Device, GPUHeap);
   UINT Stride = Core.pfnGetDescriptorSizeInBytes(Device, HeapArgs.Type);
-  D3D12DDI_SAMPLER_DESC Desc{};
+  D3D12DDI_SAMPLER_DESC_0096 Desc{};
   Desc.AddressU = Desc.AddressV = Desc.AddressW =
       D3D12DDI_TEXTURE_ADDRESS_MODE_CLAMP;
   Desc.ComparisonFunc = static_cast<D3D12DDI_COMPARISON_FUNC>(0);
   Desc.MaxLOD = std::numeric_limits<float>::max();
-  D3D12DDIARG_CREATE_SAMPLER Args{&Desc};
+  D3D12DDIARG_CREATE_SAMPLER_0096 Args{&Desc};
   LastError = S_OK;
   Core.pfnCreateSampler(Device, &Args, CPU);
   bool Good = LastError == S_OK;
@@ -794,7 +875,7 @@ bool testSamplerDescriptors(D3D12DDI_HDEVICE Device,
       break;
     case 5:
       Invalid.AddressU = D3D12DDI_TEXTURE_ADDRESS_MODE_BORDER;
-      Invalid.BorderColor[0] = std::numeric_limits<float>::quiet_NaN();
+      Invalid.FloatBorderColor[0] = std::numeric_limits<float>::quiet_NaN();
       break;
     case 6:
       Invalid.Filter = D3D12DDI_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
@@ -824,8 +905,11 @@ bool testSamplerDescriptors(D3D12DDI_HDEVICE Device,
   Good &= LastError == E_INVALIDARG &&
           std::memcmp(Before.data(), reinterpret_cast<void *>(GPU.ptr),
                       Stride) == 0;
-  HeapArgs.NumDescriptors = 2049;
+  HeapArgs.NumDescriptors = 4000;
   LastError = S_OK;
+  Good &= Core.pfnCalcPrivateDescriptorHeapSize(Device, &HeapArgs) &&
+          LastError == S_OK;
+  HeapArgs.NumDescriptors = 4001;
   Good &= !Core.pfnCalcPrivateDescriptorHeapSize(Device, &HeapArgs) &&
           LastError == E_INVALIDARG;
   Core.pfnDestroyDescriptorHeap(Device, GPUHeap);
@@ -834,11 +918,11 @@ bool testSamplerDescriptors(D3D12DDI_HDEVICE Device,
 }
 
 bool testNormalizedRootLayouts(D3D12DDI_HDEVICE Device,
-                               const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
-  D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
-  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 Args{};
-  Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
-  Args.pRootSignature_1_1 = &Desc;
+                               const D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core) {
+  D3D12DDI_ROOT_SIGNATURE_0100 Desc{};
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 Args{};
+  Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_2;
+  Args.pRootSignature_1_2 = &Desc;
   Args.NodeMask = 1;
   SIZE_T Size = Core.pfnCalcPrivateRootSignatureSize(Device, &Args);
   if (!Size)
@@ -897,8 +981,8 @@ bool testNormalizedRootLayouts(D3D12DDI_HDEVICE Device,
 }
 
 bool testStaticSamplers(D3D12DDI_HDEVICE Device,
-                        const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
-  std::array<D3D12DDI_STATIC_SAMPLER, 2> Samplers{};
+                        const D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core) {
+  std::array<D3D12DDI_STATIC_SAMPLER_0100, 2> Samplers{};
   for (UINT I = 0; I < Samplers.size(); ++I) {
     auto &Sampler = Samplers[I];
     Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
@@ -908,12 +992,12 @@ bool testStaticSamplers(D3D12DDI_HDEVICE Device,
     Sampler.ShaderRegister = 3 + I;
     Sampler.RegisterSpace = 7;
   }
-  D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
+  D3D12DDI_ROOT_SIGNATURE_0100 Desc{};
   Desc.NumStaticSamplers = 2;
   Desc.pStaticSamplers = Samplers.data();
-  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 Args{};
-  Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
-  Args.pRootSignature_1_1 = &Desc;
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 Args{};
+  Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_2;
+  Args.pRootSignature_1_2 = &Desc;
   Args.NodeMask = 1;
   SIZE_T Size = Core.pfnCalcPrivateRootSignatureSize(Device, &Args);
   if (!Size)
@@ -972,7 +1056,7 @@ bool testStaticSamplers(D3D12DDI_HDEVICE Device,
   LastError = S_OK;
   Good &= !Core.pfnCalcPrivateRootSignatureSize(Device, &Args) &&
           LastError == E_INVALIDARG;
-  std::vector<D3D12DDI_STATIC_SAMPLER> Full(2033);
+  std::vector<D3D12DDI_STATIC_SAMPLER_0100> Full(2033);
   for (UINT I = 0; I < Full.size(); ++I) {
     Full[I] = Samplers[1];
     Full[I].ShaderRegister = I;
@@ -1227,11 +1311,11 @@ bool testCompilerMemoryAdmission(const std::vector<std::uint32_t> &Tokens) {
 }
 
 bool testRootMemoryAdmission(D3D12DDI_HDEVICE Device,
-                             const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
-  D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
-  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 Args{};
-  Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
-  Args.pRootSignature_1_1 = &Desc;
+                             const D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core) {
+  D3D12DDI_ROOT_SIGNATURE_0100 Desc{};
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 Args{};
+  Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_2;
+  Args.pRootSignature_1_2 = &Desc;
   Args.NodeMask = 1;
   SIZE_T Size = Core.pfnCalcPrivateRootSignatureSize(Device, &Args);
   bool Good = testObjectMemoryAdmission(
@@ -1246,7 +1330,7 @@ bool testRootMemoryAdmission(D3D12DDI_HDEVICE Device,
 }
 
 bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
-                                const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
+                                const D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core) {
   FeMeWarpBindingStorage<UINT> Rows;
   if (!Rows.allocate(3))
     return false;
@@ -1325,7 +1409,7 @@ bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
   }
   Core.pfnCommandRecorderSetCommandPoolAsTarget(Device, {RecorderData.data()},
                                                 {PoolData.data()});
-  D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
+  D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Lists{};
   if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D,
                                           &Lists, sizeof(Lists), 0) != S_OK) {
     DestroyList(ListData.data());
@@ -1543,18 +1627,18 @@ bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
       D3D12DDI_ROOT_PARAMETER_0013 Parameter{};
       Parameter.ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
       Parameter.DescriptorTable = {1, &Range};
-      D3D12DDI_STATIC_SAMPLER Sampler{};
+      D3D12DDI_STATIC_SAMPLER_0100 Sampler{};
       Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
           D3D12DDI_TEXTURE_ADDRESS_MODE_CLAMP;
       Sampler.ComparisonFunc = D3D12DDI_COMPARISON_FUNC_NEVER;
       Sampler.MaxLOD = std::numeric_limits<float>::max();
-      D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
+      D3D12DDI_ROOT_SIGNATURE_0100 Desc{};
       Desc.NumParameters = Desc.NumStaticSamplers = 1;
       Desc.pRootParameters = &Parameter;
       Desc.pStaticSamplers = &Sampler;
-      D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 Args{};
-      Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
-      Args.pRootSignature_1_1 = &Desc;
+      D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 Args{};
+      Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_2;
+      Args.pRootSignature_1_2 = &Desc;
       Args.NodeMask = 1;
       SIZE_T Size = Core.pfnCalcPrivateRootSignatureSize(Device, &Args);
       Storage FirstData(Size), SecondData(Size);
@@ -1632,7 +1716,7 @@ bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
 }
 
 bool testQueueSignatureMemoryAdmission(
-    D3D12DDI_HDEVICE Device, const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
+    D3D12DDI_HDEVICE Device, const D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core) {
   D3D12DDI_INDIRECT_ARGUMENT_DESC Argument{};
   Argument.Type = D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH;
   D3D12DDIARG_CREATE_COMMAND_SIGNATURE_0001 SignatureArgs{};
@@ -1699,18 +1783,18 @@ bool testQueueSignatureMemoryAdmission(
 }
 
 bool testRootVolatility(D3D12DDI_HDEVICE Device,
-                        const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
+                        const D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core) {
   D3D12DDI_DESCRIPTOR_RANGE_0013 Range{};
   Range.NumDescriptors = 2;
   D3D12DDI_ROOT_PARAMETER_0013 Parameter{};
   Parameter.ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
   Parameter.DescriptorTable = {1, &Range};
-  D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
+  D3D12DDI_ROOT_SIGNATURE_0100 Desc{};
   Desc.NumParameters = 1;
   Desc.pRootParameters = &Parameter;
-  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 Args{};
-  Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
-  Args.pRootSignature_1_1 = &Desc;
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 Args{};
+  Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_2;
+  Args.pRootSignature_1_2 = &Desc;
   Args.NodeMask = 1;
   SIZE_T Size = Core.pfnCalcPrivateRootSignatureSize(Device, &Args);
   if (!Size)
@@ -2006,7 +2090,7 @@ bool testWarpCompilerGroupSharedMemory(
 }
 
 static bool testWideBindingCommands(
-    D3D12DDI_HDEVICE Device, D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
+    D3D12DDI_HDEVICE Device, D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core,
     D3D12DDI_HROOTSIGNATURE Root, D3D12DDI_HPIPELINESTATE Pipeline,
     bool RuntimeExtents, bool DestroyRoot, UINT InvalidClass,
     D3D12DDI_HRESOURCE OutputResource, D3D12DDI_HRESOURCE BufferInput,
@@ -2014,7 +2098,7 @@ static bool testWideBindingCommands(
   bool Structured = BufferKind == 1;
   auto &Owner =
       *static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
+  D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Lists{};
   D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001 Queues{};
   if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D,
                                           &Lists, sizeof(Lists), 0) != S_OK ||
@@ -2128,13 +2212,13 @@ static bool testWideBindingCommands(
   auto SamplerGPU =
       Core.pfnGetGPUDescriptorHandleForHeapStart(Device, Samplers);
   UINT SamplerStride = Core.pfnGetDescriptorSizeInBytes(Device, HeapArgs.Type);
-  D3D12DDI_SAMPLER_DESC Sampler{};
+  D3D12DDI_SAMPLER_DESC_0096 Sampler{};
   Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
       D3D12DDI_TEXTURE_ADDRESS_MODE_WRAP;
   Sampler.MaxAnisotropy = 1;
   Sampler.ComparisonFunc = D3D12DDI_COMPARISON_FUNC_ALWAYS;
   Sampler.MaxLOD = std::numeric_limits<float>::max();
-  D3D12DDIARG_CREATE_SAMPLER SamplerArgs{&Sampler};
+  D3D12DDIARG_CREATE_SAMPLER_0096 SamplerArgs{&Sampler};
   for (UINT I = 0; I < 300; ++I) {
     UINT Filter = ImageInput.pDrvPrivate && I == 299 ? 0x15 : 0;
     if (!Comparison && I == 0)
@@ -2149,7 +2233,7 @@ static bool testWideBindingCommands(
   auto WrongSampler = Sampler;
   WrongSampler.Filter =
       static_cast<D3D12DDI_FILTER>(UINT(Sampler.Filter) ^ 0x80);
-  D3D12DDIARG_CREATE_SAMPLER WrongSamplerArgs{&WrongSampler};
+  D3D12DDIARG_CREATE_SAMPLER_0096 WrongSamplerArgs{&WrongSampler};
   Core.pfnCreateSampler(Device, &WrongSamplerArgs,
                         {SamplerCPU.ptr + 17 * SamplerStride});
   if (LastError != S_OK)
@@ -2369,7 +2453,7 @@ static bool testWarpCompilerRootDDIs(
   KTCallbacks.pfnWaitForSynchronizationObjectFromCpuCb = waitCPU;
   Owner.KTCallbacks = &KTCallbacks;
   D3D12DDI_HDEVICE Device{&Owner};
-  D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
+  D3D12DDI_DEVICE_FUNCS_CORE_0109 Core{};
   if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
                                           &Core, sizeof(Core), 0) != S_OK)
     return false;
@@ -2434,7 +2518,7 @@ static bool testWarpCompilerRootDDIs(
       Parameters[4].DescriptorTable = {1, &Ranges[4]};
     }
   }
-  D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
+  D3D12DDI_ROOT_SIGNATURE_0100 Desc{};
   Desc.NumParameters = Wide && RangeCount != UINT_MAX ? 4 : Parameters.size();
   Desc.pRootParameters = Parameters.data();
   std::array<D3D12DDI_DESCRIPTOR_RANGE_0013, 81> TableRanges{};
@@ -2450,9 +2534,9 @@ static bool testWarpCompilerRootDDIs(
           UINT_MAX};
     Parameters[0].DescriptorTable = {TableRanges.size(), TableRanges.data()};
   }
-  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 RootArgs{};
-  RootArgs.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
-  RootArgs.pRootSignature_1_1 = &Desc;
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 RootArgs{};
+  RootArgs.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_2;
+  RootArgs.pRootSignature_1_2 = &Desc;
   RootArgs.NodeMask = 1;
   SIZE_T RootBytes = Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs);
   Storage RootStorage(RootBytes);
@@ -2470,7 +2554,7 @@ static bool testWarpCompilerRootDDIs(
     Core.pfnDestroyRootSignature(Device, Root);
     return false;
   }
-  D3D12DDIARG_CREATE_PIPELINE_STATE_0033 PipelineArgs{};
+  D3D12DDIARG_CREATE_PIPELINE_STATE_0099 PipelineArgs{};
   PipelineArgs.NodeMask = 1;
   PipelineArgs.SampleDesc.Count = 1;
   PipelineArgs.hRootSignature = Root;
@@ -2637,7 +2721,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Owner.CommandListTables = Other.CommandListTables = RuntimeTables;
   Other.RTDevice = &Other;
   D3D12DDI_HDEVICE Device{&Owner}, OtherDevice{&Other};
-  D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
+  D3D12DDI_DEVICE_FUNCS_CORE_0109 Core{};
   if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
                                           &Core, sizeof(Core), 0) != S_OK)
     return false;
@@ -2694,10 +2778,10 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       LastError != E_INVALIDARG)
     return false;
   LastError = S_OK;
-  D3D12DDI_ROOT_SIGNATURE_0013 RootDesc{};
-  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 RootArgs{};
-  RootArgs.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
-  RootArgs.pRootSignature_1_1 = &RootDesc;
+  D3D12DDI_ROOT_SIGNATURE_0100 RootDesc{};
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 RootArgs{};
+  RootArgs.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_2;
+  RootArgs.pRootSignature_1_2 = &RootDesc;
   RootArgs.NodeMask = 1;
   Storage RootStorage(Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs));
   D3D12DDI_HROOTSIGNATURE Root{RootStorage.data()};
@@ -2773,8 +2857,8 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   LastError = S_OK;
 
   D3D12DDI_BLEND_DESC_0010 Blend{};
-  D3D12DDI_DEPTH_STENCIL_DESC_0025 Depth{};
-  D3D12DDI_RASTERIZER_DESC_0010 Raster{};
+  D3D12DDI_DEPTH_STENCIL_DESC_0095 Depth{};
+  D3D12DDI_RASTERIZER_DESC_0102 Raster{};
   Raster.FillMode = D3D12DDI_FILL_MODE_SOLID;
   Raster.CullMode = D3D12DDI_CULL_MODE_NONE;
   Raster.DepthClipEnable = TRUE;
@@ -2791,7 +2875,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Core.pfnCreateRasterizerState(Device, &Raster, RasterHandle);
   // Stack descriptors are not retained by the immutable DDI objects.
   Raster.CullMode = static_cast<D3D12DDI_CULL_MODE>(99);
-  D3D12DDIARG_CREATE_PIPELINE_STATE_0033 PipelineArgs{};
+  D3D12DDIARG_CREATE_PIPELINE_STATE_0099 PipelineArgs{};
   PipelineArgs.NodeMask = 1;
   PipelineArgs.SampleDesc.Count = 1;
   PipelineArgs.hRootSignature = Root;
@@ -2857,7 +2941,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Storage RejectedStorage(PipelineSize);
   D3D12DDI_HPIPELINESTATE Rejected{RejectedStorage.data()};
   auto RejectPipeline =
-      [&](const D3D12DDIARG_CREATE_PIPELINE_STATE_0033 &Args) {
+      [&](const D3D12DDIARG_CREATE_PIPELINE_STATE_0099 &Args) {
         LastError = S_OK;
         std::memset(RejectedStorage.data(), 0x5a, PipelineSize);
         bool Valid = !Core.pfnCalcPrivatePipelineStateSize(Device, &Args) &&
@@ -3021,7 +3105,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   if (Compute) {
     Good &= testTextureAllocationInfo(Device, Core);
     Good &= testWarpHeapRangeBounds();
-    D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
+    D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Lists{};
     D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001 Queues{};
     Good &=
         feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D,
@@ -3098,7 +3182,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     LastError = S_OK;
     Lists.pfnResetCommandList(List, &Reset);
     {
-      D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Bundles{};
+      D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Bundles{};
       Good &= feme::probe::fillWarpPrototypeTable(
                   D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D, &Bundles,
                   sizeof(Bundles), 1) == S_OK;
@@ -3587,11 +3671,11 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
         D3D12DDI_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     ConstantParameter.ShaderVisibility = D3D12DDI_SHADER_VISIBILITY_ALL;
     ConstantParameter.Constants.Num32BitValues = 5;
-    D3D12DDI_ROOT_SIGNATURE_0013 ConstantDesc{};
+    D3D12DDI_ROOT_SIGNATURE_0100 ConstantDesc{};
     ConstantDesc.NumParameters = 1;
     ConstantDesc.pRootParameters = &ConstantParameter;
     auto ConstantArgs = RootArgs;
-    ConstantArgs.pRootSignature_1_1 = &ConstantDesc;
+    ConstantArgs.pRootSignature_1_2 = &ConstantDesc;
     Storage ConstantStorage(
         Core.pfnCalcPrivateRootSignatureSize(Device, &ConstantArgs));
     D3D12DDI_HROOTSIGNATURE ConstantRoot{ConstantStorage.data()};
@@ -3714,11 +3798,11 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
           : Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW
               ? D3D12DDI_ROOT_PARAMETER_TYPE_SRV
               : D3D12DDI_ROOT_PARAMETER_TYPE_UAV;
-      D3D12DDI_ROOT_SIGNATURE_0013 BufferDesc{};
+      D3D12DDI_ROOT_SIGNATURE_0100 BufferDesc{};
       BufferDesc.NumParameters = 1;
       BufferDesc.pRootParameters = &BufferParameter;
       auto BufferRootArgs = RootArgs;
-      BufferRootArgs.pRootSignature_1_1 = &BufferDesc;
+      BufferRootArgs.pRootSignature_1_2 = &BufferDesc;
       D3D12DDI_HROOTSIGNATURE BufferRoot{BufferRootStorage.data()};
       Good &= Core.pfnCreateRootSignature(Device, &BufferRootArgs,
                                           BufferRoot) == S_OK;
@@ -4656,6 +4740,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
           LastError == E_INVALIDARG;
   Good &= Owner.LiveImmutableStates == 0;
   Good &= testSamplerDescriptors(Device, OtherDevice, Core);
+  Good &= testRefusedListWork(Device, Core);
   Good &= testNormalizedRootLayouts(Device, Core);
   Good &= testStaticSamplers(Device, Core);
   Good &= testRootMemoryAdmission(Device, Core);

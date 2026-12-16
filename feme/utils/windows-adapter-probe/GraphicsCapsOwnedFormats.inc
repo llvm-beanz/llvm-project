@@ -87,11 +87,12 @@
     {98, 0x009013e0, 0x00000000, {1, 0, 0, 0, 0}},
     {99, 0x009013e0, 0x00000000, {1, 0, 0, 0, 0}},
     {115, 0x02e4d3f3, 0x000000c0, {1, 1, 1, 1, 1}},
-// R9G9B9E5_SHAREDEXP render and UAV support needs DDI 0090 (W7).
+    {191, 0x02e4d3f3, 0x000000c0, {1, 1, 1, 1, 1}},
+// The runtime still withholds R9G9B9E5_SHAREDEXP render and UAV support at
+// DDI 0110 (W7).
     {67, 0x008013f0, 0x00000000, {1, 1, 1, 1, 1}},
 // Sampler feedback needs DDI 0073 and the feature itself (W4, W7).
     {189, 0x00000000, 0x00000000, {1, 0, 0, 0, 0}},
     {190, 0x00000000, 0x00000000, {1, 0, 0, 0, 0}},
-// A4B4G4R4_UNORM needs DDI 0090 (W7).
-    {191, 0x00000000, 0x00000000, {0, 0, 0, 0, 0}},
+
 // clang-format on

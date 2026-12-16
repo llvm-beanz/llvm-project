@@ -685,6 +685,13 @@ HRESULT retainCallbackResult(WarpDeviceState *State, HRESULT Result) {
   return Result;
 }
 
+// The 0109 DDI passes an initial barrier layout. Layouts that name no single
+// legacy state (buffers' undefined layout, the read layouts) start resources
+// in this state, which accepts any use and any first barrier. The value is a
+// bit no DDI resource state uses, inside the enumeration's range.
+constexpr auto UnknownResourceState =
+    static_cast<D3D12DDI_RESOURCE_STATES>(0x00008000u);
+
 HRESULT validateResourceState(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
                               D3D12DDI_RESOURCE_STATES State) {
   constexpr UINT Supported =
@@ -814,7 +821,7 @@ applyTransition(ResourceState &Resource,
       return E_INVALIDARG;
     if (Batch && Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) {
       auto State = Resource.History.Execution[I].State;
-      if (State != Transition.StateBefore &&
+      if (State != Transition.StateBefore && State != UnknownResourceState &&
           !(State == D3D12DDI_RESOURCE_STATE_COMMON &&
             promotableState(Resource, Transition.StateBefore)))
         return E_INVALIDARG;
@@ -894,7 +901,8 @@ HRESULT validateDataAccess(
       if (!overlapsSubresource(Resource, I, Offset, Size))
         continue;
       const auto &State = Resource.History.Execution[I];
-      if ((State.State & Usage) == Usage ||
+      if (State.State == UnknownResourceState ||
+          (State.State & Usage) == Usage ||
           (State.State == D3D12DDI_RESOURCE_STATE_COMMON &&
            promotableState(Resource, Usage)) ||
           (State.PromotedRead && readOnlyState(Usage) &&
@@ -941,7 +949,9 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
   if (static_cast<UINT>(Args->Flags) & ~AllowedFlags)
     return E_NOTIMPL;
   HRESULT StateResult =
-      validateResourceState(*Args, Args->InitialResourceState);
+      Args->InitialResourceState == UnknownResourceState
+          ? S_OK
+          : validateResourceState(*Args, Args->InitialResourceState);
   if (FAILED(StateResult))
     return StateResult;
   UINT Samples = Args->SampleDesc.Count;
@@ -3059,15 +3069,177 @@ HRESULT getWarpBufferAddress(WarpDeviceState *Owner, UINT64 Address,
   return Access.address(Address, Data, Size, UnorderedAccess);
 }
 
-void populateWarpHeapDDIs(D3D12DDI_DEVICE_FUNCS_CORE_0072 &Table) {
-  Table.pfnCalcPrivateHeapAndResourceSizes = calcPrivateSizes;
-  Table.pfnCreateHeapAndResource = createHeapAndResource;
+// Translate a 0109 resource description to the legacy one the resource code
+// keeps. Castable formats, sampler feedback and creation at a chosen virtual
+// address are not implemented, and no cap advertises them.
+HRESULT legacyResource(const D3D12DDIARG_CREATERESOURCE_0109 &Args,
+                       D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
+  if (Args.NumCastableFormats || Args.SamplerFeedbackMipRegion.Width ||
+      Args.SamplerFeedbackMipRegion.Height ||
+      Args.SamplerFeedbackMipRegion.Depth || Args.CreateAtVirtualAddress)
+    return E_NOTIMPL;
+  Desc = {Args.ReuseBufferGPUVA,
+          Args.ResourceType,
+          Args.Width,
+          Args.Height,
+          Args.DepthOrArraySize,
+          Args.MipLevels,
+          Args.Format,
+          Args.SampleDesc,
+          Args.Layout,
+          Args.Flags,
+          UnknownResourceState,
+          Args.pRowMajorLayout};
+  switch (Args.InitialBarrierLayout) {
+  case D3D12DDI_BARRIER_LAYOUT_COMMON:
+  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON:
+  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_COMMON:
+    Desc.InitialResourceState = D3D12DDI_RESOURCE_STATE_COMMON;
+    return S_OK;
+  case D3D12DDI_BARRIER_LAYOUT_RENDER_TARGET:
+    Desc.InitialResourceState = D3D12DDI_RESOURCE_STATE_RENDER_TARGET;
+    return S_OK;
+  case D3D12DDI_BARRIER_LAYOUT_UNORDERED_ACCESS:
+  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_UNORDERED_ACCESS:
+  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_UNORDERED_ACCESS:
+    Desc.InitialResourceState = D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS;
+    return S_OK;
+  case D3D12DDI_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE:
+    Desc.InitialResourceState = D3D12DDI_RESOURCE_STATE_DEPTH_WRITE;
+    return S_OK;
+  case D3D12DDI_BARRIER_LAYOUT_COPY_DEST:
+  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_COPY_DEST:
+  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_COPY_DEST:
+  case D3D12DDI_BARRIER_LAYOUT_LEGACY_COPY_DEST:
+    Desc.InitialResourceState = D3D12DDI_RESOURCE_STATE_COPY_DEST;
+    return S_OK;
+  case D3D12DDI_BARRIER_LAYOUT_RESOLVE_DEST:
+    Desc.InitialResourceState = D3D12DDI_RESOURCE_STATE_RESOLVE_DEST;
+    return S_OK;
+  // Read layouts stand for any combination of legacy read states.
+  case D3D12DDI_BARRIER_LAYOUT_UNDEFINED:
+  case D3D12DDI_BARRIER_LAYOUT_GENERIC_READ:
+  case D3D12DDI_BARRIER_LAYOUT_DEPTH_STENCIL_READ:
+  case D3D12DDI_BARRIER_LAYOUT_SHADER_RESOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_COPY_SOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_RESOLVE_SOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ:
+  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_COPY_SOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_GENERIC_READ:
+  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_SHADER_RESOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_COPY_SOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE:
+  case D3D12DDI_BARRIER_LAYOUT_LEGACY_COPY_SOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_LEGACY_SHADER_RESOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_LEGACY_PIXEL_SHADER_RESOURCE:
+    return S_OK;
+  case D3D12DDI_BARRIER_LAYOUT_SHADING_RATE_SOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_VIDEO_DECODE_READ:
+  case D3D12DDI_BARRIER_LAYOUT_VIDEO_DECODE_WRITE:
+  case D3D12DDI_BARRIER_LAYOUT_VIDEO_PROCESS_READ:
+  case D3D12DDI_BARRIER_LAYOUT_VIDEO_PROCESS_WRITE:
+  case D3D12DDI_BARRIER_LAYOUT_VIDEO_ENCODE_READ:
+  case D3D12DDI_BARRIER_LAYOUT_VIDEO_ENCODE_WRITE:
+  case D3D12DDI_BARRIER_LAYOUT_VIDEO_QUEUE_COMMON:
+    return E_NOTIMPL;
+  default:
+    return E_INVALIDARG;
+  }
+}
+
+D3D12DDI_HEAP_AND_RESOURCE_SIZES APIENTRY calcPrivateSizes0109(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATEHEAP_0001 *Heap,
+    const D3D12DDIARG_CREATERESOURCE_0109 *Resource,
+    D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected) {
+  D3D12DDIARG_CREATERESOURCE_0003 Desc{};
+  if (Resource) {
+    HRESULT Result = legacyResource(*Resource, Desc);
+    if (FAILED(Result)) {
+      reportError(deviceState(Device), Result);
+      return {};
+    }
+  }
+  return calcPrivateSizes(Device, Heap, Resource ? &Desc : nullptr, Protected);
+}
+
+HRESULT APIENTRY createHeapAndResource0109(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATEHEAP_0001 *HeapArgs,
+    D3D12DDI_HHEAP Heap, D3D12DDI_HRTRESOURCE RTResource,
+    const D3D12DDIARG_CREATERESOURCE_0109 *ResourceArgs,
+    const D3D12DDI_CLEAR_VALUES *ClearValues,
+    D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected,
+    D3D12DDI_HRESOURCE Resource) {
+  D3D12DDIARG_CREATERESOURCE_0003 Desc{};
+  if (ResourceArgs)
+    if (HRESULT Result = legacyResource(*ResourceArgs, Desc); FAILED(Result))
+      return Result;
+  return createHeapAndResource(Device, HeapArgs, Heap, RTResource,
+                               ResourceArgs ? &Desc : nullptr, ClearValues,
+                               Protected, Resource);
+}
+
+void APIENTRY checkAllocationInfo0109(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATERESOURCE_0109 *Args,
+    D3D12DDI_RESOURCE_OPTIMIZATION_FLAGS Flags, UINT32 Alignment,
+    UINT VisibleNodeMask, D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 *Info) {
+  D3D12DDIARG_CREATERESOURCE_0003 Desc{};
+  if (Args)
+    if (HRESULT Result = legacyResource(*Args, Desc); FAILED(Result)) {
+      reportError(deviceState(Device), Result);
+      return;
+    }
+  checkAllocationInfo(Device, Args ? &Desc : nullptr, Flags, Alignment,
+                      VisibleNodeMask, Info);
+}
+
+// The 0003 entries take caller states only; the internal unknown state is
+// reachable solely through the 0109 layout adapters above.
+bool callerUnknownState(const D3D12DDIARG_CREATERESOURCE_0003 *Args) {
+  return Args && Args->InitialResourceState == UnknownResourceState;
+}
+
+D3D12DDI_HEAP_AND_RESOURCE_SIZES APIENTRY calcPrivateSizes0003(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATEHEAP_0001 *Heap,
+    const D3D12DDIARG_CREATERESOURCE_0003 *Resource,
+    D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected) {
+  if (callerUnknownState(Resource)) {
+    reportError(deviceState(Device), E_INVALIDARG);
+    return {};
+  }
+  return calcPrivateSizes(Device, Heap, Resource, Protected);
+}
+
+HRESULT APIENTRY createHeapAndResource0003(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATEHEAP_0001 *HeapArgs,
+    D3D12DDI_HHEAP Heap, D3D12DDI_HRTRESOURCE RTResource,
+    const D3D12DDIARG_CREATERESOURCE_0003 *ResourceArgs,
+    const D3D12DDI_CLEAR_VALUES *ClearValues,
+    D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected,
+    D3D12DDI_HRESOURCE Resource) {
+  if (callerUnknownState(ResourceArgs))
+    return E_INVALIDARG;
+  return createHeapAndResource(Device, HeapArgs, Heap, RTResource, ResourceArgs,
+                               ClearValues, Protected, Resource);
+}
+
+void APIENTRY checkAllocationInfo0003(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATERESOURCE_0003 *Args,
+    D3D12DDI_RESOURCE_OPTIMIZATION_FLAGS Flags, UINT32 Alignment,
+    UINT VisibleNodeMask, D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 *Info) {
+  if (callerUnknownState(Args)) {
+    reportError(deviceState(Device), E_INVALIDARG);
+    return;
+  }
+  checkAllocationInfo(Device, Args, Flags, Alignment, VisibleNodeMask, Info);
+}
+
+template <typename Funcs> void populateCommonHeapDDIs(Funcs &Table) {
   Table.pfnDestroyHeapAndResource = destroyHeapAndResource;
   Table.pfnCalcPrivateOpenedHeapAndResourceSizes = calcPrivateOpenedSizes;
   Table.pfnOpenHeapAndResource = openHeapAndResource;
   Table.pfnMapHeap = mapHeap;
   Table.pfnUnmapHeap = unmapHeap;
-  Table.pfnCheckResourceAllocationInfo = checkAllocationInfo;
   Table.pfnCheckExistingResourceAllocationInfo = checkExistingAllocationInfo;
   Table.pfnCheckResourceVirtualAddress = checkVirtualAddress;
   Table.pfnCheckResourceAllocationHandle = checkAllocationHandle;
@@ -3075,6 +3247,20 @@ void populateWarpHeapDDIs(D3D12DDI_DEVICE_FUNCS_CORE_0072 &Table) {
   Table.pfnGetDebugAllocationInfo = getDebugAllocationInfo;
   Table.pfnMakeResident = makeResident;
   Table.pfnEvict = evict;
+}
+
+void populateWarpHeapDDIs(D3D12DDI_DEVICE_FUNCS_CORE_0109 &Table) {
+  populateCommonHeapDDIs(Table);
+  Table.pfnCalcPrivateHeapAndResourceSizes = calcPrivateSizes0109;
+  Table.pfnCreateHeapAndResource = createHeapAndResource0109;
+  Table.pfnCheckResourceAllocationInfo = checkAllocationInfo0109;
+}
+
+void populateWarpHeapDDIs(D3D12DDI_DEVICE_FUNCS_CORE_0072 &Table) {
+  populateCommonHeapDDIs(Table);
+  Table.pfnCalcPrivateHeapAndResourceSizes = calcPrivateSizes0003;
+  Table.pfnCreateHeapAndResource = createHeapAndResource0003;
+  Table.pfnCheckResourceAllocationInfo = checkAllocationInfo0003;
 }
 } // namespace probe
 } // namespace feme

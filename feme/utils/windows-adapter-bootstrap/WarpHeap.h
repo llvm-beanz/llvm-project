@@ -59,7 +59,11 @@ bool warpTextureCopyFormatsCompatible(DXGI_FORMAT Source,
 /// textures retain the runtime-opened allocation. FeMe mip/array/volume/plane
 /// layouts use versioned metadata in explicitly allocated non-application
 /// storage. Protected heaps and complete texture-format coverage remain
-/// unsupported.
+/// unsupported. The 0109 resource entries describe an initial barrier layout;
+/// the resource history starts in the legacy state that layout names, or in
+/// an unknown state that accepts any use until the first barrier.
+void populateWarpHeapDDIs(D3D12DDI_DEVICE_FUNCS_CORE_0109 &Table);
+/// The same entries with legacy initial states, for the state-history tests.
 void populateWarpHeapDDIs(D3D12DDI_DEVICE_FUNCS_CORE_0072 &Table);
 
 /// State promotion/decay scope for one ExecuteCommandLists operation.

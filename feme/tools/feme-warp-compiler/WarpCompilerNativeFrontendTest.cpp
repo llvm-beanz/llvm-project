@@ -25,19 +25,19 @@ void APIENTRY setError(D3D12DDI_HRTDEVICE, HRESULT Result) {
   LastError = Result;
 }
 
-bool testGroupSharedPipeline(const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
+bool testGroupSharedPipeline(const D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core,
                              feme::probe::WarpDeviceState &Owner,
                              D3D12DDI_HSHADER Shader, UINT64 &Required) {
   D3D12DDI_HDEVICE Device{&Owner};
   D3D12DDI_ROOT_PARAMETER_0013 Parameter{};
   Parameter.ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_UAV;
   Parameter.Descriptor.Flags = D3D12DDI_ROOT_DESCRIPTOR_FLAG_0013_DATA_VOLATILE;
-  D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
+  D3D12DDI_ROOT_SIGNATURE_0100 Desc{};
   Desc.NumParameters = 1;
   Desc.pRootParameters = &Parameter;
-  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 RootArgs{};
-  RootArgs.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
-  RootArgs.pRootSignature_1_1 = &Desc;
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 RootArgs{};
+  RootArgs.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_2;
+  RootArgs.pRootSignature_1_2 = &Desc;
   RootArgs.NodeMask = 1;
   auto RootSize = Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs);
   if (!RootSize)
@@ -52,7 +52,7 @@ bool testGroupSharedPipeline(const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
     return false;
 
   auto CheckPipeline = [&] {
-    D3D12DDIARG_CREATE_PIPELINE_STATE_0033 Args{};
+    D3D12DDIARG_CREATE_PIPELINE_STATE_0099 Args{};
     Args.NodeMask = 1;
     Args.SampleDesc.Count = 1;
     Args.hRootSignature = Root;
@@ -120,7 +120,7 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool GroupShared) {
   Owner.UMCallbacks = &Callbacks;
   Owner.RTDevice = &Owner;
   D3D12DDI_HDEVICE Device{&Owner};
-  D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
+  D3D12DDI_DEVICE_FUNCS_CORE_0109 Core{};
   if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
                                           &Core, sizeof(Core), 0) != S_OK)
     return false;

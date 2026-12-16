@@ -17,7 +17,8 @@ struct FeMeWarpMemoryCallbacks;
 namespace feme {
 namespace probe {
 
-/// Fill an exact 0072 diagnostic table. Buffer DDIs are implemented;
+/// Fill an exact DDI 0110 diagnostic table (core 0109, command list 0108,
+/// extended features 0096). Buffer DDIs are implemented;
 /// unavailable operations report errors instead of exposing null callable
 /// entries. This prototype is not a graphics-capable adapter or an execution
 /// implementation.

@@ -25,6 +25,7 @@
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -455,9 +456,10 @@ struct StaticSamplerState {
   D3D12DDI_SHADER_VISIBILITY Visibility = D3D12DDI_SHADER_VISIBILITY_ALL;
 };
 
-HRESULT staticSamplerState(const D3D12DDI_STATIC_SAMPLER &Desc,
+HRESULT staticSamplerState(const D3D12DDI_STATIC_SAMPLER_0100 &Desc,
                            StaticSamplerState &State) {
-  if (static_cast<UINT>(Desc.ShaderVisibility) >
+  if (Desc.Flags ||
+      static_cast<UINT>(Desc.ShaderVisibility) >
           D3D12DDI_SHADER_VISIBILITY_PIXEL ||
       static_cast<UINT>(Desc.BorderColor) >
           D3D12DDI_STATIC_BORDER_COLOR_OPAQUE_WHITE)
@@ -556,7 +558,7 @@ public:
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 /// Count table rows separately from the normative root parameter/DWORD budget.
-HRESULT rootRangeCount(const D3D12DDI_ROOT_SIGNATURE_0013 &Root, UINT &Count) {
+HRESULT rootRangeCount(const D3D12DDI_ROOT_SIGNATURE_0100 &Root, UINT &Count) {
   Count = 0;
   for (UINT I = 0; I < Root.NumParameters; ++I) {
     const auto &Parameter = Root.pRootParameters[I];
@@ -771,10 +773,10 @@ using BlendState =
     ImmutableState<D3D12DDI_BLEND_DESC_0010, D3D12DDI_HBLENDSTATE,
                    ImmutableStateKind::Blend>;
 using DepthState =
-    ImmutableState<D3D12DDI_DEPTH_STENCIL_DESC_0025,
+    ImmutableState<D3D12DDI_DEPTH_STENCIL_DESC_0095,
                    D3D12DDI_HDEPTHSTENCILSTATE, ImmutableStateKind::Depth>;
 using RasterState =
-    ImmutableState<D3D12DDI_RASTERIZER_DESC_0010, D3D12DDI_HRASTERIZERSTATE,
+    ImmutableState<D3D12DDI_RASTERIZER_DESC_0102, D3D12DDI_HRASTERIZERSTATE,
                    ImmutableStateKind::Raster>;
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
@@ -900,12 +902,14 @@ struct ElementLayoutState : ImmutableStateEntry {
 };
 #endif
 
-HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
-  if (!Args || !Args->pRootSignature_1_1 || Args->NodeMask != 1)
+HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 *Args) {
+  // Like stock, the 0100 entry takes only version 1.2 descriptions; the
+  // runtime converts earlier versions.
+  if (!Args || !Args->pRootSignature_1_2 || Args->NodeMask != 1)
     return E_INVALIDARG;
-  if (Args->Version != D3D12DDI_ROOT_SIGNATURE_VERSION_1_1)
+  if (Args->Version != D3D12DDI_ROOT_SIGNATURE_VERSION_1_2)
     return E_NOTIMPL;
-  const auto &Root = *Args->pRootSignature_1_1;
+  const auto &Root = *Args->pRootSignature_1_2;
 #ifndef FEME_BOOTSTRAP_WARP_COMPILER
   if (Root.NumParameters || Root.NumStaticSamplers)
     return E_NOTIMPL;
@@ -1124,7 +1128,7 @@ HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
 }
 
 SIZE_T APIENTRY rootSize(D3D12DDI_HDEVICE Device,
-                         const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
+                         const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 *Args) {
   HRESULT Result = validateRoot(Args);
   if (FAILED(Result)) {
     reportError(Device, Result);
@@ -1134,7 +1138,7 @@ SIZE_T APIENTRY rootSize(D3D12DDI_HDEVICE Device,
 }
 
 HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
-                            const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args,
+                            const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 *Args,
                             D3D12DDI_HROOTSIGNATURE Root) {
   HRESULT Result = validateRoot(Args);
   if (FAILED(Result)) {
@@ -1151,11 +1155,11 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
   UINT64 MetadataBytes = sizeof(RootSignature);
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   UINT RangeCount = 0;
-  Result = rootRangeCount(*Args->pRootSignature_1_1, RangeCount);
+  Result = rootRangeCount(*Args->pRootSignature_1_2, RangeCount);
   if (FAILED(Result))
     return Result;
   MetadataBytes += UINT64(RangeCount) * sizeof(BufferTableRange) +
-                   UINT64(Args->pRootSignature_1_1->NumStaticSamplers) *
+                   UINT64(Args->pRootSignature_1_2->NumStaticSamplers) *
                        sizeof(StaticSamplerState);
 #endif
   Result = Charge.reserve(MetadataBytes);
@@ -1166,10 +1170,10 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
   if (!Ranges.allocate(RangeCount))
     return E_OUTOFMEMORY;
   FeMeWarpBindingStorage<StaticSamplerState> Samplers;
-  if (!Samplers.allocate(Args->pRootSignature_1_1->NumStaticSamplers))
+  if (!Samplers.allocate(Args->pRootSignature_1_2->NumStaticSamplers))
     return E_OUTOFMEMORY;
   for (UINT I = 0; I < Samplers.size(); ++I) {
-    Result = staticSamplerState(Args->pRootSignature_1_1->pStaticSamplers[I],
+    Result = staticSamplerState(Args->pRootSignature_1_2->pStaticSamplers[I],
                                 Samplers[I]);
     if (FAILED(Result))
       return Result;
@@ -1198,17 +1202,17 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
   }
 #endif
   auto *State =
-      new (Root.pDrvPrivate) RootSignature{Args->pRootSignature_1_1->Flags};
+      new (Root.pDrvPrivate) RootSignature{Args->pRootSignature_1_2->Flags};
   State->Charge.swap(Charge);
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   State->Identity = Generation + 1;
   State->Ranges = std::move(Ranges);
   State->StaticSamplers = std::move(Samplers);
 #endif
-  State->Count = Args->pRootSignature_1_1->NumParameters;
+  State->Count = Args->pRootSignature_1_2->NumParameters;
   UINT ConstantOffset = 0;
   for (UINT I = 0; I < State->Count; ++I) {
-    const auto &Parameter = Args->pRootSignature_1_1->pRootParameters[I];
+    const auto &Parameter = Args->pRootSignature_1_2->pRootParameters[I];
     State->Parameters[I] = getRootParameter(Parameter);
     if (State->Parameters[I].RangeCount) {
       State->Parameters[I].RangeBase = State->RangeCount;
@@ -1233,7 +1237,7 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
     }
   }
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  State->StaticSamplerCount = Args->pRootSignature_1_1->NumStaticSamplers;
+  State->StaticSamplerCount = Args->pRootSignature_1_2->NumStaticSamplers;
 #endif
   State->Next = static_cast<RootSignature *>(Owner->RootSignatureList);
   Owner->RootSignatureList = State;
@@ -2095,8 +2099,10 @@ validateDescriptorHeap(const D3D12DDIARG_CREATE_DESCRIPTOR_HEAP_0001 *Args) {
                        D3D12DDI_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)))
     return E_INVALIDARG;
   if (Args->Type == D3D12DDI_DESCRIPTOR_HEAP_TYPE_SAMPLER) {
+    // The runtime requires at least 4000 shader-visible samplers at DDI 0110;
+    // OPTIONS_0102 reports exactly this limit.
     if ((Args->Flags & D3D12DDI_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) &&
-        Args->NumDescriptors > 2048)
+        Args->NumDescriptors > 4000)
       return E_INVALIDARG;
     return S_OK;
   }
@@ -2387,7 +2393,7 @@ createUAV(D3D12DDI_HDEVICE Device,
 }
 
 void APIENTRY createSampler(D3D12DDI_HDEVICE Device,
-                            const D3D12DDIARG_CREATE_SAMPLER *Args,
+                            const D3D12DDIARG_CREATE_SAMPLER_0096 *Args,
                             D3D12DDI_CPU_DESCRIPTOR_HANDLE Destination) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   if (!Owner || !Args || !Args->pSamplerDesc) {
@@ -2395,11 +2401,18 @@ void APIENTRY createSampler(D3D12DDI_HDEVICE Device,
     return;
   }
   const auto &Desc = *Args->pSamplerDesc;
+  // Integer border colors and non-normalized coordinates are not
+  // implemented, though the runtime reports non-normalized samplers for
+  // every DDI 0110 driver (W4 row A12).
+  if (Desc.Flags) {
+    reportError(Device, E_NOTIMPL);
+    return;
+  }
   DescriptorSlot Value;
   Value.Namespace = 4;
   auto &Sampler = Value.Sampler;
   Sampler = nativeSamplerState(Desc);
-  std::copy(std::begin(Desc.BorderColor), std::end(Desc.BorderColor),
+  std::copy(std::begin(Desc.FloatBorderColor), std::end(Desc.FloatBorderColor),
             std::begin(Sampler.BorderColor));
   if (!FeMeWarpValidSampler(Sampler)) {
     std::fprintf(stderr,
@@ -2791,7 +2804,7 @@ struct GraphicsPipelineRequest {
 
 // The caller holds ShaderLock through validation and pipeline acquisition.
 HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
-                     const D3D12DDIARG_CREATE_PIPELINE_STATE_0033 *Args,
+                     const D3D12DDIARG_CREATE_PIPELINE_STATE_0099 *Args,
                      FeMeWarpVertexPipelineDesc &Desc,
                      const ShaderObject *&Stage, bool &Compute,
                      GraphicsPipelineRequest *Graphics = nullptr) {
@@ -2807,9 +2820,18 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   if (HRESULT Result = validateLibraryReference(&Owner, Args->LibraryReference);
       FAILED(Result))
     return Result;
+  // Mesh and amplification stages and the dynamic depth-bias and strip-cut
+  // flags are not implemented. The runtime reports the dynamic flags
+  // supported for every DDI 0110 driver (W4 row A10).
+  constexpr UINT DynamicFlags =
+      D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS |
+      D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_INDEX_BUFFER_STRIP_CUT;
+  if (static_cast<UINT>(Args->Flags) & ~DynamicFlags)
+    return E_INVALIDARG;
   if ((Args->DSVFormat != DXGI_FORMAT_UNKNOWN &&
        !depthStencilFormat(Args->DSVFormat)) ||
-      Args->ViewInstancingDesc.ViewInstanceCount)
+      Args->ViewInstancingDesc.ViewInstanceCount || Args->Flags ||
+      Args->hMeshShader.pDrvPrivate || Args->hAmplificationShader.pDrvPrivate)
     return E_NOTIMPL;
   // WARP's one quality level per count, or a standard or center pattern.
   if (!isOneOf(Args->SampleDesc.Count, {1u, 2u, 4u, 8u, 16u}) ||
@@ -2885,6 +2907,15 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       Raster->Desc.ConservativeRasterizationMode !=
           D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_OFF)
     return E_NOTIMPL;
+  // The executor takes one stencil mask pair and an integral depth bias.
+  if ((Depth->Desc.StencilEnable &&
+       (Depth->Desc.BackFaceStencilReadMask !=
+            Depth->Desc.FrontFaceStencilReadMask ||
+        Depth->Desc.BackFaceStencilWriteMask !=
+            Depth->Desc.FrontFaceStencilWriteMask)) ||
+      !(std::fabs(Raster->Desc.DepthBias) < 2147483648.0f) ||
+      Raster->Desc.DepthBias != std::trunc(Raster->Desc.DepthBias))
+    return E_NOTIMPL;
   switch (Args->PrimitiveTopologyType) {
   case D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_POINT:
     Desc.Topology = 0;
@@ -2925,11 +2956,24 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   Desc.Wireframe = Raster->Desc.FillMode == D3D12DDI_FILL_MODE_WIREFRAME;
   Desc.FrontCounterClockwise = Raster->Desc.FrontCounterClockwise != FALSE;
   Desc.DepthClamp = Raster->Desc.DepthClipEnable == FALSE;
-  // Multisample-enabled lines are quadrilaterals; otherwise
-  // AntialiasedLineEnable selects alpha-antialiased lines.
-  Desc.LineMode = Raster->Desc.MultisampleEnable       ? 2
-                  : Raster->Desc.AntialiasedLineEnable ? 1
-                                                       : 0;
+  // Wide quadrilateral lines are the legacy multisample-enabled lines. The
+  // narrow ones are not implemented, though the runtime reports them for
+  // every DDI 0110 driver (W4 row A11).
+  switch (Raster->Desc.LineRasterizationMode) {
+  case D3D12DDI_LINE_RASTERIZATION_MODE_ALIASED:
+    Desc.LineMode = 0;
+    break;
+  case D3D12DDI_LINE_RASTERIZATION_MODE_ALPHA_ANTIALIASED:
+    Desc.LineMode = 1;
+    break;
+  case D3D12DDI_LINE_RASTERIZATION_MODE_QUADRILATERAL_WIDE:
+    Desc.LineMode = 2;
+    break;
+  case D3D12DDI_LINE_RASTERIZATION_MODE_QUADRILATERAL_NARROW:
+    return E_NOTIMPL;
+  default:
+    return E_INVALIDARG;
+  }
   Desc.SampleMask = Args->SampleMask;
   if (!isOneOf(Raster->Desc.ForcedSampleCount, {0u, 1u, 2u, 4u, 8u, 16u}))
     return E_INVALIDARG;
@@ -3015,8 +3059,8 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
           State.DepthWriteMask == D3D12DDI_DEPTH_WRITE_MASK_ALL ? 1 : 0;
       Out.DepthFunc = State.DepthFunc;
       Out.StencilEnable = State.StencilEnable != FALSE;
-      Out.StencilReadMask = State.StencilReadMask;
-      Out.StencilWriteMask = State.StencilWriteMask;
+      Out.StencilReadMask = State.FrontFaceStencilReadMask;
+      Out.StencilWriteMask = State.FrontFaceStencilWriteMask;
       // A disabled face keeps its stencil value and always passes.
       auto Face = [&](BOOL Enable, const D3D12DDI_DEPTH_STENCILOP_DESC &Op) {
         FeMeWarpStencilFace Result;
@@ -3029,7 +3073,7 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       };
       Out.FrontFace = Face(State.FrontEnable, State.FrontFace);
       Out.BackFace = Face(State.BackEnable, State.BackFace);
-      Out.DepthBias = Raster->Desc.DepthBias;
+      Out.DepthBias = static_cast<INT>(Raster->Desc.DepthBias);
       Out.DepthBiasClamp = Raster->Desc.DepthBiasClamp;
       Out.SlopeScaledDepthBias = Raster->Desc.SlopeScaledDepthBias;
     }
@@ -3039,7 +3083,7 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
 
 SIZE_T APIENTRY
 pipelineSize(D3D12DDI_HDEVICE Device,
-             const D3D12DDIARG_CREATE_PIPELINE_STATE_0033 *Args) {
+             const D3D12DDIARG_CREATE_PIPELINE_STATE_0099 *Args) {
   HRESULT Result = E_INVALIDARG;
   if (auto *Owner =
           static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate)) {
@@ -3058,7 +3102,7 @@ pipelineSize(D3D12DDI_HDEVICE Device,
 }
 
 HRESULT APIENTRY createPipeline(
-    D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATE_PIPELINE_STATE_0033 *Args,
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATE_PIPELINE_STATE_0099 *Args,
     D3D12DDI_HPIPELINESTATE Pipeline, D3D12DDI_HRTPIPELINESTATE) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   if (!Owner || !Pipeline.pDrvPrivate)
@@ -4968,6 +5012,24 @@ CommandList *recordingList(D3D12DDI_HCOMMANDLIST List) {
   return FAILED(State->RecordingError) ? nullptr : State;
 }
 
+// Work that stock implements but this driver does not yet (mesh dispatch,
+// enhanced barriers, work graphs) reports E_NOTIMPL and invalidates the list,
+// so a later execution refuses it instead of running without that work.
+template <typename Function, typename Entry> struct RefusedListWork;
+template <typename Entry, typename... Args>
+struct RefusedListWork<void(APIENTRY *)(D3D12DDI_HCOMMANDLIST, Args...),
+                       Entry> {
+  static void APIENTRY call(D3D12DDI_HCOMMANDLIST List, Args...) {
+    LastUnsupported.store(Entry::Name);
+    ++UnsupportedCalls;
+    std::fprintf(stderr, "FeMe WARP unavailable DDI: %s\n", Entry::Name);
+    reportObjectError(List, E_NOTIMPL);
+    if (auto *State = lookupCommandList(List);
+        State && State->Open && SUCCEEDED(State->RecordingError))
+      State->RecordingError = E_NOTIMPL;
+  }
+};
+
 void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
                           D3D12DDI_HPIPELINESTATE Pipeline) {
   auto *State = recordingList(List);
@@ -6676,6 +6738,31 @@ void APIENTRY setStencil(D3D12DDI_HCOMMANDLIST List, UINT Reference) {
     return;
   // The runtime masks the reference to the stencil width.
   State->Graphics.StencilRef = Reference & 0xff;
+}
+
+// The executor keeps one reference for both faces. Independent references
+// are not implemented, though the runtime reports them for every DDI 0110
+// driver (W4 row A8).
+void APIENTRY setFrontAndBackStencil(D3D12DDI_HCOMMANDLIST List, UINT Front,
+                                     UINT Back) {
+  if (Front != Back) {
+    if (graphicsList(List, false))
+      reportObjectError(List, E_NOTIMPL);
+    return;
+  }
+  setStencil(List, Front);
+}
+
+// The dynamic depth bias and strip cut only apply to pipelines created with
+// the matching dynamic flags, which pipeline creation refuses; the runtime's
+// list initialization reaches these DDIs regardless.
+void APIENTRY setDepthBias(D3D12DDI_HCOMMANDLIST List, FLOAT, FLOAT, FLOAT) {
+  graphicsList(List, true);
+}
+
+void APIENTRY setStripCut(D3D12DDI_HCOMMANDLIST List,
+                          D3D12DDI_INDEX_BUFFER_STRIP_CUT_VALUE) {
+  graphicsList(List, true);
 }
 
 void APIENTRY setIndexBuffer(D3D12DDI_HCOMMANDLIST List,
@@ -8602,8 +8689,8 @@ void APIENTRY bundleWriteBufferImmediate(
 }
 #endif
 
-HRESULT APIENTRY extendedFeatures(D3D12DDI_HDEVICE, UINT32 *Count,
-                                  D3D12DDI_FEATURE_0020 *) {
+HRESULT APIENTRY extendedFeatures(D3D12DDI_HDEVICE, D3D12DDI_FEATURE_0020,
+                                  UINT32 *Count, D3D12DDI_FEATURE_0020 *) {
   if (!Count)
     return E_INVALIDARG;
   *Count = 0;
@@ -8652,7 +8739,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     return E_INVALIDARG;
   switch (Type) {
   case D3D12DDI_TABLE_TYPE_DEVICE_CORE: {
-    D3D12DDI_DEVICE_FUNCS_CORE_0072 Table{};
+    D3D12DDI_DEVICE_FUNCS_CORE_0109 Table{};
 #define WARP_CORE_DDI(Name)                                                    \
   Table.Name = UnsupportedDDI<decltype(Table.Name), Name##Entry>::call;
 #define WARP_LIST_DDI(Name)
@@ -8687,6 +8774,8 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnCreateHullShader = createShader<3>;
     Table.pfnCreateDomainShader = createShader<4>;
     Table.pfnDestroyShader = destroyShader;
+    // Like stock, no implicit shader cache: the runtime skips a null entry.
+    Table.pfnImplicitShaderCacheControl = nullptr;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     Table.pfnCalcPrivateCommandPoolSize = commandPoolSize;
     Table.pfnCreateCommandPool = createCommandPool;
@@ -8763,7 +8852,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
   case D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D: {
     if (TableIndex >= 2)
       return E_INVALIDARG;
-    D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Table{};
+    D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Table{};
 #define WARP_CORE_DDI(Name)
 #define WARP_LIST_DDI(Name)                                                    \
   Table.Name = UnsupportedDDI<decltype(Table.Name), Name##ListEntry>::call;
@@ -8812,6 +8901,9 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnRsSetScissorRects = setScissors;
     Table.pfnOmSetBlendFactor = setBlend;
     Table.pfnOmSetStencilRef = setStencil;
+    Table.pfnOmSetFrontAndBackStencilRef = setFrontAndBackStencil;
+    Table.pfnRSSetDepthBias = setDepthBias;
+    Table.pfnIASetIndexBufferStripCutValue = setStripCut;
     Table.pfnSetSamplePositions = setSamplePositions;
     Table.pfnIASetIndexBuffer = setIndexBuffer;
     Table.pfnIASetVertexBuffers = setVertexBuffers;
@@ -8823,6 +8915,14 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnResolveQueryData = resolveQueries;
     Table.pfnWriteBufferImmediate = writeBufferImmediate;
     Table.pfnExecuteBundle = executeBundle;
+#define WARP_REFUSED_LIST_WORK(Name)                                           \
+  Table.Name = RefusedListWork<decltype(Table.Name), Name##ListEntry>::call;
+#define WARP_REFUSED_LIST_WORK_ENTRIES                                         \
+  WARP_REFUSED_LIST_WORK(pfnDispatchMesh)                                      \
+  WARP_REFUSED_LIST_WORK(pfnBarrier)                                           \
+  WARP_REFUSED_LIST_WORK(pfnSetProgram)                                        \
+  WARP_REFUSED_LIST_WORK(pfnDispatchGraph)
+    WARP_REFUSED_LIST_WORK_ENTRIES
     if (TableIndex == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
       // Bundles log their state and work for replay into the calling list;
       // other DDIs remain explicitly unsupported.
@@ -8834,6 +8934,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
 #undef WARP_LIST_DDI
       Table.pfnCloseCommandList = closeList;
       Table.pfnResetCommandList = resetList;
+      WARP_REFUSED_LIST_WORK_ENTRIES
       Table.pfnSetPipelineState = BundleLogged<setPipeline>::call;
       Table.pfnSetComputeRootSignature = BundleLogged<setComputeRoot>::call;
       Table.pfnSetComputeRootUnorderedAccessView =
@@ -8869,6 +8970,10 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnIaSetTopology = BundleLogged<setTopology>::call;
       Table.pfnOmSetBlendFactor = bundleSetBlend;
       Table.pfnOmSetStencilRef = BundleLogged<setStencil>::call;
+      Table.pfnOmSetFrontAndBackStencilRef =
+          BundleLogged<setFrontAndBackStencil>::call;
+      Table.pfnRSSetDepthBias = setDepthBias;
+      Table.pfnIASetIndexBufferStripCutValue = setStripCut;
       Table.pfnIASetIndexBuffer = bundleSetIndexBuffer;
       Table.pfnIASetVertexBuffers = bundleSetVertexBuffers;
       Table.pfnWriteBufferImmediate = bundleWriteBufferImmediate;
@@ -8880,11 +8985,13 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnSOSetTargets = setStreamOutput;
       Table.pfnOMSetRenderTargets = setRenderTargets;
     }
+#undef WARP_REFUSED_LIST_WORK_ENTRIES
+#undef WARP_REFUSED_LIST_WORK
 #endif
     return publish(Destination, Size, Table, 2);
   }
-  case D3D12DDI_TABLE_TYPE_0020_EXTENDED_FEATURES: {
-    D3D12DDI_EXTENDED_FEATURES_FUNCS_0021 Table{
+  case D3D12DDI_TABLE_TYPE_0096_EXTENDED_FEATURES: {
+    D3D12DDI_EXTENDED_FEATURES_FUNCS_0096 Table{
         extendedFeatures, extendedVersions, enableExtendedFeature,
         extendedCallbacks};
     return publish(Destination, Size, Table, 3);

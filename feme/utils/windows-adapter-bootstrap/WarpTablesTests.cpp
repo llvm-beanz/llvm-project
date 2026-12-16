@@ -30,7 +30,7 @@ int main() {
   State.RTDevice = &State;
   D3D12DDI_HDEVICE Device{};
   Device.pDrvPrivate = &State;
-  D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
+  D3D12DDI_DEVICE_FUNCS_CORE_0109 Core{};
   bool Valid =
       feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
                                           &Core, sizeof(Core), 0) == S_OK;
@@ -42,7 +42,11 @@ int main() {
 #undef WARP_LIST_DDI
       ;
   static_assert(sizeof(Core) == CoreEntries * sizeof(void *));
-#define WARP_CORE_DDI(Name) Valid &= Core.Name != nullptr;
+  // Like stock, ImplicitShaderCacheControl is the one null core entry.
+#define WARP_CORE_DDI(Name)                                                    \
+  Valid &= (Core.Name != nullptr) !=                                           \
+           (static_cast<const void *>(&Core.Name) ==                           \
+            static_cast<const void *>(&Core.pfnImplicitShaderCacheControl));
 #define WARP_LIST_DDI(Name)
 #include "WarpTableEntries.def"
 #undef WARP_CORE_DDI
@@ -83,11 +87,16 @@ int main() {
   Core.pfnCheckFormatSupport(Device, DXGI_FORMAT_UNKNOWN, nullptr);
   Valid &= ErrorCalls == 6 && LastError == E_INVALIDARG;
 
-  D3D12DDI_ROOT_SIGNATURE_0013 RootDesc{};
-  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 RootArgs{};
+  D3D12DDI_ROOT_SIGNATURE_0100 RootDesc{};
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 RootArgs{};
   RootArgs.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
-  RootArgs.pRootSignature_1_1 = &RootDesc;
+  RootArgs.pRootSignature_1_2 = &RootDesc;
   RootArgs.NodeMask = 1;
+  // At DDI 0100 the runtime converts every root signature to version 1.2.
+  UINT RootErrors = ErrorCalls;
+  Valid &= Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs) == 0 &&
+           ErrorCalls == RootErrors + 1 && LastError == E_NOTIMPL;
+  RootArgs.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_2;
   SIZE_T RootSize = Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs);
   if (!RootSize)
     return 1;
@@ -188,11 +197,11 @@ int main() {
                           Core.pfnCreateBlendState, Core.pfnDestroyBlendState,
                           D3D12DDI_HBLENDSTATE{});
   Valid &= CheckImmutable(
-      D3D12DDI_DEPTH_STENCIL_DESC_0025{},
+      D3D12DDI_DEPTH_STENCIL_DESC_0095{},
       Core.pfnCalcPrivateDepthStencilStateSize, Core.pfnCreateDepthStencilState,
       Core.pfnDestroyDepthStencilState, D3D12DDI_HDEPTHSTENCILSTATE{});
   Valid &= CheckImmutable(
-      D3D12DDI_RASTERIZER_DESC_0010{}, Core.pfnCalcPrivateRasterizerStateSize,
+      D3D12DDI_RASTERIZER_DESC_0102{}, Core.pfnCalcPrivateRasterizerStateSize,
       Core.pfnCreateRasterizerState, Core.pfnDestroyRasterizerState,
       D3D12DDI_HRASTERIZERSTATE{});
 
@@ -211,7 +220,7 @@ int main() {
                                                1) == E_INVALIDARG &&
            std::memcmp(&Core, &Original, sizeof(Core)) == 0;
 
-  D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 List{};
+  D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 List{};
   Valid &=
       feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D,
                                           &List, sizeof(List), 0) == S_OK;
@@ -242,16 +251,23 @@ int main() {
            QueueTable.pfnUpdateTileMappings && QueueTable.pfnCopyTileMappings &&
            QueueTable.pfnSignalFence && QueueTable.pfnWaitForFence &&
            !QueueTable.pfnUnused && !QueueTable.pfnUnused2;
-  D3D12DDI_EXTENDED_FEATURES_FUNCS_0021 Extended{};
+  // DDI 0110 uses the type-27 extended-features table; the 0020 table
+  // (type 8) is no longer published.
+  D3D12DDI_EXTENDED_FEATURES_FUNCS_0096 Extended{};
   Valid &= feme::probe::fillWarpPrototypeTable(
                D3D12DDI_TABLE_TYPE_0020_EXTENDED_FEATURES, &Extended,
+               sizeof(D3D12DDI_EXTENDED_FEATURES_FUNCS_0021), 0) == E_NOTIMPL &&
+           !Extended.pfnGetSupportedExtendedFeatures;
+  Valid &= feme::probe::fillWarpPrototypeTable(
+               D3D12DDI_TABLE_TYPE_0096_EXTENDED_FEATURES, &Extended,
                sizeof(Extended), 0) == S_OK;
   UINT Count = 99;
   D3D12DDI_FEATURE_0020 Feature = D3D12DDI_FEATURE_0020_VIDEO;
-  Valid &= Extended.pfnGetSupportedExtendedFeatures(Device, &Count, &Feature) ==
-               S_OK &&
+  Valid &= Extended.pfnGetSupportedExtendedFeatures(
+               Device, D3D12DDI_FEATURE_0020_VIDEO, &Count, &Feature) == S_OK &&
            Count == 0 && Feature == D3D12DDI_FEATURE_0020_VIDEO;
-  Valid &= Extended.pfnGetSupportedExtendedFeatures(Device, nullptr, nullptr) ==
+  Valid &= Extended.pfnGetSupportedExtendedFeatures(
+               Device, D3D12DDI_FEATURE_0020_VIDEO, nullptr, nullptr) ==
            E_INVALIDARG;
   Count = 99;
   Valid &= Extended.pfnGetSupportedExtendedFeatureVersions(

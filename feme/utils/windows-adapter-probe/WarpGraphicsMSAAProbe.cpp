@@ -1973,8 +1973,8 @@ HRESULT exerciseFormatSupport(Context &Ctx) {
       {DXGI_FORMAT_R24_UNORM_X8_TYPELESS, false, false, true, false},
       {DXGI_FORMAT_BC1_UNORM, false, false, false, false},
       // Stock also renders, multisamples and resolves R9G9B9E5_SHAREDEXP, but
-      // the runtime at DDI 0072 withholds those bits from FeMe (WARPRoadmap
-      // W3 cleanup part B, deferred to W7).
+      // the runtime at DDI 0110 still withholds those bits from FeMe
+      // (WARPRoadmap W3 cleanup part B, deferred to W7).
       {DXGI_FORMAT_R8G8_B8G8_UNORM, false, false, false, false},
   };
   HRESULT Result = S_OK;

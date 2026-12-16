@@ -6,14 +6,17 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Two cross-driver comparisons, shared by the owned and stock WARP probes:
+// Three cross-driver comparisons, shared by the owned and stock WARP probes:
 //
 //  - graphics-caps dumps every graphics CheckFeatureSupport answer (the
 //    graphics fields of D3D12_OPTIONS through OPTIONS21, format support and
 //    multisample quality levels for every format) and compares it with the
-//    table captured from stock WARP. The few answers the runtime withholds
-//    from the owned driver at DDI 0072 are listed with the value the owned
-//    driver must see instead.
+//    table captured from stock WARP. The owned driver's deferred answers
+//    are listed with the value the owned driver must see instead.
+//  - ddi-caps checks the public answers derived from the caps the runtime
+//    asks a DDI 0110 driver for against a stock and an owned table, that the
+//    reported sampler-heap limit and root signature 1.2 are honored, and for
+//    the owned driver that it negotiated DDI 0110.
 //  - corpus renders scenes that each combine several pipeline features and
 //    compares a hash of every output with the hash captured from stock WARP.
 //    Setting FEME_GRAPHICS_CORPUS_DUMP to a directory also writes each
@@ -22,8 +25,10 @@
 //===----------------------------------------------------------------------===//
 
 #include <windows.h>
+#include <winternl.h>
 
 #include <d3d12.h>
+#include <d3d12umddi.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -272,28 +277,21 @@ const OwnedOption OwnedOptions[] = {
     // The runtime reports shader stencil references only at feature level
     // 11_1, and FeMe reports 11_0 (W7, F2). The driver sets the DDI cap.
     {"OPTIONS.PSSpecifiedStencilRefSupported", 0},
-    // Fields the runtime takes from DDI revisions after 0072, or does not
-    // query at 0072 at all (W7).
+    // Mesh shaders and sampler feedback (W4 rows E1-E6 and F1-F5).
     {"OPTIONS7.MeshShaderTier", 0},
     {"OPTIONS7.SamplerFeedbackTier", 0},
     {"OPTIONS9.MeshShaderPipelineStatsSupported", 0},
     {"OPTIONS9.MeshShaderSupportsFullRangeRenderTargetArrayIndex", 0},
     {"OPTIONS9.DerivativesInMeshAndAmplificationShadersSupported", 0},
-    {"OPTIONS12.MSPrimitivesPipelineStatisticIncludesCulledPrimitives",
-     NoQuery},
+    // DDI 0110 options FeMe answers as unsupported (OPTIONS_0091 and
+    // _0093, W7; W6 for SM 6.7 writeable MSAA textures).
     {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 0},
     {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 0},
-    {"OPTIONS13.AlphaBlendFactorSupported", 0},
     {"OPTIONS14.WriteableMSAATexturesSupported", 0},
-    {"OPTIONS14.IndependentFrontAndBackStencilRefMaskSupported", 0},
-    {"OPTIONS15.TriangleFanSupported", 0},
-    {"OPTIONS15.DynamicIndexBufferStripCutSupported", 0},
-    {"OPTIONS16.DynamicDepthBiasSupported", 0},
-    {"OPTIONS19.MismatchingOutputDimensionsSupported", 0},
+    // OPTIONS_0102: UAV-only rendering without forced samples is
+    // single-sample (W7).
     {"OPTIONS19.SupportedSampleCountsWithNoOutputs", 1},
-    {"OPTIONS19.PointSamplingAddressesNeverRoundUp", 0},
-    {"OPTIONS19.NarrowQuadrilateralLinesSupported", 0},
-    {"OPTIONS19.AnisoFilterWithPointMipSupported", 0},
+    // OPTIONS_0110: DISPATCH_MESH indirect arguments (W4 row E4).
     {"OPTIONS21.ExecuteIndirectTier", 10},
 };
 const FormatCaps OwnedFormats[] = {
@@ -350,6 +348,304 @@ HRESULT exerciseCaps(ID3D12Device *Device) {
   std::printf("Graphics caps: %zu options and %zu formats match stock WARP "
               "(%u deferred)\n",
               Options.size(), Formats.size(), Deferred);
+  return S_OK;
+}
+
+//===----------------------------------------------------------------------===//
+// ddi-caps
+//===----------------------------------------------------------------------===//
+
+// The public answers that come from the caps the runtime asks a DDI 0110
+// driver for (OPTIONS_0090 through OPTIONS_0110, OPTIONS1_0103 and
+// SHADER_MODEL_6_8_OPTIONS_0110), with stock WARP's answer and the owned
+// driver's, which differs only for a feature it does not implement yet.
+struct DDICap {
+  const char *Name;
+  std::uint64_t Stock, Owned;
+};
+const DDICap DDICaps[] = {
+    // FeMe stays at shader model 6.0 and feature level 11_0 until W4 slice
+    // 2 (SM) and W7 (feature level).
+    {"FEATURE_LEVELS.MaxSupportedFeatureLevel", D3D_FEATURE_LEVEL_12_1,
+     D3D_FEATURE_LEVEL_11_0},
+    {"SHADER_MODEL.HighestShaderModel", D3D_SHADER_MODEL_6_8,
+     D3D_SHADER_MODEL_6_0},
+    {"ROOT_SIGNATURE.HighestVersion", D3D_ROOT_SIGNATURE_VERSION_1_2,
+     D3D_ROOT_SIGNATURE_VERSION_1_2},
+    // Mesh and amplification shaders (W4 E rows), sampler feedback (W4 F
+    // rows), enhanced barriers (W4 B rows) and work graphs (W4 G rows).
+    {"OPTIONS7.MeshShaderTier", D3D12_MESH_SHADER_TIER_1, 0},
+    {"OPTIONS7.SamplerFeedbackTier", D3D12_SAMPLER_FEEDBACK_TIER_1_0, 0},
+    {"OPTIONS12.EnhancedBarriersSupported", 1, 0},
+    {"OPTIONS21.WorkGraphsTier", D3D12_WORK_GRAPHS_TIER_1_0, 0},
+    // OPTIONS_0090: castable formats (W4 row G7).
+    {"OPTIONS12.RelaxedFormatCastingSupported", 1, 0},
+    // OPTIONS_0091 (W7).
+    {"OPTIONS13.UnrestrictedBufferTextureCopyPitchSupported", 1, 0},
+    {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 1, 0},
+    {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 1, 0},
+    {"OPTIONS13.InvertedViewportDepthFlipsZSupported", 0, 0},
+    {"OPTIONS13.AlphaBlendFactorSupported", 1, 1},
+    // OPTIONS_0093: SM 6.7 advanced texture ops and writeable MSAA
+    // textures (W6).
+    {"OPTIONS14.AdvancedTextureOpsSupported", 1, 0},
+    {"OPTIONS14.WriteableMSAATexturesSupported", 1, 0},
+    // Forced on by the runtime at DDI 0110; FeMe refuses the work cleanly
+    // until W4 rows A8 to A12 implement it.
+    {"OPTIONS14.IndependentFrontAndBackStencilRefMaskSupported", 1, 1},
+    {"OPTIONS15.TriangleFanSupported", 1, 1},
+    {"OPTIONS15.DynamicIndexBufferStripCutSupported", 1, 1},
+    {"OPTIONS16.DynamicDepthBiasSupported", 1, 1},
+    {"OPTIONS19.MismatchingOutputDimensionsSupported", 1, 1},
+    {"OPTIONS19.PointSamplingAddressesNeverRoundUp", 1, 1},
+    {"OPTIONS19.NarrowQuadrilateralLinesSupported", 1, 1},
+    {"OPTIONS19.AnisoFilterWithPointMipSupported", 1, 1},
+    {"OPTIONS17.NonNormalizedCoordinateSamplersSupported", 1, 1},
+    // OPTIONS_0102: UAV-only rendering without forced samples is
+    // single-sample (W7). FeMe's descriptor heaps stop at the runtime's
+    // minimums (W7, W2 row a7); stock accepts 2^21 descriptors of each type.
+    {"OPTIONS19.SupportedSampleCountsWithNoOutputs", 0x1f, 1},
+    {"OPTIONS19.MaxSamplerDescriptorHeapSize", 0x200000, 4000},
+    {"OPTIONS19.MaxSamplerDescriptorHeapSizeWithStaticSamplers", 0x200000,
+     4000},
+    {"OPTIONS19.MaxViewDescriptorHeapSize", 0x200000, 1000000},
+    // OPTIONS_0109: neither driver supports creation at a chosen address.
+    {"OPTIONS20.RecreateAtTier", 0, 0},
+    // OPTIONS_0110: DISPATCH_MESH indirect arguments (W4 row E4).
+    {"OPTIONS21.ExecuteIndirectTier", D3D12_EXECUTE_INDIRECT_TIER_1_1,
+     D3D12_EXECUTE_INDIRECT_TIER_1_0},
+    // SHADER_MODEL_6_8_OPTIONS_0110 (W6).
+    {"OPTIONS21.SampleCmpGradientAndBiasSupported", 1, 0},
+    {"OPTIONS21.ExtendedCommandInfoSupported", 1, 0},
+};
+
+std::vector<CapValue> ddiCaps(ID3D12Device *Device) {
+  std::vector<CapValue> Caps;
+  auto Add = [&](bool Queried, const char *Name, std::uint64_t Value) {
+    Caps.push_back({Name, Queried ? Value : NoQuery});
+  };
+#define CAP(Struct, Field) Add(Q, #Struct "." #Field, std::uint64_t(D.Field))
+  {
+    const D3D_FEATURE_LEVEL Levels[] = {
+        D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_12_0,
+        D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_12_2};
+    D3D12_FEATURE_DATA_FEATURE_LEVELS D{UINT(std::size(Levels)), Levels};
+    bool Q = SUCCEEDED(Device->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS,
+                                                   &D, sizeof(D)));
+    CAP(FEATURE_LEVELS, MaxSupportedFeatureLevel);
+  }
+  {
+    D3D12_FEATURE_DATA_SHADER_MODEL D{D3D_HIGHEST_SHADER_MODEL};
+    bool Q = SUCCEEDED(
+        Device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &D, sizeof(D)));
+    Add(Q, "SHADER_MODEL.HighestShaderModel", D.HighestShaderModel);
+  }
+  {
+    D3D12_FEATURE_DATA_ROOT_SIGNATURE D{D3D_ROOT_SIGNATURE_VERSION_1_2};
+    bool Q = SUCCEEDED(Device->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE,
+                                                   &D, sizeof(D)));
+    CAP(ROOT_SIGNATURE, HighestVersion);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS7 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS7, D);
+    CAP(OPTIONS7, MeshShaderTier);
+    CAP(OPTIONS7, SamplerFeedbackTier);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS12 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS12, D);
+    CAP(OPTIONS12, EnhancedBarriersSupported);
+    CAP(OPTIONS12, RelaxedFormatCastingSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS13 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS13, D);
+    CAP(OPTIONS13, UnrestrictedBufferTextureCopyPitchSupported);
+    CAP(OPTIONS13, UnrestrictedVertexElementAlignmentSupported);
+    CAP(OPTIONS13, InvertedViewportHeightFlipsYSupported);
+    CAP(OPTIONS13, InvertedViewportDepthFlipsZSupported);
+    CAP(OPTIONS13, AlphaBlendFactorSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS14 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS14, D);
+    CAP(OPTIONS14, AdvancedTextureOpsSupported);
+    CAP(OPTIONS14, WriteableMSAATexturesSupported);
+    CAP(OPTIONS14, IndependentFrontAndBackStencilRefMaskSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS15 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS15, D);
+    CAP(OPTIONS15, TriangleFanSupported);
+    CAP(OPTIONS15, DynamicIndexBufferStripCutSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS16 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS16, D);
+    CAP(OPTIONS16, DynamicDepthBiasSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS17 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS17, D);
+    CAP(OPTIONS17, NonNormalizedCoordinateSamplersSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS19 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS19, D);
+    CAP(OPTIONS19, MismatchingOutputDimensionsSupported);
+    CAP(OPTIONS19, PointSamplingAddressesNeverRoundUp);
+    CAP(OPTIONS19, NarrowQuadrilateralLinesSupported);
+    CAP(OPTIONS19, AnisoFilterWithPointMipSupported);
+    CAP(OPTIONS19, SupportedSampleCountsWithNoOutputs);
+    CAP(OPTIONS19, MaxSamplerDescriptorHeapSize);
+    CAP(OPTIONS19, MaxSamplerDescriptorHeapSizeWithStaticSamplers);
+    CAP(OPTIONS19, MaxViewDescriptorHeapSize);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS20 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS20, D);
+    CAP(OPTIONS20, RecreateAtTier);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS21 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS21, D);
+    CAP(OPTIONS21, WorkGraphsTier);
+    CAP(OPTIONS21, ExecuteIndirectTier);
+    CAP(OPTIONS21, SampleCmpGradientAndBiasSupported);
+    CAP(OPTIONS21, ExtendedCommandInfoSupported);
+  }
+#undef CAP
+  return Caps;
+}
+
+// The owned driver's negotiated DDI version, from the bootstrap audit.
+HRESULT checkNegotiatedVersion() {
+  using CapacityFn = UINT32(APIENTRY *)();
+  using AuditFn =
+      void(APIENTRY *)(LONG *, LONG *, UINT32 *, LONG *, UINT *, UINT *, LONG *,
+                       LONG *, LONG *, LONG *, LONG *);
+  HMODULE Module = GetModuleHandleW(L"d3d10warp.dll");
+  auto Capacity = Module ? reinterpret_cast<CapacityFn>(GetProcAddress(
+                               Module, "FeMeBootstrapGetAuditCapacity"))
+                         : nullptr;
+  auto Audit = Module ? reinterpret_cast<AuditFn>(
+                            GetProcAddress(Module, "FeMeBootstrapGetAudit"))
+                      : nullptr;
+  if (!Capacity || !Audit)
+    return check("Find bootstrap audit", E_FAIL);
+  UINT32 Size = Capacity();
+  std::vector<LONG> Types(Size), Results(Size);
+  std::vector<UINT32> Sizes(Size);
+  LONG Count = 0, KT = 0, UM = 0, Allocate = 0, Deallocate = 0, SetError = 0;
+  UINT Interface = 0, Version = 0;
+  Audit(&Count, Types.data(), Sizes.data(), Results.data(), &Interface,
+        &Version, &KT, &UM, &Allocate, &Deallocate, &SetError);
+  std::uint64_t Negotiated =
+      (std::uint64_t(Interface) << 32) | std::uint64_t(Version);
+  std::printf("DDI caps: negotiated 0x%016llx\n",
+              static_cast<unsigned long long>(Negotiated));
+  HRESULT Result = S_OK;
+  if (Negotiated != D3D12DDI_SUPPORTED_0110) {
+    std::fprintf(stderr, "Negotiated DDI 0x%016llx, expected 0x%016llx\n",
+                 static_cast<unsigned long long>(Negotiated),
+                 static_cast<unsigned long long>(D3D12DDI_SUPPORTED_0110));
+    Result = E_FAIL;
+  }
+  // Every cap the runtime asks a DDI 0110 driver for is answered. It asks for
+  // SHADER_MODEL_6_8_OPTIONS_0110 only from a shader model 6.8 driver.
+  constexpr D3D12DDICAPS_TYPE Required[] = {
+      D3D12DDICAPS_TYPE_OPTIONS_0090, D3D12DDICAPS_TYPE_OPTIONS_0091,
+      D3D12DDICAPS_TYPE_OPTIONS_0093, D3D12DDICAPS_TYPE_OPTIONS_0102,
+      D3D12DDICAPS_TYPE_OPTIONS_0109, D3D12DDICAPS_TYPE_OPTIONS_0110,
+      D3D12DDICAPS_TYPE_OPTIONS1_0103};
+  UINT32 Logged = Count <= 0 ? 0 : std::min(UINT32(Count), Size);
+  for (D3D12DDICAPS_TYPE Type : Required) {
+    bool Answered = false;
+    for (UINT32 I = 0; I < Logged; ++I)
+      Answered |= Types[I] == LONG(Type) && SUCCEEDED(Results[I]);
+    if (!Answered) {
+      std::fprintf(stderr, "DDI cap type %d was not answered\n", int(Type));
+      Result = E_FAIL;
+    }
+  }
+  return Result;
+}
+
+// Sampler heaps are accepted up to the reported size and refused past it,
+// and a version 1.2 root signature is accepted.
+HRESULT checkDDILimits(ID3D12Device *Device, UINT MaxSamplers) {
+  D3D12_DESCRIPTOR_HEAP_DESC Desc{D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
+                                  MaxSamplers,
+                                  D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  ComPtr<ID3D12DescriptorHeap> Heap;
+  HRESULT Result =
+      check("Create largest sampler heap",
+            Device->CreateDescriptorHeap(&Desc, IID_PPV_ARGS(&Heap)));
+  if (FAILED(Result))
+    return Result;
+  ++Desc.NumDescriptors;
+  ComPtr<ID3D12DescriptorHeap> Oversized;
+  if (SUCCEEDED(
+          Device->CreateDescriptorHeap(&Desc, IID_PPV_ARGS(&Oversized)))) {
+    std::fprintf(stderr, "A %u-descriptor sampler heap was accepted\n",
+                 Desc.NumDescriptors);
+    return E_FAIL;
+  }
+
+  D3D12_STATIC_SAMPLER_DESC1 Sampler{};
+  Sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+  Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
+      D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+  Sampler.MaxLOD = D3D12_FLOAT32_MAX;
+  Sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+  D3D12_VERSIONED_ROOT_SIGNATURE_DESC Root{};
+  Root.Version = D3D_ROOT_SIGNATURE_VERSION_1_2;
+  Root.Desc_1_2.NumStaticSamplers = 1;
+  Root.Desc_1_2.pStaticSamplers = &Sampler;
+  ComPtr<ID3DBlob> Blob, Error;
+  Result = check("Serialize 1.2 root",
+                 D3D12SerializeVersionedRootSignature(&Root, &Blob, &Error));
+  ComPtr<ID3D12RootSignature> Signature;
+  if (SUCCEEDED(Result))
+    Result = check("Create 1.2 root",
+                   Device->CreateRootSignature(0, Blob->GetBufferPointer(),
+                                               Blob->GetBufferSize(),
+                                               IID_PPV_ARGS(&Signature)));
+  if (SUCCEEDED(Result))
+    Result = check("Device health", Device->GetDeviceRemovedReason());
+  return Result;
+}
+
+HRESULT exerciseDDICaps(ID3D12Device *Device) {
+  bool Owned = ownedDriver();
+  HRESULT Result = S_OK;
+  if (Owned)
+    Result = checkNegotiatedVersion();
+  std::vector<CapValue> Caps = ddiCaps(Device);
+  UINT MaxSamplers = 0;
+  for (const CapValue &Got : Caps) {
+    const DDICap *Want = nullptr;
+    for (const DDICap &C : DDICaps)
+      if (Got.Name == C.Name)
+        Want = &C;
+    std::uint64_t Expected =
+        Want ? (Owned ? Want->Owned : Want->Stock) : NoQuery - 1;
+    if (Got.Name == "OPTIONS19.MaxSamplerDescriptorHeapSize")
+      MaxSamplers = UINT(Got.Value);
+    if (Got.Value != Expected) {
+      std::fprintf(stderr, "DDI cap %s: got 0x%llx, expected 0x%llx\n",
+                   Got.Name.c_str(), static_cast<unsigned long long>(Got.Value),
+                   static_cast<unsigned long long>(Expected));
+      Result = E_FAIL;
+    }
+  }
+  if (SUCCEEDED(Result))
+    Result = checkDDILimits(Device, MaxSamplers);
+  if (FAILED(Result))
+    return check("DDI caps", Result);
+  std::printf("DDI caps: %zu DDI 0110 answers match the %s table\n",
+              Caps.size(), Owned ? "owned" : "stock");
   return S_OK;
 }
 
@@ -1632,13 +1928,17 @@ HRESULT exerciseCorpus(Context &Ctx) {
 } // namespace
 
 bool isGraphicsCorpusMode(const wchar_t *Mode) {
-  return std::wcscmp(Mode, L"caps") == 0 || std::wcscmp(Mode, L"corpus") == 0;
+  return std::wcscmp(Mode, L"caps") == 0 ||
+         std::wcscmp(Mode, L"ddi-caps") == 0 ||
+         std::wcscmp(Mode, L"corpus") == 0;
 }
 
 HRESULT exerciseGraphicsCorpus(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                                const wchar_t *Mode, const wchar_t *Prefix) {
   if (std::wcscmp(Mode, L"caps") == 0)
     return exerciseCaps(Device);
+  if (std::wcscmp(Mode, L"ddi-caps") == 0)
+    return exerciseDDICaps(Device);
   Context Ctx;
   Ctx.Device = Device;
   Ctx.Queue = Queue;

@@ -415,7 +415,7 @@ add_library(${WARP_DEVICE_CONTEXT_VARIANT}-shim SHARED
   ../windows-adapter-bootstrap/WarpHeap.cpp
   ../windows-adapter-bootstrap/WarpMemoryBudget.cpp)
 target_compile_definitions(${WARP_DEVICE_CONTEXT_VARIANT}-shim PRIVATE
-  FEME_BOOTSTRAP_PINNED_VERSION=D3D12DDI_SUPPORTED_0072
+  FEME_BOOTSTRAP_PINNED_VERSION=D3D12DDI_SUPPORTED_0110
   FEME_BOOTSTRAP_PROBE_WARP_PRIVATE_INFO=1
   FEME_BOOTSTRAP_PROBE_WARP_DEVICE_CONTEXT=1)
 set_target_properties(${WARP_DEVICE_CONTEXT_VARIANT}-shim PROPERTIES
@@ -448,7 +448,7 @@ add_library(warp-prototype-shim SHARED
   ../windows-adapter-bootstrap/WarpMemoryBudget.cpp
   ../windows-adapter-bootstrap/WarpTables.cpp)
 target_compile_definitions(warp-prototype-shim PRIVATE
-  FEME_BOOTSTRAP_PINNED_VERSION=D3D12DDI_SUPPORTED_0072
+  FEME_BOOTSTRAP_PINNED_VERSION=D3D12DDI_SUPPORTED_0110
   FEME_BOOTSTRAP_PROBE_WARP_PRIVATE_INFO=1
   FEME_BOOTSTRAP_PROBE_WARP_DEVICE_CONTEXT=1
   FEME_BOOTSTRAP_WARP_PROTOTYPE=1)
@@ -543,7 +543,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../../lib/Image/SubresourceLayout.cpp)
   target_include_directories(warp-compiler-shim PRIVATE ../../include)
   target_compile_definitions(warp-compiler-shim PRIVATE
-    FEME_BOOTSTRAP_PINNED_VERSION=D3D12DDI_SUPPORTED_0072
+    FEME_BOOTSTRAP_PINNED_VERSION=D3D12DDI_SUPPORTED_0110
     FEME_BOOTSTRAP_PROBE_WARP_PRIVATE_INFO=1
     FEME_BOOTSTRAP_PROBE_WARP_DEVICE_CONTEXT=1
     FEME_BOOTSTRAP_WARP_PROTOTYPE=1 FEME_BOOTSTRAP_WARP_COMPILER=1)
@@ -795,12 +795,12 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-format-support
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
-      --required "Format support: 79 formats, 52 round trips PASS"
+      --required "Format support: 80 formats, 53 round trips PASS"
       "$<TARGET_FILE:warp-compiler-harness>" --format-support)
   feme_add_probe_test(NAME os-routed-warp-compiler-reference-format-support
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
-      --required "Format support: 79 formats, 52 round trips PASS"
+      --required "Format support: 80 formats, 53 round trips PASS"
       "$<TARGET_FILE:warp-compiler-harness>" --reference-format-support)
   foreach(owner IN ITEMS owned reference)
     set(mode "")
@@ -1688,9 +1688,11 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         InstanceVS TableVS FullVS TablePS)
     endforeach()
     # caps compares every graphics CheckFeatureSupport answer with stock WARP;
-    # corpus renders combined-feature scenes and compares them with stock
-    # golden hashes.
+    # ddi-caps checks the answers derived from the DDI 0110 caps, and for the
+    # owned driver the negotiated version; corpus renders combined-feature
+    # scenes and compares them with stock golden hashes.
     set(graphics_pipeline_caps_entries)
+    set(graphics_pipeline_ddi-caps_entries)
     set(graphics_pipeline_corpus_source GraphicsCorpus.hlsl)
     set(graphics_pipeline_corpus_entries MeshVS MeshPS ColorVS ColorPS FlatPS
       TintPS FullVS PointVS SpriteGS SpritePS PatchVS QuadHS QuadDS WirePS
@@ -1700,7 +1702,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         ${graphics_raster_modes} ${graphics_msaa_modes}
         ${graphics_geometry_modes} ${graphics_tessellation_modes}
         ${graphics_query_modes} ${graphics_indirect_modes}
-        ${graphics_cache_modes} ${graphics_input_modes} caps corpus)
+        ${graphics_cache_modes} ${graphics_input_modes} caps ddi-caps corpus)
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")

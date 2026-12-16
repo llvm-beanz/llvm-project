@@ -1980,10 +1980,9 @@ HRESULT formatCase(Context &Ctx, const FormatInfo &F, bool &Skipped) {
   constexpr UINT W = 4, H = 2;
   Skipped = false;
   if (!reportsRenderTarget(Ctx.Device, F.Format)) {
-    // The runtime withholds these from the owned driver (see the
+    // The runtime withholds this from the owned driver (see the
     // format-support probe).
-    if (F.Format == DXGI_FORMAT_R9G9B9E5_SHAREDEXP ||
-        F.Format == DXGI_FORMAT_A4B4G4R4_UNORM) {
+    if (F.Format == DXGI_FORMAT_R9G9B9E5_SHAREDEXP) {
       Skipped = true;
       return S_OK;
     }

@@ -12860,18 +12860,20 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
                 static_cast<unsigned long>(Results[I]));
   constexpr D3D12DDICAPS_TYPE Required[] = {
       D3D12DDICAPS_TYPE_0081_3DPIPELINESUPPORT1,
-      D3D12DDICAPS_TYPE_D3D12_OPTIONS,
-      D3D12DDICAPS_TYPE_SHADER,
-      D3D12DDICAPS_TYPE_0011_SHADER_MODELS,
-      D3D12DDICAPS_TYPE_ARCHITECTURE_INFO,
+      D3D12DDICAPS_TYPE_D3D12_OPTIONS, D3D12DDICAPS_TYPE_SHADER,
+      D3D12DDICAPS_TYPE_0011_SHADER_MODELS, D3D12DDICAPS_TYPE_ARCHITECTURE_INFO,
       D3D12DDICAPS_TYPE_0023_UMD_BASED_COMMAND_QUEUE_PRIORITY,
       D3D12DDICAPS_TYPE_0050_HARDWARE_SCHEDULING_CAPS,
       D3D12DDICAPS_TYPE_0022_TEXTURE_LAYOUT,
       D3D12DDICAPS_TYPE_MEMORY_ARCHITECTURE,
       D3D12DDICAPS_TYPE_TEXTURE_LAYOUT_SETS,
-      D3D12DDICAPS_TYPE_0022_CPU_PAGE_TABLE_FALSE_POSITIVES};
+      D3D12DDICAPS_TYPE_0022_CPU_PAGE_TABLE_FALSE_POSITIVES,
+      // Queried only once the runtime negotiates DDI 0110.
+      D3D12DDICAPS_TYPE_OPTIONS_0090, D3D12DDICAPS_TYPE_OPTIONS_0091,
+      D3D12DDICAPS_TYPE_OPTIONS_0093, D3D12DDICAPS_TYPE_OPTIONS_0102,
+      D3D12DDICAPS_TYPE_OPTIONS_0109, D3D12DDICAPS_TYPE_OPTIONS_0110};
   bool Valid = ((static_cast<UINT64>(Interface) << 32) | Version) ==
-                   D3D12DDI_SUPPORTED_0072 &&
+                   D3D12DDI_SUPPORTED_0110 &&
                KT && UM && SetError && Count > 0 &&
                static_cast<UINT32>(Count) <= Size;
   for (auto Type : Required) {
@@ -14793,6 +14795,14 @@ constexpr FormatCase FormatCases[] = {
      FormatKind::Unorm,
      2,
      {{8, 4}, {4, 4}, {0, 4}, {12, 4}},
+     true,
+     true,
+     true},
+    {"A4B4G4R4_UNORM",
+     DXGI_FORMAT_A4B4G4R4_UNORM,
+     FormatKind::Unorm,
+     2,
+     {{12, 4}, {8, 4}, {4, 4}, {0, 4}},
      true,
      true,
      true}};
@@ -20576,10 +20586,10 @@ int wmain(int Argc, wchar_t **Argv) {
                   "fill=%ld create=%ld close=%ld destroy=%ld\n",
                   Open, Size, Versions, Caps, Optional, Fill, Create, Close,
                   Destroy);
-      ValidRejection &= Open == 1 && Size == 1 && Versions == 2 && Caps == 14 &&
+      ValidRejection &= Open == 1 && Size == 1 && Versions == 2 && Caps == 22 &&
                         Optional == 1 && Fill == 5 && Create == 1 &&
                         Close == 1 && Destroy == 1;
-      ValidOwned &= Open == 1 && Size == 1 && Versions == 2 && Caps == 16 &&
+      ValidOwned &= Open == 1 && Size == 1 && Versions == 2 && Caps == 24 &&
                     Optional == 1 && Fill == 5 && Create == 1 && Close == 1 &&
                     Destroy == 1;
     } else {

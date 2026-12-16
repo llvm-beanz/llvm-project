@@ -1356,7 +1356,7 @@ int wmain(int Argc, wchar_t **Argv) {
            !DeviceProbe.FillTableAttempted ||
            DeviceProbe.FillTableType != D3D12DDI_TABLE_TYPE_DEVICE_CORE ||
            DeviceProbe.FillTableSize !=
-               sizeof(D3D12DDI_DEVICE_FUNCS_CORE_0072) ||
+               sizeof(D3D12DDI_DEVICE_FUNCS_CORE_0109) ||
            DeviceProbe.FillTableResult != E_NOTIMPL ||
            !DeviceProbe.PagingQueueDestroyAttempted ||
            !DeviceProbe.PagingQueueDestroyReturned ||

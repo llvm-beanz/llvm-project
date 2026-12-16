@@ -428,7 +428,7 @@ HRESULT probeWarpBufferHeap(D3D12DDI_HDEVICE Device) {
   Probe.HeapAttempted = true;
   Probe.HeapCreateResult = E_OUTOFMEMORY;
   Probe.HeapMapResult = E_NOTIMPL;
-  D3D12DDI_DEVICE_FUNCS_CORE_0072 Table{};
+  D3D12DDI_DEVICE_FUNCS_CORE_0109 Table{};
   feme::probe::populateWarpHeapDDIs(Table);
   D3D12DDIARG_CREATEHEAP_0001 HeapArgs{};
   HeapArgs.ByteSize = 65536;
@@ -438,7 +438,7 @@ HRESULT probeWarpBufferHeap(D3D12DDI_HDEVICE Device) {
   HeapArgs.Flags = D3D12DDI_HEAP_FLAG_BUFFERS;
   HeapArgs.CreationNodeMask = 1;
   HeapArgs.VisibleNodeMask = 1;
-  D3D12DDIARG_CREATERESOURCE_0003 ResourceArgs{};
+  D3D12DDIARG_CREATERESOURCE_0109 ResourceArgs{};
   ResourceArgs.ResourceType = D3D12DDI_RT_BUFFER;
   ResourceArgs.Width = 4097;
   ResourceArgs.Height = 1;
@@ -1455,8 +1455,56 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     }
     return RecordResult(S_OK);
   }
-  if (Args->Type == D3D12DDICAPS_TYPE_0081_3DPIPELINESUPPORT1 && Args->pData &&
-      Args->DataSize >= sizeof(D3D12DDI_3DPIPELINESUPPORT1_DATA_0081)) {
+  // The per-revision options the runtime queries at DDI 0110. Like stock, a
+  // size mismatch is E_UNEXPECTED; fields FeMe does not implement are zero.
+  auto Options = [&](auto Value) {
+    if (!Args->pData || Args->DataSize != sizeof(Value))
+      return RecordResult(E_UNEXPECTED);
+    std::memcpy(Args->pData, &Value, sizeof(Value));
+    return RecordResult(S_OK);
+  };
+  switch (Args->Type) {
+  case D3D12DDICAPS_TYPE_OPTIONS_0090:
+    // Castable formats are refused at resource creation.
+    return Options(D3D12DDI_OPTIONS_DATA_0090{});
+  case D3D12DDICAPS_TYPE_OPTIONS_0091:
+    return Options(D3D12DDI_OPTIONS_DATA_0091{});
+  case D3D12DDICAPS_TYPE_OPTIONS_0093:
+    return Options(D3D12DDI_OPTIONS_DATA_0093{});
+  case D3D12DDICAPS_TYPE_OPTIONS_0102: {
+    // Single-sample rendering without outputs, and the heap sizes
+    // descriptor-heap creation enforces. Static samplers are baked into root
+    // signatures and use no sampler-heap space.
+    D3D12DDI_OPTIONS_DATA_0102 Value{};
+    Value.SupportedSampleCountsWithNoOutputs = 1;
+    Value.MaxSamplerDescriptorHeapSize = 4000;
+    Value.MaxSamplerDescriptorHeapSizeWithStaticSamplers = 4000;
+    Value.MaxViewDescriptorHeapSize = 1000000;
+    return Options(Value);
+  }
+  case D3D12DDICAPS_TYPE_OPTIONS_0109:
+    // Creation at a chosen virtual address is refused.
+    return Options(D3D12DDI_OPTIONS_DATA_0109{});
+  case D3D12DDICAPS_TYPE_OPTIONS_0110: {
+    D3D12DDI_OPTIONS_DATA_0110 Value{};
+    Value.ExecuteIndirectTier = D3D12DDI_EXECUTE_INDIRECT_TIER_1_0;
+    return Options(Value);
+  }
+  case D3D12DDICAPS_TYPE_OPTIONS1_0103:
+    return Options(D3D12DDI_OPTIONS1_DATA_0103{});
+  case D3D12DDICAPS_TYPE_SHADER_MODEL_6_8_OPTIONS_0110:
+    return Options(D3D12DDI_SHADER_MODEL_6_8_OPTIONS_0110{});
+  // Stock answers neither; its fallback is E_UNEXPECTED.
+  case D3D12DDICAPS_TYPE_OPTIONS_0098:
+  case D3D12DDICAPS_TYPE_OPTIONS_0101:
+    return RecordResult(E_UNEXPECTED);
+  default:
+    break;
+  }
+  if (Args->Type == D3D12DDICAPS_TYPE_0081_3DPIPELINESUPPORT1) {
+    if (!Args->pData ||
+        Args->DataSize != sizeof(D3D12DDI_3DPIPELINESUPPORT1_DATA_0081))
+      return RecordResult(E_UNEXPECTED);
     auto *Data =
         static_cast<D3D12DDI_3DPIPELINESUPPORT1_DATA_0081 *>(Args->pData);
     Data->MaximumDriverSupportedFeatureLevel =

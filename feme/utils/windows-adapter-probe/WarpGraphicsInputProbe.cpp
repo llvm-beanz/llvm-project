@@ -553,9 +553,7 @@ HRESULT formatSupportCase(Context &Ctx,
         std::any_of(Formats.begin(), Formats.end(), [&](const VertexFormat &F) {
           return F.Format == DXGI_FORMAT(Format);
         });
-    // The runtime withholds every A4B4G4R4 driver bit beyond sampling from
-    // the owned driver (a DDI-version gate, see W2 b5), so it may be clear.
-    if (Got != Want && !(Format == DXGI_FORMAT_A4B4G4R4_UNORM && !Got)) {
+    if (Got != Want) {
       std::fprintf(stderr, "format %u: IA_VERTEX_BUFFER got %d want %d\n",
                    Format, int(Got), int(Want));
       Result = E_FAIL;
@@ -632,8 +630,8 @@ HRESULT exerciseVertexFormats(Context &Ctx) {
     if (FAILED(Ctx.Device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT,
                                                &Support, sizeof(Support))) ||
         !(Support.Support1 & D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER)) {
-      // Only the gated A4B4G4R4 gets here; the runtime rejects its layouts.
-      std::printf("Graphics vertex-formats %s SKIP (not reported)\n", F.Name);
+      std::fprintf(stderr, "vertex-formats %s: not reported\n", F.Name);
+      Result = E_FAIL;
       continue;
     }
     if (FAILED(formatCase(Ctx, Root.Get(), F)))

@@ -685,7 +685,7 @@ bool validation() {
   for (auto State :
        {D3D12DDI_RESOURCE_STATE_COPY_DEST | D3D12DDI_RESOURCE_STATE_COPY_SOURCE,
         D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS,
-        static_cast<D3D12DDI_RESOURCE_STATES>(0x80000000u)}) {
+        static_cast<D3D12DDI_RESOURCE_STATES>(0x00008000u)}) {
     F.ResourceArgs.InitialResourceState = State;
     Valid &= check(F.create() == E_INVALIDARG,
                    "reject invalid initial resource state");
@@ -1789,12 +1789,68 @@ bool memoryAdmission() {
   return Valid;
 }
 
+// The DDI 0109 entries adapt the enhanced-barrier resource layout to the
+// legacy state machine and refuse what that machine cannot represent.
+bool layout0109() {
+  Fixture F;
+  D3D12DDI_DEVICE_FUNCS_CORE_0109 Table{};
+  feme::probe::populateWarpHeapDDIs(Table);
+  D3D12DDIARG_CREATERESOURCE_0109 Args{};
+  Args.ResourceType = D3D12DDI_RT_BUFFER;
+  Args.Width = 4097;
+  Args.Height = 1;
+  Args.DepthOrArraySize = 1;
+  Args.MipLevels = 1;
+  Args.SampleDesc.Count = 1;
+  Args.Layout = D3D12DDI_TL_ROW_MAJOR;
+  auto Create = [&] {
+    Fixture::CallbackScope Scope(F);
+    HRESULT Result = Table.pfnCreateHeapAndResource(
+        F.Device, &F.HeapArgs, F.Heap, F.RuntimeResource, &Args, nullptr, {},
+        F.Resource);
+    if (Result == S_OK)
+      Table.pfnDestroyHeapAndResource(F.Device, F.Heap, F.Resource);
+    return Result;
+  };
+  bool Valid = true;
+  for (auto Layout :
+       {D3D12DDI_BARRIER_LAYOUT_UNDEFINED, D3D12DDI_BARRIER_LAYOUT_COMMON,
+        D3D12DDI_BARRIER_LAYOUT_GENERIC_READ}) {
+    Args.InitialBarrierLayout = Layout;
+    Valid &= check(Create() == S_OK, "0109 buffer layout maps to a state");
+  }
+  UINT Allocations = F.Errors.Allocations;
+  Args.InitialBarrierLayout = D3D12DDI_BARRIER_LAYOUT_VIDEO_DECODE_READ;
+  Valid &= check(Create() == E_NOTIMPL, "0109 refuses video layouts");
+  Args.InitialBarrierLayout = static_cast<D3D12DDI_BARRIER_LAYOUT>(0x7fff);
+  Valid &= check(Create() == E_INVALIDARG, "0109 rejects unknown layouts");
+  Args.InitialBarrierLayout = D3D12DDI_BARRIER_LAYOUT_UNDEFINED;
+  DXGI_FORMAT Castable = DXGI_FORMAT_R32_FLOAT;
+  Args.NumCastableFormats = 1;
+  Args.pCastableFormats = &Castable;
+  Valid &= check(Create() == E_NOTIMPL, "0109 refuses castable formats");
+  UINT Errors = F.Errors.Calls;
+  D3D12DDI_HEAP_AND_RESOURCE_SIZES Sizes{1, 1};
+  {
+    Fixture::CallbackScope Scope(F);
+    Sizes = Table.pfnCalcPrivateHeapAndResourceSizes(F.Device, &F.HeapArgs,
+                                                     &Args, {});
+  }
+  Valid &=
+      check(!Sizes.Heap && !Sizes.Resource && F.Errors.Calls == Errors + 1 &&
+                F.Errors.Result == E_NOTIMPL,
+            "0109 size query reports refused descriptions");
+  Valid &= check(F.Errors.Allocations == Allocations,
+                 "0109 refusals allocate nothing");
+  return Valid;
+}
+
 bool runHeapScenario(const wchar_t *Name) {
   bool Passed = false;
   if (std::wcscmp(Name, L"lifecycle") == 0)
     Passed = lifecycle();
   else if (std::wcscmp(Name, L"validation") == 0)
-    Passed = validation() && stateHistory();
+    Passed = validation() && stateHistory() && layout0109();
   else if (std::wcscmp(Name, L"residency") == 0)
     Passed = residency() && removalCallbacks() && removedResourceOperations();
   else if (std::wcscmp(Name, L"placement") == 0)
@@ -1826,7 +1882,7 @@ void APIENTRY setRangeListError(D3D12DDI_HRTCOMMANDLIST List, HRESULT Result) {
 #ifdef FEME_WARP_HEAP_TEST_LIBRARY
 bool removedObjectCreation() {
   Fixture F;
-  D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
+  D3D12DDI_DEVICE_FUNCS_CORE_0109 Core{};
   if (!check(
           feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
                                               &Core, sizeof(Core), 0) == S_OK,
@@ -1859,10 +1915,10 @@ bool removedObjectCreation() {
     return Valid;
   };
   F.State.QueueRemovalResult = DXGI_ERROR_DEVICE_RESET;
-  D3D12DDI_ROOT_SIGNATURE_0013 RootDesc{};
-  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 Root{};
-  Root.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
-  Root.pRootSignature_1_1 = &RootDesc;
+  D3D12DDI_ROOT_SIGNATURE_0100 RootDesc{};
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 Root{};
+  Root.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_2;
+  Root.pRootSignature_1_2 = &RootDesc;
   Root.NodeMask = 1;
   bool Valid =
       check(Probe(Root, Core.pfnCalcPrivateRootSignatureSize,
@@ -1918,8 +1974,8 @@ bool removedObjectCreation() {
 
 template <typename Record>
 bool withRecordingList(Fixture &F, Record RecordCommands) {
-  D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
-  D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
+  D3D12DDI_DEVICE_FUNCS_CORE_0109 Core{};
+  D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Lists{};
   if (!check(
           feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
                                               &Core, sizeof(Core), 0) == S_OK &&
@@ -2035,7 +2091,7 @@ bool recordTextureBarrierRanges(Fixture &F, UINT Count,
     for (auto State : {D3D12DDI_RESOURCE_STATE_COPY_DEST |
                            D3D12DDI_RESOURCE_STATE_COPY_SOURCE,
                        D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS,
-                       static_cast<D3D12DDI_RESOURCE_STATES>(0x80000000u)}) {
+                       static_cast<D3D12DDI_RESOURCE_STATES>(0x00008000u)}) {
       Barrier.Transition.StateAfter = State;
       F.Errors.Result = S_OK;
       Lists.pfnResourceBarrier(List, 1, &Barrier);
