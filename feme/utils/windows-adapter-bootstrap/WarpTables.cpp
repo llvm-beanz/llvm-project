@@ -1554,6 +1554,10 @@ void createShaderObject(
       PatchInfo.Phase = 1;
       Result = Compile(&Input.PatchConstant, &PatchInfo);
     }
+    // The runtime turns any other shader or pipeline creation error into
+    // device removal, so a refused feature reports E_OUTOFMEMORY.
+    if (Result == DXGI_ERROR_UNSUPPORTED)
+      Result = E_OUTOFMEMORY;
     if (FAILED(Result)) {
       if (Input.Compiled)
         FeMeWarpDestroyCompiledShader(Input.Compiled);

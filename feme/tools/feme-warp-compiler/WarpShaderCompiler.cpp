@@ -60,6 +60,8 @@ using namespace feme::warp;
 namespace {
 constexpr std::int32_t InvalidArgument = static_cast<std::int32_t>(0x80070057u);
 constexpr std::int32_t CompileFailure = static_cast<std::int32_t>(0x80004005u);
+// DXGI_ERROR_UNSUPPORTED: a valid program using a feature FeMe refuses.
+constexpr std::int32_t Unsupported = static_cast<std::int32_t>(0x887A0004u);
 constexpr std::int32_t OutOfMemory = static_cast<std::int32_t>(0x8007000eu);
 
 struct StageAllocationState
@@ -558,6 +560,29 @@ std::int32_t feme::warp::compileDXILProgram(
     llvm::errs()
         << "FeMe WARP DXIL compiler: program/metadata stage mismatch\n";
     return InvalidArgument;
+  }
+  // Sampler feedback, inline ray tracing and ray-tracing operations belong to
+  // later milestones. Refuse them before they reach the CPU target so that
+  // pipeline creation fails cleanly.
+  for (const llvm::Function &F : Module->getLLVMModule()) {
+    llvm::StringRef Name = F.getName();
+    if (!Name.consume_front("dx.op."))
+      continue;
+    constexpr llvm::StringLiteral Refused[] = {"writeSamplerFeedback",
+                                               "allocateRayQuery",
+                                               "rayQuery_",
+                                               "traceRay",
+                                               "reportHit",
+                                               "callShader",
+                                               "acceptHitAndEndSearch",
+                                               "ignoreHit"};
+    if (llvm::any_of(Refused, [&](llvm::StringRef Prefix) {
+          return Name.starts_with(Prefix);
+        })) {
+      llvm::errs() << "FeMe WARP DXIL compiler: unsupported operation '"
+                   << F.getName() << "'\n";
+      return Unsupported;
+    }
   }
   return compileStage(Context, std::move(*Module),
                       KindStages[Header.ShaderKind], Compiled, Info,
