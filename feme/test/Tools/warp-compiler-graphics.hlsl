@@ -7,6 +7,9 @@
 // RUN: %dxil_dxc -T ps_6_0 -E PSMain -Fo %t.ps.dxil %s
 // RUN: feme-warp-compiler-test %t.vs.dxil --dxil-graphics %t.ps.dxil | FileCheck %s
 // RUN: feme-warp-compiler-test %t.ps.dxil --dxil | FileCheck %s --check-prefix=PIXEL
+// RUN: %dxil_dxc -T vs_6_5 -E VSMain -Fo %t.vs65.dxil %s
+// RUN: %dxil_dxc -T ps_6_5 -E PSMain -Fo %t.ps65.dxil %s
+// RUN: feme-warp-compiler-test %t.vs65.dxil --dxil-graphics %t.ps65.dxil | FileCheck %s
 
 // CHECK: pixel stage=4
 // CHECK: graphics draw passed

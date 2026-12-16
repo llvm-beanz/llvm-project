@@ -120,10 +120,11 @@ feme::SignatureSystemValue getSystemValue(DXILSemanticKind Kind) {
     return feme::SignatureSystemValue::OutputControlPointID;
   case DXILSemanticKind::DomainLocation:
     return feme::SignatureSystemValue::DomainLocation;
+  case DXILSemanticKind::Barycentrics:
+    return feme::SignatureSystemValue::Barycentrics;
   case DXILSemanticKind::Arbitrary:
   case DXILSemanticKind::InnerCoverage:
   case DXILSemanticKind::Target:
-  case DXILSemanticKind::Barycentrics:
   case DXILSemanticKind::ShadingRate:
   case DXILSemanticKind::CullPrimitive:
     return feme::SignatureSystemValue::None;

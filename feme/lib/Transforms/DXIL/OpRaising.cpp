@@ -1094,7 +1094,13 @@ bool raiseCall(CallInst &CI, const RaisableOp &RaiseAs) {
   // ThreadId, IsNan's i1 result).
   if (isa<FPMathOperator>(NewCall) && isa<FPMathOperator>(CI))
     NewCall->copyFastMathFlags(&CI);
-  CI.replaceAllUsesWith(NewCall);
+  Value *Result = NewCall;
+  // `llvm.ctpop` returns its operand type, while DXIL `CountBits` on a
+  // 64-bit (or 16-bit) operand always returns i32.
+  if (Result->getType() != CI.getType() && Result->getType()->isIntegerTy() &&
+      CI.getType()->isIntegerTy())
+    Result = Builder.CreateZExtOrTrunc(Result, CI.getType());
+  CI.replaceAllUsesWith(Result);
   CI.eraseFromParent();
   return true;
 }
@@ -2283,6 +2289,18 @@ Value *normalizeRawBufferCoordinate(TargetExtType *HandleTy, Value *Coord) {
   return Coord;
 }
 
+/// The raw-buffer coordinates of the element \p Bytes past (\p Coord0,
+/// \p Coord1): a raw buffer's byte offset is `Coord0`, a structured
+/// buffer's in-element byte offset is `Coord1`.
+std::pair<Value *, Value *>
+offsetRawBufferCoordinates(IRBuilder<> &Builder, TargetExtType *HandleTy,
+                           Value *Coord0, Value *Coord1, unsigned Bytes) {
+  if (cast<dxil::RawBufferExtType>(HandleTy)->isStructured())
+    return {Coord0, Builder.CreateAdd(Coord1, Builder.getInt32(Bytes))};
+  return {Builder.CreateAdd(Coord0, Builder.getInt32(Bytes)),
+          PoisonValue::get(Coord1->getType())};
+}
+
 /// Raises a `dx.op.rawBufferStore` (opcode 140), or a legacy
 /// `dx.op.bufferStore` (opcode 69), on an already-raised raw/structured
 /// buffer handle into `llvm.dx.resource.store.rawbuffer`.
@@ -2312,8 +2330,14 @@ bool raiseRawBufferStore(CallInst &CI, bool Legacy) {
     return false;
 
   Type *ElemTy = CI.getArgOperand(4)->getType();
-  if (Width > 1 && !ElemTy->isIntegerTy(32) && !ElemTy->isFloatTy())
-    return false;
+  unsigned ElemBits = ElemTy->getScalarSizeInBits();
+  bool SplitWide = false;
+  if (Width > 1 && !ElemTy->isIntegerTy(32) && !ElemTy->isFloatTy()) {
+    if (ElemBits == 64 && Width > 2)
+      SplitWide = true;
+    else if (ElemBits != 16 && ElemBits != 64)
+      return false;
+  }
   SmallVector<Value *, 4> Components;
   for (unsigned I = 0; I != Width; ++I) {
     Value *Component = CI.getArgOperand(4 + I);
@@ -2326,6 +2350,19 @@ bool raiseRawBufferStore(CallInst &CI, bool Legacy) {
   Value *Coord1 = normalizeRawBufferCoordinate(HandleTy, CI.getArgOperand(3));
 
   IRBuilder<> Builder(&CI);
+  if (SplitWide) {
+    Function *StoreFn = Intrinsic::getOrInsertDeclaration(
+        CI.getModule(), Intrinsic::dx_resource_store_rawbuffer,
+        {HandleTy, ElemTy});
+    for (unsigned I = 0; I != Width; ++I) {
+      auto [C0, C1] =
+          offsetRawBufferCoordinates(Builder, HandleTy, CI.getArgOperand(2),
+                                     CI.getArgOperand(3), I * (ElemBits / 8));
+      Builder.CreateCall(StoreFn, {Handle, C0, C1, Components[I]});
+    }
+    CI.eraseFromParent();
+    return true;
+  }
   Value *Stored = packTextureVector(Builder, Components);
   Function *StoreFn = Intrinsic::getOrInsertDeclaration(
       CI.getModule(), Intrinsic::dx_resource_store_rawbuffer,
@@ -2542,14 +2579,40 @@ bool raiseRawBufferLoad(CallInst &CI, bool Legacy) {
   if (!RetTy || RetTy->getNumElements() < Width)
     return false;
   Type *ElemTy = RetTy->getElementType(0);
-  if (Width > 1 && !ElemTy->isIntegerTy(32) && !ElemTy->isFloatTy())
-    return false;
+  // 16-bit elements load as one vector of up to four; 64-bit elements load
+  // as one vector of up to two, or split into per-element loads beyond that.
+  unsigned ElemBits = ElemTy->getScalarSizeInBits();
+  bool SplitWide = false;
+  if (Width > 1 && !ElemTy->isIntegerTy(32) && !ElemTy->isFloatTy()) {
+    if (ElemBits == 64 && Width > 2)
+      SplitWide = true;
+    else if (ElemBits != 16 && ElemBits != 64)
+      return false;
+  }
   for (unsigned I = 1; I != Width; ++I)
     if (RetTy->getElementType(I) != ElemTy)
       return false;
   Type *LoadedTy = Width == 1 ? ElemTy : FixedVectorType::get(ElemTy, Width);
 
   IRBuilder<> Builder(&CI);
+  if (SplitWide) {
+    Function *LoadFn = Intrinsic::getOrInsertDeclaration(
+        CI.getModule(), Intrinsic::dx_resource_load_rawbuffer,
+        {ElemTy, HandleTy});
+    Value *Data = PoisonValue::get(LoadedTy);
+    for (unsigned I = 0; I != Width; ++I) {
+      auto [Coord0, Coord1] =
+          offsetRawBufferCoordinates(Builder, HandleTy, CI.getArgOperand(2),
+                                     CI.getArgOperand(3), I * (ElemBits / 8));
+      Value *Loaded = Builder.CreateCall(LoadFn, {Handle, Coord0, Coord1});
+      Data = Builder.CreateInsertElement(
+          Data, Builder.CreateExtractValue(Loaded, 0), Builder.getInt32(I));
+    }
+    if (!replaceResRetExtracts(CI, Width, Data, Builder))
+      llvm_unreachable("raw load result uses were validated before mutation");
+    CI.eraseFromParent();
+    return true;
+  }
   if (SparseStructured) {
     Function *LoadFn = Intrinsic::getOrInsertDeclaration(
         CI.getModule(), Intrinsic::dx_resource_load_rawbuffer,
@@ -2701,6 +2764,194 @@ bool raiseResourceOps(Module &M) {
   return Changed;
 }
 
+/// `WaveMultiPrefixOp`'s `WaveMultiPrefixOpKind` operand values.
+constexpr uint64_t MultiPrefixKind_Sum = 0;
+constexpr uint64_t MultiPrefixKind_And = 1;
+constexpr uint64_t MultiPrefixKind_Or = 2;
+constexpr uint64_t MultiPrefixKind_Xor = 3;
+constexpr uint64_t MultiPrefixKind_Product = 4;
+
+/// Raises the SM 6.5 `WaveMatch` (165), `WaveMultiPrefixOp` (166) and
+/// `WaveMultiPrefixBitCount` (167) ops. None has a direct LLVM intrinsic,
+/// so each becomes a wave-uniform loop over the wave's lanes built from
+/// `dx.wave.readlane`, `dx.wave.getlaneindex`, `dx.wave.get.lane.count` and
+/// an active-lane `dx.wave.ballot`:
+///
+/// - Match: bit `j` of the result is set for each active lane `j` whose
+///   value is bitwise equal to this lane's.
+/// - MultiPrefixOp: folds the op over the active lanes `j < self` whose bit
+///   is set in the partition mask (an exclusive scan within the partition).
+/// - MultiPrefixBitCount: counts the same lanes whose operand is true.
+bool raiseWaveMultiCall(CallInst &CI, uint64_t Opcode) {
+  unsigned ExpectedArgs = Opcode == 165 ? 2 : Opcode == 166 ? 8 : 6;
+  if (CI.arg_size() != ExpectedArgs)
+    return false;
+  // Signedness (operand 7) does not affect a two's-complement sum or product.
+  uint64_t Kind = 0;
+  if (Opcode == 166) {
+    auto *KindConst = dyn_cast<ConstantInt>(CI.getArgOperand(6));
+    auto *SignConst = dyn_cast<ConstantInt>(CI.getArgOperand(7));
+    if (!KindConst || !SignConst || KindConst->getZExtValue() > 4)
+      return false;
+    Kind = KindConst->getZExtValue();
+  }
+  SmallVector<ExtractValueInst *, 4> Extracts;
+  if (Opcode == 165) {
+    for (User *U : CI.users()) {
+      auto *EV = dyn_cast<ExtractValueInst>(U);
+      if (!EV || EV->getNumIndices() != 1 || EV->getIndices()[0] >= 4)
+        return false;
+      Extracts.push_back(EV);
+    }
+  }
+
+  Module &M = *CI.getModule();
+  LLVMContext &Ctx = CI.getContext();
+  Type *I32Ty = Type::getInt32Ty(Ctx);
+  Value *Operand = CI.getArgOperand(1);
+  Type *OpTy = Operand->getType();
+  bool IsFloat = OpTy->isFloatingPointTy();
+  if (!OpTy->isIntegerTy() && !IsFloat)
+    return false;
+
+  IRBuilder<> B(&CI);
+  if (Opcode == 167)
+    Operand = B.CreateZExt(Operand, I32Ty);
+  Type *ValTy = Operand->getType();
+  Value *Self = B.CreateCall(
+      Intrinsic::getOrInsertDeclaration(&M, Intrinsic::dx_wave_getlaneindex));
+  Value *Count = B.CreateCall(
+      Intrinsic::getOrInsertDeclaration(&M, Intrinsic::dx_wave_get_lane_count));
+  Value *Ballot = B.CreateCall(
+      Intrinsic::getOrInsertDeclaration(&M, Intrinsic::dx_wave_ballot, {I32Ty}),
+      {B.getTrue()});
+  auto *WordVecTy = FixedVectorType::get(I32Ty, 4);
+  Value *ActiveWords = PoisonValue::get(WordVecTy);
+  Value *MaskWords = PoisonValue::get(WordVecTy);
+  for (unsigned W = 0; W != 4; ++W) {
+    ActiveWords = B.CreateInsertElement(
+        ActiveWords, B.CreateExtractValue(Ballot, W), B.getInt32(W));
+    if (Opcode != 165)
+      MaskWords = B.CreateInsertElement(MaskWords, CI.getArgOperand(2 + W),
+                                        B.getInt32(W));
+  }
+  Value *Identity = nullptr;
+  if (Opcode == 166) {
+    switch (Kind) {
+    case MultiPrefixKind_Sum:
+    case MultiPrefixKind_Or:
+    case MultiPrefixKind_Xor:
+      Identity = Constant::getNullValue(ValTy);
+      break;
+    case MultiPrefixKind_And:
+      Identity = Constant::getAllOnesValue(ValTy);
+      break;
+    case MultiPrefixKind_Product:
+      Identity =
+          IsFloat ? ConstantFP::get(ValTy, 1.0) : ConstantInt::get(ValTy, 1);
+      break;
+    }
+    if (IsFloat && Kind != MultiPrefixKind_Sum &&
+        Kind != MultiPrefixKind_Product)
+      return false;
+  } else if (Opcode == 167) {
+    Identity = B.getInt32(0);
+  }
+
+  BasicBlock *Pre = CI.getParent();
+  BasicBlock *Exit = Pre->splitBasicBlock(CI.getIterator(), "wave.multi.exit");
+  BasicBlock *Loop =
+      BasicBlock::Create(Ctx, "wave.multi.loop", Pre->getParent(), Exit);
+  Pre->getTerminator()->eraseFromParent();
+  B.SetInsertPoint(Pre);
+  B.CreateBr(Loop);
+
+  B.SetInsertPoint(Loop);
+  PHINode *J = B.CreatePHI(I32Ty, 2, "wave.lane");
+  J->addIncoming(B.getInt32(0), Pre);
+  SmallVector<PHINode *, 4> Acc;
+  if (Opcode == 165) {
+    for (unsigned W = 0; W != 4; ++W) {
+      Acc.push_back(B.CreatePHI(I32Ty, 2));
+      Acc.back()->addIncoming(B.getInt32(0), Pre);
+    }
+  } else {
+    Acc.push_back(B.CreatePHI(ValTy, 2));
+    Acc.back()->addIncoming(Identity, Pre);
+  }
+  Value *Other = B.CreateCall(Intrinsic::getOrInsertDeclaration(
+                                  &M, Intrinsic::dx_wave_readlane, {ValTy}),
+                              {Operand, J});
+  Value *WordIdx = B.CreateLShr(J, B.getInt32(5));
+  Value *Bit = B.CreateShl(B.getInt32(1), B.CreateAnd(J, B.getInt32(31)));
+  Value *InSet = B.CreateICmpNE(
+      B.CreateAnd(B.CreateExtractElement(ActiveWords, WordIdx), Bit),
+      B.getInt32(0));
+  SmallVector<Value *, 4> Next;
+  if (Opcode == 165) {
+    Value *Eq;
+    if (IsFloat) {
+      Type *IntTy = B.getIntNTy(ValTy->getPrimitiveSizeInBits());
+      Eq = B.CreateICmpEQ(B.CreateBitCast(Other, IntTy),
+                          B.CreateBitCast(Operand, IntTy));
+    } else {
+      Eq = B.CreateICmpEQ(Other, Operand);
+    }
+    Value *Hit = B.CreateAnd(InSet, Eq);
+    for (unsigned W = 0; W != 4; ++W) {
+      Value *Here = B.CreateAnd(Hit, B.CreateICmpEQ(WordIdx, B.getInt32(W)));
+      Next.push_back(B.CreateSelect(Here, B.CreateOr(Acc[W], Bit), Acc[W]));
+    }
+  } else {
+    Value *InMask = B.CreateICmpNE(
+        B.CreateAnd(B.CreateExtractElement(MaskWords, WordIdx), Bit),
+        B.getInt32(0));
+    Value *Use =
+        B.CreateAnd(B.CreateAnd(InSet, InMask), B.CreateICmpULT(J, Self));
+    Value *Folded = nullptr;
+    if (Opcode == 167) {
+      Folded = B.CreateAdd(Acc[0], Other);
+    } else {
+      switch (Kind) {
+      case MultiPrefixKind_Sum:
+        Folded =
+            IsFloat ? B.CreateFAdd(Acc[0], Other) : B.CreateAdd(Acc[0], Other);
+        break;
+      case MultiPrefixKind_Product:
+        Folded =
+            IsFloat ? B.CreateFMul(Acc[0], Other) : B.CreateMul(Acc[0], Other);
+        break;
+      case MultiPrefixKind_And:
+        Folded = B.CreateAnd(Acc[0], Other);
+        break;
+      case MultiPrefixKind_Or:
+        Folded = B.CreateOr(Acc[0], Other);
+        break;
+      case MultiPrefixKind_Xor:
+        Folded = B.CreateXor(Acc[0], Other);
+        break;
+      }
+    }
+    Next.push_back(B.CreateSelect(Use, Folded, Acc[0]));
+  }
+  Value *JNext = B.CreateAdd(J, B.getInt32(1));
+  J->addIncoming(JNext, Loop);
+  for (unsigned I = 0; I != Acc.size(); ++I)
+    Acc[I]->addIncoming(Next[I], Loop);
+  B.CreateCondBr(B.CreateICmpULT(JNext, Count), Loop, Exit);
+
+  if (Opcode == 165) {
+    for (ExtractValueInst *EV : Extracts) {
+      EV->replaceAllUsesWith(Next[EV->getIndices()[0]]);
+      EV->eraseFromParent();
+    }
+  } else {
+    CI.replaceAllUsesWith(Next[0]);
+  }
+  CI.eraseFromParent();
+  return true;
+}
+
 } // namespace
 
 Intrinsic::ID feme::dxil::getCBufferRowIntrinsic(const StructType &RetTy) {
@@ -2770,6 +3021,11 @@ PreservedAnalyses OpRaisingPass::run(Module &M, ModuleAnalysisManager &AM) {
 
       if (Opcode == 119 || Opcode == 121) { // WaveActiveOp, WavePrefixOp
         Changed |= raiseReduceOpCall(*CI, Opcode);
+        continue;
+      }
+
+      if (Opcode >= 165 && Opcode <= 167) { // WaveMatch, WaveMultiPrefix*
+        Changed |= raiseWaveMultiCall(*CI, Opcode);
         continue;
       }
 

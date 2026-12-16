@@ -155,12 +155,13 @@ define i32 @reject_masks(i8 %mask) {
   ret i32 %all
 }
 
+; 16- and 64-bit elements raise to one vector load; mixed and unknown result
+; types are left for the unsupported-op diagnostic.
 ; CHECK-LABEL: define i32 @reject_result_types(
 define i32 @reject_result_types() {
   %h = call %dx.types.Handle @llvm.dx.resource.casthandle.raw(target("dx.RawBuffer", i8, 1, 0) poison)
-  ; CHECK-NOT: call {{.*}} @llvm.dx.resource.load.rawbuffer
-  ; CHECK: call %dx.types.ResRet.i16 @dx.op.rawBufferLoad.i16
-  ; CHECK: call %dx.types.ResRet.i64 @dx.op.rawBufferLoad.i64
+  ; CHECK: call { <2 x i16>, i1 } @llvm.dx.resource.load.rawbuffer.v2i16
+  ; CHECK: call { <2 x i64>, i1 } @llvm.dx.resource.load.rawbuffer.v2i64
   ; CHECK: call %dx.types.ResRet.mixed @dx.op.rawBufferLoad.mixed
   ; CHECK: call %dx.types.ResRet.short @dx.op.rawBufferLoad.short
   ; CHECK-NOT: call {{.*}} @llvm.dx.resource.load.rawbuffer

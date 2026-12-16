@@ -1306,6 +1306,74 @@ femeCpuResourceStoreRawV2I64(const FemeRTDescriptor *Heap, uint32_t HeapCount,
   *(FemeRTv2i64Unaligned *)Ptr = (FemeRTv2i64Unaligned)Value;
 }
 
+// (W4 slice 2) `double`/`double2` raw/structured-buffer elements: the same
+// 8/16-byte accesses as `.i64`/`.v2i64` above, reinterpreted as IEEE-754
+// doubles (an SM 6.x `ByteAddressBuffer::Load<double>` or a
+// `StructuredBuffer<double2>`). Wider `double3`/`double4` accesses are split
+// into these by `OpRaising.cpp`, for the ABI reason `FemeRTv2i64` documents.
+typedef double FemeRTv2f64 __attribute__((vector_size(16)));
+
+double
+femeCpuResourceLoadRawF64(const FemeRTDescriptor *Heap, uint32_t HeapCount,
+                          uint32_t DescriptorIndex, uint64_t ByteOffset,
+                          _Bool Mask) asm("feme.cpu.resource.load.raw.f64");
+
+__attribute__((always_inline)) double
+femeCpuResourceLoadRawF64(const FemeRTDescriptor *Heap, uint32_t HeapCount,
+                          uint32_t DescriptorIndex, uint64_t ByteOffset,
+                          _Bool Mask) {
+  int64_t Bits = femeCpuResourceLoadRawI64(Heap, HeapCount, DescriptorIndex,
+                                           ByteOffset, Mask);
+  double V;
+  __builtin_memcpy(&V, &Bits, sizeof(V));
+  return V;
+}
+
+void femeCpuResourceStoreRawF64(
+    const FemeRTDescriptor *Heap, uint32_t HeapCount, uint32_t DescriptorIndex,
+    uint64_t ByteOffset, double Value,
+    _Bool Mask) asm("feme.cpu.resource.store.raw.f64");
+
+__attribute__((always_inline)) void
+femeCpuResourceStoreRawF64(const FemeRTDescriptor *Heap, uint32_t HeapCount,
+                           uint32_t DescriptorIndex, uint64_t ByteOffset,
+                           double Value, _Bool Mask) {
+  int64_t Bits;
+  __builtin_memcpy(&Bits, &Value, sizeof(Bits));
+  femeCpuResourceStoreRawI64(Heap, HeapCount, DescriptorIndex, ByteOffset, Bits,
+                             Mask);
+}
+
+FemeRTv2f64
+femeCpuResourceLoadRawV2F64(const FemeRTDescriptor *Heap, uint32_t HeapCount,
+                            uint32_t DescriptorIndex, uint64_t ByteOffset,
+                            _Bool Mask) asm("feme.cpu.resource.load.raw.v2f64");
+
+__attribute__((always_inline)) FemeRTv2f64 femeCpuResourceLoadRawV2F64(
+    const FemeRTDescriptor *Heap, uint32_t HeapCount, uint32_t DescriptorIndex,
+    uint64_t ByteOffset, _Bool Mask) {
+  FemeRTv2i64 Bits = femeCpuResourceLoadRawV2I64(
+      Heap, HeapCount, DescriptorIndex, ByteOffset, Mask);
+  FemeRTv2f64 V;
+  __builtin_memcpy(&V, &Bits, sizeof(V));
+  return V;
+}
+
+void femeCpuResourceStoreRawV2F64(
+    const FemeRTDescriptor *Heap, uint32_t HeapCount, uint32_t DescriptorIndex,
+    uint64_t ByteOffset, FemeRTv2f64 Value,
+    _Bool Mask) asm("feme.cpu.resource.store.raw.v2f64");
+
+__attribute__((always_inline)) void
+femeCpuResourceStoreRawV2F64(const FemeRTDescriptor *Heap, uint32_t HeapCount,
+                             uint32_t DescriptorIndex, uint64_t ByteOffset,
+                             FemeRTv2f64 Value, _Bool Mask) {
+  FemeRTv2i64 Bits;
+  __builtin_memcpy(&Bits, &Value, sizeof(Bits));
+  femeCpuResourceStoreRawV2I64(Heap, HeapCount, DescriptorIndex, ByteOffset,
+                               Bits, Mask);
+}
+
 float femeCpuResourceLoadRawF32(
     const FemeRTDescriptor *Heap, uint32_t HeapCount, uint32_t DescriptorIndex,
     uint64_t ByteOffset, _Bool Mask) asm("feme.cpu.resource.load.raw.f32");

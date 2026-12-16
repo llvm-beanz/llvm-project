@@ -515,6 +515,9 @@ void raiseHullPhases(Function &ControlPoint, Function &PatchConstant,
   if (callsDXOp(ControlPoint, "dx.op.primitiveID."))
     appendUnpackedInput(Control, "SV_PrimitiveID",
                         feme::SignatureSystemValue::PrimitiveID);
+  if (callsDXOp(ControlPoint, "dx.op.viewID."))
+    appendUnpackedInput(Control, "SV_ViewID",
+                        feme::SignatureSystemValue::ViewIndex);
 
   for (feme::SignatureDirection Dir :
        {feme::SignatureDirection::Input, feme::SignatureDirection::Output,
@@ -532,6 +535,9 @@ void raiseHullPhases(Function &ControlPoint, Function &PatchConstant,
   if (callsDXOp(PatchConstant, "dx.op.primitiveID."))
     appendUnpackedInput(Patch, "SV_PrimitiveID",
                         feme::SignatureSystemValue::PrimitiveID);
+  if (callsDXOp(PatchConstant, "dx.op.viewID."))
+    appendUnpackedInput(Patch, "SV_ViewID",
+                        feme::SignatureSystemValue::ViewIndex);
 
   PatchConstant.setName(ControlPoint.getName() + ".patchconstant");
   PatchConstant.setLinkage(GlobalValue::ExternalLinkage);
@@ -640,6 +646,9 @@ PreservedAnalyses MetadataRaisingPass::run(Module &M, ModuleAnalysisManager &) {
         F->addFnAttr("feme.tessellation.domain", *DomainName);
         appendUnpackedDomainInputs(M, Sig, *Domain == 2 ? 3 : 2);
       }
+      if (callsDXOp(*F, "dx.op.viewID."))
+        appendUnpackedInput(Sig, "SV_ViewID",
+                            feme::SignatureSystemValue::ViewIndex);
       feme::dxil::setEntrySignature(*F, Sig);
     }
   }

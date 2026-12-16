@@ -7,6 +7,8 @@
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-native-service-test %t.dxil --dxil | FileCheck %S/warp-compiler-isolation.dxasm --check-prefix=NATIVE
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxil --compile-service --dxil | FileCheck %S/warp-compiler-isolation.dxasm --check-prefix=SERVICE
 // RUN: feme-warp-compiler-test %t.dxil --dxil | FileCheck %s
+// RUN: %dxil_dxc -T cs_6_5 -E main -Fo %t.sm65.dxil %s
+// RUN: feme-warp-compiler-test %t.sm65.dxil --dxil | FileCheck %s
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxil --dxil | FileCheck %S/warp-compiler-isolation.dxasm
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxil --dxil --owned | FileCheck %S/warp-compiler-isolation.dxasm --check-prefixes=OWNED,OWNED-ZERO
 // RUN: feme-warp-compiler-test %t.dxil --dxil-ddi | FileCheck %s --check-prefix=DDI

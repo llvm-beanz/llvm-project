@@ -74,13 +74,13 @@ define void @reject_masks(i8 %mask) {
   ret void
 }
 
+; 16- and 64-bit elements raise to one vector store; mixed types are left for
+; the unsupported-op diagnostic.
 ; CHECK-LABEL: define void @reject_types(
 define void @reject_types() {
   %h = call %dx.types.Handle @llvm.dx.resource.casthandle.raw(target("dx.RawBuffer", i8, 1, 0) poison)
-  ; CHECK-NOT: insertelement
-  ; CHECK-NOT: call void @llvm.dx.resource.store.rawbuffer
-  ; CHECK: call void @dx.op.rawBufferStore.i16(
-  ; CHECK: call void @dx.op.rawBufferStore.i64(
+  ; CHECK: call void @llvm.dx.resource.store.rawbuffer.{{.*}}.v2i16({{.*}}<2 x i16> <i16 1, i16 2>)
+  ; CHECK: call void @llvm.dx.resource.store.rawbuffer.{{.*}}.v2i64({{.*}}<2 x i64> <i64 1, i64 2>)
   ; CHECK: call void @dx.op.rawBufferStore.mixed(
   ; CHECK-NOT: insertelement
   ; CHECK-NOT: call void @llvm.dx.resource.store.rawbuffer

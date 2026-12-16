@@ -181,6 +181,14 @@ enum class SignatureSystemValue : uint8_t {
   /// the same no-renumbering reason `PointSize`/`PrimitiveIndices`/
   /// `CullPrimitive`/`SamplePosition` were.
   PointCoord,
+  /// (W4 slice 2) Direct3D `SV_Barycentrics`: a fragment-shader-only
+  /// `float3` input holding the fragment's barycentric weights against the
+  /// primitive's three vertices in assembly order. `Executor.cpp` links it
+  /// as a synthetic varying (unit vectors at the original triangle's
+  /// corners) so clipping and perspective/noperspective interpolation go
+  /// through the ordinary varying path. Added at the end for the same
+  /// no-renumbering reason as the values above.
+  Barycentrics,
   // Keep last: the number of system values, for range checks.
   NumSystemValues,
 };

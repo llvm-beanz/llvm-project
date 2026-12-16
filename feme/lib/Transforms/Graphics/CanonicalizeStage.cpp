@@ -209,6 +209,31 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig,
     return true;
   });
 
+  // GetAttributeAtVertex(sigId, row, col, vertex): a per-vertex fetch of a
+  // nointerpolation input, encoded as a stage input load with vertex
+  // operand `vertex + 1` (0 stays the ordinary interpolated read).
+  Changed |= forEachDXOpCall(F, 137, [&](CallInst &CI) { // AttributeAtVertex
+    if (CI.arg_size() != 5)
+      return false;
+    std::optional<uint64_t> DXILID = getConstInt(CI.getArgOperand(1));
+    std::optional<uint64_t> VertexID = getConstInt(CI.getArgOperand(4));
+    if (!DXILID || !VertexID || *VertexID > 2)
+      return false;
+    std::optional<uint32_t> ElementID = resolveElementID(InputIDs, *DXILID);
+    if (!ElementID)
+      return false;
+    IRBuilder<> B(&CI);
+    Value *Row = toI32(B, CI.getArgOperand(2));
+    Value *Col =
+        absoluteColumn(B, toI32(B, CI.getArgOperand(3)), Sig, *ElementID);
+    CallInst *New =
+        createStageInputLoad(B, CI.getType(), *ElementID, Row, Col,
+                             B.getInt32(*VertexID + 1), CI.getName());
+    CI.replaceAllUsesWith(New);
+    CI.eraseFromParent();
+    return true;
+  });
+
   auto raiseStoreOutput = [&](CallInst &CI) {
     if (CI.arg_size() != 5)
       return false;
@@ -283,6 +308,10 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig,
   });
   Changed |= forEachDXOpCall(F, 91, [&](CallInst &CI) { // Coverage
     return raiseSystemValueInput(CI, SignatureSystemValue::Coverage);
+  });
+  // MetadataRaising appended an unpacked SV_ViewID input for the op.
+  Changed |= forEachDXOpCall(F, 138, [&](CallInst &CI) { // ViewID
+    return raiseSystemValueInput(CI, SignatureSystemValue::ViewIndex);
   });
   // Geometry-stage system values and stream operations. MetadataRaising
   // appended unpacked SV_PrimitiveID/SV_GSInstanceID inputs for the ops.

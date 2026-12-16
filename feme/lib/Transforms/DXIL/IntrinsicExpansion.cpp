@@ -137,6 +137,76 @@ Value *expandCall(IRBuilder<> &Builder, CallInst &CI, Intrinsic::ID ID) {
     return expandDot(Builder, CI, 4);
   case Intrinsic::dx_fdot:
     return expandFDot(Builder, CI);
+  case Intrinsic::dx_dot2add: {
+    // acc + ax*bx + ay*by, with the half operands widened to the float
+    // accumulator's precision first.
+    if (CI.arg_size() != 5)
+      return nullptr;
+    auto Wide = [&](unsigned I) {
+      return Builder.CreateFPExt(CI.getArgOperand(I), Ty);
+    };
+    Function *FMulAdd =
+        Intrinsic::getOrInsertDeclaration(&M, Intrinsic::fmuladd, Ty);
+    Value *Result =
+        Builder.CreateCall(FMulAdd, {Wide(1), Wide(3), CI.getArgOperand(0)});
+    return Builder.CreateCall(FMulAdd, {Wide(2), Wide(4), Result});
+  }
+  case Intrinsic::dx_dot4add_i8packed:
+  case Intrinsic::dx_dot4add_u8packed: {
+    // acc + sum of the four byte-wise products, each byte sign- or
+    // zero-extended to 32 bits.
+    bool Signed = ID == Intrinsic::dx_dot4add_i8packed;
+    Value *Result = CI.getArgOperand(0);
+    for (unsigned I = 0; I != 4; ++I) {
+      auto Byte = [&](Value *Packed) {
+        Value *B = Builder.CreateTrunc(
+            Builder.CreateLShr(Packed, Builder.getInt32(8 * I)),
+            Builder.getInt8Ty());
+        return Builder.CreateIntCast(B, Ty, Signed);
+      };
+      Result = Builder.CreateAdd(Result,
+                                 Builder.CreateMul(Byte(CI.getArgOperand(1)),
+                                                   Byte(CI.getArgOperand(2))));
+    }
+    return Result;
+  }
+  case Intrinsic::dx_firstbituhigh:
+  case Intrinsic::dx_firstbitshigh:
+  case Intrinsic::dx_firstbitlow: {
+    // DXIL's FirstbitHi/FirstbitSHi count from the most significant bit
+    // (the HLSL front end subtracts from the width itself), FirstbitLo from
+    // the least significant; all return -1 when no bit qualifies.
+    Value *X = CI.getArgOperand(0);
+    Type *XTy = X->getType();
+    if (ID == Intrinsic::dx_firstbitshigh)
+      X = Builder.CreateSelect(
+          Builder.CreateICmpSLT(X, Constant::getNullValue(XTy)),
+          Builder.CreateNot(X), X);
+    Intrinsic::ID CountID =
+        ID == Intrinsic::dx_firstbitlow ? Intrinsic::cttz : Intrinsic::ctlz;
+    Function *Count = Intrinsic::getOrInsertDeclaration(&M, CountID, XTy);
+    Value *Bits = Builder.CreateZExtOrTrunc(
+        Builder.CreateCall(Count, {X, Builder.getTrue()}), Ty);
+    return Builder.CreateSelect(
+        Builder.CreateICmpEQ(X, Constant::getNullValue(XTy)),
+        Constant::getAllOnesValue(Ty), Bits);
+  }
+  case Intrinsic::dx_legacyf32tof16: {
+    if (!CI.getArgOperand(0)->getType()->isFloatTy() || !Ty->isIntegerTy(32))
+      return nullptr;
+    Value *Half =
+        Builder.CreateFPTrunc(CI.getArgOperand(0), Builder.getHalfTy());
+    return Builder.CreateZExt(Builder.CreateBitCast(Half, Builder.getInt16Ty()),
+                              Ty);
+  }
+  case Intrinsic::dx_legacyf16tof32: {
+    if (!CI.getArgOperand(0)->getType()->isIntegerTy(32) || !Ty->isFloatTy())
+      return nullptr;
+    Value *Bits =
+        Builder.CreateTrunc(CI.getArgOperand(0), Builder.getInt16Ty());
+    return Builder.CreateFPExt(Builder.CreateBitCast(Bits, Builder.getHalfTy()),
+                               Ty);
+  }
   case Intrinsic::dx_isinf:
   case Intrinsic::dx_isnan: {
     Function *IsFPClass = Intrinsic::getOrInsertDeclaration(
@@ -144,6 +214,32 @@ Value *expandCall(IRBuilder<> &Builder, CallInst &CI, Intrinsic::ID ID) {
     FPClassTest Mask = ID == Intrinsic::dx_isinf ? fcInf : fcNan;
     return Builder.CreateCall(IsFPClass,
                               {CI.getArgOperand(0), Builder.getInt32(Mask)});
+  }
+  // Doubles are little-endian: the low word comes first.
+  case Intrinsic::dx_asdouble: {
+    if (!Ty->getScalarType()->isDoubleTy())
+      return nullptr;
+    Type *I64Ty = Ty->getWithNewType(Builder.getInt64Ty());
+    Value *Lo = Builder.CreateZExt(CI.getArgOperand(0), I64Ty);
+    Value *Hi = Builder.CreateZExt(CI.getArgOperand(1), I64Ty);
+    Value *Bits = Builder.CreateOr(
+        Lo, Builder.CreateShl(Hi, ConstantInt::get(I64Ty, 32)));
+    return Builder.CreateBitCast(Bits, Ty);
+  }
+  case Intrinsic::dx_splitdouble: {
+    Value *X = CI.getArgOperand(0);
+    auto *STy = dyn_cast<StructType>(Ty);
+    if (!X->getType()->getScalarType()->isDoubleTy() || !STy ||
+        STy->getNumElements() != 2)
+      return nullptr;
+    Type *I64Ty = X->getType()->getWithNewType(Builder.getInt64Ty());
+    Type *PartTy = STy->getElementType(0);
+    Value *Bits = Builder.CreateBitCast(X, I64Ty);
+    Value *Lo = Builder.CreateTrunc(Bits, PartTy);
+    Value *Hi = Builder.CreateTrunc(
+        Builder.CreateLShr(Bits, ConstantInt::get(I64Ty, 32)), PartTy);
+    Value *Pair = Builder.CreateInsertValue(PoisonValue::get(STy), Lo, 0);
+    return Builder.CreateInsertValue(Pair, Hi, 1);
   }
   default:
     return nullptr;
