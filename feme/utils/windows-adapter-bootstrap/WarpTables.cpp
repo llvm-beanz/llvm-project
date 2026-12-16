@@ -242,11 +242,62 @@ UINT depthStencilTexelSize(DXGI_FORMAT Format) {
                                                       : 4;
 }
 
+/// Stock WARP's vertex-buffer formats, which the compiler runtime's
+/// isGraphicsVertexFormat also accepts.
 bool vertexBufferFormat(DXGI_FORMAT Format) {
-  return Format == DXGI_FORMAT_R32G32B32A32_FLOAT ||
-         Format == DXGI_FORMAT_R32G32B32_FLOAT ||
-         Format == DXGI_FORMAT_R32G32_FLOAT ||
-         Format == DXGI_FORMAT_R8G8B8A8_UNORM;
+  switch (Format) {
+  case DXGI_FORMAT_R32G32B32A32_FLOAT:
+  case DXGI_FORMAT_R32G32B32A32_UINT:
+  case DXGI_FORMAT_R32G32B32A32_SINT:
+  case DXGI_FORMAT_R32G32B32_FLOAT:
+  case DXGI_FORMAT_R32G32B32_UINT:
+  case DXGI_FORMAT_R32G32B32_SINT:
+  case DXGI_FORMAT_R16G16B16A16_FLOAT:
+  case DXGI_FORMAT_R16G16B16A16_UNORM:
+  case DXGI_FORMAT_R16G16B16A16_UINT:
+  case DXGI_FORMAT_R16G16B16A16_SNORM:
+  case DXGI_FORMAT_R16G16B16A16_SINT:
+  case DXGI_FORMAT_R32G32_FLOAT:
+  case DXGI_FORMAT_R32G32_UINT:
+  case DXGI_FORMAT_R32G32_SINT:
+  case DXGI_FORMAT_R10G10B10A2_UNORM:
+  case DXGI_FORMAT_R10G10B10A2_UINT:
+  case DXGI_FORMAT_R11G11B10_FLOAT:
+  case DXGI_FORMAT_R8G8B8A8_UNORM:
+  case DXGI_FORMAT_R8G8B8A8_UINT:
+  case DXGI_FORMAT_R8G8B8A8_SNORM:
+  case DXGI_FORMAT_R8G8B8A8_SINT:
+  case DXGI_FORMAT_R16G16_FLOAT:
+  case DXGI_FORMAT_R16G16_UNORM:
+  case DXGI_FORMAT_R16G16_UINT:
+  case DXGI_FORMAT_R16G16_SNORM:
+  case DXGI_FORMAT_R16G16_SINT:
+  case DXGI_FORMAT_R32_FLOAT:
+  case DXGI_FORMAT_R32_UINT:
+  case DXGI_FORMAT_R32_SINT:
+  case DXGI_FORMAT_R8G8_UNORM:
+  case DXGI_FORMAT_R8G8_UINT:
+  case DXGI_FORMAT_R8G8_SNORM:
+  case DXGI_FORMAT_R8G8_SINT:
+  case DXGI_FORMAT_R16_FLOAT:
+  case DXGI_FORMAT_R16_UNORM:
+  case DXGI_FORMAT_R16_UINT:
+  case DXGI_FORMAT_R16_SNORM:
+  case DXGI_FORMAT_R16_SINT:
+  case DXGI_FORMAT_R8_UNORM:
+  case DXGI_FORMAT_R8_UINT:
+  case DXGI_FORMAT_R8_SNORM:
+  case DXGI_FORMAT_R8_SINT:
+  case DXGI_FORMAT_B5G6R5_UNORM:
+  case DXGI_FORMAT_B5G5R5A1_UNORM:
+  case DXGI_FORMAT_B8G8R8A8_UNORM:
+  case DXGI_FORMAT_B8G8R8X8_UNORM:
+  case DXGI_FORMAT_B4G4R4A4_UNORM:
+  case DXGI_FORMAT_A4B4G4R4_UNORM:
+    return true;
+  default:
+    return false;
+  }
 }
 
 constexpr UINT MaxViewports = 16;
@@ -269,8 +320,8 @@ void APIENTRY checkFormat(D3D12DDI_HDEVICE Device, DXGI_FORMAT Format,
   }
   // Report only capabilities this driver executes; display bits stay clear,
   // multisample bits follow stock's columns, and render-target, blend,
-  // logic-op and vertex-buffer
-  // bits cover only the formats conventional draws write and fetch. Like
+  // logic-op bits cover only the formats conventional draws write, and
+  // vertex-buffer bits match stock's. Like
   // stock, gather follows filtered sampling: integer formats keep it clear.
   if (Format == DXGI_FORMAT_UNKNOWN || warpFormatElementSize(Format))
     *Support = D3D12DDI_FORMAT_SUPPORT_BUFFER;
@@ -2698,6 +2749,7 @@ struct GraphicsPipelineRequest {
   const ShaderObject *Pixel = nullptr;
   const ShaderObject *Geometry = nullptr;
   bool Graphics = false;
+  bool VertexOnly = false, HasLayout = false;
   FeMeWarpGraphicsPipelineDesc Desc;
   std::array<FeMeWarpInputElement, FeMeWarpMaxInputElements> Elements{};
 };
@@ -2790,9 +2842,6 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       !Depth || !Blend || (Args->hElementLayout.pDrvPrivate && !Layout) ||
       (Pixel && Pixel->Info.Stage != 4))
     return E_INVALIDARG;
-  if (Layout && Layout->Count && !Pixel && !HasDepth && !Geometry &&
-      !StreamOutput && !Hull)
-    return E_NOTIMPL;
   // Depth and stencil state and bias only matter with a depth-stencil target.
   if ((!HasDepth && (Depth->Desc.DepthEnable || Depth->Desc.StencilEnable ||
                      Raster->Desc.DepthBias || Raster->Desc.DepthBiasClamp ||
@@ -2865,8 +2914,11 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       if (HRESULT Result = FeMeWarpValidateNormalizedComputeRoot(Shader, &View);
           FAILED(Result))
         return Result;
-  if (!Pixel && !HasDepth && !Geometry && !StreamOutput && !Hull)
-    return S_OK;
+  // A vertex-only pipeline draws as a graphics pipeline that rasterizes
+  // nothing: stock counts its input assembly and vertex invocations but
+  // never clips. One without an input layout keeps the vertex-only
+  // pipeline object if the graphics runtime cannot build it.
+  bool VertexOnly = !Pixel && !HasDepth && !Geometry && !StreamOutput && !Hull;
   for (UINT I = 0; I < Args->NumRenderTargets; ++I)
     if (Args->RTVFormats[I] != DXGI_FORMAT_UNKNOWN &&
         !renderTargetFormat(Args->RTVFormats[I]))
@@ -2888,6 +2940,11 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       for (UINT I = 0; I < 4; ++I)
         Graphics->Desc.StreamOutputStrides[I] = StreamOutput->Strides[I];
       Graphics->Desc.RasterizedStream = StreamOutput->RasterizedStream;
+    }
+    if (VertexOnly) {
+      Graphics->Desc.RasterizedStream = FeMeWarpNoRasterizedStream;
+      Graphics->VertexOnly = true;
+      Graphics->HasLayout = Layout && Layout->Count;
     }
     // Without independent blending every target uses the first target's
     // state.
@@ -3002,6 +3059,10 @@ HRESULT APIENTRY createPipeline(
                               &Request.Desc, &Compiled)
                         : FeMeWarpCreateVertexPipeline(Stage->Compiled, &Desc,
                                                        &Compiled);
+    if (FAILED(Result) && Request.VertexOnly && !Request.HasLayout) {
+      Graphics = false;
+      Result = FeMeWarpCreateVertexPipeline(Stage->Compiled, &Desc, &Compiled);
+    }
     if (FAILED(Result))
       return Result;
     if (Compute)
@@ -3055,14 +3116,15 @@ pipelineLibrarySize(D3D12DDI_HDEVICE Device,
   return sizeof(PipelineLibrary);
 }
 
-// FeMe serializes no driver data, so a non-empty driver blob was not written
-// by FeMe; the runtime reports E_INVALIDARG here as a driver version mismatch.
+// FeMe serializes no driver data and, like stock, ignores any driver blob it
+// is handed; the runtime validates and replays the library contents itself.
 HRESULT APIENTRY
 createPipelineLibrary(D3D12DDI_HDEVICE Device,
                       const D3D12DDIARG_CREATE_PIPELINE_LIBRARY_0010 *Args,
                       D3D12DDI_HPIPELINELIBRARY Library) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  if (!Owner || !Args || !Library.pDrvPrivate || Args->InitialDataSize)
+  if (!Owner || !Args || !Library.pDrvPrivate ||
+      (Args->InitialDataSize && !Args->pInitialData))
     return E_INVALIDARG;
   if (HRESULT Result = Owner->QueueRemovalResult.load(); FAILED(Result))
     return Result;
@@ -7461,13 +7523,12 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
       return S_OK;
   }
   const auto &Bindings = Patched ? *Patched : Draw.Bindings;
-  // Drawing with no viewport rasterizes nothing but still streams out.
-  // Without render targets or a depth-stencil target, the runtime still runs
-  // a target-less pipeline's pixel shader for its UAV writes.
+  // Drawing with no viewport rasterizes nothing, but stock still assembles,
+  // shades and clips the primitives and streams them out. Without render
+  // targets or a depth-stencil target, the runtime still runs a target-less
+  // pipeline's pixel shader for its UAV writes.
   bool HasDepth =
       Bindings.HasDepth && Bindings.Depth.Resource.pDrvPrivate != nullptr;
-  if (!Bindings.ViewportCount && !Draw.StreamOutput)
-    return S_OK;
   FeMeWarpDrawDesc Desc;
   std::array<FeMeWarpVertexBufferView, FeMeWarpMaxVertexBuffers> Views{};
   for (UINT I = 0; I < FeMeWarpMaxVertexBuffers; ++I) {

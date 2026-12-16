@@ -473,6 +473,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
   ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
   ../windows-adapter-probe/WarpGraphicsQueryProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsInputProbe.cpp
   ../windows-adapter-probe/WarpGraphicsIndirectProbe.cpp
   ../windows-adapter-probe/WarpGraphicsCacheProbe.cpp
   ../../lib/Graphics/D3DTessellator.cpp)
@@ -567,6 +568,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
     ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
     ../windows-adapter-probe/WarpGraphicsQueryProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsInputProbe.cpp
     ../windows-adapter-probe/WarpGraphicsIndirectProbe.cpp
     ../windows-adapter-probe/WarpGraphicsCacheProbe.cpp
     ../../lib/Graphics/D3DTessellator.cpp)
@@ -1676,12 +1678,18 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${cache_mode}_source GraphicsCache.hlsl)
       set(graphics_pipeline_${cache_mode}_entries QuadVS ColorPS FillCS)
     endforeach()
+    set(graphics_input_modes vertex-formats instancing unbounded-tables)
+    foreach(input_mode IN LISTS graphics_input_modes)
+      set(graphics_pipeline_${input_mode}_source GraphicsInput.hlsl)
+      set(graphics_pipeline_${input_mode}_entries FloatVS UintVS IntVS
+        InstanceVS TableVS FullVS TablePS)
+    endforeach()
     foreach(pipeline_mode IN ITEMS topologies linkage bindings depth stencil
         depth-bias depth-output blend logic-op mrt rt-formats
         ${graphics_raster_modes} ${graphics_msaa_modes}
         ${graphics_geometry_modes} ${graphics_tessellation_modes}
         ${graphics_query_modes} ${graphics_indirect_modes}
-        ${graphics_cache_modes})
+        ${graphics_cache_modes} ${graphics_input_modes})
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")

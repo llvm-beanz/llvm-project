@@ -51,6 +51,11 @@ struct VertexAttribute {
   uint32_t Location = 0;
   cpu::ResourceFormat Format = cpu::ResourceFormat::Unknown;
   uint32_t Offset = 0;
+  /// How many of the format's channels are fetched; the rest take the
+  /// missing-component defaults (0, 0, 0, 1). D3D's `B8G8R8X8_UNORM` reads
+  /// `B8G8R8A8_UNORM` with 3, and stock WARP fetches none of a 16-bit
+  /// packed format, so FeMe's WARP driver binds those with 0.
+  uint32_t MaxChannels = 4;
 };
 
 /// One bound vertex buffer: a byte range, the stride between consecutive

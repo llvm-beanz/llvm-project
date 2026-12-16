@@ -54,7 +54,8 @@
 //    implements: the 32-bit-per-component family, the 8-bit-per-component
 //    `R8_*`/`R8G8_*`/`R8G8B8A8_*` families, the 16-bit-per-component
 //    `R16_*`/`R16G16_*`/`R16G16B16A16_*` families (roadmap H8b), and the
-//    single packed `R10G10B10A2_UNORM` format (roadmap H8h) -- other
+//    packed `R10G10B10A2_UNORM` (roadmap H8h), `R10G10B10A2_UINT` and
+//    `R11G11B10_FLOAT` formats -- other
 //    formats (a block-compressed format) are a mechanical, on-demand
 //    addition to `decodeAttribute`.
 //
@@ -99,6 +100,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <numeric>
@@ -207,6 +209,22 @@ bool isIntegerComponentType(SignatureComponentType Type) {
         Type == SignatureComponentType::UInt;
 }
 
+/// Decodes an unsigned float with a 5-bit exponent (bias 15) above
+/// \p MantissaBits mantissa bits, as `R11G11B10_FLOAT` packs its channels.
+float unsignedSmallFloatToFloat(uint32_t Value, uint32_t MantissaBits) {
+  uint32_t Mantissa = Value & ((1u << MantissaBits) - 1);
+  uint32_t Exponent = (Value >> MantissaBits) & 31;
+  if (Exponent == 31)
+    return Mantissa ? std::numeric_limits<float>::quiet_NaN()
+                    : std::numeric_limits<float>::infinity();
+  if (!Exponent)
+    return std::ldexp(static_cast<float>(Mantissa),
+                      -14 - static_cast<int>(MantissaBits));
+  return std::ldexp(static_cast<float>(Mantissa + (1u << MantissaBits)),
+                    static_cast<int>(Exponent) - 15 -
+                        static_cast<int>(MantissaBits));
+}
+
 Error decodeAttribute(cpu::ResourceFormat Format, const uint8_t *Src,
                       uint32_t StartComponent, uint32_t WantComponents,
                       SignatureComponentType WantType,
@@ -286,8 +304,12 @@ Error decodeAttribute(cpu::ResourceFormat Format, const uint8_t *Src,
       return createStringError(inconvertibleErrorCode(),
                                "*_SNORM vertex attribute requires a "
                                "floating-point shader input");
+    // Scaling by the reciprocal rather than dividing matches stock WARP bit
+    // for bit; it can differ from the quotient in the last place. The 16-bit
+    // case below does the same.
     for (uint32_t I = 0; I != WantComponents; ++I)
-      putFloat(I, std::clamp(static_cast<int8_t>(Src[StartComponent + I]) / 127.0f,
+      putFloat(I, std::clamp(static_cast<int8_t>(Src[StartComponent + I]) *
+                                 (1.0f / 127.0f),
                              -1.0f, 1.0f));
     return Error::success();
   }
@@ -341,7 +363,7 @@ Error decodeAttribute(cpu::ResourceFormat Format, const uint8_t *Src,
     for (uint32_t I = 0; I != WantComponents; ++I) {
       int16_t V;
       memcpy(&V, Src + (StartComponent + I) * 2, 2);
-      putFloat(I, std::clamp(V / 32767.0f, -1.0f, 1.0f));
+      putFloat(I, std::clamp(V * (1.0f / 32767.0f), -1.0f, 1.0f));
     }
     return Error::success();
   }
@@ -408,6 +430,35 @@ Error decodeAttribute(cpu::ResourceFormat Format, const uint8_t *Src,
         ((Raw >> 20) & 0x3FFu) / 1023.0f,
         ((Raw >> 30) & 0x3u) / 3.0f,
     };
+    for (uint32_t I = 0; I != WantComponents; ++I)
+      putFloat(I, Components[StartComponent + I]);
+    return Error::success();
+  }
+  // `R10G10B10A2_UINT` and `R11G11B10_FLOAT` are single packed 32-bit words
+  // like `R10G10B10A2_UNORM` above, red in the low bits.
+  case cpu::ResourceFormat::R10G10B10A2_UINT: {
+    if (!isIntegerComponentType(WantType))
+      return createStringError(inconvertibleErrorCode(),
+                               "*_UINT vertex attribute requires an integer "
+                               "shader input");
+    uint32_t Raw;
+    memcpy(&Raw, Src, 4);
+    uint32_t Components[4] = {Raw & 0x3FFu, (Raw >> 10) & 0x3FFu,
+                              (Raw >> 20) & 0x3FFu, Raw >> 30};
+    for (uint32_t I = 0; I != WantComponents; ++I)
+      Out[StartComponent + I] = Components[StartComponent + I];
+    return Error::success();
+  }
+  case cpu::ResourceFormat::R11G11B10_FLOAT: {
+    if (WantType != SignatureComponentType::Float)
+      return createStringError(inconvertibleErrorCode(),
+                               "*_UFLOAT vertex attribute requires a "
+                               "floating-point shader input");
+    uint32_t Raw;
+    memcpy(&Raw, Src, 4);
+    float Components[3] = {unsignedSmallFloatToFloat(Raw & 0x7FFu, 6),
+                           unsignedSmallFloatToFloat((Raw >> 11) & 0x7FFu, 6),
+                           unsignedSmallFloatToFloat(Raw >> 22, 5)};
     for (uint32_t I = 0; I != WantComponents; ++I)
       putFloat(I, Components[StartComponent + I]);
     return Error::success();
@@ -512,7 +563,10 @@ attributeFetchLayout(cpu::ResourceFormat Format) {
   // components at once (available in full or not at all), unlike every
   // `PerComponent` case above.
   case cpu::ResourceFormat::R10G10B10A2_UNORM:
+  case cpu::ResourceFormat::R10G10B10A2_UINT:
     return AttributeFetchLayout{4, 4, 4};
+  case cpu::ResourceFormat::R11G11B10_FLOAT:
+    return AttributeFetchLayout{4, 3, 3};
   default:
     return createStringError(inconvertibleErrorCode(),
                              "vertex attribute format is not yet supported "
@@ -6360,9 +6414,13 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           uint64_t SrcOff =
               (uint64_t)Binding->Stride * FetchIndex + Attr->Offset;
           Expected<AttributeFetchLayout> FetchLayout =
-              attributeFetchLayout(Attr->Format);
+              Attr->MaxChannels ? attributeFetchLayout(Attr->Format)
+                                : Expected<AttributeFetchLayout>(
+                                      AttributeFetchLayout{1, 1, 0});
           if (!FetchLayout)
             return FetchLayout.takeError();
+          FetchLayout->ChannelCount =
+              std::min(FetchLayout->ChannelCount, Attr->MaxChannels);
           // (roadmap F10) `VkPipelineRobustnessCreateInfo::vertexInputs` /
           // `robustBufferAccess` (unconditionally on, see
           // `PhysicalDeviceInfo.cpp`'s own comment): an out-of-bounds vertex

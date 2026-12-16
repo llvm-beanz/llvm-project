@@ -1249,7 +1249,9 @@ TEST(CompiledStageTest, RuntimeBindingsRejectInvalidFlagsAndReference) {
   ASSERT_TRUE(M) << Err.getMessage().str();
   M->addModuleFlag(llvm::Module::Warning, "feme.cpu.unbounded_bindings", 1);
   StageCompileOptions Opts;
-  Opts.Stage = ShaderStage::Vertex;
+  // Graphics stages read bound ranges from FemeShaderResources; mesh stages
+  // have no range table.
+  Opts.Stage = ShaderStage::Mesh;
   EXPECT_THAT_EXPECTED(
       CompiledStage::create(Ctx, feme::Module::fromLLVMIR(std::move(M)), Opts),
       FailedWithMessage(testing::HasSubstr("non-reference compute")));

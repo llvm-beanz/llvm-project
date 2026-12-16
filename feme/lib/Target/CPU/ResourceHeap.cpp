@@ -183,6 +183,45 @@ Error validateBindings(ResourceInfoView Info, ArrayRef<BindingT> Bindings,
   return Error::success();
 }
 
+/// Points \p Shader at the extents a graphics stage with runtime-sized ranges
+/// resolves its indices through, laid out as materializeHeapInto lays out the
+/// heaps; stages whose ranges are all finite get none.
+template <typename ResourcesT>
+void attachBoundRanges(ResourceInfoView Info, const ResourcesT &Resources,
+                       std::vector<PreparedBoundResourceRange> &Ranges,
+                       FemeShaderResources &Shader) {
+  if (llvm::none_of(Info.BoundRanges, [](const auto &Range) {
+        return Range.RangeSize == UINT32_MAX;
+      }))
+    return;
+  Ranges.assign(Info.BoundRanges.size(), PreparedBoundResourceRange{});
+  auto Fill = [&](BoundResourceClass Class, uint32_t ReservedSize,
+                  auto Bindings, size_t DynamicSize) {
+    uint32_t Next = ReservedSize + static_cast<uint32_t>(DynamicSize);
+    for (auto [Index, Range] : llvm::enumerate(Info.BoundRanges)) {
+      if (Range.Class != Class)
+        continue;
+      if (Range.RangeSize != UINT32_MAX) {
+        Ranges[Index] = {Range.HeapBase, Range.RangeSize};
+        continue;
+      }
+      const auto *Matched = findBinding(Range, Bindings);
+      uint32_t Count =
+          Matched ? static_cast<uint32_t>(Matched->Descriptors.size()) : 0;
+      Ranges[Index] = {Next, Count};
+      Next += Count;
+    }
+  };
+  Fill(BoundResourceClass::Buffer, Info.ReservedResourceHeapSize,
+       Resources.BoundResources, Resources.ResourceHeap.size());
+  Fill(BoundResourceClass::Image, Info.ReservedImageHeapSize,
+       Resources.BoundImages, Resources.ImageHeap.size());
+  Fill(BoundResourceClass::Sampler, Info.ReservedSamplerHeapSize,
+       Resources.BoundSamplers, Resources.SamplerHeap.size());
+  Shader.BoundRanges = Ranges.data();
+  Shader.BoundRangeCount = static_cast<uint32_t>(Ranges.size());
+}
+
 } // namespace
 
 Error validateBoundResourceBindings(ResourceInfoView Info,
@@ -451,7 +490,7 @@ PreparedVertexBatch::PreparedVertexBatch(
 PreparedVertexBatch
 PreparedVertexBatch::create(ResourceInfoView Info,
                             const VertexResources &Resources) {
-  return PreparedVertexBatch(
+  PreparedVertexBatch Batch(
       materializeResourceHeap(Info, Resources.BoundResources,
                               Resources.ResourceHeap),
       materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
@@ -459,6 +498,8 @@ PreparedVertexBatch::create(ResourceInfoView Info,
                              Resources.SamplerHeap),
       Resources.RootConstants, Resources.InputLayout, Resources.Inputs,
       Resources.OutputLayout, Resources.Outputs, Resources.Invocations);
+  attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+  return Batch;
 }
 
 FemeVertexArgs PreparedVertexBatch::args() const {
@@ -513,7 +554,7 @@ PreparedFragmentBatch::PreparedFragmentBatch(
 PreparedFragmentBatch
 PreparedFragmentBatch::create(ResourceInfoView Info,
                               const FragmentResources &Resources) {
-  return PreparedFragmentBatch(
+  PreparedFragmentBatch Batch(
       materializeResourceHeap(Info, Resources.BoundResources,
                               Resources.ResourceHeap),
       materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
@@ -524,6 +565,8 @@ PreparedFragmentBatch::create(ResourceInfoView Info,
       Resources.Results, Resources.SubpassInputHeap, Resources.Primitives,
       Resources.VertexInputs, Resources.VertexInputLayout,
       Resources.SamplePositions);
+  attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+  return Batch;
 }
 
 FemeFragmentArgs PreparedFragmentBatch::args() const {
@@ -575,7 +618,7 @@ PreparedPatchBatch::PreparedPatchBatch(
 
 PreparedPatchBatch PreparedPatchBatch::create(ResourceInfoView Info,
                                               const PatchResources &Resources) {
-  return PreparedPatchBatch(
+  PreparedPatchBatch Batch(
       materializeResourceHeap(Info, Resources.BoundResources,
                               Resources.ResourceHeap),
       materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
@@ -585,6 +628,8 @@ PreparedPatchBatch PreparedPatchBatch::create(ResourceInfoView Info,
       Resources.OutputLayout, Resources.Outputs,
       Resources.OutputControlPointCount, Resources.InputPatchControlPointCount,
       Resources.PrimitiveID, Resources.ViewIndex);
+  attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+  return Batch;
 }
 
 FemePatchArgs PreparedPatchBatch::args() const {
@@ -639,7 +684,7 @@ PreparedPatchConstantBatch::PreparedPatchConstantBatch(
 PreparedPatchConstantBatch
 PreparedPatchConstantBatch::create(ResourceInfoView Info,
                                    const PatchConstantResources &Resources) {
-  return PreparedPatchConstantBatch(
+  PreparedPatchConstantBatch Batch(
       materializeResourceHeap(Info, Resources.BoundResources,
                               Resources.ResourceHeap),
       materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
@@ -651,6 +696,8 @@ PreparedPatchConstantBatch::create(ResourceInfoView Info,
       Resources.PerVertexOutputs, Resources.OutputControlPointCount,
       Resources.InputPatchControlPointCount, Resources.PrimitiveID,
       Resources.ViewIndex);
+  attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+  return Batch;
 }
 
 FemePatchConstantArgs PreparedPatchConstantBatch::args() const {
@@ -704,7 +751,7 @@ PreparedDomainBatch::PreparedDomainBatch(
 PreparedDomainBatch
 PreparedDomainBatch::create(ResourceInfoView Info,
                             const DomainResources &Resources) {
-  return PreparedDomainBatch(
+  PreparedDomainBatch Batch(
       materializeResourceHeap(Info, Resources.BoundResources,
                               Resources.ResourceHeap),
       materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
@@ -714,6 +761,8 @@ PreparedDomainBatch::create(ResourceInfoView Info,
       Resources.PatchConstantLayout, Resources.PatchConstants,
       Resources.OutputLayout, Resources.Outputs, Resources.Invocations,
       Resources.OutputControlPointCount);
+  attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+  return Batch;
 }
 
 FemeDomainArgs PreparedDomainBatch::args() const {
@@ -769,7 +818,7 @@ PreparedGeometryBatch::PreparedGeometryBatch(
 PreparedGeometryBatch
 PreparedGeometryBatch::create(ResourceInfoView Info,
                               const GeometryResources &Resources) {
-  return PreparedGeometryBatch(
+  PreparedGeometryBatch Batch(
       materializeResourceHeap(Info, Resources.BoundResources,
                               Resources.ResourceHeap),
       materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
@@ -781,6 +830,8 @@ PreparedGeometryBatch::create(ResourceInfoView Info,
       Resources.OutputScalarsPerVertex, Resources.StreamCount,
       Resources.EmittedVertices, Resources.EmittedVertexCounts,
       Resources.StripEndsAfter);
+  attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+  return Batch;
 }
 
 FemeGeometryArgs PreparedGeometryBatch::args() const {

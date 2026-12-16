@@ -624,7 +624,7 @@ bool CompilerArtifact::valid(const Message &M) const {
                               std::end(Reflection.GroupSize),
                               std::begin(M.Info.GroupSize))) ||
       (Compute ? !(M.ExecutionFlags & 1) || (M.ExecutionFlags & ~3u)
-               : M.ExecutionFlags != 0) ||
+               : (M.ExecutionFlags & ~2u) != 0) ||
       !validReflection())
     return false;
   MEMORY_BASIC_INFORMATION Memory{};

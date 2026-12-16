@@ -1325,6 +1325,8 @@ struct WrapperEnv {
   Value *RootConstantSize = nullptr;
   Value *ImageHeap = nullptr;
   Value *ImageHeapCount = nullptr;
+  Value *BoundRanges = nullptr;
+  Value *BoundRangeCount = nullptr;
   /// (roadmap F8a) See `FemeShaderResources::SubpassInputHeap`'s comment.
   Value *SubpassInputHeap = nullptr;
   Value *SubpassInputHeapCount = nullptr;
@@ -1397,6 +1399,11 @@ WrapperEnv buildWrapperEnv(IRBuilder<> &Builder, StructType *ArgsTy,
   Env.ImageHeapCount =
       loadStructField(Builder, ResourcesTy, Resources,
                       ShaderResourcesFieldImageHeapCount, I32Ty);
+  Env.BoundRanges = loadStructField(Builder, ResourcesTy, Resources,
+                                    ShaderResourcesFieldBoundRanges, PtrTy);
+  Env.BoundRangeCount =
+      loadStructField(Builder, ResourcesTy, Resources,
+                      ShaderResourcesFieldBoundRangeCount, I32Ty);
   Env.SubpassInputHeap =
       loadStructField(Builder, ResourcesTy, Resources,
                       ShaderResourcesFieldSubpassInputHeap, PtrTy);
@@ -1513,6 +1520,10 @@ Function *buildWrapper(Function &Body) {
       CallArgs.push_back(Env.ImageHeap);
     else if (Arg.getName() == "image_heap_count")
       CallArgs.push_back(Env.ImageHeapCount);
+    else if (Arg.getName() == "wave_bound_ranges")
+      CallArgs.push_back(Env.BoundRanges);
+    else if (Arg.getName() == "wave_bound_range_count")
+      CallArgs.push_back(Env.BoundRangeCount);
     else if (Arg.getName() == "subpass_input_heap")
       CallArgs.push_back(Env.SubpassInputHeap);
     else if (Arg.getName() == "subpass_input_heap_count")

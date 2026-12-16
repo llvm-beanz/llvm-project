@@ -62,6 +62,9 @@ HRESULT exerciseGraphicsIndirect(ID3D12Device *Device,
                                  ID3D12CommandQueue *Queue, const wchar_t *Mode,
                                  const wchar_t *Prefix);
 bool isGraphicsCacheMode(const wchar_t *Mode);
+bool isGraphicsInputMode(const wchar_t *Mode);
+HRESULT exerciseGraphicsInput(ID3D12Device *Device, ID3D12CommandQueue *Queue,
+                              const wchar_t *Mode, const wchar_t *Prefix);
 HRESULT exerciseGraphicsCache(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                               const wchar_t *Mode, const wchar_t *Prefix);
 
@@ -1455,6 +1458,8 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
     Result = exerciseGraphicsIndirect(Device, Ctx.Queue.Get(), Mode, Prefix);
   else if (isGraphicsCacheMode(Mode))
     Result = exerciseGraphicsCache(Device, Ctx.Queue.Get(), Mode, Prefix);
+  else if (isGraphicsInputMode(Mode))
+    Result = exerciseGraphicsInput(Device, Ctx.Queue.Get(), Mode, Prefix);
   else
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))

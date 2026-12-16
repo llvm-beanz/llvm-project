@@ -154,6 +154,8 @@ struct Shape {
   D3D12_PRIMITIVE_TOPOLOGY_TYPE Type = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
   UINT SampleMask = UINT_MAX;
   bool Target = true;
+  /// Whether draws bind the pipeline's targets.
+  bool BindTargets = true;
   bool Depth = false;
   D3D12_COMPARISON_FUNC DepthFunc = D3D12_COMPARISON_FUNC_LESS;
   bool DepthWrite = true;
@@ -355,8 +357,10 @@ public:
     if (FAILED(Result))
       return Result;
     D3D12_CPU_DESCRIPTOR_HANDLE RTV = rtv(), DSV = dsv();
-    List->OMSetRenderTargets(S.Target ? 1 : 0, S.Target ? &RTV : nullptr, FALSE,
-                             S.Depth ? &DSV : nullptr);
+    bool BindRTV = S.Target && S.BindTargets,
+         BindDSV = S.Depth && S.BindTargets;
+    List->OMSetRenderTargets(BindRTV ? 1 : 0, BindRTV ? &RTV : nullptr, FALSE,
+                             BindDSV ? &DSV : nullptr);
     List->SetPipelineState(Pipeline.Get());
     List->IASetPrimitiveTopology(Topology);
     D3D12_VERTEX_BUFFER_VIEW View{
@@ -991,6 +995,30 @@ HRESULT exerciseStatistics(Context &Ctx) {
   Run(statisticsCase(
       Ctx, "outside-viewport", rejected(6, 6, 2), 1, NoDepth,
       [&](Frame &F) { return F.draw(Plain, TriList, rect(40, 8, 48, 16)); }));
+  // Without a viewport nothing is rasterized, but primitives are still
+  // assembled, shaded and clipped.
+  Run(statisticsCase(Ctx, "no-viewport", drawn(6, 6, 2, 0), 1, NoDepth,
+                     [&](Frame &F) {
+                       F->RSSetViewports(0, nullptr);
+                       return F.draw(Plain, TriList, Square);
+                     }));
+  Run(statisticsCase(Ctx, "no-viewport-indexed", drawn(18, 12, 6, 0), 1,
+                     NoDepth, [&](Frame &F) {
+                       F->RSSetViewports(0, nullptr);
+                       return F.draw(Plain, TriList, Corners, 3, &Quad);
+                     }));
+  Run(statisticsCase(Ctx, "no-viewport-strip-cut", rejected(9, 8, 4), 1,
+                     NoDepth, [&](Frame &F) {
+                       F->RSSetViewports(0, nullptr);
+                       return F.draw(CutShape, TriStrip, Strip, 1, &Cut, true);
+                     }));
+  // A pipeline whose targets are not bound rasterizes nothing, but stock
+  // still assembles, shades and clips its primitives.
+  Shape Unbound;
+  Unbound.BindTargets = false;
+  Run(statisticsCase(
+      Ctx, "unbound-target", drawn(6, 6, 2, squareInvocations(4)), 1, NoDepth,
+      [&](Frame &F) { return F.draw(Unbound, TriList, Square); }));
   Shape Culled;
   Culled.Cull = D3D12_CULL_MODE_BACK;
   Run(statisticsCase(Ctx, "culled", drawn(6, 6, 2, 0), 1, NoDepth,
@@ -1020,6 +1048,24 @@ HRESULT exerciseStatistics(Context &Ctx) {
   Run(statisticsCase(
       Ctx, "depth-only", drawn(6, 6, 2, 0), 1, D32,
       [&](Frame &F) { return F.draw(DepthOnly, TriList, Square); }));
+  Shape UnboundDepth = DepthOnly;
+  UnboundDepth.BindTargets = false;
+  Run(statisticsCase(
+      Ctx, "unbound-depth", drawn(6, 6, 2, 0), 1, D32,
+      [&](Frame &F) { return F.draw(UnboundDepth, TriList, Square); }));
+  Shape VertexOnly;
+  VertexOnly.PS = nullptr;
+  VertexOnly.Target = false;
+  // With neither a pixel shader nor a target, nothing reaches the clipper.
+  Run(statisticsCase(
+      Ctx, "vertex-only",
+      [] {
+        Statistics S = drawn(6, 6, 2, 0);
+        S.CInvocations = S.CPrimitives = 0;
+        return S;
+      }(),
+      1, NoDepth,
+      [&](Frame &F) { return F.draw(VertexOnly, TriList, Square); }));
 
   // Pixel shaders: invocations are counted over each primitive's whole
   // quads before depth, discard or coverage, and per pixel at MSAA unless

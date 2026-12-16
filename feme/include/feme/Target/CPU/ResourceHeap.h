@@ -243,6 +243,8 @@ private:
   std::vector<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
   FemeShaderResources ShaderResources{};
+  /// Runtime-sized range extents; empty when every range is finite.
+  std::vector<PreparedBoundResourceRange> BoundRanges;
   const FemeStageLayout *InputLayout = nullptr;
   const void *Inputs = nullptr;
   const FemeStageLayout *OutputLayout = nullptr;
@@ -324,6 +326,8 @@ private:
   std::vector<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
   FemeShaderResources ShaderResources{};
+  /// Runtime-sized range extents; empty when every range is finite.
+  std::vector<PreparedBoundResourceRange> BoundRanges;
   const FemeStageLayout *InputLayout = nullptr;
   const void *Inputs = nullptr;
   const FemeStageLayout *OutputLayout = nullptr;
@@ -394,6 +398,8 @@ private:
   std::vector<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
   FemeShaderResources ShaderResources{};
+  /// Runtime-sized range extents; empty when every range is finite.
+  std::vector<PreparedBoundResourceRange> BoundRanges;
   const FemeStageLayout *InputLayout = nullptr;
   const void *Inputs = nullptr;
   const FemeStageLayout *OutputLayout = nullptr;
@@ -475,6 +481,8 @@ private:
   std::vector<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
   FemeShaderResources ShaderResources{};
+  /// Runtime-sized range extents; empty when every range is finite.
+  std::vector<PreparedBoundResourceRange> BoundRanges;
   const FemeStageLayout *InputLayout = nullptr;
   const void *Inputs = nullptr;
   const FemeStageLayout *InputPatchLayout = nullptr;
@@ -541,6 +549,8 @@ private:
   std::vector<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
   FemeShaderResources ShaderResources{};
+  /// Runtime-sized range extents; empty when every range is finite.
+  std::vector<PreparedBoundResourceRange> BoundRanges;
   const FemeStageLayout *InputLayout = nullptr;
   const void *Inputs = nullptr;
   const FemeStageLayout *PatchConstantLayout = nullptr;
@@ -626,6 +636,8 @@ private:
   std::vector<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
   FemeShaderResources ShaderResources{};
+  /// Runtime-sized range extents; empty when every range is finite.
+  std::vector<PreparedBoundResourceRange> BoundRanges;
   const FemeStageLayout *InputLayout = nullptr;
   const void *Inputs = nullptr;
   const FemeStageLayout *OutputLayout = nullptr;

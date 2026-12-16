@@ -1569,11 +1569,80 @@ bool graphicsDepthHasStencil(std::uint32_t Format) {
          Format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
 }
 
+/// Whether stock WARP fetches \p Format from a vertex buffer: the formats it
+/// reports IA_VERTEX_BUFFER support for.
 bool isGraphicsVertexFormat(std::uint32_t Format) {
-  return Format == DXGI_FORMAT_R32G32B32A32_FLOAT ||
-         Format == DXGI_FORMAT_R32G32B32_FLOAT ||
-         Format == DXGI_FORMAT_R32G32_FLOAT ||
-         Format == DXGI_FORMAT_R8G8B8A8_UNORM;
+  switch (Format) {
+  case DXGI_FORMAT_R32G32B32A32_FLOAT:
+  case DXGI_FORMAT_R32G32B32A32_UINT:
+  case DXGI_FORMAT_R32G32B32A32_SINT:
+  case DXGI_FORMAT_R32G32B32_FLOAT:
+  case DXGI_FORMAT_R32G32B32_UINT:
+  case DXGI_FORMAT_R32G32B32_SINT:
+  case DXGI_FORMAT_R16G16B16A16_FLOAT:
+  case DXGI_FORMAT_R16G16B16A16_UNORM:
+  case DXGI_FORMAT_R16G16B16A16_UINT:
+  case DXGI_FORMAT_R16G16B16A16_SNORM:
+  case DXGI_FORMAT_R16G16B16A16_SINT:
+  case DXGI_FORMAT_R32G32_FLOAT:
+  case DXGI_FORMAT_R32G32_UINT:
+  case DXGI_FORMAT_R32G32_SINT:
+  case DXGI_FORMAT_R10G10B10A2_UNORM:
+  case DXGI_FORMAT_R10G10B10A2_UINT:
+  case DXGI_FORMAT_R11G11B10_FLOAT:
+  case DXGI_FORMAT_R8G8B8A8_UNORM:
+  case DXGI_FORMAT_R8G8B8A8_UINT:
+  case DXGI_FORMAT_R8G8B8A8_SNORM:
+  case DXGI_FORMAT_R8G8B8A8_SINT:
+  case DXGI_FORMAT_R16G16_FLOAT:
+  case DXGI_FORMAT_R16G16_UNORM:
+  case DXGI_FORMAT_R16G16_UINT:
+  case DXGI_FORMAT_R16G16_SNORM:
+  case DXGI_FORMAT_R16G16_SINT:
+  case DXGI_FORMAT_R32_FLOAT:
+  case DXGI_FORMAT_R32_UINT:
+  case DXGI_FORMAT_R32_SINT:
+  case DXGI_FORMAT_R8G8_UNORM:
+  case DXGI_FORMAT_R8G8_UINT:
+  case DXGI_FORMAT_R8G8_SNORM:
+  case DXGI_FORMAT_R8G8_SINT:
+  case DXGI_FORMAT_R16_FLOAT:
+  case DXGI_FORMAT_R16_UNORM:
+  case DXGI_FORMAT_R16_UINT:
+  case DXGI_FORMAT_R16_SNORM:
+  case DXGI_FORMAT_R16_SINT:
+  case DXGI_FORMAT_R8_UNORM:
+  case DXGI_FORMAT_R8_UINT:
+  case DXGI_FORMAT_R8_SNORM:
+  case DXGI_FORMAT_R8_SINT:
+  case DXGI_FORMAT_B5G6R5_UNORM:
+  case DXGI_FORMAT_B5G5R5A1_UNORM:
+  case DXGI_FORMAT_B8G8R8A8_UNORM:
+  case DXGI_FORMAT_B8G8R8X8_UNORM:
+  case DXGI_FORMAT_B4G4R4A4_UNORM:
+  case DXGI_FORMAT_A4B4G4R4_UNORM:
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// How many channels of \p Format a vertex fetch reads; see
+/// `VertexAttribute::MaxChannels`.
+std::uint32_t graphicsVertexChannels(std::uint32_t Format) {
+  switch (Format) {
+  case DXGI_FORMAT_B8G8R8X8_UNORM:
+    return 3;
+  // Stock WARP reports vertex-buffer support for the 16-bit packed formats
+  // but fetches each element of them as (0, 0, 0, 1).
+  case DXGI_FORMAT_B5G6R5_UNORM:
+  case DXGI_FORMAT_B5G5R5A1_UNORM:
+  case DXGI_FORMAT_B4G4R4A4_UNORM:
+  case DXGI_FORMAT_A4B4G4R4_UNORM:
+    return 0;
+  default:
+    return 4;
+  }
 }
 
 struct GraphicsInputElement {
@@ -1581,6 +1650,7 @@ struct GraphicsInputElement {
   feme::cpu::ResourceFormat Format = feme::cpu::ResourceFormat::Unknown;
   std::uint32_t Slot = 0;
   std::uint32_t Offset = 0;
+  std::uint32_t MaxChannels = 4;
 };
 
 struct GraphicsSlot {
@@ -2265,16 +2335,16 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
       return InvalidArgument;
     }
   }
-  // Graphics stages bind through materialized heaps only: no inline root
-  // constants, native heap indexing or runtime-sized ranges yet.
+  // Graphics stages bind through materialized heaps, with runtime-sized
+  // ranges sized by the driver per draw, as compute does. Inline root
+  // constants are a native layout D3D input never produces (root constants
+  // arrive as constant buffers), and native heap indexing is SM 6.6, which
+  // compute rejects too.
   auto BindingsSupported = [](const SharedShader *Shader) {
     if (!Shader)
       return true;
     const auto &Info = Shader->Stage->getResourceInfo();
-    return !Info.RootConstantSize && !Shader->UsesNativeImageOrSamplerHeap &&
-           llvm::none_of(Info.BoundRanges, [](const auto &Range) {
-             return Range.RangeSize == UINT32_MAX;
-           });
+    return !Info.RootConstantSize && !Shader->UsesNativeImageOrSamplerHeap;
   };
   std::uint32_t TargetCount = 0;
   bool FormatsSupported = true;
@@ -2286,14 +2356,16 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   bool Target = TargetCount != 0;
   bool DepthTarget = Desc->DepthStencilFormat != 0;
   // Render targets need a pixel shader; without one, only depth-stencil
-  // work remains. A pipeline with neither runs its pixel shader for UAVs.
+  // work remains. A pipeline with neither runs its pixel shader for UAVs,
+  // and a vertex-only pipeline rasterizes nothing.
   if (!BindingsSupported(Vertex) || !BindingsSupported(Pixel) ||
       !BindingsSupported(Geometry) || !BindingsSupported(Hull) ||
       !BindingsSupported(PatchConstant) || !BindingsSupported(Domain) ||
       (Target && (!Pixel || !FormatsSupported)) ||
       (DepthTarget && graphicsDepthFormat(Desc->DepthStencilFormat) ==
                           feme::cpu::ResourceFormat::Unknown) ||
-      (!Target && !DepthTarget && !Pixel && !Desc->StreamOutputEntryCount)) {
+      (!Target && !DepthTarget && !Pixel && !Desc->StreamOutputEntryCount &&
+       Desc->RasterizedStream != FeMeWarpNoRasterizedStream)) {
     llvm::errs() << "FeMe WARP compiler: graphics pipeline shape is not "
                     "implemented\n";
     return NotImplemented;
@@ -2307,8 +2379,8 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
       return InvalidArgument;
     }
     if (!isGraphicsVertexFormat(Element.Format)) {
-      llvm::errs() << "FeMe WARP compiler: vertex format is not "
-                      "implemented\n";
+      llvm::errs() << "FeMe WARP compiler: vertex format " << Element.Format
+                   << " is not implemented\n";
       return NotImplemented;
     }
   }
@@ -2326,7 +2398,8 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   for (std::uint32_t I = 0; I < Desc->ElementCount; ++I) {
     const auto &Element = Desc->Elements[I];
     Object->Elements[I] = {0, typedBufferFormat(Element.Format),
-                           Element.InputSlot, Element.AlignedByteOffset};
+                           Element.InputSlot, Element.AlignedByteOffset,
+                           graphicsVertexChannels(Element.Format)};
   }
   if (GeometryState)
     Object->GeometryState = *GeometryState;
@@ -2338,16 +2411,16 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   }
   if (auto Result = linkGraphicsInputs(*Object, *Desc))
     return Result;
-  // One slot advances at one rate; the shared executor binds per slot.
+  // One slot advances at one rate, which the D3D12 runtime already enforces
+  // before the driver sees the layout.
   for (std::uint32_t I = 0; I < Desc->ElementCount; ++I) {
     const auto &Element = Desc->Elements[I];
     auto &Slot = Object->Slots[Element.InputSlot];
     bool PerInstance = Element.PerInstance != 0;
     if (Slot.Used && (Slot.PerInstance != PerInstance ||
                       Slot.StepRate != Element.InstanceDataStepRate)) {
-      llvm::errs() << "FeMe WARP compiler: mixed-rate vertex slot is not "
-                      "implemented\n";
-      return NotImplemented;
+      llvm::errs() << "FeMe WARP compiler: mixed-rate vertex slot\n";
+      return InvalidArgument;
     }
     Slot = {true, PerInstance, Element.InstanceDataStepRate};
   }
@@ -2584,15 +2657,11 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     HasTarget = true;
   }
   bool HasDepth = Object.DepthFormat && Desc->DepthStencil;
-  // Without a bound target, only a target-less pipeline's UAV writes and
-  // stream output remain.
+  // Like stock, a pipeline whose targets are not bound still rasterizes and
+  // runs its pixel shader, drawing as a target-less pipeline. Without a
+  // viewport every scissor is empty, so nothing is rasterized but the
+  // earlier stages still run.
   RasterState Raster = Object.Raster;
-  if (!HasTarget && !HasDepth &&
-      (Object.TargetCount || Object.DepthFormat || !Desc->ViewportCount)) {
-    if (!Object.HasStreamOutput)
-      return 0;
-    Raster.DiscardEnable = true;
-  }
   auto DepthFormat = graphicsDepthFormat(Object.DepthFormat);
   if (HasDepth && (Desc->DepthStencilFormat != Object.DepthFormat ||
                    !Desc->DepthStencilWidth || !Desc->DepthStencilHeight ||
@@ -2646,9 +2715,9 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     auto First = AttributeCount;
     for (std::uint32_t I = 0; I < Object.ElementCount; ++I)
       if (Object.Elements[I].Slot == S)
-        Attributes[AttributeCount++] = {Object.Elements[I].Location,
-                                        Object.Elements[I].Format,
-                                        Object.Elements[I].Offset};
+        Attributes[AttributeCount++] = {
+            Object.Elements[I].Location, Object.Elements[I].Format,
+            Object.Elements[I].Offset, Object.Elements[I].MaxChannels};
     if (First == AttributeCount)
       continue;
     auto &Binding = Bindings[BindingCount++];
@@ -2922,8 +2991,13 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     Out->VSInvocations += Assembly.VertexInvocations * Desc->InstanceCount;
     Out->GSInvocations += Stats.GeometryShaderInvocations;
     Out->GSPrimitives += Stats.GeometryShaderPrimitives;
-    Out->CInvocations += Stats.ClippingInvocations;
-    Out->CPrimitives += Stats.ClippingPrimitives;
+    // Like stock WARP, a pipeline with no pixel shader, target or stream
+    // output never reaches the clipper.
+    if (Object.Pixel || Object.TargetCount || Object.DepthFormat ||
+        Object.HasStreamOutput) {
+      Out->CInvocations += Stats.ClippingInvocations;
+      Out->CPrimitives += Stats.ClippingPrimitives;
+    }
     Out->PSInvocations += Stats.FragmentShaderInvocations;
     Out->HSInvocations += Stats.TessControlShaderPatches;
     Out->DSInvocations += Stats.TessEvalShaderInvocations;

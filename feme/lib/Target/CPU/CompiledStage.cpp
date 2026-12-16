@@ -225,10 +225,16 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
     return createStringError(inconvertibleErrorCode(),
                              "invalid runtime-binding module flag");
   bool RuntimeBindings = BindingsEnabled && !BindingsEnabled->isZero();
-  if (RuntimeBindings && (Reference || Stage != ShaderStage::Compute))
+  // Compute reads the range table from FemeDispatchArgs and the graphics
+  // stages from FemeShaderResources; mesh and task stages have neither.
+  bool RuntimeBindingStage =
+      Stage == ShaderStage::Compute || Stage == ShaderStage::Vertex ||
+      Stage == ShaderStage::Hull || Stage == ShaderStage::Domain ||
+      Stage == ShaderStage::Geometry || Stage == ShaderStage::Fragment;
+  if (RuntimeBindings && (Reference || !RuntimeBindingStage))
     return createStringError(
         inconvertibleErrorCode(),
-        "runtime bindings require a non-reference compute stage");
+        "runtime bindings require a non-reference compute or graphics stage");
   Expected<Function *> Entry = selectEntryPoint(Mod, EntryPoint, Stage);
   if (!Entry)
     return Entry.takeError();

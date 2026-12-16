@@ -1067,6 +1067,12 @@ struct FemeStageLayout {
   uint32_t Reserved[7];
 };
 
+/// One reflected bound range's actual class-specific physical heap extent.
+struct FemeBoundResourceRange {
+  uint32_t HeapBase;
+  uint32_t DescriptorCount;
+};
+
 /// The resources any compiled stage may read: the descriptor heaps and root
 /// constants shared by compute, vertex, and fragment stages -- and, since
 /// roadmap R29, by `FemeDispatchArgs` too (see "Relationship to the compute
@@ -1103,8 +1109,12 @@ struct FemeShaderResources {
   const FemeImageDescriptor *SubpassInputHeap;
   /// Number of descriptors in `SubpassInputHeap`.
   uint32_t SubpassInputHeapCount;
-  /// ABI headroom for resource-model extensions.
-  void *Reserved[2];
+  /// One entry per reflected bound range when a graphics stage enables
+  /// feme.cpu.unbounded_bindings, else null. Compute stages use
+  /// `FemeDispatchArgs::BoundRanges` instead. These fields take the two
+  /// pointer-sized slots once reserved here, so the byte size is unchanged.
+  const FemeBoundResourceRange *BoundRanges;
+  uint32_t BoundRangeCount;
 };
 
 /// One vertex-stage invocation record. The compiled wrapper uses these fields
@@ -1812,12 +1822,6 @@ struct FemeExecutionGuard {
   /// Like Validate, this callback must keep failing after a recorded failure.
   int32_t (*ValidateDescriptor)(void *Context, uint32_t Class,
                                 uint32_t Index) = nullptr;
-};
-
-/// One reflected bound range's actual class-specific physical heap extent.
-struct FemeBoundResourceRange {
-  uint32_t HeapBase;
-  uint32_t DescriptorCount;
 };
 
 /// The single argument every compiled compute entry point takes:

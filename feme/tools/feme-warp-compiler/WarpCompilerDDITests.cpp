@@ -2888,14 +2888,19 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
             E_INVALIDARG &&
         Core.pfnCreatePipelineLibrary(OtherDevice, &LibraryArgs,
                                       ForeignLibrary) == S_OK;
+    // Like stock, a driver blob FeMe never wrote is ignored.
     unsigned char Forged = 0;
     auto ForgedArgs = LibraryArgs;
     ForgedArgs.pInitialData = &Forged;
     ForgedArgs.InitialDataSize = 1;
     Storage ForgedStorage(LibrarySize ? LibrarySize : 1);
-    Good &= Core.pfnCreatePipelineLibrary(
-                Device, &ForgedArgs, {ForgedStorage.data()}) == E_INVALIDARG &&
-            Owner.LiveImmutableStates == ImmutableStates + 1;
+    D3D12DDI_HPIPELINELIBRARY ForgedLibrary{ForgedStorage.data()};
+    Good &= Core.pfnCreatePipelineLibrary(Device, &ForgedArgs, ForgedLibrary) ==
+                S_OK &&
+            Owner.LiveImmutableStates == ImmutableStates + 2 &&
+            Core.pfnCalcSerializedLibrarySize(Device, ForgedLibrary) == 0;
+    Core.pfnDestroyPipelineLibrary(Device, ForgedLibrary);
+    Good &= Owner.LiveImmutableStates == ImmutableStates + 1;
     ForgedArgs.pInitialData = nullptr;
     LastError = S_OK;
     Good &= !Core.pfnCalcPrivatePipelineLibrarySize(Device, &ForgedArgs) &&
@@ -4321,9 +4326,8 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
         ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_BLENDABLE;
       if (feme::probe::warpFormatComponentType(Format) == 2)
         ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_OUTPUT_MERGER_LOGIC_OP;
-      if (Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
-          Format == DXGI_FORMAT_R32G32_FLOAT ||
-          Format == DXGI_FORMAT_R32G32B32A32_FLOAT)
+      // Stock fetches every listed format except the shared-exponent one.
+      if (Format != DXGI_FORMAT_R9G9B9E5_SHAREDEXP)
         ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_VERTEX_BUFFER;
       Good &= Support == ExpectedSupport;
       SRV.Format = UAV.Format = Format;
@@ -4353,6 +4357,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
                   D3D12DDI_FORMAT_SUPPORT_VERTEX_BUFFER},
              {DXGI_FORMAT_R32G32B32_UINT,
               D3D12DDI_FORMAT_SUPPORT_BUFFER |
+                  D3D12DDI_FORMAT_SUPPORT_VERTEX_BUFFER |
                   D3D12DDI_FORMAT_SUPPORT_RENDERTARGET |
                   D3D12DDI_FORMAT_SUPPORT_OUTPUT_MERGER_LOGIC_OP |
                   D3D12DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET |
@@ -4364,7 +4369,8 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
              {DXGI_FORMAT_D32_FLOAT,
               D3D12DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET},
              {DXGI_FORMAT_B8G8R8X8_UNORM,
-              Filtered | Blended | D3D12DDI_FORMAT_SUPPORT_BUFFER},
+              Filtered | Blended | D3D12DDI_FORMAT_SUPPORT_BUFFER |
+                  D3D12DDI_FORMAT_SUPPORT_VERTEX_BUFFER},
              {DXGI_FORMAT_B8G8R8X8_UNORM_SRGB, Filtered | Blended},
              {DXGI_FORMAT_R8G8_B8G8_UNORM, Filtered},
              {DXGI_FORMAT_G8R8_G8B8_UNORM, Filtered},

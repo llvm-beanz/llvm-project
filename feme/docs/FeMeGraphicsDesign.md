@@ -2713,6 +2713,8 @@ struct FemeShaderResources {
   uint32_t SamplerHeapCount;
   const void *RootConstants;
   uint32_t RootConstantSize;
+  const FemeBoundResourceRange *BoundRanges;  // graphics unbounded ranges
+  uint32_t BoundRangeCount;
 };
 
 struct FemeVertexArgs {

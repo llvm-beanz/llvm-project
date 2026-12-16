@@ -4427,7 +4427,8 @@ typedef struct {
   uint32_t SamplerHeapCount;
   const void *RootConstants;                 // root constant block, or null
   uint32_t RootConstantSize;
-  void    *Reserved[2];                       // ABI headroom
+  const FemeBoundResourceRange *BoundRanges; // graphics unbounded ranges
+  uint32_t BoundRangeCount;
 } FemeShaderResources;
 
 typedef struct {
@@ -4456,6 +4457,12 @@ image heap and a `FemeSamplerDescriptor`-typed sampler heap in the same
 change. This is a deliberate ABI break: a `FemeDispatchArgs`-shaped argument
 block compiled before this milestone no longer matches this layout, and an
 artifact built against the old layout must be recompiled.
+
+`BoundRanges`/`BoundRangeCount` took the two reserved slots without changing
+the size (WARPRoadmap.md's "W3 cleanup part A"). Graphics stages that enable
+`feme.cpu.unbounded_bindings` read their reflected bound ranges from them,
+and are null otherwise. Compute stages read `FemeDispatchArgs::BoundRanges`
+instead.
 
 ## JIT Flow
 

@@ -529,14 +529,21 @@ HRESULT runChild(const wchar_t *ChildMode, const std::wstring &Prefix) {
   return Exit ? E_FAIL : S_OK;
 }
 
+// The owned and reference twins share a fixture prefix and may run
+// concurrently, so each keeps its blobs in its own files.
+std::wstring blobStem(const std::wstring &Prefix) {
+  bool Reference =
+      std::wcsstr(GetCommandLineW(), L"--reference-graphics-pipeline");
+  return Prefix + (Reference ? L"-reference" : L"-owned");
+}
 std::wstring graphicsBlobPath(const std::wstring &Prefix) {
-  return Prefix + L"-graphics.psocache";
+  return blobStem(Prefix) + L"-graphics.psocache";
 }
 std::wstring computeBlobPath(const std::wstring &Prefix) {
-  return Prefix + L"-compute.psocache";
+  return blobStem(Prefix) + L"-compute.psocache";
 }
 std::wstring libraryBlobPath(const std::wstring &Prefix) {
-  return Prefix + L"-library.psolib";
+  return blobStem(Prefix) + L"-library.psolib";
 }
 
 HRESULT reportShaderCache(ID3D12Device *Device) {
