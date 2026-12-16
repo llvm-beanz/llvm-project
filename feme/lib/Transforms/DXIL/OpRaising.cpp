@@ -2098,7 +2098,74 @@ bool raiseGetDimensions(CallInst &CI) {
   return true;
 }
 
-/// Raises a `dx.op.cbufferLoadLegacy` (opcode 59) call on an already-raised
+/// Raises a `dx.op.texture2DMSGetSamplePosition` (opcode 75) call: the
+/// standard Direct3D position of sample \p S for the resource's sample count,
+/// read through `getdimensions.samples`, or (0, 0) for an index past the
+/// count or a count without a standard pattern.
+bool raiseTexture2DMSGetSamplePosition(CallInst &CI) {
+  if (CI.arg_size() != 3) // opcode, Handle, SampleIndex
+    return false;
+  Value *Handle = lookThroughCastHandle(CI.getArgOperand(1));
+  auto *MSTy =
+      Handle ? dyn_cast<dxil::MSTextureExtType>(Handle->getType()) : nullptr;
+  if (!MSTy || (MSTy->getDimension() != dxil::ResourceKind::Texture2DMS &&
+                MSTy->getDimension() != dxil::ResourceKind::Texture2DMSArray))
+    return false;
+  SmallVector<ExtractValueInst *, 2> Extracts;
+  for (User *U : CI.users()) {
+    auto *EV = dyn_cast<ExtractValueInst>(U);
+    if (!EV || EV->getNumIndices() != 1 || EV->getIndices()[0] > 1 ||
+        !EV->getType()->isFloatTy())
+      return false;
+    Extracts.push_back(EV);
+  }
+  // The standard patterns for 1, 2, 4, 8 and 16 samples, in 1/16 pixels;
+  // count N's pattern starts at entry N - 1.
+  static constexpr std::array<std::array<int8_t, 2>, 31> Standard = {
+      {{0, 0},  {4, 4},  {-4, -4}, {-2, -6}, {6, -2},  {-6, 2},  {2, 6},
+       {1, -3}, {-1, 3}, {5, 1},   {-3, -5}, {-5, 5},  {-7, -1}, {3, 7},
+       {7, -7}, {1, 1},  {-1, -3}, {-3, 2},  {4, -1},  {-5, -2}, {2, 5},
+       {5, 3},  {3, -5}, {-2, 6},  {0, -7},  {-4, -6}, {-6, 4},  {-8, 0},
+       {7, -4}, {6, 7},  {-7, -8}}};
+  IRBuilder<> Builder(&CI);
+  bool IsArray = MSTy->getDimension() == dxil::ResourceKind::Texture2DMSArray;
+  Function *SamplesFn = Intrinsic::getOrInsertDeclaration(
+      CI.getModule(),
+      IsArray ? Intrinsic::dx_resource_getdimensions_samples_xyz
+              : Intrinsic::dx_resource_getdimensions_samples_xy,
+      {Handle->getType()});
+  Value *Count =
+      Builder.CreateExtractElement(Builder.CreateCall(SamplesFn, {Handle}),
+                                   Builder.getInt32(IsArray ? 3 : 2));
+  Value *Sample = CI.getArgOperand(2);
+  Value *Base = Builder.CreateSub(Count, Builder.getInt32(1));
+  Value *PowerOfTwo =
+      Builder.CreateICmpEQ(Builder.CreateAnd(Count, Base), Builder.getInt32(0));
+  Value *Valid = Builder.CreateAnd(
+      Builder.CreateAnd(PowerOfTwo,
+                        Builder.CreateICmpULE(Count, Builder.getInt32(16))),
+      Builder.CreateICmpULT(Sample, Count));
+  Value *Index = Builder.CreateSelect(Valid, Builder.CreateAdd(Base, Sample),
+                                      Builder.getInt32(0));
+  for (ExtractValueInst *EV : Extracts) {
+    unsigned Axis = EV->getIndices()[0];
+    SmallVector<Constant *, 32> Values;
+    for (const auto &Offset : Standard)
+      Values.push_back(
+          ConstantFP::get(Builder.getFloatTy(), Offset[Axis] / 16.0));
+    Values.push_back(ConstantFP::get(Builder.getFloatTy(), 0.0)); // padding
+    Value *Table = ConstantVector::get(Values);
+    Value *Position =
+        Builder.CreateSelect(Valid, Builder.CreateExtractElement(Table, Index),
+                             ConstantFP::get(Builder.getFloatTy(), 0.0));
+    EV->replaceAllUsesWith(Position);
+    EV->eraseFromParent();
+  }
+  CI.eraseFromParent();
+  return true;
+}
+
+/// Raises a `dx.op.cbufferLoadLegacy` (opcode 59) call on an already-raised///
 /// constant-buffer handle into the `llvm.dx.resource.load.cbufferrow.*`
 /// overload `getCBufferRowIntrinsic` selects for its return shape: the
 /// 32-bit-per-component row (`.f32`/`.i32`, `cbufferrow.4`), the 16-bit one
@@ -2553,6 +2620,10 @@ bool raiseResourceOps(Module &M) {
   Changed |= forEachDXOpCall(72, [](CallInst &CI) { // GetDimensions
     return raiseGetDimensions(CI);
   });
+  Changed |=
+      forEachDXOpCall(75, [](CallInst &CI) { // Texture2DMSGetSamplePosition
+        return raiseTexture2DMSGetSamplePosition(CI);
+      });
   Changed |= forEachDXOpCall(70, [](CallInst &CI) { // BufferUpdateCounter
     return raiseBufferUpdateCounter(CI);
   });

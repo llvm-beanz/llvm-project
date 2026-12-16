@@ -27,6 +27,7 @@
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -110,6 +111,11 @@ llvm::Error packClearColor(cpu::ResourceFormat Format,
 /// exactly. Formats other than the UNORM color formats are left unchanged.
 void quantizeUnormSinglePrecision(cpu::ResourceFormat Format,
                                   llvm::MutableArrayRef<double> Color);
+
+/// The bit width of each UNORM channel of \p Format in logical RGBA order
+/// (0 for an absent channel), or all zeros for a format that is not one of
+/// the UNORM color formats `quantizeUnormSinglePrecision` rounds.
+std::array<unsigned, 4> unormChannelBits(cpu::ResourceFormat Format);
 
 /// The inverse of `packClearColor`: unpacks one texel's worth of \p Format
 /// components from \p Texel into \p Out as `[0, 1]`-range (or raw, for a

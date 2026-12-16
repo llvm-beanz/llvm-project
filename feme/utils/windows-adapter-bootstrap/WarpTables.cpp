@@ -198,6 +198,13 @@ using feme::probe::warpFormatElementSize;
 using feme::probe::warpTextureBlockExtent;
 using feme::probe::warpTextureElementSize;
 
+bool isOneOf(UINT Value, std::initializer_list<UINT> Values) {
+  for (UINT Candidate : Values)
+    if (Value == Candidate)
+      return true;
+  return false;
+}
+
 bool typedBufferUAVSupported(DXGI_FORMAT Format) {
   return feme::probe::warpTypedUAVFormat(Format);
 }
@@ -206,64 +213,7 @@ bool typedBufferUAVSupported(DXGI_FORMAT Format) {
 // compiler runtime's admitted sets. Render targets follow stock's format
 // table, less its video formats.
 bool renderTargetFormat(DXGI_FORMAT Format) {
-  switch (Format) {
-  case DXGI_FORMAT_R32G32B32A32_FLOAT:
-  case DXGI_FORMAT_R32G32B32A32_UINT:
-  case DXGI_FORMAT_R32G32B32A32_SINT:
-  case DXGI_FORMAT_R32G32B32_FLOAT:
-  case DXGI_FORMAT_R32G32B32_UINT:
-  case DXGI_FORMAT_R32G32B32_SINT:
-  case DXGI_FORMAT_R16G16B16A16_FLOAT:
-  case DXGI_FORMAT_R16G16B16A16_UNORM:
-  case DXGI_FORMAT_R16G16B16A16_UINT:
-  case DXGI_FORMAT_R16G16B16A16_SNORM:
-  case DXGI_FORMAT_R16G16B16A16_SINT:
-  case DXGI_FORMAT_R32G32_FLOAT:
-  case DXGI_FORMAT_R32G32_UINT:
-  case DXGI_FORMAT_R32G32_SINT:
-  case DXGI_FORMAT_R10G10B10A2_UNORM:
-  case DXGI_FORMAT_R10G10B10A2_UINT:
-  case DXGI_FORMAT_R11G11B10_FLOAT:
-  case DXGI_FORMAT_R8G8B8A8_UNORM:
-  case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
-  case DXGI_FORMAT_R8G8B8A8_UINT:
-  case DXGI_FORMAT_R8G8B8A8_SNORM:
-  case DXGI_FORMAT_R8G8B8A8_SINT:
-  case DXGI_FORMAT_R16G16_FLOAT:
-  case DXGI_FORMAT_R16G16_UNORM:
-  case DXGI_FORMAT_R16G16_UINT:
-  case DXGI_FORMAT_R16G16_SNORM:
-  case DXGI_FORMAT_R16G16_SINT:
-  case DXGI_FORMAT_R32_FLOAT:
-  case DXGI_FORMAT_R32_UINT:
-  case DXGI_FORMAT_R32_SINT:
-  case DXGI_FORMAT_R8G8_UNORM:
-  case DXGI_FORMAT_R8G8_UINT:
-  case DXGI_FORMAT_R8G8_SNORM:
-  case DXGI_FORMAT_R8G8_SINT:
-  case DXGI_FORMAT_R16_FLOAT:
-  case DXGI_FORMAT_R16_UNORM:
-  case DXGI_FORMAT_R16_UINT:
-  case DXGI_FORMAT_R16_SNORM:
-  case DXGI_FORMAT_R16_SINT:
-  case DXGI_FORMAT_R8_UNORM:
-  case DXGI_FORMAT_R8_UINT:
-  case DXGI_FORMAT_R8_SNORM:
-  case DXGI_FORMAT_R8_SINT:
-  case DXGI_FORMAT_A8_UNORM:
-  case DXGI_FORMAT_R9G9B9E5_SHAREDEXP:
-  case DXGI_FORMAT_B5G6R5_UNORM:
-  case DXGI_FORMAT_B5G5R5A1_UNORM:
-  case DXGI_FORMAT_B8G8R8A8_UNORM:
-  case DXGI_FORMAT_B8G8R8X8_UNORM:
-  case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
-  case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
-  case DXGI_FORMAT_B4G4R4A4_UNORM:
-  case DXGI_FORMAT_A4B4G4R4_UNORM:
-    return true;
-  default:
-    return false;
-  }
+  return feme::probe::warpRenderTargetFormat(Format);
 }
 
 // Integer targets never blend; only unsigned ones take logic ops.
@@ -316,8 +266,9 @@ void APIENTRY checkFormat(D3D12DDI_HDEVICE Device, DXGI_FORMAT Format,
     *Support = D3D12DDI_FORMAT_SUPPORT_NOT_SUPPORTED;
     return;
   }
-  // Report only capabilities this driver executes; multisample and display
-  // bits stay clear, and render-target, blend, logic-op and vertex-buffer
+  // Report only capabilities this driver executes; display bits stay clear,
+  // multisample bits follow stock's columns, and render-target, blend,
+  // logic-op and vertex-buffer
   // bits cover only the formats conventional draws write and fetch. Like
   // stock, gather follows filtered sampling: integer formats keep it clear.
   if (Format == DXGI_FORMAT_UNKNOWN || warpFormatElementSize(Format))
@@ -337,12 +288,17 @@ void APIENTRY checkFormat(D3D12DDI_HDEVICE Device, DXGI_FORMAT Format,
     *Support |= D3D12DDI_FORMAT_SUPPORT_OUTPUT_MERGER_LOGIC_OP;
   if (vertexBufferFormat(Format))
     *Support |= D3D12DDI_FORMAT_SUPPORT_VERTEX_BUFFER;
+  if (feme::probe::warpMultisampleRenderTargetFormat(Format))
+    *Support |= D3D12DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET;
+  if (feme::probe::warpMultisampleLoadFormat(Format))
+    *Support |= D3D12DDI_FORMAT_SUPPORT_MULTISAMPLE_LOAD;
 #else
   (void)Format;
 #endif
 }
 
-void APIENTRY checkMultisample(D3D12DDI_HDEVICE Device, DXGI_FORMAT, UINT,
+void APIENTRY checkMultisample(D3D12DDI_HDEVICE Device, DXGI_FORMAT Format,
+                               UINT SampleCount,
                                D3D12DDI_MULTISAMPLE_QUALITY_LEVEL_FLAGS,
                                UINT *QualityLevels) {
   if (!QualityLevels) {
@@ -350,6 +306,13 @@ void APIENTRY checkMultisample(D3D12DDI_HDEVICE Device, DXGI_FORMAT, UINT,
     return;
   }
   *QualityLevels = 0;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  *QualityLevels =
+      feme::probe::warpMultisampleQualityLevels(Format, SampleCount);
+#else
+  (void)Format;
+  (void)SampleCount;
+#endif
 }
 
 constexpr UINT MaxRootParameters = 64;
@@ -1718,6 +1681,9 @@ struct DescriptorSlot {
   UINT TargetFirstSlice = 0;
   UINT TargetSlices = 1;
   UINT TargetSlicePitch = 0;
+  // Render-target and depth-stencil views: the resource's sample count, with
+  // samples interleaved within each texel.
+  UINT TargetSamples = 1;
   union {
     D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 ImageView{};
     D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 UAVImageView;
@@ -1749,10 +1715,15 @@ bool imageKindMatches(UINT Kind, const DescriptorSlot &Slot) {
                                  : Slot.ImageView.Tex1D.ArraySize) == 1);
   case 2:
   case 7:
-    return Dimension == D3D12DDI_RD_TEXTURE2D &&
+    return Dimension == D3D12DDI_RD_TEXTURE2D && Slot.TargetSamples == 1 &&
            (Kind == 7 ||
             (Slot.Namespace == 2 ? Slot.UAVImageView.Tex2D.ArraySize
                                  : Slot.ImageView.Tex2D.ArraySize) == 1);
+  case 3:
+  case 8:
+    return Dimension == D3D12DDI_RD_TEXTURE2D && Slot.Namespace == 1 &&
+           Slot.TargetSamples > 1 &&
+           (Kind == 8 || Slot.ImageView.Tex2D.ArraySize == 1);
   case 4:
     return Dimension == D3D12DDI_RD_TEXTURE3D;
   case 5:
@@ -2034,6 +2005,7 @@ createSRV(D3D12DDI_HDEVICE Device,
     Value.Image = true;
     Value.ImageView = *Desc;
     Value.Namespace = 1;
+    Value.TargetSamples = Image.SampleCount;
   }
   if (FAILED(Result)) {
     reportError(Device, Result);
@@ -2232,7 +2204,8 @@ HRESULT renderTargetSlot(feme::probe::WarpDeviceState *Owner,
   Slices = std::max(Slices, 1u);
   if (First >= Extent || Slices > Extent - First)
     return E_INVALIDARG;
-  if (Layout.Pitch < Layout.PhysicalWidth * Element)
+  UINT Samples = Resource.SampleDesc.Count;
+  if (Layout.Pitch < UINT64(Layout.PhysicalWidth) * Element * Samples)
     return E_INVALIDARG;
   Value.ByteOffset =
       Info.Offset + (Volume ? UINT64(First) * Layout.SlicePitch : 0);
@@ -2244,6 +2217,7 @@ HRESULT renderTargetSlot(feme::probe::WarpDeviceState *Owner,
   Value.TargetFirstSlice = First;
   Value.TargetSlices = Slices;
   Value.TargetSlicePitch = Volume ? Layout.SlicePitch : 0;
+  Value.TargetSamples = Samples;
   return S_OK;
 }
 void APIENTRY createRTV(D3D12DDI_HDEVICE Device,
@@ -2320,8 +2294,11 @@ HRESULT depthStencilSlot(feme::probe::WarpDeviceState *Owner,
                               Info, &Layout);
   if (FAILED(Result))
     return Result;
-  if (Layout.Pitch != Layout.PhysicalWidth * depthStencilTexelSize(Desc.Format))
+  UINT Samples = Resource.SampleDesc.Count;
+  if (Layout.Pitch !=
+      Layout.PhysicalWidth * depthStencilTexelSize(Desc.Format) * Samples)
     return E_NOTIMPL;
+  Value.TargetSamples = Samples;
   Value.ByteOffset = Info.Offset;
   Value.ByteSize = UINT64(Layout.Pitch) * Layout.PhysicalHeight;
   Value.Stride = Layout.Pitch;
@@ -2494,9 +2471,14 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       Args->LibraryReference.PipelineIndex ||
       (Args->DSVFormat != DXGI_FORMAT_UNKNOWN &&
        !depthStencilFormat(Args->DSVFormat)) ||
-      Args->SampleDesc.Count != 1 || Args->SampleDesc.Quality ||
       Args->ViewInstancingDesc.ViewInstanceCount)
     return E_NOTIMPL;
+  // WARP's one quality level per count, or a standard or center pattern.
+  if (!isOneOf(Args->SampleDesc.Count, {1u, 2u, 4u, 8u, 16u}) ||
+      (Args->SampleDesc.Quality &&
+       Args->SampleDesc.Quality != feme::probe::WarpStandardSamplePattern &&
+       Args->SampleDesc.Quality != feme::probe::WarpCenterSamplePattern))
+    return E_INVALIDARG;
   RegistryReadAccess Access(Owner.RootSignatureLock);
   auto *Root = findRoot(Owner, Args->hRootSignature);
   if (!Root)
@@ -2554,8 +2536,6 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
                      Raster->Desc.DepthBias || Raster->Desc.DepthBiasClamp ||
                      Raster->Desc.SlopeScaledDepthBias)) ||
       Depth->Desc.DepthBoundsTestEnable ||
-      // Rasterizing at more than one sample needs multisampling.
-      Raster->Desc.ForcedSampleCount > 1 ||
       Raster->Desc.ConservativeRasterizationMode !=
           D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_OFF)
     return E_NOTIMPL;
@@ -2598,6 +2578,12 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
                   : Raster->Desc.AntialiasedLineEnable ? 1
                                                        : 0;
   Desc.SampleMask = Args->SampleMask;
+  if (!isOneOf(Raster->Desc.ForcedSampleCount, {0u, 1u, 2u, 4u, 8u, 16u}))
+    return E_INVALIDARG;
+  Desc.SampleCount = Args->SampleDesc.Count;
+  Desc.CenterPattern =
+      Args->SampleDesc.Quality == feme::probe::WarpCenterSamplePattern;
+  Desc.ForcedSampleCount = Raster->Desc.ForcedSampleCount;
   Stage = Vertex;
   // Each stage must find its bindings among the parameters visible to it.
   auto View = rootView(*Root);
@@ -3156,6 +3142,8 @@ struct RenderTargetBinding {
   UINT FirstSlice = 0;
   UINT Slices = 1;
   UINT SlicePitch = 0;
+  // Samples interleave within each texel of RowPitch.
+  UINT Samples = 1;
 };
 
 /// Conventional-draw state captured at record time.
@@ -3174,6 +3162,10 @@ struct GraphicsBindings {
   bool HasDepth = false;
   RenderTargetBinding Depth{};
   UINT StencilRef = 0;
+  // SetSamplePositions' pattern; a zero count keeps the pipeline's.
+  UINT SamplePositionCount = 0;
+  UINT SamplePositionPixels = 0;
+  std::int8_t SamplePositions[4 * FeMeWarpMaxSamplePositions][2] = {};
 };
 
 /// A recorded draw or render-target or depth-stencil clear. Draws retain their
@@ -3215,7 +3207,8 @@ struct RecordedCommandData {
     ResolveQueries,
     Draw,
     TargetClear,
-    DepthClear
+    DepthClear,
+    Resolve
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
   void *Pipeline = nullptr;
@@ -3247,6 +3240,14 @@ struct RecordedCommandData {
   UINT DestinationRowPitch = 0;
   UINT SourceSlicePitch = 0;
   UINT DestinationSlicePitch = 0;
+  // Multisample resolves: the typed format, D3D12 mode, source sample count
+  // and pixel width of each of CopyRows rows.
+  DXGI_FORMAT ResolveFormat = DXGI_FORMAT_UNKNOWN;
+  UINT ResolveMode = 0;
+  UINT ResolveSamples = 0;
+  UINT ResolveWidth = 0;
+  // A decompressing resolve copies between resolve-state resources.
+  bool ResolveStates = false;
   D3D12DDI_HRESOURCE BarrierResource{};
   D3D12DDIARG_RESOURCE_BARRIER_0022 Barrier{};
   D3D12DDIARG_BUFFER_PLACEMENT ArgumentBuffer{};
@@ -5284,6 +5285,8 @@ struct PitchedCopyLayout {
   UINT Width, Height, Depth, RowPitch, SlicePitch;
   feme::probe::WarpTexelAccess Texel;
   bool Selected;
+  // A selected multisample subresource stores its samples as adjacent texels.
+  UINT Samples;
 };
 
 HRESULT normalizeCopyLayout(D3D12DDIARG_PLACED_RESOURCE Placed,
@@ -5292,6 +5295,7 @@ HRESULT normalizeCopyLayout(D3D12DDIARG_PLACED_RESOURCE Placed,
                             D3D12DDIARG_BUFFER_PLACEMENT &Placement) {
   D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT Selected{};
   feme::probe::WarpTexelAccess Texel{};
+  UINT Samples = 1;
   bool IsSelected = Placed.Layout == D3D12DDI_RL_SELECT_SUBRESOURCE;
   if (IsSelected) {
     // This placement carries a subresource index rather than a byte offset.
@@ -5304,6 +5308,11 @@ HRESULT normalizeCopyLayout(D3D12DDIARG_PLACED_RESOURCE Placed,
                            Info, &Selected, &Texel);
     if (FAILED(Result))
       return Result;
+    D3D12DDIARG_CREATERESOURCE_0003 Desc{};
+    Result = Access.description(Placement.BaseAddress.UMD.hResource, Desc);
+    if (FAILED(Result))
+      return Result;
+    Samples = Desc.SampleDesc.Count;
     Placement.BaseAddress.UMD.Offset = Info.Offset;
     Placed = {D3D12DDI_RL_PLACED_PHYSICAL_SUBRESOURCE_PITCHED, &Selected};
   }
@@ -5333,6 +5342,7 @@ HRESULT normalizeCopyLayout(D3D12DDIARG_PLACED_RESOURCE Placed,
   if (!ElementSize)
     return E_NOTIMPL;
   Layout.Selected = IsSelected;
+  Layout.Samples = Samples;
   Layout.Texel =
       IsSelected ? Texel
                  : feme::probe::WarpTexelAccess{ElementSize, 0, ElementSize};
@@ -5401,6 +5411,20 @@ HRESULT prepareTextureCopy(feme::probe::WarpBufferAccess &Access,
       static_cast<UINT>(Region.Bottom - Region.Top) > Dst.Height - Y ||
       static_cast<UINT>(Region.Back - Region.Front) > Dst.Depth - Z)
     return E_INVALIDARG;
+  // Multisample copies keep each sample: they move whole subresources of
+  // matching sample counts, stepping across a pixel's adjacent samples.
+  if (Src.Samples != Dst.Samples)
+    return E_INVALIDARG;
+  if (Src.Samples > 1) {
+    if (X || Y || Z || Region.Left || Region.Top || Region.Front ||
+        static_cast<UINT>(Region.Right) != Src.Width ||
+        static_cast<UINT>(Region.Bottom) != Src.Height ||
+        Src.Width != Dst.Width || Src.Height != Dst.Height)
+      return E_INVALIDARG;
+    Src.Width *= Src.Samples;
+    Dst.Width *= Dst.Samples;
+    Region.Right = static_cast<LONG>(Src.Width);
+  }
   UINT Block = warpTextureBlockExtent(Src.Format);
   UINT BlockWidth = feme::probe::warpTextureBlockWidth(Src.Format);
   UINT Width = static_cast<UINT>(Region.Right - Region.Left);
@@ -5566,6 +5590,196 @@ void APIENTRY copyResource(D3D12DDI_HCOMMANDLIST List,
     State->Last = Prepared.Last;
     Prepared.First = Prepared.Last = nullptr;
   }
+}
+
+// Stock's resolve formats: the color render-target formats, and depth
+// families mapped to their combined formats.
+// Any other format fails like stock, with E_OUTOFMEMORY.
+DXGI_FORMAT resolveFormat(DXGI_FORMAT Format) {
+  switch (Format) {
+  case DXGI_FORMAT_D24_UNORM_S8_UINT:
+  case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+  case DXGI_FORMAT_D16_UNORM:
+    return Format;
+  case DXGI_FORMAT_R24_UNORM_X8_TYPELESS:
+  case DXGI_FORMAT_R24G8_TYPELESS:
+  case DXGI_FORMAT_X24_TYPELESS_G8_UINT:
+    return DXGI_FORMAT_D24_UNORM_S8_UINT;
+  case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:
+  case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
+    return DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+  case DXGI_FORMAT_R16_TYPELESS:
+    return DXGI_FORMAT_D16_UNORM;
+  default:
+    return feme::probe::warpRenderTargetFormat(Format) ? Format
+                                                       : DXGI_FORMAT_UNKNOWN;
+  }
+}
+
+HRESULT prepareResolve(CommandList &State, D3D12DDI_HRESOURCE Destination,
+                       UINT DstSubresource, UINT DstX, UINT DstY,
+                       D3D12DDI_HRESOURCE Source, UINT SrcSubresource,
+                       const D3D12DDI_RECT *Rect, DXGI_FORMAT Format,
+                       D3D12DDI_RESOLVE_MODE Mode, CommandChain &Prepared) {
+  if (State.Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
+      !(State.Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D))
+    return E_INVALIDARG;
+  if (Mode == D3D12DDI_RESOLVE_MODE_ENCODE_SAMPLER_FEEDBACK_0073 ||
+      Mode == D3D12DDI_RESOLVE_MODE_DECODE_SAMPLER_FEEDBACK_0073)
+    return E_NOTIMPL;
+  if (Mode != D3D12DDI_RESOLVE_MODE_DECOMPRESS &&
+      Mode != D3D12DDI_RESOLVE_MODE_MIN && Mode != D3D12DDI_RESOLVE_MODE_MAX &&
+      Mode != D3D12DDI_RESOLVE_MODE_AVERAGE)
+    return E_INVALIDARG;
+  feme::probe::WarpBufferAccess Access(State.Owner);
+  D3D12DDIARG_CREATERESOURCE_0003 SrcDesc{}, DstDesc{};
+  HRESULT Result = Access.description(Source, SrcDesc);
+  if (SUCCEEDED(Result))
+    Result = Access.description(Destination, DstDesc);
+  if (FAILED(Result))
+    return Result;
+  // Like stock, decompression is a copy and a resolve in place does nothing.
+  if (Mode == D3D12DDI_RESOLVE_MODE_DECOMPRESS) {
+    if (Source.pDrvPrivate == Destination.pDrvPrivate &&
+        SrcSubresource == DstSubresource)
+      return S_OK;
+    D3D12DDI_BOX Box{};
+    if (Rect)
+      Box = {Rect->left, Rect->top, 0, Rect->right, Rect->bottom, 1};
+    D3D12DDIARG_BUFFER_PLACEMENT Dst{}, Src{};
+    Dst.BaseAddress.UMD = {Destination, DstSubresource};
+    Src.BaseAddress.UMD = {Source, SrcSubresource};
+    const D3D12DDIARG_PLACED_RESOURCE Layout{D3D12DDI_RL_SELECT_SUBRESOURCE,
+                                             nullptr};
+    RecordedCommand *Copy = nullptr;
+    Result = prepareTextureCopy(Access, Dst, Layout, DstX, DstY, 0, Src, Layout,
+                                Rect ? &Box : nullptr, Copy);
+    if (Copy) {
+      Copy->ResolveStates = true;
+      appendCommand(Prepared.First, Prepared.Last, Copy);
+    }
+    return Result;
+  }
+  UINT Samples = SrcDesc.SampleDesc.Count;
+  if (DstDesc.SampleDesc.Count != 1 ||
+      SrcDesc.ResourceType != D3D12DDI_RT_TEXTURE2D ||
+      DstDesc.ResourceType != D3D12DDI_RT_TEXTURE2D)
+    return E_INVALIDARG;
+  DXGI_FORMAT Typed = resolveFormat(Format);
+  if (Typed == DXGI_FORMAT_UNKNOWN)
+    return E_OUTOFMEMORY;
+  UINT Texel = warpTextureElementSize(Typed);
+  if (warpTextureElementSize(SrcDesc.Format) != Texel ||
+      warpTextureElementSize(DstDesc.Format) != Texel)
+    return E_INVALIDARG;
+  D3D12DDI_SUBRESOURCE_INFO SrcInfo{}, DstInfo{};
+  D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT SrcLayout{}, DstLayout{};
+  Result = Access.subresource(Source, SrcSubresource, SrcInfo, &SrcLayout);
+  if (SUCCEEDED(Result))
+    Result =
+        Access.subresource(Destination, DstSubresource, DstInfo, &DstLayout);
+  if (FAILED(Result))
+    return Result;
+  UINT SrcWidth = std::max(1u, static_cast<UINT>(SrcDesc.Width) >>
+                                   (SrcSubresource % SrcDesc.MipLevels));
+  UINT SrcHeight =
+      std::max(1u, SrcDesc.Height >> (SrcSubresource % SrcDesc.MipLevels));
+  UINT DstWidth = std::max(1u, static_cast<UINT>(DstDesc.Width) >>
+                                   (DstSubresource % DstDesc.MipLevels));
+  UINT DstHeight =
+      std::max(1u, DstDesc.Height >> (DstSubresource % DstDesc.MipLevels));
+  // Without a rectangle, stock fills the destination from (DstX, DstY).
+  D3D12DDI_RECT Region =
+      Rect ? *Rect
+           : D3D12DDI_RECT{
+                 0, 0, static_cast<LONG>(DstWidth) - static_cast<LONG>(DstX),
+                 static_cast<LONG>(DstHeight) - static_cast<LONG>(DstY)};
+  if (DstX > DstWidth || DstY > DstHeight || Region.left < 0 ||
+      Region.top < 0 || Region.left > Region.right ||
+      Region.top > Region.bottom ||
+      static_cast<UINT>(Region.right) > SrcWidth ||
+      static_cast<UINT>(Region.bottom) > SrcHeight ||
+      static_cast<UINT>(Region.right - Region.left) > DstWidth - DstX ||
+      static_cast<UINT>(Region.bottom - Region.top) > DstHeight - DstY)
+    return E_INVALIDARG;
+  UINT Width = static_cast<UINT>(Region.right - Region.left);
+  UINT Height = static_cast<UINT>(Region.bottom - Region.top);
+  if (!Width || !Height)
+    return S_OK;
+  UINT64 SrcOffset = SrcInfo.Offset + UINT64(Region.top) * SrcLayout.Pitch +
+                     UINT64(Region.left) * Texel * Samples;
+  UINT64 DstOffset =
+      DstInfo.Offset + UINT64(DstY) * DstLayout.Pitch + UINT64(DstX) * Texel;
+  UINT64 SrcRowBytes = UINT64(Width) * Texel * Samples;
+  UINT64 DstRowBytes = UINT64(Width) * Texel;
+  void *Data = nullptr;
+  Result = Access.resourceRange(
+      Source, SrcOffset, UINT64(Height - 1) * SrcLayout.Pitch + SrcRowBytes,
+      Data);
+  if (SUCCEEDED(Result))
+    Result = Access.resourceRange(
+        Destination, DstOffset,
+        UINT64(Height - 1) * DstLayout.Pitch + DstRowBytes, Data);
+  if (FAILED(Result))
+    return Result;
+  std::unique_ptr<RecordedCommand> Command;
+  Result = allocateRecordedCommand(Command);
+  if (FAILED(Result))
+    return Result;
+  Command->Type = RecordedCommand::Kind::Resolve;
+  Command->Source.BaseAddress.UMD = {Source, SrcOffset};
+  Command->Destination.BaseAddress.UMD = {Destination, DstOffset};
+  Command->Bytes = DstRowBytes;
+  Command->SourceBytes = SrcRowBytes;
+  Command->CopyRows = Height;
+  Command->SourceRowPitch = SrcLayout.Pitch;
+  Command->DestinationRowPitch = DstLayout.Pitch;
+  Command->ResolveFormat = Typed;
+  Command->ResolveMode = static_cast<UINT>(Mode);
+  Command->ResolveSamples = Samples;
+  Command->ResolveWidth = Width;
+  appendCommand(Prepared.First, Prepared.Last, Command.release());
+  return S_OK;
+}
+
+void recordResolve(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HRESOURCE Destination,
+                   UINT DstSubresource, UINT DstX, UINT DstY,
+                   D3D12DDI_HRESOURCE Source, UINT SrcSubresource,
+                   const D3D12DDI_RECT *Rect, DXGI_FORMAT Format,
+                   D3D12DDI_RESOLVE_MODE Mode) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  CommandChain Prepared;
+  HRESULT Result =
+      prepareResolve(*State, Destination, DstSubresource, DstX, DstY, Source,
+                     SrcSubresource, Rect, Format, Mode, Prepared);
+  if (FAILED(Result))
+    reportRecordingError(State, Result);
+  else if (Prepared.First) {
+    State->append(Prepared.First);
+    State->Last = Prepared.Last;
+    Prepared.First = Prepared.Last = nullptr;
+  }
+}
+
+void APIENTRY resolveSubresource(D3D12DDI_HCOMMANDLIST List,
+                                 D3D12DDI_HRESOURCE Destination,
+                                 UINT DstSubresource, D3D12DDI_HRESOURCE Source,
+                                 UINT SrcSubresource, DXGI_FORMAT Format) {
+  recordResolve(List, Destination, DstSubresource, 0, 0, Source, SrcSubresource,
+                nullptr, Format, D3D12DDI_RESOLVE_MODE_AVERAGE);
+}
+
+void APIENTRY resolveSubresourceRegion(D3D12DDI_HCOMMANDLIST List,
+                                       D3D12DDI_HRESOURCE Destination,
+                                       UINT DstSubresource, UINT DstX,
+                                       UINT DstY, D3D12DDI_HRESOURCE Source,
+                                       UINT SrcSubresource, D3D12DDI_RECT *Rect,
+                                       DXGI_FORMAT Format,
+                                       D3D12DDI_RESOLVE_MODE Mode) {
+  recordResolve(List, Destination, DstSubresource, DstX, DstY, Source,
+                SrcSubresource, Rect, Format, Mode);
 }
 
 void recordUAVClear(D3D12DDI_HCOMMANDLIST List,
@@ -5892,6 +6106,29 @@ void APIENTRY setBlend(D3D12DDI_HCOMMANDLIST List, const FLOAT Factor[4]) {
     State->Graphics.BlendFactor = {1.0f, 1.0f, 1.0f, 1.0f};
 }
 
+void APIENTRY setSamplePositions(D3D12DDI_HCOMMANDLIST List, UINT Samples,
+                                 UINT Pixels,
+                                 D3D12DDI_SAMPLE_POSITION *Positions) {
+  auto *State = graphicsList(List, Samples == 0);
+  if (!State)
+    return;
+  // Like stock, any call drops the previous pattern, and a count it cannot
+  // hold leaves the pipeline's pattern in place.
+  auto &Graphics = State->Graphics;
+  Graphics.SamplePositionCount = 0;
+  Graphics.SamplePositionPixels = 0;
+  if (!Positions || !isOneOf(Pixels, {1u, 4u}) ||
+      !isOneOf(Samples, {1u, 2u, 4u, 8u, 16u}) ||
+      Samples * Pixels > FeMeWarpMaxSamplePositions)
+    return;
+  for (UINT I = 0; I != Samples * Pixels; ++I) {
+    Graphics.SamplePositions[I][0] = Positions[I].X;
+    Graphics.SamplePositions[I][1] = Positions[I].Y;
+  }
+  Graphics.SamplePositionCount = Samples;
+  Graphics.SamplePositionPixels = Pixels;
+}
+
 void APIENTRY setStencil(D3D12DDI_HCOMMANDLIST List, UINT Reference) {
   auto *State = graphicsList(List, Reference == 0);
   if (!State)
@@ -5949,6 +6186,7 @@ void APIENTRY setStreamOutput(D3D12DDI_HCOMMANDLIST List, UINT Start,
 RenderTargetBinding targetBinding(const DescriptorSlot &Slot) {
   RenderTargetBinding Binding{Slot.Resource,     Slot.Format, Slot.TargetWidth,
                               Slot.TargetHeight, Slot.Stride, Slot.ByteOffset};
+  Binding.Samples = Slot.TargetSamples;
   if (Slot.Namespace == 6) {
     Binding.ReadOnly = Slot.DepthView.Flags;
     Binding.Mip = Slot.DepthView.Tex2D.MipSlice;
@@ -6552,7 +6790,9 @@ HRESULT clearTargetSlice(feme::probe::WarpBufferAccess &Access,
     LONG Bottom = std::min<LONG>(Target.Height, Rect.bottom);
     for (LONG Y = Top; Y < Bottom; ++Y) {
       auto *Row = static_cast<unsigned char *>(Data) + Y * Target.RowPitch;
-      for (LONG X = Left; X < Right; ++X)
+      // Samples interleave within each texel.
+      for (LONG X = Left * Target.Samples; X < Right * LONG(Target.Samples);
+           ++X)
         std::memcpy(Row + X * Clear.ElementSize, Clear.Value.data(),
                     Clear.ElementSize);
     }
@@ -6659,7 +6899,8 @@ HRESULT clearDepthSlice(feme::probe::WarpBufferAccess &Access,
     LONG Bottom = std::min<LONG>(Target.Height, Rect.bottom);
     for (LONG Y = Top; Y < Bottom; ++Y) {
       auto *Row = static_cast<unsigned char *>(Data) + Y * Target.RowPitch;
-      for (LONG X = Left; X < Right; ++X)
+      for (LONG X = Left * Target.Samples; X < Right * LONG(Target.Samples);
+           ++X)
         ClearTexel(Row + X * Texel);
     }
   };
@@ -6792,7 +7033,8 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     Result = targetStorage(Access, Target, Data);
     if (FAILED(Result))
       return Result;
-    UINT RowBytes = Target.Width * warpTextureElementSize(Target.Format);
+    UINT RowBytes =
+        Target.Width * warpTextureElementSize(Target.Format) * Target.Samples;
     UINT SliceCount = std::max(Target.Slices, 1u);
     if (Target.RowPitch != RowBytes || SliceCount > 1) {
       auto &Stage = Staged[I];
@@ -6843,6 +7085,7 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     View.Height = Target.Height;
     View.RowPitch = RowBytes;
     View.ArraySize = SliceCount;
+    View.SampleCount = Target.Samples;
   }
   std::copy(Bindings.BlendFactor.begin(), Bindings.BlendFactor.end(),
             Desc.BlendFactor);
@@ -6860,7 +7103,12 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     Desc.DepthStencilRowPitch = Depth.RowPitch;
     Desc.DepthStencilReadOnly = Depth.ReadOnly;
     Desc.StencilRef = Bindings.StencilRef;
+    Desc.DepthStencilSampleCount = Depth.Samples;
   }
+  Desc.SamplePositionCount = Bindings.SamplePositionCount;
+  Desc.SamplePositionPixels = Bindings.SamplePositionPixels;
+  std::memcpy(Desc.SamplePositions, Bindings.SamplePositions,
+              sizeof(Desc.SamplePositions));
   Desc.Indexed = Draw.Indexed;
   Desc.CountPerInstance = Draw.CountPerInstance;
   Desc.InstanceCount = Draw.InstanceCount;
@@ -7141,13 +7389,17 @@ HRESULT executeRecording(CommandQueue *State,
       continue;
     }
     void *Destination = nullptr, *Source = nullptr;
+    const bool Resolve = Command->Type == RecordedCommand::Kind::Resolve;
+    const bool ResolveStates = Resolve || Command->ResolveStates;
     Result = Access.resourceRange(
         Command->Destination.BaseAddress.UMD.hResource,
         Command->Destination.BaseAddress.UMD.Offset,
         UINT64(Command->CopySlices - 1) * Command->DestinationSlicePitch +
             UINT64(Command->CopyRows - 1) * Command->DestinationRowPitch +
             Command->Bytes,
-        Destination, true, D3D12DDI_RESOURCE_STATE_COPY_DEST);
+        Destination, true,
+        ResolveStates ? D3D12DDI_RESOURCE_STATE_RESOLVE_DEST
+                      : D3D12DDI_RESOURCE_STATE_COPY_DEST);
     if (SUCCEEDED(Result))
       Result = Access.resourceRange(
           Command->Source.BaseAddress.UMD.hResource,
@@ -7155,7 +7407,25 @@ HRESULT executeRecording(CommandQueue *State,
           UINT64(Command->CopySlices - 1) * Command->SourceSlicePitch +
               UINT64(Command->CopyRows - 1) * Command->SourceRowPitch +
               (Command->SourceBytes ? Command->SourceBytes : Command->Bytes),
-          Source, true, D3D12DDI_RESOURCE_STATE_COPY_SOURCE);
+          Source, true,
+          ResolveStates ? D3D12DDI_RESOURCE_STATE_RESOLVE_SOURCE
+                        : D3D12DDI_RESOURCE_STATE_COPY_SOURCE);
+    if (SUCCEEDED(Result) && Resolve) {
+      FeMeWarpResolveDesc Desc;
+      Desc.Format = Command->ResolveFormat;
+      Desc.Mode = Command->ResolveMode;
+      Desc.SampleCount = Command->ResolveSamples;
+      Desc.Width = Command->ResolveWidth;
+      Desc.Height = Command->CopyRows;
+      Desc.SourceRowPitch = Command->SourceRowPitch;
+      Desc.DestinationRowPitch = Command->DestinationRowPitch;
+      Desc.Source = static_cast<const std::uint8_t *>(Source);
+      Desc.Destination = static_cast<std::uint8_t *>(Destination);
+      Result = FeMeWarpResolveTexels(&Desc);
+      if (SUCCEEDED(Result))
+        ++CopiesExecuted;
+      continue;
+    }
     if (SUCCEEDED(Result)) {
       if (Command->Type == RecordedCommand::Kind::AtomicCopy) {
         if (reinterpret_cast<UINT_PTR>(Source) % Command->Bytes ||
@@ -7616,6 +7886,8 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnResourceCopy = copyResource;
     Table.pfnAtomicCopyBufferRegion = atomicCopyBuffer;
     Table.pfnCopyTextureRegion = copyTextureRegion;
+    Table.pfnResourceResolveSubresource = resolveSubresource;
+    Table.pfnResourceResolveSubresourceRegion = resolveSubresourceRegion;
     Table.pfnResourceBarrier = resourceBarrier;
     Table.pfnSetMarker = setMarker;
     Table.pfnDiscardResource = discardResource;
@@ -7626,6 +7898,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnRsSetScissorRects = setScissors;
     Table.pfnOmSetBlendFactor = setBlend;
     Table.pfnOmSetStencilRef = setStencil;
+    Table.pfnSetSamplePositions = setSamplePositions;
     Table.pfnIASetIndexBuffer = setIndexBuffer;
     Table.pfnIASetVertexBuffers = setVertexBuffers;
     Table.pfnSOSetTargets = setStreamOutput;
@@ -7656,6 +7929,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnRsSetScissorRects = setScissors;
       Table.pfnOmSetBlendFactor = setBlend;
       Table.pfnOmSetStencilRef = setStencil;
+      Table.pfnSetSamplePositions = setSamplePositions;
       Table.pfnIASetIndexBuffer = setIndexBuffer;
       Table.pfnIASetVertexBuffers = setVertexBuffers;
       Table.pfnSOSetTargets = setStreamOutput;

@@ -381,6 +381,101 @@ bool warpTextureViewFormatCompatible(DXGI_FORMAT Resource, DXGI_FORMAT View) {
   }
 }
 
+bool warpRenderTargetFormat(DXGI_FORMAT Format) {
+  switch (Format) {
+  case DXGI_FORMAT_R32G32B32A32_FLOAT:
+  case DXGI_FORMAT_R32G32B32A32_UINT:
+  case DXGI_FORMAT_R32G32B32A32_SINT:
+  case DXGI_FORMAT_R32G32B32_FLOAT:
+  case DXGI_FORMAT_R32G32B32_UINT:
+  case DXGI_FORMAT_R32G32B32_SINT:
+  case DXGI_FORMAT_R16G16B16A16_FLOAT:
+  case DXGI_FORMAT_R16G16B16A16_UNORM:
+  case DXGI_FORMAT_R16G16B16A16_UINT:
+  case DXGI_FORMAT_R16G16B16A16_SNORM:
+  case DXGI_FORMAT_R16G16B16A16_SINT:
+  case DXGI_FORMAT_R32G32_FLOAT:
+  case DXGI_FORMAT_R32G32_UINT:
+  case DXGI_FORMAT_R32G32_SINT:
+  case DXGI_FORMAT_R10G10B10A2_UNORM:
+  case DXGI_FORMAT_R10G10B10A2_UINT:
+  case DXGI_FORMAT_R11G11B10_FLOAT:
+  case DXGI_FORMAT_R8G8B8A8_UNORM:
+  case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+  case DXGI_FORMAT_R8G8B8A8_UINT:
+  case DXGI_FORMAT_R8G8B8A8_SNORM:
+  case DXGI_FORMAT_R8G8B8A8_SINT:
+  case DXGI_FORMAT_R16G16_FLOAT:
+  case DXGI_FORMAT_R16G16_UNORM:
+  case DXGI_FORMAT_R16G16_UINT:
+  case DXGI_FORMAT_R16G16_SNORM:
+  case DXGI_FORMAT_R16G16_SINT:
+  case DXGI_FORMAT_R32_FLOAT:
+  case DXGI_FORMAT_R32_UINT:
+  case DXGI_FORMAT_R32_SINT:
+  case DXGI_FORMAT_R8G8_UNORM:
+  case DXGI_FORMAT_R8G8_UINT:
+  case DXGI_FORMAT_R8G8_SNORM:
+  case DXGI_FORMAT_R8G8_SINT:
+  case DXGI_FORMAT_R16_FLOAT:
+  case DXGI_FORMAT_R16_UNORM:
+  case DXGI_FORMAT_R16_UINT:
+  case DXGI_FORMAT_R16_SNORM:
+  case DXGI_FORMAT_R16_SINT:
+  case DXGI_FORMAT_R8_UNORM:
+  case DXGI_FORMAT_R8_UINT:
+  case DXGI_FORMAT_R8_SNORM:
+  case DXGI_FORMAT_R8_SINT:
+  case DXGI_FORMAT_A8_UNORM:
+  case DXGI_FORMAT_R9G9B9E5_SHAREDEXP:
+  case DXGI_FORMAT_B5G6R5_UNORM:
+  case DXGI_FORMAT_B5G5R5A1_UNORM:
+  case DXGI_FORMAT_B8G8R8A8_UNORM:
+  case DXGI_FORMAT_B8G8R8X8_UNORM:
+  case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+  case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+  case DXGI_FORMAT_B4G4R4A4_UNORM:
+  case DXGI_FORMAT_A4B4G4R4_UNORM:
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool warpMultisampleRenderTargetFormat(DXGI_FORMAT Format) {
+  return warpRenderTargetFormat(Format) || Format == DXGI_FORMAT_D16_UNORM ||
+         Format == DXGI_FORMAT_D24_UNORM_S8_UINT ||
+         Format == DXGI_FORMAT_D32_FLOAT ||
+         Format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+}
+
+bool warpMultisampleLoadFormat(DXGI_FORMAT Format) {
+  return warpRenderTargetFormat(Format) ||
+         Format == DXGI_FORMAT_R24_UNORM_X8_TYPELESS ||
+         Format == DXGI_FORMAT_X24_TYPELESS_G8_UINT ||
+         Format == DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS ||
+         Format == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
+}
+
+UINT warpMultisampleQualityLevels(DXGI_FORMAT Format, UINT SampleCount) {
+  if (SampleCount != 2 && SampleCount != 4 && SampleCount != 8 &&
+      SampleCount != 16)
+    return 0;
+  if (warpMultisampleRenderTargetFormat(Format))
+    return 1;
+  // A typeless format inherits multisampling from its cast set.
+  auto Family = warpTextureFormatFamily(Format);
+  if (Family != Format)
+    return 0;
+  for (UINT Value = 1; Value <= DXGI_FORMAT_A4B4G4R4_UNORM; ++Value) {
+    auto Member = static_cast<DXGI_FORMAT>(Value);
+    if (Member != Format && warpTextureFormatFamily(Member) == Family &&
+        warpMultisampleRenderTargetFormat(Member))
+      return 1;
+  }
+  return 0;
+}
+
 bool warpTextureCopyFormatsCompatible(DXGI_FORMAT Source,
                                       DXGI_FORMAT Destination) {
   auto Family = warpTextureFormatFamily(Source);
@@ -601,11 +696,11 @@ HRESULT validateResourceState(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
       D3D12DDI_RESOURCE_STATE_INDIRECT_ARGUMENT |
       D3D12DDI_RESOURCE_STATE_COPY_DEST | D3D12DDI_RESOURCE_STATE_COPY_SOURCE |
       D3D12DDI_RESOURCE_STATE_RENDER_TARGET |
-      D3D12DDI_RESOURCE_STATE_DEPTH_WRITE | D3D12DDI_RESOURCE_STATE_DEPTH_READ;
+      D3D12DDI_RESOURCE_STATE_DEPTH_WRITE | D3D12DDI_RESOURCE_STATE_DEPTH_READ |
+      D3D12DDI_RESOURCE_STATE_RESOLVE_DEST |
+      D3D12DDI_RESOURCE_STATE_RESOLVE_SOURCE;
   constexpr UINT Unsupported =
       D3D12DDI_RESOURCE_STATE_STREAM_OUT |
-      D3D12DDI_RESOURCE_STATE_RESOLVE_DEST |
-      D3D12DDI_RESOURCE_STATE_RESOLVE_SOURCE |
       D3D12DDI_RESOURCE_STATE_0020_VIDEO_DECODE_READ |
       D3D12DDI_RESOURCE_STATE_0020_VIDEO_DECODE_WRITE |
       D3D12DDI_RESOURCE_STATE_0020_VIDEO_PROCESS_READ |
@@ -650,6 +745,7 @@ bool readOnlyState(D3D12DDI_RESOURCE_STATES State) {
                          D3D12DDI_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
                          D3D12DDI_RESOURCE_STATE_INDIRECT_ARGUMENT |
                          D3D12DDI_RESOURCE_STATE_COPY_SOURCE |
+                         D3D12DDI_RESOURCE_STATE_RESOLVE_SOURCE |
                          D3D12DDI_RESOURCE_STATE_DEPTH_READ;
   return State && !(static_cast<UINT>(State) & ~Reads);
 }
@@ -848,8 +944,26 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
       validateResourceState(*Args, Args->InitialResourceState);
   if (FAILED(StateResult))
     return StateResult;
-  if (!Args->Width || Args->SampleDesc.Count != 1 || Args->SampleDesc.Quality)
+  UINT Samples = Args->SampleDesc.Count;
+  if (!Args->Width || !Samples || (Samples == 1 && Args->SampleDesc.Quality))
     return E_INVALIDARG;
+  if (Samples > 1) {
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    // Like stock, one quality level plus the standard and center patterns.
+    // The runtime requires the render-target or depth-stencil bit, which
+    // allocation-info queries strip before describing storage.
+    UINT Quality = Args->SampleDesc.Quality;
+    if (!warpMultisampleQualityLevels(Args->Format, Samples) ||
+        (Quality && Quality != WarpStandardSamplePattern &&
+         Quality != WarpCenterSamplePattern) ||
+        Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->MipLevels != 1 ||
+        Args->pRowMajorLayout ||
+        (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
+      return E_INVALIDARG;
+#else
+    return E_INVALIDARG;
+#endif
+  }
   ResourceGeometry Result;
   if (Args->ResourceType == D3D12DDI_RT_BUFFER) {
     if (Args->Layout != D3D12DDI_TL_ROW_MAJOR || Args->pRowMajorLayout)
@@ -951,8 +1065,9 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
       Result.ByteSize = feme::image::computeSubresourceLayouts(
           Result.Mips.data(), Is3D, static_cast<UINT>(Args->Width),
           Args->Height, Is3D ? Args->DepthOrArraySize : 1, Args->MipLevels,
-          Is3D ? 1 : Args->DepthOrArraySize, 1, BlockWidth, Block, ElementSize,
-          RowAlignment, Compact ? (Is3D ? 1 : 16) : 512, Compact ? 16 : 1);
+          Is3D ? 1 : Args->DepthOrArraySize, Samples, BlockWidth, Block,
+          ElementSize, RowAlignment, Compact ? (Is3D ? 1 : 16) : 512,
+          Compact ? 16 : 1);
     }
     if (Args->pRowMajorLayout) {
       if (Args->Layout != D3D12DDI_TL_ROW_MAJOR || Args->MipLevels != 1 ||
@@ -1005,7 +1120,8 @@ HRESULT validateHeap(const D3D12DDIARG_CREATEHEAP_0001 *Args) {
     return E_NOTIMPL;
   if (!Args->ByteSize || Args->ByteSize > std::numeric_limits<SIZE_T>::max() ||
       Args->ByteSize % BufferAlignment ||
-      (Args->Alignment && Args->Alignment != BufferAlignment) ||
+      (Args->Alignment && Args->Alignment != BufferAlignment &&
+       Args->Alignment != D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT) ||
       Args->CreationNodeMask != 1 || Args->VisibleNodeMask != 1 ||
       (Args->CPUPageProperty != D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE &&
        Args->CPUPageProperty != D3D12DDI_CPU_PAGE_PROPERTY_WRITE_COMBINE &&
@@ -1243,6 +1359,8 @@ HRESULT allocateHeap(HeapState *State,
                                 : Resource->DepthOrArraySize;
     PrivateInfo.MipLevels = Resource->MipLevels;
     PrivateInfo.Pitch = static_cast<UINT32>(Geometry.Mips[0].RowPitch);
+    // Importers of FeMe exports recover the sample count from here.
+    PrivateInfo.SampleDesc = Resource->SampleDesc;
   }
 #else
   (void)Geometry;
@@ -1394,8 +1512,10 @@ HRESULT APIENTRY createHeapAndResource(
   auto *Owner = deviceState(Device);
   if (!Owner || (HeapArgs && !Heap.pDrvPrivate) ||
       (ResourceArgs && !Resource.pDrvPrivate) ||
-      (!ResourceArgs && Resource.pDrvPrivate) || ClearValues)
+      (!ResourceArgs && Resource.pDrvPrivate))
     return E_INVALIDARG;
+  // Optimized clear values are only a hint; every clear takes the same path.
+  (void)ClearValues;
   HRESULT Result = Owner->QueueRemovalResult.load();
   if (FAILED(Result))
     return Result;
@@ -1637,8 +1757,16 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
       Info.TotalSize % BufferAlignment || Info.Usage || Info.Depth > 2048 ||
       Info.ArraySize > 2048 ||
       Info.MipLevels > WarpSharedTextureLayout::MaxMips ||
-      Info.SampleDesc.Count != 1 || Info.SampleDesc.Quality ||
+      !Info.SampleDesc.Count ||
+      (Info.SampleDesc.Count == 1 && Info.SampleDesc.Quality) ||
       (Info.BindFlags & ~AllowedBindings))
+    return E_INVALIDARG;
+  // FeMe exports record their true sample count and storage layout. Stock
+  // multisample exports, which carry output bind permission, use a storage
+  // layout FeMe has not measured, so FeMe refuses them.
+  if (Info.SampleDesc.Count > 1 &&
+      (Info.BindFlags &
+       (D3D10_DDI_BIND_RENDER_TARGET | D3D10_DDI_BIND_DEPTH_STENCIL)))
     return E_INVALIDARG;
   Desc.ResourceType =
       static_cast<D3D12DDI_RESOURCE_TYPE>(Info.ResourceDimension);
@@ -1648,7 +1776,7 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
       Desc.ResourceType == D3D12DDI_RT_TEXTURE3D ? Info.Depth : Info.ArraySize);
   Desc.MipLevels = static_cast<UINT16>(Info.MipLevels);
   Desc.Format = Info.Format;
-  Desc.SampleDesc.Count = 1;
+  Desc.SampleDesc = Info.SampleDesc;
   Desc.Layout = D3D12DDI_TL_ROW_MAJOR;
   Desc.InitialResourceState = Args->InitialResourceState;
   Desc.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(
@@ -2040,9 +2168,14 @@ void APIENTRY checkAllocationInfo(
     if (!Size)
       Result = E_INVALIDARG;
   }
-  if (SUCCEEDED(Result) && (!Info || VisibleNodeMask != 1 ||
-                            (Alignment && Alignment != BufferAlignment &&
-                             Alignment != SmallTextureAlignment)))
+  // Multisample textures also place at the default 4MB MSAA alignment.
+  bool MultisampleAlignment =
+      Alignment == D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT && Args &&
+      Args->SampleDesc.Count > 1;
+  if (SUCCEEDED(Result) &&
+      (!Info || VisibleNodeMask != 1 ||
+       (Alignment && Alignment != BufferAlignment &&
+        Alignment != SmallTextureAlignment && !MultisampleAlignment)))
     Result = E_INVALIDARG;
   constexpr UINT AllowedFlags =
       D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_SHADER_RESOURCE |
@@ -2411,7 +2544,7 @@ HRESULT WarpBufferAccess::wholeCopyGeometry(D3D12DDI_HRESOURCE Destination,
   const auto &D = Dst->Desc;
   if (S.ResourceType != D.ResourceType || S.Width != D.Width ||
       S.Height != D.Height || S.DepthOrArraySize != D.DepthOrArraySize ||
-      S.MipLevels != D.MipLevels)
+      S.MipLevels != D.MipLevels || S.SampleDesc.Count != D.SampleDesc.Count)
     return E_INVALIDARG;
   BufferBytes = 0;
   Subresources = 0;
@@ -2772,6 +2905,15 @@ HRESULT WarpBufferAccess::imageView(
       MipCount = Desc.MipLevels - FirstMip;
     if (MipCount > Desc.MipLevels - FirstMip)
       return E_INVALIDARG;
+    if (Desc.SampleDesc.Count > 1) {
+      if (UnorderedAccess || View.ResourceDimension != D3D12DDI_RD_TEXTURE2D ||
+          !warpMultisampleLoadFormat(View.Format))
+        return E_INVALIDARG;
+      Image.Dimension = LayerCount > 1
+                            ? FeMeWarpImageDimension::Texture2DMSArray
+                            : FeMeWarpImageDimension::Texture2DMS;
+      Image.SampleCount = Desc.SampleDesc.Count;
+    }
     Image.Data =
         static_cast<unsigned char *>(Entry->Heap->Memory) + Entry->Offset;
     Image.SizeInBytes = Entry->Geometry.ByteSize;

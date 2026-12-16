@@ -4223,9 +4223,11 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       if (feme::probe::warpFormatComponentType(Format) == 1)
         ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE |
                            D3D12DDI_FORMAT_SUPPORT_SHADER_GATHER;
-      // Every format here renders; float and normalized ones blend and
-      // unsigned integer ones take logic ops.
-      ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_RENDERTARGET;
+      // Every format here renders and multisamples; float and normalized ones
+      // blend and unsigned integer ones take logic ops.
+      ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_RENDERTARGET |
+                         D3D12DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET |
+                         D3D12DDI_FORMAT_SUPPORT_MULTISAMPLE_LOAD;
       if (feme::probe::warpFormatComponentType(Format) == 1)
         ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_BLENDABLE;
       if (feme::probe::warpFormatComponentType(Format) == 2)
@@ -4247,7 +4249,10 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     constexpr UINT Filtered = D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE |
                               D3D12DDI_FORMAT_SUPPORT_SHADER_GATHER;
     constexpr UINT Blended = D3D12DDI_FORMAT_SUPPORT_RENDERTARGET |
-                             D3D12DDI_FORMAT_SUPPORT_BLENDABLE;
+                             D3D12DDI_FORMAT_SUPPORT_BLENDABLE |
+                             D3D12DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET |
+                             D3D12DDI_FORMAT_SUPPORT_MULTISAMPLE_LOAD;
+    constexpr UINT MSLoad = D3D12DDI_FORMAT_SUPPORT_MULTISAMPLE_LOAD;
     for (auto [Format, ExpectedSupport] :
          std::initializer_list<std::pair<DXGI_FORMAT, UINT>>{
              {DXGI_FORMAT_UNKNOWN, D3D12DDI_FORMAT_SUPPORT_BUFFER},
@@ -4260,21 +4265,24 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
              {DXGI_FORMAT_R32G32B32_UINT,
               D3D12DDI_FORMAT_SUPPORT_BUFFER |
                   D3D12DDI_FORMAT_SUPPORT_RENDERTARGET |
-                  D3D12DDI_FORMAT_SUPPORT_OUTPUT_MERGER_LOGIC_OP},
+                  D3D12DDI_FORMAT_SUPPORT_OUTPUT_MERGER_LOGIC_OP |
+                  D3D12DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET |
+                  D3D12DDI_FORMAT_SUPPORT_MULTISAMPLE_LOAD},
              {DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, Filtered | Blended},
              {DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, Filtered | Blended},
              {DXGI_FORMAT_BC7_UNORM, Filtered},
              {DXGI_FORMAT_R8G8B8A8_TYPELESS, 0u},
-             {DXGI_FORMAT_D32_FLOAT, 0u},
+             {DXGI_FORMAT_D32_FLOAT,
+              D3D12DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET},
              {DXGI_FORMAT_B8G8R8X8_UNORM,
               Filtered | Blended | D3D12DDI_FORMAT_SUPPORT_BUFFER},
              {DXGI_FORMAT_B8G8R8X8_UNORM_SRGB, Filtered | Blended},
              {DXGI_FORMAT_R8G8_B8G8_UNORM, Filtered},
              {DXGI_FORMAT_G8R8_G8B8_UNORM, Filtered},
-             {DXGI_FORMAT_R24_UNORM_X8_TYPELESS, Filtered},
-             {DXGI_FORMAT_X24_TYPELESS_G8_UINT, 0u},
-             {DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, Filtered},
-             {DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, 0u},
+             {DXGI_FORMAT_R24_UNORM_X8_TYPELESS, Filtered | MSLoad},
+             {DXGI_FORMAT_X24_TYPELESS_G8_UINT, MSLoad},
+             {DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, Filtered | MSLoad},
+             {DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, MSLoad},
              {DXGI_FORMAT_YUY2, 0u},
              {DXGI_FORMAT_NV11, D3D12DDI_FORMAT_SUPPORT_NOT_SUPPORTED},
              {DXGI_FORMAT_P208, D3D12DDI_FORMAT_SUPPORT_NOT_SUPPORTED},

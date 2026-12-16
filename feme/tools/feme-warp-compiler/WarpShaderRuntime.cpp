@@ -1595,6 +1595,9 @@ struct GraphicsPipelineObject {
   llvm::IntrusiveRefCntPtr<SharedShader> Vertex, Pixel;
   feme::graphics::RasterState Raster;
   std::uint32_t SampleMask = 0xffffffffu;
+  std::uint32_t SampleCount = 1;
+  bool CenterPattern = false;
+  std::uint32_t ForcedSampleCount = 0;
   // Formats of targets 0 through TargetCount - 1; zero leaves a slot unbound.
   std::array<std::uint32_t, FeMeWarpMaxRenderTargets> TargetFormats{};
   std::uint32_t TargetCount = 0;
@@ -1751,7 +1754,118 @@ std::int32_t graphicsOutputMerger(GraphicsPipelineObject &Object,
   Object.LogicOpEnable = AnyLogic;
   return 0;
 }
+
+// Combines one pixel's samples into one value: Mode 1 takes each channel's
+// minimum, 2 its maximum and 3 the mean.
+template <typename T>
+T resolveSamples(llvm::ArrayRef<T> Values, std::uint32_t Mode) {
+  T Result = Values.front();
+  for (T Value : Values.drop_front())
+    Result = Mode == 1   ? std::min(Result, Value)
+             : Mode == 2 ? std::max(Result, Value)
+                         : Result + Value;
+  if (Mode == 3)
+    Result /= static_cast<T>(Values.size());
+  return Result;
+}
 } // namespace
+
+std::int32_t FeMeWarpResolveTexels(const FeMeWarpResolveDesc *Desc) {
+  if (!Desc || Desc->Size != sizeof(*Desc) || !Desc->Source ||
+      !Desc->Destination || Desc->Mode < 1 || Desc->Mode > 3 ||
+      !llvm::is_contained({1u, 2u, 4u, 8u, 16u}, Desc->SampleCount)) {
+    llvm::errs() << "FeMe WARP resolve: invalid descriptor\n";
+    return InvalidArgument;
+  }
+  const std::uint32_t Samples = Desc->SampleCount;
+  auto Depth = graphicsDepthFormat(Desc->Format);
+  bool IsDepth = Depth != feme::cpu::ResourceFormat::Unknown;
+  auto Color = IsDepth ? feme::cpu::ResourceFormat::Unknown
+                       : graphicsTargetFormat(Desc->Format);
+  std::uint32_t Texel = IsDepth ? graphicsDepthTexelSize(Desc->Format)
+                                : graphicsTargetTexelSize(Color);
+  if (!Texel ||
+      std::uint64_t(Desc->Width) * Texel * Samples > Desc->SourceRowPitch ||
+      std::uint64_t(Desc->Width) * Texel > Desc->DestinationRowPitch) {
+    llvm::errs() << "FeMe WARP resolve: unsupported format or pitch\n";
+    return Texel ? InvalidArgument : NotImplemented;
+  }
+  const bool Integer = !IsDepth && feme::cpu::isIntegerResourceFormat(Color);
+  for (std::uint32_t Y = 0; Y < Desc->Height; ++Y) {
+    const std::uint8_t *SrcRow =
+        Desc->Source + std::uint64_t(Y) * Desc->SourceRowPitch;
+    std::uint8_t *DstRow =
+        Desc->Destination + std::uint64_t(Y) * Desc->DestinationRowPitch;
+    for (std::uint32_t X = 0; X < Desc->Width; ++X) {
+      const std::uint8_t *Pixel = SrcRow + std::uint64_t(X) * Samples * Texel;
+      llvm::MutableArrayRef<std::uint8_t> Out(DstRow + std::uint64_t(X) * Texel,
+                                              Texel);
+      llvm::Error Error = llvm::Error::success();
+      if (IsDepth) {
+        std::array<double, 16> Depths{};
+        std::array<std::uint32_t, 16> Stencils{};
+        for (std::uint32_t S = 0; S < Samples && !Error; ++S) {
+          llvm::ArrayRef<std::uint8_t> In(Pixel + S * Texel, Texel);
+          Error = feme::graphics::unpackDepth(Depth, In, Depths[S]);
+          if (!Error && graphicsDepthHasStencil(Desc->Format))
+            Error = feme::graphics::unpackStencil(Depth, In, Stencils[S]);
+        }
+        if (!Error) {
+          double Value = resolveSamples(llvm::ArrayRef(Depths.data(), Samples),
+                                        Desc->Mode);
+          Error = feme::graphics::packDepthClear(Depth, Value, Out);
+        }
+        // The mean of stencil values has no meaning; it keeps sample 0.
+        if (!Error && graphicsDepthHasStencil(Desc->Format))
+          Error = feme::graphics::packStencilClear(
+              Depth,
+              Desc->Mode == 3
+                  ? Stencils[0]
+                  : resolveSamples(llvm::ArrayRef(Stencils.data(), Samples),
+                                   Desc->Mode),
+              Out);
+      } else {
+        std::array<std::array<double, 16>, 4> Channels{};
+        for (std::uint32_t S = 0; S < Samples && !Error; ++S) {
+          std::array<double, 4> Value{};
+          Error = feme::graphics::unpackColor(
+              Color, llvm::ArrayRef(Pixel + S * Texel, Texel), Value);
+          for (unsigned C = 0; C < 4; ++C)
+            Channels[C][S] = Value[C];
+        }
+        if (!Error) {
+          std::array<double, 4> Value{};
+          std::array<unsigned, 4> UnormBits =
+              feme::graphics::unormChannelBits(Color);
+          for (unsigned C = 0; C < 4; ++C) {
+            // Like stock, UNORM means average the stored codes and round
+            // half up.
+            if (Desc->Mode == 3 && UnormBits[C]) {
+              double Max = double((1u << UnormBits[C]) - 1u);
+              std::uint64_t Sum = 0;
+              for (std::uint32_t S = 0; S < Samples; ++S)
+                Sum += std::uint64_t(std::nearbyint(Channels[C][S] * Max));
+              Value[C] = double((Sum + Samples / 2) / Samples) / Max;
+              continue;
+            }
+            Value[C] = resolveSamples(
+                llvm::ArrayRef(Channels[C].data(), Samples), Desc->Mode);
+            if (Integer)
+              Value[C] = std::trunc(Value[C]);
+          }
+          feme::graphics::quantizeUnormSinglePrecision(Color, Value);
+          Error = feme::graphics::packClearColor(Color, Value, Out);
+        }
+      }
+      if (Error) {
+        llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
+                                    "FeMe WARP resolve: ");
+        return NotImplemented;
+      }
+    }
+  }
+  return 0;
+}
 
 std::int32_t
 FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
@@ -1763,6 +1877,10 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
       Desc->Raster.Size != sizeof(Desc->Raster) || Desc->Raster.Cull > 2 ||
       Desc->Raster.FrontCounterClockwise > 1 || Desc->Raster.Wireframe > 1 ||
       Desc->Raster.DepthClamp > 1 || Desc->Raster.LineMode > 2 ||
+      !llvm::is_contained({1u, 2u, 4u, 8u, 16u}, Desc->Raster.SampleCount) ||
+      Desc->Raster.CenterPattern > 1 ||
+      !llvm::is_contained({0u, 1u, 2u, 4u, 8u, 16u},
+                          Desc->Raster.ForcedSampleCount) ||
       Desc->StripCut > 2 || Desc->ElementCount > FeMeWarpMaxInputElements ||
       (Desc->ElementCount && !Desc->Elements) || Desc->DepthEnable > 1 ||
       Desc->DepthWrite > 1 || Desc->DepthFunc < 1 || Desc->DepthFunc > 8 ||
@@ -1891,6 +2009,9 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   if (Desc->Raster.Wireframe)
     Object->Raster.Polygon = PolygonMode::Line;
   Object->SampleMask = Desc->Raster.SampleMask;
+  Object->SampleCount = Desc->Raster.SampleCount;
+  Object->CenterPattern = Desc->Raster.CenterPattern != 0;
+  Object->ForcedSampleCount = Desc->Raster.ForcedSampleCount;
   Object->TargetCount = TargetCount;
   if (auto Result = graphicsOutputMerger(*Object, *Desc))
     return Result;
@@ -2059,7 +2180,9 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     std::uint64_t TexelSize =
         graphicsTargetTexelSize(graphicsTargetFormat(Object.TargetFormats[I]));
     if (View.Format != Object.TargetFormats[I] || !View.Width || !View.Height ||
-        View.RowPitch != View.Width * TexelSize || !View.ArraySize ||
+        View.SampleCount != Object.SampleCount ||
+        View.RowPitch != View.Width * TexelSize * View.SampleCount ||
+        !View.ArraySize ||
         View.SizeInBytes <
             std::uint64_t(View.RowPitch) * View.Height * View.ArraySize) {
       llvm::errs() << "FeMe WARP graphics draw: render target " << I
@@ -2076,9 +2199,11 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   auto DepthFormat = graphicsDepthFormat(Object.DepthFormat);
   if (HasDepth && (Desc->DepthStencilFormat != Object.DepthFormat ||
                    !Desc->DepthStencilWidth || !Desc->DepthStencilHeight ||
+                   Desc->DepthStencilSampleCount != Object.SampleCount ||
                    Desc->DepthStencilRowPitch !=
                        Desc->DepthStencilWidth *
-                           graphicsDepthTexelSize(Object.DepthFormat) ||
+                           graphicsDepthTexelSize(Object.DepthFormat) *
+                           Desc->DepthStencilSampleCount ||
                    Desc->DepthStencilSizeInBytes <
                        std::uint64_t(Desc->DepthStencilRowPitch) *
                            Desc->DepthStencilHeight)) {
@@ -2149,7 +2274,8 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   }
   DepthState Depth = Object.Depth;
   StencilState Stencil = Object.Stencil;
-  if (!HasDepth) {
+  if (!HasDepth || Object.ForcedSampleCount) {
+    // A forced sample count rasterizes independently of any depth target.
     Depth = DepthState{};
     Stencil = StencilState{};
   }
@@ -2184,8 +2310,8 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   }
   GraphicsPipeline Graphics(
       Object.Vertex->Stage, Object.Pixel ? Object.Pixel->Stage : nullptr,
-      Topology, Object.Raster, Depth, BlendMode::Replace, 1, std::move(Formats),
-      Stencil,
+      Topology, Object.Raster, Depth, BlendMode::Replace, Object.SampleCount,
+      std::move(Formats), Stencil,
       std::vector<BlendState>(Object.Blends.begin(),
                               Object.Blends.begin() + TargetCount),
       Object.LogicOpEnable, Object.Logic,
@@ -2199,6 +2325,9 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   Graphics.setTruncateSmallFloats(true);
   Graphics.setSinglePrecisionUnorm(true);
   Graphics.setDirect3DRasterization(true);
+  Graphics.setDirect3DMultisample(true);
+  Graphics.setCenterSamplePattern(Object.CenterPattern);
+  Graphics.setForcedSampleCount(Object.ForcedSampleCount);
   DepthStencilAttachment DepthStencil;
   if (HasDepth) {
     AttachmentView View;
@@ -2224,6 +2353,24 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   }
   PreparedDraw Draw;
   Draw.Attachments = llvm::MutableArrayRef(Attachments).take_front(TargetCount);
+  if (Desc->SamplePositionCount) {
+    if (Desc->SamplePositionCount > FeMeWarpMaxSamplePositions ||
+        (Desc->SamplePositionPixels != 1 && Desc->SamplePositionPixels != 4)) {
+      llvm::errs() << "FeMe WARP graphics draw: invalid sample positions\n";
+      return InvalidArgument;
+    }
+    Draw.CustomSampleCount = Desc->SamplePositionCount;
+    for (std::uint32_t Pixel = 0; Pixel < 4; ++Pixel)
+      for (std::uint32_t S = 0; S < Desc->SamplePositionCount; ++S) {
+        const auto &Position =
+            Desc->SamplePositions[(Desc->SamplePositionPixels == 1 ? 0
+                                                                   : Pixel) *
+                                      Desc->SamplePositionCount +
+                                  S];
+        Draw.CustomSamplePositions[Pixel][S] = {0.5f + Position[0] / 16.0f,
+                                                0.5f + Position[1] / 16.0f};
+      }
+  }
   Draw.DepthStencil = DepthStencil;
   // D3D viewports grow downward from TopLeftY; the executor follows
   // Vulkan, where a negative height selects the same mapping. All sixteen

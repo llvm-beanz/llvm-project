@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 30;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 31;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -143,6 +143,13 @@ struct FeMeWarpVertexPipelineDesc {
   /// Line and wireframe rasterization: 0 aliased, 1 alpha-antialiased,
   /// 2 multisample quadrilateral.
   std::uint32_t LineMode = 0;
+  /// Render-target sample count: 1, 2, 4, 8 or 16. CenterPattern places
+  /// every sample at the pixel center (D3D12_CENTER_MULTISAMPLE_PATTERN).
+  /// A nonzero ForcedSampleCount rasterizes at that many samples
+  /// independently of the targets, ignoring SampleMask.
+  std::uint32_t SampleCount = 1;
+  std::uint32_t CenterPattern = 0;
+  std::uint32_t ForcedSampleCount = 0;
 };
 
 /// One D3D12 DDI input-layout element. InputRegister names the vertex shader
@@ -233,7 +240,11 @@ struct FeMeWarpRenderTargetView {
   std::uint32_t RowPitch = 0;
   /// Consecutive array slices of RowPitch * Height bytes each.
   std::uint32_t ArraySize = 1;
+  /// Samples interleave within each texel; RowPitch covers all of them.
+  std::uint32_t SampleCount = 1;
 };
+
+inline constexpr std::uint32_t FeMeWarpMaxSamplePositions = 16;
 
 inline constexpr std::uint32_t FeMeWarpMaxViewports = 16;
 
@@ -283,6 +294,15 @@ struct FeMeWarpDrawDesc {
   std::uint32_t DepthStencilRowPitch = 0;
   std::uint32_t DepthStencilReadOnly = 0;
   std::uint32_t StencilRef = 0;
+  std::uint32_t DepthStencilSampleCount = 1;
+  /// Programmable sample positions (SetSamplePositions): zero keeps the
+  /// pipeline's pattern. Otherwise SamplePositionPixels is 1 or 4, and
+  /// pixel (x & 1) + (y & 1) * 2 of a four-pixel grid uses entries
+  /// [Pixel * SamplePositionCount, +SamplePositionCount). Positions are
+  /// signed 1/16-pixel offsets from the pixel center, x then y.
+  std::uint32_t SamplePositionCount = 0;
+  std::uint32_t SamplePositionPixels = 0;
+  std::int8_t SamplePositions[4 * FeMeWarpMaxSamplePositions][2] = {};
 };
 /// Borrowed buffer storage; namespaces 1/2/3 are SRV/UAV/CBV.
 /// Kind 0 is raw, kind 1 is structured and kind 2 is typed.
@@ -442,6 +462,21 @@ struct FeMeWarpDispatchWorkspaceDesc {
   const FeMeWarpRuntimeBindingExtent *RuntimeExtents = nullptr;
 };
 
+/// One multisample resolve rectangle. Mode is a D3D12 resolve mode: 1 MIN,
+/// 2 MAX or 3 AVERAGE. Each source pixel stores SampleCount adjacent texels.
+struct FeMeWarpResolveDesc {
+  std::uint32_t Size = sizeof(FeMeWarpResolveDesc);
+  std::uint32_t Format = 0;
+  std::uint32_t Mode = 3;
+  std::uint32_t SampleCount = 0;
+  std::uint32_t Width = 0;
+  std::uint32_t Height = 0;
+  std::uint32_t SourceRowPitch = 0;
+  std::uint32_t DestinationRowPitch = 0;
+  const std::uint8_t *Source = nullptr;
+  std::uint8_t *Destination = nullptr;
+};
+
 extern "C" {
 FEME_WARP_COMPILER_API const char *FeMeWarpCompilerRevision();
 /// Pack one admitted typed UAV texel into 16 caller-owned bytes.
@@ -450,6 +485,10 @@ FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpPackUAVClear(std::uint32_t Format, std::uint32_t FloatValues,
                      const void *Values, std::uint8_t *Texel,
                      std::uint32_t *TexelSize);
+/// Resolve a sample-interleaved multisample rectangle into single-sample
+/// storage; S_OK, E_INVALIDARG or E_NOTIMPL for an unsupported format.
+FEME_WARP_COMPILER_API std::int32_t
+FeMeWarpResolveTexels(const FeMeWarpResolveDesc *Desc);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpCompileRawDXBC(const std::uint32_t *Tokens, std::uint32_t Count,
                        void **Compiled, FeMeWarpCompiledShaderInfo *Info);

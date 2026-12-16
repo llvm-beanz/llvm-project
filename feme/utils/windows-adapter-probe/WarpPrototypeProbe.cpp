@@ -205,6 +205,7 @@ constexpr const char *CompilerExports[] = {
 #endif
     "FeMeWarpCompilerRevision",
     "FeMeWarpPackUAVClear",
+    "FeMeWarpResolveTexels",
     "FeMeWarpCreateComputePipeline",
     "FeMeWarpCreateComputeDispatchWorkspace",
     "FeMeWarpGetComputeBindingRequirement",
@@ -3638,7 +3639,9 @@ HRESULT exerciseMultisampleTextureRejection(ID3D12Device *Device) {
                                   &Quality, sizeof(Quality)));
   if (FAILED(Result))
     return Result;
-  if (Quality.NumQualityLevels)
+  // 4x MSAA is supported (W3 slice 5); a multisample texture still needs the
+  // render-target or depth-stencil flag and is never buffer-copyable.
+  if (Quality.NumQualityLevels != 1)
     return report("Unexpected 4x MSAA capability", E_FAIL);
   D3D12_RESOURCE_DESC RenderTarget = Desc;
   RenderTarget.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
@@ -3647,16 +3650,16 @@ HRESULT exerciseMultisampleTextureRejection(ID3D12Device *Device) {
   UINT64 RowBytes = 0, TotalBytes = 0;
   Device->GetCopyableFootprints(&RenderTarget, 0, 1, 0, &Footprint, &Rows,
                                 &RowBytes, &TotalBytes);
-  if (Footprint.Offset != UINT64_MAX ||
-      Footprint.Footprint.RowPitch != UINT_MAX || Rows != UINT_MAX ||
-      RowBytes != UINT64_MAX || TotalBytes != UINT64_MAX)
+  // The runtime describes a supported multisample layout like stock does.
+  if (Footprint.Offset != 0 || Rows != 16 || RowBytes != 64 ||
+      TotalBytes == UINT64_MAX || Footprint.Footprint.RowPitch < 64)
     return report("Unexpected 4x MSAA copyable footprint", E_FAIL);
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
   Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
   ComPtr<ID3D12Resource> Resource;
   Result =
-      report("Reject 4x MSAA texture",
+      report("Reject 4x MSAA texture without render-target flag",
              Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
                                              D3D12_RESOURCE_STATE_COMMON,
                                              nullptr, IID_PPV_ARGS(&Resource)));
@@ -11423,8 +11426,8 @@ HRESULT exerciseTextureViews(
         for (UINT C = 0; C < 4; ++C)
           Expected[1 + Thread * 8 + C] =
               Null && !Index ? 0
-              : Index        ? 2 * (Base - Thread) + Thread - 1 + C * 20000
-                             : Base + C * 10000 +
+              : Index ? 2 * (Base - Thread) + Thread - 1 + C * 20000
+                      : Base + C * 10000 +
                             (StaticSampling ? (C == 3 ? 1 : 0) : Border[C]);
       } else
         for (UINT C = 0; C < 4; ++C) {
@@ -12763,7 +12766,7 @@ HRESULT exerciseBufferCommands(
             UINT Value = Step == 2 ? 0 : InputValue;
             if (MappedTyped && Step != 2)
               Value = Step == 0 ? (Components == 1 ? MappedOne
-                                   : Packed        ? PackedSample(InputWord, 0)
+                                   : Packed ? PackedSample(InputWord, 0)
                                             : InitialValue(InputWord - 1))
                                 : (Element ? MappedOne : 0);
             Expected += PeerGlobal + Bias + Value;
@@ -13297,9 +13300,8 @@ RWByteAddressBuffer output : register(u0);
       QuerySlack = Slack + 1 - HeapWindowSlots;
     }
     QueryDesc.Count = QueryLow - QuerySlack;
-    Status = report(
-        "Align dispatch workspace quota",
-        Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Window)));
+    Status = report("Align dispatch workspace quota",
+                    Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Window)));
     if (FAILED(Status))
       return Status;
     List->Dispatch(1, 1, 1);
@@ -13407,16 +13409,16 @@ HRESULT createAdmissionRoot(ID3D12Device *Device,
   Desc.NumParameters = 1;
   Desc.pParameters = &Table;
   ComPtr<ID3DBlob> Blob, Errors;
-  HRESULT Result = report(
-      "Serialize admission shader root",
-      D3D12SerializeRootSignature(&Desc, D3D_ROOT_SIGNATURE_VERSION_1, &Blob,
-                                 &Errors));
+  HRESULT Result =
+      report("Serialize admission shader root",
+             D3D12SerializeRootSignature(&Desc, D3D_ROOT_SIGNATURE_VERSION_1,
+                                         &Blob, &Errors));
   if (FAILED(Result))
     return Result;
   return report("Create admission shader root",
                 Device->CreateRootSignature(0, Blob->GetBufferPointer(),
-                                             Blob->GetBufferSize(),
-                                             IID_PPV_ARGS(&Root)));
+                                            Blob->GetBufferSize(),
+                                            IID_PPV_ARGS(&Root)));
 }
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
@@ -20406,8 +20408,8 @@ int wmain(int Argc, wchar_t **Argv) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
     ValidOwned &= !GetModuleHandleW(L"feme_warp_compiler.dll");
     if (ValidOwned)
-      std::puts(
-          "Compiler execution: isolated worker, no in-process FeMe compiler DLL");
+      std::puts("Compiler execution: isolated worker, no in-process FeMe "
+                "compiler DLL");
 #endif
   }
   Device.Reset();

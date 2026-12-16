@@ -797,7 +797,7 @@ TEST(FragmentWrapperTest,
 // present -- not the exact numeric result, matching this file's own
 // `LowersResolvedSubpassLoadWithIsMappedGatedImageHeapFallback` precedent
 // for a lowering-phase-only regression test; the runtime-phase behavior
-// (`Executor.cpp`'s own padding of `SamplePositions` to 8 entries so this
+// (`Executor.cpp` filling 16 entries for each pixel of its 2x2 grid so this
 // code can safely read every slot) is covered separately by
 // `ExecutorTest.cpp`.
 TEST(FragmentWrapperTest,
@@ -856,25 +856,28 @@ TEST(FragmentWrapperTest,
   ASSERT_TRUE(Body) << "no function declared a "
                         "stage_fragment_sample_positions parameter";
 
-  // The fix reads all 8 of the (now unconditionally safe,
-  // `Executor.cpp`-padded) sample-position table slots: find every GEP
-  // directly rooted at `SamplePositionsArg` (opaque pointers mean
-  // `lowerFragmentInterpolateAt()`'s own `CreateBitCast` to the same
-  // pointer type is a no-op, not a real instruction), and collect each
-  // one's own constant sample index (the GEP indexing directly into the
-  // `[N x [2 x float]]` table, not the inner `{x, y}` component GEP
-  // chained off of it).
-  llvm::SmallSet<uint64_t, 8> SampleIndices;
+  // The fix reads all 16 of this pixel's (`Executor.cpp`-filled)
+  // sample-position slots: the table is indexed first by the pixel's slot in
+  // the 2x2 grid (a GEP directly rooted at `SamplePositionsArg` with a
+  // non-constant index; opaque pointers make the `CreateBitCast` a no-op),
+  // then by a constant sample index. Collect those constant sample indices.
+  llvm::SmallSet<uint64_t, 16> SampleIndices;
   for (const Use &U : SamplePositionsArg->uses()) {
-    auto *GEP = dyn_cast<GetElementPtrInst>(U.getUser());
-    if (!GEP || GEP->getNumIndices() != 1)
+    auto *Base = dyn_cast<GetElementPtrInst>(U.getUser());
+    if (!Base || Base->getNumIndices() != 1 ||
+        isa<ConstantInt>(Base->getOperand(1)))
       continue;
-    if (auto *Idx = dyn_cast<ConstantInt>(GEP->getOperand(1)))
-      SampleIndices.insert(Idx->getZExtValue());
+    for (const User *BaseUser : Base->users()) {
+      auto *GEP = dyn_cast<GetElementPtrInst>(BaseUser);
+      if (!GEP || GEP->getNumIndices() != 1)
+        continue;
+      if (auto *Idx = dyn_cast<ConstantInt>(GEP->getOperand(1)))
+        SampleIndices.insert(Idx->getZExtValue());
+    }
   }
-  EXPECT_EQ(SampleIndices.size(), 8u)
+  EXPECT_EQ(SampleIndices.size(), 16u)
       << "expected lowerFragmentInterpolateAt()'s AtCentroid case to read "
-         "all 8 sample-position table slots (indices 0-7), not just reuse "
+         "all 16 sample-position slots (indices 0-15), not just reuse "
          "the plain pixel center";
 
   // The averaging itself: a `uitofp` of the covered-sample popcount is new

@@ -38,6 +38,18 @@ DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format);
 /// Typed views may reinterpret a matching typeless resource family, a fully
 /// typed depth format's same-interpretation view or a video format's alias.
 bool warpTextureViewFormatCompatible(DXGI_FORMAT Resource, DXGI_FORMAT View);
+/// Color formats conventional draws render, following stock's format table
+/// less its video formats.
+bool warpRenderTargetFormat(DXGI_FORMAT Format);
+/// Stock's multisample render-target and multisample-load format columns.
+bool warpMultisampleRenderTargetFormat(DXGI_FORMAT Format);
+bool warpMultisampleLoadFormat(DXGI_FORMAT Format);
+/// Stock's quality-level count: one for a multisample render-target format,
+/// or a typeless family with one, at 2, 4, 8 or 16 samples.
+UINT warpMultisampleQualityLevels(DXGI_FORMAT Format, UINT SampleCount);
+/// D3D12_STANDARD_MULTISAMPLE_PATTERN and D3D12_CENTER_MULTISAMPLE_PATTERN.
+inline constexpr UINT WarpStandardSamplePattern = 0xffffffffu;
+inline constexpr UINT WarpCenterSamplePattern = 0xfffffffeu;
 /// Texture copies preserve bits within a mapped typeless format family.
 bool warpTextureCopyFormatsCompatible(DXGI_FORMAT Source,
                                       DXGI_FORMAT Destination);

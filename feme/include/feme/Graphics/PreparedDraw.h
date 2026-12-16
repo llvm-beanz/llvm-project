@@ -33,6 +33,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -394,6 +395,13 @@ struct PreparedDraw {
   /// pre-raster stage writes `RenderTargetArrayIndex`, this is also the
   /// default array layer a multiview draw targets.
   uint32_t ViewIndex = 0;
+  /// Programmable sample positions replacing the pipeline's pattern when
+  /// CustomSampleCount equals its rasterization sample count. Offsets are
+  /// relative to the pixel's top-left corner; pixel (x & 1) + (y & 1) * 2
+  /// of a repeating 2x2 grid uses its own row, and a one-pixel pattern
+  /// repeats one row into all four.
+  uint32_t CustomSampleCount = 0;
+  std::array<std::array<std::array<float, 2>, 16>, 4> CustomSamplePositions{};
 };
 
 } // namespace feme::graphics

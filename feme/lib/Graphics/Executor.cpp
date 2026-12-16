@@ -894,6 +894,26 @@ bool isTopLeftEdge(std::array<float, 2> A, std::array<float, 2> B) {
   return (Dy == 0.0f && Dx < 0.0f) || Dy > 0.0f;
 }
 
+/// WARP's alpha-to-coverage dither, indexed by [(y >> 1) & 3][(x >> 1) & 3]
+/// [(y & 1) * 2 + (x & 1)] over an 8x8 pixel tile.
+constexpr float AlphaToCoverageDither[4][4][4] = {
+    {{-0.73828125f, 0.01171875f, 0.38671875f, -0.36328125f},
+     {-0.55078125f, 0.19921875f, 0.57421875f, -0.17578125f},
+     {-0.69140625f, 0.05859375f, 0.43359375f, -0.31640625f},
+     {-0.50390625f, 0.24609375f, 0.62109375f, -0.12890625f}},
+    {{-0.45703125f, 0.29296875f, 0.66796875f, -0.08203125f},
+     {-0.64453125f, 0.10546875f, 0.48046875f, -0.26953125f},
+     {-0.41015625f, 0.33984375f, 0.71484375f, -0.03515625f},
+     {-0.59765625f, 0.15234375f, 0.52734375f, -0.22265625f}},
+    {{-0.66796875f, 0.08203125f, 0.45703125f, -0.29296875f},
+     {-0.48046875f, 0.26953125f, 0.64453125f, -0.10546875f},
+     {-0.71484375f, 0.03515625f, 0.41015625f, -0.33984375f},
+     {-0.52734375f, 0.22265625f, 0.59765625f, -0.15234375f}},
+    {{-0.38671875f, 0.36328125f, 0.73828125f, -0.01171875f},
+     {-0.57421875f, 0.17578125f, 0.55078125f, -0.19921875f},
+     {-0.43359375f, 0.31640625f, 0.69140625f, -0.05859375f},
+     {-0.62109375f, 0.12890625f, 0.50390625f, -0.24609375f}}};
+
 /// Fixed per-pixel sample offsets (relative to the pixel's top-left
 /// corner) for a given multisample count (roadmap R33, "multisample
 /// coverage and resolves"). These match the Vulkan spec's own "Standard
@@ -904,9 +924,8 @@ bool isTopLeftEdge(std::array<float, 2> A, std::array<float, 2> B) {
 /// tension between determinism and matching it; the prior session's own
 /// "not a copy of Vulkan's ... table" design note (and the 8-sample
 /// "N-rooks" table it specifically called out) is now obsolete and has been
-/// updated accordingly. 1/2/4/8 samples are implemented; a higher count is
-/// a mechanical, on-demand addition of another row here (16 samples'
-/// standard locations are already published, just not yet wired up).
+/// updated accordingly. 1/2/4/8/16 samples are implemented; Vulkan does not
+/// expose 16 samples, and Direct3D draws reach it through the WARP bridge.
 Expected<ArrayRef<std::array<float, 2>>> samplePositions(uint32_t Count) {
   static constexpr std::array<float, 2> One[] = {{0.5f, 0.5f}};
   static constexpr std::array<float, 2> Two[] = {{0.75f, 0.75f},
@@ -917,6 +936,13 @@ Expected<ArrayRef<std::array<float, 2>>> samplePositions(uint32_t Count) {
       {0.5625f, 0.3125f}, {0.4375f, 0.6875f}, {0.8125f, 0.5625f},
       {0.3125f, 0.1875f}, {0.1875f, 0.8125f}, {0.0625f, 0.4375f},
       {0.6875f, 0.9375f}, {0.9375f, 0.0625f}};
+  static constexpr std::array<float, 2> Sixteen[] = {
+      {0.5625f, 0.5625f}, {0.4375f, 0.3125f}, {0.3125f, 0.625f},
+      {0.75f, 0.4375f},   {0.1875f, 0.375f},  {0.625f, 0.8125f},
+      {0.8125f, 0.6875f}, {0.6875f, 0.1875f}, {0.375f, 0.875f},
+      {0.5f, 0.0625f},    {0.25f, 0.125f},    {0.125f, 0.75f},
+      {0.0f, 0.5f},       {0.9375f, 0.25f},   {0.875f, 0.9375f},
+      {0.0625f, 0.0f}};
   switch (Count) {
   case 1:
     return ArrayRef(One);
@@ -926,10 +952,12 @@ Expected<ArrayRef<std::array<float, 2>>> samplePositions(uint32_t Count) {
     return ArrayRef(Four);
   case 8:
     return ArrayRef(Eight);
+  case 16:
+    return ArrayRef(Sixteen);
   default:
     return createStringError(inconvertibleErrorCode(),
                              "sample count %u is not yet supported (only 1, "
-                             "2, 4, and 8 are implemented)",
+                             "2, 4, 8 and 16 are implemented)",
                              Count);
   }
 }
@@ -2037,17 +2065,41 @@ static void captureTransformFeedback(llvm::ArrayRef<const SignatureElement *>
 Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                    uint32_t WorkerCount) {
   const bool D3DRaster = Pipeline.getDirect3DRasterization();
+  const bool D3DMultisample = Pipeline.getDirect3DMultisample();
   uint32_t SampleCount = Pipeline.getSampleCount();
   if (SampleCount != 1 && SampleCount != 2 && SampleCount != 4 &&
-      SampleCount != 8)
+      SampleCount != 8 && SampleCount != 16)
     return createStringError(inconvertibleErrorCode(),
                              "sample count %u is not yet supported (only 1, "
-                             "2, 4, and 8 are implemented, roadmap R33/C4b)",
+                             "2, 4, 8 and 16 are implemented, roadmap "
+                             "R33/C4b)",
                              SampleCount);
+  // Direct3D's ForcedSampleCount rasterizes at its own count; every other
+  // pipeline rasterizes at its targets' count.
+  const uint32_t ForcedSampleCount = Pipeline.getForcedSampleCount();
+  const uint32_t RasterSampleCount =
+      ForcedSampleCount ? ForcedSampleCount : SampleCount;
+  const uint32_t TargetSampleBits =
+      SampleCount >= 32 ? ~0u : (1u << SampleCount) - 1;
   Expected<ArrayRef<std::array<float, 2>>> SamplePositions =
-      samplePositions(SampleCount);
+      samplePositions(RasterSampleCount);
   if (!SamplePositions)
     return SamplePositions.takeError();
+  // Per-pixel sample offsets of a repeating 2x2 pixel grid, indexed
+  // (x & 1) + (y & 1) * 2: the standard pattern in every pixel unless
+  // the pipeline centers its samples or the draw programs its positions.
+  std::array<std::array<std::array<float, 2>, 16>, 4> SampleGrid{};
+  for (auto &Pixel : SampleGrid)
+    for (uint32_t S = 0; S != RasterSampleCount; ++S)
+      Pixel[S] = Pipeline.getCenterSamplePattern()
+                     ? std::array<float, 2>{0.5f, 0.5f}
+                     : (*SamplePositions)[S];
+  if (Draw.CustomSampleCount && Draw.CustomSampleCount == RasterSampleCount)
+    SampleGrid = Draw.CustomSamplePositions;
+  auto samplePosition = [&](uint32_t S, int32_t PX,
+                            int32_t PY) -> const std::array<float, 2> & {
+    return SampleGrid[(PX & 1) + (PY & 1) * 2][S];
+  };
   if (!Draw.ResolveAttachments.empty() &&
       Draw.ResolveAttachments.size() != Draw.Attachments.size())
     return createStringError(inconvertibleErrorCode(),
@@ -4161,6 +4213,10 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       struct PendingQuad {
         uint32_t Coverage = 0; // per-lane bit: any sample covered
         std::array<uint32_t, 4> SampleMask{}; // per-lane sample bitmask
+        // Per-lane coverage at the rasterizer's sample count; differs from
+        // SampleMask only under ForcedSampleCount, which collapses the
+        // output-merger mask onto the targets' samples.
+        std::array<uint32_t, 4> RasterMask{};
         std::array<int32_t, 4> PixelX;
         std::array<int32_t, 4> PixelY;
         uint32_t TriIdx = 0;
@@ -4177,6 +4233,24 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       std::vector<PendingQuad> Quads;
       std::vector<cpu::FemeFragmentInvocation> QuadInvocations;
       const RasterState &Raster = Pipeline.getRasterState();
+      // Direct3D interpolates depth at each sample of a multisampled
+      // target; otherwise every sample tests the pixel-center depth.
+      const bool PerSampleDepth = D3DMultisample && SampleCount > 1;
+      auto sampleDepth = [&](const ScreenTriangle &Tri, int32_t PX, int32_t PY,
+                             uint32_t S) {
+        if (Tri.Depth[0] == Tri.Depth[1] && Tri.Depth[1] == Tri.Depth[2])
+          return std::clamp(Tri.Depth[0] + Tri.DepthBiasOffset,
+                            Tri.DepthClampLo, Tri.DepthClampHi);
+        const std::array<float, 2> &Offset = samplePosition(S, PX, PY);
+        std::array<float, 2> P{PX + Offset[0], PY + Offset[1]};
+        float Area = edgeFn(Tri.Pos[0], Tri.Pos[1], Tri.Pos[2]);
+        float B0 = edgeFn(Tri.Pos[1], Tri.Pos[2], P) / Area;
+        float B1 = edgeFn(Tri.Pos[2], Tri.Pos[0], P) / Area;
+        float B2 = edgeFn(Tri.Pos[0], Tri.Pos[1], P) / Area;
+        float Depth = B0 * Tri.Depth[0] + B1 * Tri.Depth[1] +
+                      B2 * Tri.Depth[2] + Tri.DepthBiasOffset;
+        return std::clamp(Depth, Tri.DepthClampLo, Tri.DepthClampHi);
+      };
 
       for (uint32_t TriIdx : Bin) {
         const ScreenTriangle &Tri = ScreenTris[TriIdx];
@@ -4263,8 +4337,9 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               // pixel-center test the single-sample path always used.
               uint32_t SampleMask = 0;
               if (InBounds) {
-                for (uint32_t S = 0; S != SampleCount; ++S) {
-                  std::array<float, 2> Offset = (*SamplePositions)[S];
+                for (uint32_t S = 0; S != RasterSampleCount; ++S) {
+                  const std::array<float, 2> &Offset =
+                      samplePosition(S, PX, PY);
                   std::array<float, 2> P{PX + Offset[0], PY + Offset[1]};
                   // (roadmap L406) The inside test itself is evaluated in
                   // fixed-point, on the device's own advertised
@@ -4337,7 +4412,11 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               // those two, this mask is known at pipeline-creation time,
               // so it can and should also gate early depth/stencil
               // testing and whether a lane counts as covered at all.
-              SampleMask &= Pipeline.getSampleMask();
+              Quad.RasterMask[Lane] = SampleMask;
+              if (ForcedSampleCount)
+                SampleMask = SampleMask ? TargetSampleBits : 0;
+              else
+                SampleMask &= Pipeline.getSampleMask();
               if (SampleMask) {
                 Quad.Coverage |= (1u << Lane);
                 AnyCovered = true;
@@ -4445,22 +4524,25 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               Inv.Position[Lane][3] = D3DRaster ? 1.0f / InvW : InvW;
               Inv.PrimitiveID[Lane] = Tri.PrimitiveID;
               Inv.SampleIndex[Lane] = 0;
-              Inv.Coverage[Lane] = Quad.SampleMask[Lane];
+              Inv.Coverage[Lane] = ForcedSampleCount ? Quad.RasterMask[Lane]
+                                                     : Quad.SampleMask[Lane];
               // (Roadmap ENV6(b)(2)(a)) `FullCoverage` always starts
               // identical to `Coverage` above; unlike `Coverage`, it is
               // never subsequently narrowed to a single bit by the
               // per-sample-shading pass loop below (see
               // `PassInv.Coverage[Lane] &= SampleBit;` and this field's
               // own doc comment in `RuntimeABI.h`).
-              Inv.FullCoverage[Lane] = Quad.SampleMask[Lane];
+              Inv.FullCoverage[Lane] = Inv.Coverage[Lane];
               // (roadmap L114) Default (non-per-sample-shaded) pass:
               // sample 0's own real offset, matching `SampleIndex`'s own
               // default of 0 above -- overwritten with the real
               // per-`PassSample` offset below whenever `PerSampleShading`
               // is true, exactly like `Position.xy`'s own pixel-center
               // default is overwritten there too.
-              Inv.SamplePosition[Lane][0] = (*SamplePositions)[0][0];
-              Inv.SamplePosition[Lane][1] = (*SamplePositions)[0][1];
+              Inv.SamplePosition[Lane][0] =
+                  samplePosition(0, Quad.PixelX[Lane], Quad.PixelY[Lane])[0];
+              Inv.SamplePosition[Lane][1] =
+                  samplePosition(0, Quad.PixelX[Lane], Quad.PixelY[Lane])[1];
               // (Roadmap L280) `gl_PointCoord`: barycentric-interpolate
               // this triangle's own per-corner `(s, t)` values at this
               // lane's fixed pixel-center weights, exactly like `Depth`
@@ -4501,7 +4583,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                   Expected<bool> Pass = testDepthStencil(
                       PipelineDepth, PipelineStencil, DepthAttachment,
                       StencilAttachment, SampleCount, Tri.FrontFacing, PX, PY,
-                      S, Depth);
+                      S, PerSampleDepth ? sampleDepth(Tri, PX, PY, S) : Depth);
                   if (!Pass)
                     return Pass.takeError();
                   if (*Pass)
@@ -4588,8 +4670,9 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           Pipeline.getSampleShadingEnable() ||
           findElement(FSSig, SignatureDirection::Input,
                       SignatureSystemValue::SampleIndex) ||
-          findElement(FSSig, SignatureDirection::Input,
-                      SignatureSystemValue::SamplePosition) ||
+          (!D3DMultisample &&
+           findElement(FSSig, SignatureDirection::Input,
+                       SignatureSystemValue::SamplePosition)) ||
           llvm::any_of(FSSig.Elements, [](const SignatureElement &Elt) {
             return Elt.Direction == SignatureDirection::Input &&
                    (Elt.Interpolation ==
@@ -4610,6 +4693,10 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       // rather than track `minSampleShading`'s fractional rate.
       uint32_t PassCount = PerSampleShading ? SampleCount : 1;
       for (uint32_t PassSample = 0; PassSample != PassCount; ++PassSample) {
+        // Direct3D shades only the samples its sample mask enables.
+        if (PerSampleShading && D3DMultisample && !ForcedSampleCount &&
+            !((Pipeline.getSampleMask() >> PassSample) & 1u))
+          continue;
         // `PassInvocations` is `QuadInvocations` narrowed to this one
         // pass: every lane's `SampleIndex` becomes `PassSample`, its
         // `Coverage` becomes at most that one sample's bit, and (roadmap
@@ -4627,7 +4714,6 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             QuadInvocations;
         if (PerSampleShading) {
           uint32_t SampleBit = 1u << PassSample;
-          std::array<float, 2> Offset = (*SamplePositions)[PassSample];
           for (uint32_t Q = 0; Q != QuadCount; ++Q) {
             cpu::FemeFragmentInvocation &PassInv = PassInvocations[Q];
             const PendingQuad &Quad = Quads[Q];
@@ -4648,6 +4734,8 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             // depth/color-writing invocation for it ever ran.
             uint32_t PassSideEffectMask = 0;
             for (unsigned Lane = 0; Lane != 4; ++Lane) {
+              const std::array<float, 2> &Offset = samplePosition(
+                  PassSample, Quad.PixelX[Lane], Quad.PixelY[Lane]);
               PassInv.SampleIndex[Lane] = PassSample;
               PassInv.Coverage[Lane] &= SampleBit;
               if (Quad.SampleMask[Lane] & SampleBit)
@@ -4706,10 +4794,11 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           // here costs nothing extra on the already-dominant
           // `PerSampleShading` path and is simply unused otherwise.
           float Area = edgeFn(Tri.Pos[0], Tri.Pos[1], Tri.Pos[2]);
-          std::array<float, 2> SampleOffset{0.5f, 0.5f};
-          if (PerSampleShading)
-            SampleOffset = (*SamplePositions)[PassSample];
           for (unsigned Lane = 0; Lane != 4; ++Lane) {
+            std::array<float, 2> SampleOffset{0.5f, 0.5f};
+            if (PerSampleShading)
+              SampleOffset = samplePosition(PassSample, Quad.PixelX[Lane],
+                                            Quad.PixelY[Lane]);
             // (Roadmap L138) `SampleB0`/`SampleB1`/`SampleB2` are this
             // pass's own real per-sample-location weights (identical to
             // what the single, undifferentiated `B0`/`B1`/`B2` used to
@@ -4762,15 +4851,38 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             float CentroidB0 = Quad.Bary0[Lane];
             float CentroidB1 = Quad.Bary1[Lane];
             float CentroidB2 = Quad.Bary2[Lane];
-            if (SampleCount > 1) {
+            if (D3DMultisample && RasterSampleCount > 1) {
+              // Direct3D: the pixel center when every sample-mask sample
+              // is covered, else the first covered sample (or, with none
+              // covered, the first sample-mask sample).
+              uint32_t Enabled = ForcedSampleCount
+                                     ? (1u << RasterSampleCount) - 1
+                                     : Pipeline.getSampleMask() &
+                                           ((1u << RasterSampleCount) - 1);
+              uint32_t Mask = (ForcedSampleCount ? Quad.RasterMask[Lane]
+                                                 : Quad.SampleMask[Lane]) &
+                              Enabled;
+              if (Enabled && Mask != Enabled) {
+                uint32_t S = llvm::countr_zero(Mask ? Mask : Enabled);
+                const std::array<float, 2> &Offset =
+                    samplePosition(S, Quad.PixelX[Lane], Quad.PixelY[Lane]);
+                std::array<float, 2> P{Quad.PixelX[Lane] + Offset[0],
+                                       Quad.PixelY[Lane] + Offset[1]};
+                CentroidB0 = edgeFn(Tri.Pos[1], Tri.Pos[2], P) / Area;
+                CentroidB1 = edgeFn(Tri.Pos[2], Tri.Pos[0], P) / Area;
+                CentroidB2 = edgeFn(Tri.Pos[0], Tri.Pos[1], P) / Area;
+              }
+            } else if (SampleCount > 1) {
               uint32_t Mask = Quad.SampleMask[Lane];
               float SumX = 0.0f, SumY = 0.0f;
               uint32_t CoveredCount = 0;
               for (uint32_t S = 0; S != SampleCount; ++S) {
                 if (!((Mask >> S) & 1u))
                   continue;
-                SumX += (*SamplePositions)[S][0];
-                SumY += (*SamplePositions)[S][1];
+                SumX +=
+                    samplePosition(S, Quad.PixelX[Lane], Quad.PixelY[Lane])[0];
+                SumY +=
+                    samplePosition(S, Quad.PixelX[Lane], Quad.PixelY[Lane])[1];
                 ++CoveredCount;
               }
               if (CoveredCount != 0) {
@@ -4795,9 +4907,22 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                       SignatureInterpolationMode::PerspectiveCentroid ||
                   LV.Interpolation ==
                       SignatureInterpolationMode::NoPerspectiveCentroid;
-              float B0 = IsCentroid ? CentroidB0 : SampleB0;
-              float B1 = IsCentroid ? CentroidB1 : SampleB1;
-              float B2 = IsCentroid ? CentroidB2 : SampleB2;
+              // Direct3D evaluates only sample attributes per sample.
+              bool AtCenter =
+                  D3DMultisample &&
+                  LV.Interpolation !=
+                      SignatureInterpolationMode::PerspectiveSample &&
+                  LV.Interpolation !=
+                      SignatureInterpolationMode::NoPerspectiveSample;
+              float B0 = IsCentroid ? CentroidB0
+                         : AtCenter ? Quad.Bary0[Lane]
+                                    : SampleB0;
+              float B1 = IsCentroid ? CentroidB1
+                         : AtCenter ? Quad.Bary1[Lane]
+                                    : SampleB1;
+              float B2 = IsCentroid ? CentroidB2
+                         : AtCenter ? Quad.Bary2[Lane]
+                                    : SampleB2;
               for (uint32_t Row = 0; Row != LV.RowCount; ++Row) {
                 for (uint32_t C = 0; C != LV.ComponentCount; ++C, ++Idx) {
                   uint32_t Bits;
@@ -4978,8 +5103,21 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         // the real sample count (see this pass's own per-sample coverage
         // loop above), so the padding values below are never read as
         // live data; zero is simply a safe, well-defined placeholder.
-        std::array<std::array<float, 2>, 8> PaddedSamplePositions{};
-        llvm::copy(*SamplePositions, PaddedSamplePositions.begin());
+        // The table holds every pixel of the 2x2 sample grid, 16 samples
+        // each, followed by one entry selecting Direct3D's centroid rule
+        // (x nonzero) and carrying the enabled-sample mask's bits (y).
+        std::array<std::array<float, 2>, cpu::FemeFragmentSampleTableSize>
+            PaddedSamplePositions{};
+        for (uint32_t Pixel = 0; Pixel != 4; ++Pixel)
+          llvm::copy(SampleGrid[Pixel],
+                     PaddedSamplePositions.begin() + Pixel * 16);
+        uint32_t CentroidSamples =
+            ForcedSampleCount
+                ? (1u << RasterSampleCount) - 1
+                : Pipeline.getSampleMask() & ((1u << RasterSampleCount) - 1);
+        PaddedSamplePositions[64][0] =
+            D3DMultisample && RasterSampleCount > 1 ? 1.0f : 0.0f;
+        PaddedSamplePositions[64][1] = llvm::bit_cast<float>(CentroidSamples);
         FRes.SamplePositions = PaddedSamplePositions;
         const cpu::ExecutableStage &FS = Pipeline.getFragmentStage();
         cpu::PreparedFragmentBatch PFB =
@@ -5035,7 +5173,28 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             // coverage-culled sample must not be depth/stencil-tested or
             // -written either -- consistent with `UseEarlyDepthStencil`
             // being forced off above whenever this is enabled.
-            if (Pipeline.getAlphaToCoverageEnable()) {
+            if (Pipeline.getAlphaToCoverageEnable() && D3DMultisample) {
+              // WARP keeps sample i when alpha exceeds
+              // (dither + 2i + 1) / 2N, dithered over an 8x8 pixel tile,
+              // and skips alpha-to-coverage when the shader writes
+              // SV_Coverage.
+              if (!FSSampleMaskOut) {
+                double Alpha =
+                    FSAlphaToCoverage->ComponentCount == 4
+                        ? FSOutput->readFloat(FSAlphaToCoverage->ElementID, 3,
+                                              Q * 4 + Lane)
+                        : 1.0;
+                float Dither =
+                    AlphaToCoverageDither[(PY >> 1) & 3][(PX >> 1) & 3]
+                                         [(PY & 1) * 2 + (PX & 1)];
+                uint32_t AlphaCoverage = 0;
+                for (uint32_t S = 0; S != SampleCount; ++S)
+                  if (static_cast<float>(Alpha) >
+                      (Dither + 2.0f * S + 1.0f) / (2.0f * SampleCount))
+                    AlphaCoverage |= (1u << S);
+                BaseCoverage &= AlphaCoverage;
+              }
+            } else if (Pipeline.getAlphaToCoverageEnable()) {
               // (roadmap H7t) A location-0 output narrower than 4
               // components (e.g. a `vec3` writing only RGB) has no alpha
               // of its own to read -- defaults to `1.0` (fully covered),
@@ -5114,7 +5273,10 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                     PipelineDepth, PipelineStencil, DepthAttachment,
                     StencilAttachment, SampleCount,
                     PassInvocations[Q].IsFrontFace[Lane] != 0, PX, PY, S,
-                    FragDepth, RefOverride);
+                    PerSampleDepth && !FSDepthOut
+                        ? sampleDepth(ScreenTris[Quad.TriIdx], PX, PY, S)
+                        : FragDepth,
+                    RefOverride);
                 if (!Pass)
                   return Pass.takeError();
                 if (*Pass)

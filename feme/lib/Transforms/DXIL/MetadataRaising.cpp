@@ -21,6 +21,7 @@
 #include "llvm/IR/Module.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Triple.h"
+#include <algorithm>
 #include <optional>
 
 using namespace llvm;
@@ -245,6 +246,38 @@ std::optional<Triple::EnvironmentType> applyEntryProps(Function &F,
   return Env;
 }
 
+/// DXIL keeps SV_SampleIndex and input SV_Coverage out of the signature
+/// metadata (they have no packed register) and reads them through the
+/// SampleIndex/Coverage ops instead. Append an unpacked input element for
+/// each one the module reads so FeMe's signature-driven stage interface
+/// sees them like the DXBC path's `vSampleIndex`/`vCoverage` inputs.
+void appendUnpackedFragmentInputs(const Module &M, feme::EntrySignature &Sig) {
+  auto Append = [&](StringRef OpName, StringRef Semantic,
+                    feme::SignatureSystemValue SV) {
+    const Function *Op = M.getFunction(OpName);
+    if (!Op || Op->use_empty())
+      return;
+    for (const feme::SignatureElement &E : Sig.Elements)
+      if (E.Direction == feme::SignatureDirection::Input && E.SystemValue == SV)
+        return;
+    uint32_t NextID = 0;
+    for (const feme::SignatureElement &E : Sig.Elements)
+      NextID = std::max(NextID, E.ElementID + 1);
+    feme::SignatureElement Elt;
+    Elt.ElementID = NextID;
+    Elt.Direction = feme::SignatureDirection::Input;
+    Elt.SemanticName = Semantic.str();
+    Elt.SystemValue = SV;
+    Elt.ComponentType = feme::SignatureComponentType::UInt;
+    Elt.Interpolation = feme::SignatureInterpolationMode::Flat;
+    Sig.Elements.push_back(std::move(Elt));
+  };
+  Append("dx.op.sampleIndex.i32", "SV_SampleIndex",
+         feme::SignatureSystemValue::SampleIndex);
+  Append("dx.op.coverage.i32", "SV_Coverage",
+         feme::SignatureSystemValue::Coverage);
+}
+
 } // namespace
 
 PreservedAnalyses MetadataRaisingPass::run(Module &M, ModuleAnalysisManager &) {
@@ -304,8 +337,11 @@ PreservedAnalyses MetadataRaisingPass::run(Module &M, ModuleAnalysisManager &) {
       // feme/docs/FeMeGraphicsDesign.md.
       const auto *Signatures =
           dyn_cast_or_null<MDNode>(Entry->getOperand(2).get());
-      feme::dxil::setEntrySignature(
-          *F, feme::dxil::convertEntrySignature(Signatures, *Stage));
+      feme::EntrySignature Sig =
+          feme::dxil::convertEntrySignature(Signatures, *Stage);
+      if (*Stage == feme::ShaderStage::Fragment)
+        appendUnpackedFragmentInputs(M, Sig);
+      feme::dxil::setEntrySignature(*F, Sig);
     }
   }
 

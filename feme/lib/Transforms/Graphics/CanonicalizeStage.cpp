@@ -212,6 +212,31 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig) {
     return true;
   });
 
+  // SV_SampleIndex and input SV_Coverage have no packed register, so DXIL
+  // reads them through dedicated ops rather than LoadInput; route both to
+  // their (unpacked) signature element.
+  auto raiseSystemValueInput = [&](CallInst &CI, SignatureSystemValue SV) {
+    const SignatureElement *Elt = nullptr;
+    for (const SignatureElement &E : Sig.Elements)
+      if (E.Direction == SignatureDirection::Input && E.SystemValue == SV)
+        Elt = &E;
+    if (!Elt)
+      return false;
+    IRBuilder<> B(&CI);
+    CallInst *New = createStageInputLoad(
+        B, CI.getType(), Elt->ElementID, B.getInt32(0),
+        B.getInt32(Elt->FirstComponent), B.getInt32(0), CI.getName());
+    CI.replaceAllUsesWith(New);
+    CI.eraseFromParent();
+    return true;
+  };
+  Changed |= forEachDXOpCall(F, 90, [&](CallInst &CI) { // SampleIndex
+    return raiseSystemValueInput(CI, SignatureSystemValue::SampleIndex);
+  });
+  Changed |= forEachDXOpCall(F, 91, [&](CallInst &CI) { // Coverage
+    return raiseSystemValueInput(CI, SignatureSystemValue::Coverage);
+  });
+
   Changed |= forEachDXOpCall(F, 221, [](CallInst &CI) { // IsHelperLane
     IRBuilder<> B(&CI);
     CallInst *New = createStageIsHelper(B);

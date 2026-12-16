@@ -626,9 +626,7 @@ Expected<bool> isFixtureFormatFloat(ResourceFormat Format) {
   return Info->IsFloat;
 }
 
-void quantizeUnormSinglePrecision(ResourceFormat Format,
-                                  MutableArrayRef<double> Color) {
-  // Channel widths in logical RGBA order.
+std::array<unsigned, 4> unormChannelBits(ResourceFormat Format) {
   std::array<unsigned, 4> Bits{};
   switch (Format) {
   case ResourceFormat::R8G8B8A8_UNORM:
@@ -663,8 +661,14 @@ void quantizeUnormSinglePrecision(ResourceFormat Format,
     Bits = {4, 4, 4, 4};
     break;
   default:
-    return;
+    break;
   }
+  return Bits;
+}
+
+void quantizeUnormSinglePrecision(ResourceFormat Format,
+                                  MutableArrayRef<double> Color) {
+  std::array<unsigned, 4> Bits = unormChannelBits(Format);
   for (size_t C = 0; C < Color.size() && C < Bits.size(); ++C) {
     if (!Bits[C])
       continue;

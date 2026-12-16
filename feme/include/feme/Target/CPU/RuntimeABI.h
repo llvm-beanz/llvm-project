@@ -1344,9 +1344,16 @@ struct FemeFragmentArgs {
   /// threaded through here -- an out-of-range sample index is the calling
   /// shader's own undefined behavior, matching real hardware, not a
   /// condition this ABI defends against. Null under the same condition as
-  /// `Primitives`.
+  /// `Primitives`. The table holds four pixels of 16 samples each -- pixel
+  /// `(x & 1) + (y & 1) * 2` of a repeating 2x2 grid -- then one more
+  /// entry; see `FemeFragmentSampleTableSize`.
   const float *SamplePositions;
 };
+
+/// Entries in `FemeFragmentArgs::SamplePositions`: 4 pixels x 16 samples,
+/// then one entry whose x is nonzero for Direct3D's centroid rule and whose
+/// y holds the bits of the enabled sample mask.
+inline constexpr unsigned FemeFragmentSampleTableSize = 4 * 16 + 1;
 
 /// The single argument a compiled control (hull) stage's control-point entry
 /// point takes:

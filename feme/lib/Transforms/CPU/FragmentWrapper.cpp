@@ -881,47 +881,61 @@ Value *lowerFragmentInterpolateAt(CallInst &CI, StageOpKind Kind,
     Value *PixelCenterY = Builder.CreateFAdd(
         Builder.CreateUnaryIntrinsic(Intrinsic::floor, FragY), Half);
 
+    // Sample offsets of this pixel's slot in the executor's 2x2 grid.
+    Value *FloorX = Builder.CreateUnaryIntrinsic(Intrinsic::floor, FragX);
+    Value *FloorY = Builder.CreateUnaryIntrinsic(Intrinsic::floor, FragY);
+    Value *GridPixel = Builder.CreateAdd(
+        Builder.CreateAnd(Builder.CreateFPToSI(FloorX, Builder.getInt32Ty()),
+                          Builder.getInt32(1)),
+        Builder.CreateShl(Builder.CreateAnd(Builder.CreateFPToSI(
+                                                FloorY, Builder.getInt32Ty()),
+                                            Builder.getInt32(1)),
+                          Builder.getInt32(1)));
+    Value *SampleBase = Builder.CreateInBoundsGEP(
+        ArrayType::get(F32Ty, 2),
+        Builder.CreateBitCast(FEnv.SamplePositions, PtrTy),
+        Builder.CreateShl(GridPixel, Builder.getInt32(4)));
+    auto LoadSampleOffset = [&](Value *Sample, unsigned Component) {
+      Value *SampleOff = Builder.CreateInBoundsGEP(ArrayType::get(F32Ty, 2),
+                                                   SampleBase, Sample);
+      return Builder.CreateLoad(
+          F32Ty, Builder.CreateInBoundsGEP(
+                     ArrayType::get(F32Ty, 2), SampleOff,
+                     {Builder.getInt32(0), Builder.getInt32(Component)}));
+    };
+
     Value *PointX, *PointY;
     switch (Kind) {
     case StageOpKind::InterpolateAtOffset: {
       Value *OffX = extractLaneOrScalar(Builder, CI.getArgOperand(3), Lane);
       Value *OffY = extractLaneOrScalar(Builder, CI.getArgOperand(4), Lane);
       // SPIR-V's `InterpolateAtOffset` operand is already a float, in
-      // pixels, relative to the pixel center. (Roadmap L115(b) follow-up)
-      // DXIL's `EvalSnapped` instead raises an integer 1/16-pixel-snapped
-      // offset (`CanonicalizeStage.cpp`'s `raiseEval` converts it to
-      // `i32` via `toI32`) -- not yet exercised by any CTS case this
-      // implementation runs, so converting that convention's own
-      // 16-units-per-pixel scale is left as a follow-up rather than
-      // guessed at here; only a bare integer-to-float conversion (correct
-      // for a hypothetical already-in-pixels integer offset, but not
-      // DXIL's actual snapped units) is applied so this path is not
-      // silently wrong-typed.
-      if (OffX->getType()->isIntegerTy())
-        OffX = Builder.CreateSIToFP(OffX, F32Ty);
-      if (OffY->getType()->isIntegerTy())
-        OffY = Builder.CreateSIToFP(OffY, F32Ty);
+      // pixels, relative to the pixel center. DXIL's `EvalSnapped` instead
+      // raises an integer offset (`CanonicalizeStage.cpp`'s `raiseEval`
+      // converts it to `i32` via `toI32`) in signed 1/16-pixel units, of
+      // which Direct3D keeps the low four bits ([-8, 7]).
+      auto Snapped = [&](Value *Off) {
+        if (!Off->getType()->isIntegerTy())
+          return Off;
+        Off = Builder.CreateZExtOrTrunc(Off, Builder.getInt32Ty());
+        Off = Builder.CreateAShr(Builder.CreateShl(Off, 28), 28);
+        return Builder.CreateFMul(Builder.CreateSIToFP(Off, F32Ty),
+                                  ConstantFP::get(F32Ty, 1.0 / 16));
+      };
+      OffX = Snapped(OffX);
+      OffY = Snapped(OffY);
       PointX = Builder.CreateFAdd(PixelCenterX, OffX);
       PointY = Builder.CreateFAdd(PixelCenterY, OffY);
       break;
     }
     case StageOpKind::InterpolateAtSample: {
-      Value *SampleIdx = extractLaneOrScalar(Builder, CI.getArgOperand(3), Lane);
-      Value *SampleBase = Builder.CreateBitCast(FEnv.SamplePositions, PtrTy);
-      Value *SampleOff = Builder.CreateInBoundsGEP(
-          ArrayType::get(F32Ty, 2), SampleBase, SampleIdx);
-      Value *OffX = Builder.CreateLoad(
-          F32Ty, Builder.CreateInBoundsGEP(ArrayType::get(F32Ty, 2), SampleOff,
-                                           {Builder.getInt32(0),
-                                            Builder.getInt32(0)}));
-      Value *OffY = Builder.CreateLoad(
-          F32Ty, Builder.CreateInBoundsGEP(ArrayType::get(F32Ty, 2), SampleOff,
-                                           {Builder.getInt32(0),
-                                            Builder.getInt32(1)}));
-      PointX = Builder.CreateFAdd(
-          Builder.CreateUnaryIntrinsic(Intrinsic::floor, FragX), OffX);
-      PointY = Builder.CreateFAdd(
-          Builder.CreateUnaryIntrinsic(Intrinsic::floor, FragY), OffY);
+      Value *SampleIdx = Builder.CreateZExtOrTrunc(
+          extractLaneOrScalar(Builder, CI.getArgOperand(3), Lane),
+          Builder.getInt32Ty());
+      // Indices past the grid's 16 samples wrap rather than read outside it.
+      SampleIdx = Builder.CreateAnd(SampleIdx, Builder.getInt32(15));
+      PointX = Builder.CreateFAdd(FloorX, LoadSampleOffset(SampleIdx, 0));
+      PointY = Builder.CreateFAdd(FloorY, LoadSampleOffset(SampleIdx, 1));
       break;
     }
     case StageOpKind::InterpolateAtCentroid: {
@@ -929,10 +943,10 @@ Value *lowerFragmentInterpolateAt(CallInst &CI, StageOpKind Kind,
       // centroid: average the pixel-relative offsets of every sample
       // this lane's own live `Coverage` bitmask (`FemeFragmentInvocation
       // ::Coverage`, `gl_SampleMaskIn`) marks covered, against
-      // `FEnv.SamplePositions`'s table -- `Executor.cpp` now always pads
-      // that table to 8 entries regardless of the pipeline's real
-      // sample count (see its own comment), so unconditionally reading
-      // all 8 slots here is safe: a `Coverage` bit is only ever set for
+      // `FEnv.SamplePositions`'s table -- `Executor.cpp` always fills 16
+      // entries per pixel regardless of the pipeline's real sample
+      // count, so unconditionally reading all 16 slots here is safe: a
+      // `Coverage` bit is only ever set for
       // a real sample, never one of the padding slots beyond the actual
       // count, so this never actually sums a padding entry's value into
       // a lane with any real coverage. Falls back to the plain pixel
@@ -945,26 +959,15 @@ Value *lowerFragmentInterpolateAt(CallInst &CI, StageOpKind Kind,
       // implementation's prior simplification, now replaced.
       Value *Coverage =
           loadFragmentCoverageMask(Builder, FEnv.Invocations, InvocationIndex, Lane);
-      Value *SampleBase = Builder.CreateBitCast(FEnv.SamplePositions, PtrTy);
       Value *Zero = ConstantFP::get(F32Ty, 0.0);
       Value *SumOffX = Zero, *SumOffY = Zero;
       Value *CoveredCount = Builder.getInt32(0);
-      for (unsigned S = 0; S != 8; ++S) {
+      for (unsigned S = 0; S != 16; ++S) {
         Value *BitSet = Builder.CreateTrunc(
             Builder.CreateLShr(Coverage, Builder.getInt32(S)),
             Builder.getInt1Ty());
-        Value *SampleOff = Builder.CreateInBoundsGEP(
-            ArrayType::get(F32Ty, 2), SampleBase, Builder.getInt32(S));
-        Value *OffX = Builder.CreateLoad(
-            F32Ty, Builder.CreateInBoundsGEP(ArrayType::get(F32Ty, 2),
-                                             SampleOff,
-                                             {Builder.getInt32(0),
-                                              Builder.getInt32(0)}));
-        Value *OffY = Builder.CreateLoad(
-            F32Ty, Builder.CreateInBoundsGEP(ArrayType::get(F32Ty, 2),
-                                             SampleOff,
-                                             {Builder.getInt32(0),
-                                              Builder.getInt32(1)}));
+        Value *OffX = LoadSampleOffset(Builder.getInt32(S), 0);
+        Value *OffY = LoadSampleOffset(Builder.getInt32(S), 1);
         SumOffX =
             Builder.CreateFAdd(SumOffX, Builder.CreateSelect(BitSet, OffX, Zero));
         SumOffY =
@@ -983,6 +986,43 @@ Value *lowerFragmentInterpolateAt(CallInst &CI, StageOpKind Kind,
           Builder.CreateFDiv(SumOffY, CoveredCountF));
       PointX = Builder.CreateSelect(HasCoverage, CentroidX, PixelCenterX);
       PointY = Builder.CreateSelect(HasCoverage, CentroidY, PixelCenterY);
+      // Direct3D's rule (the table's last entry selects it): the pixel
+      // center when every enabled sample is covered, else the first
+      // covered sample, or the first enabled one when none is.
+      Value *RuleEntry = Builder.CreateInBoundsGEP(
+          ArrayType::get(F32Ty, 2),
+          Builder.CreateBitCast(FEnv.SamplePositions, PtrTy),
+          Builder.getInt32(FemeFragmentSampleTableSize - 1));
+      Value *UseD3D = Builder.CreateFCmpONE(
+          Builder.CreateLoad(F32Ty,
+                             Builder.CreateInBoundsGEP(
+                                 ArrayType::get(F32Ty, 2), RuleEntry,
+                                 {Builder.getInt32(0), Builder.getInt32(0)})),
+          Zero);
+      Value *Enabled =
+          Builder.CreateLoad(Builder.getInt32Ty(),
+                             Builder.CreateInBoundsGEP(
+                                 ArrayType::get(F32Ty, 2), RuleEntry,
+                                 {Builder.getInt32(0), Builder.getInt32(1)}));
+      Value *Covered = Builder.CreateAnd(Coverage, Enabled);
+      Value *AtCenter =
+          Builder.CreateOr(Builder.CreateICmpEQ(Covered, Enabled),
+                           Builder.CreateICmpEQ(Enabled, Builder.getInt32(0)));
+      Value *First = Builder.CreateIntrinsic(
+          Intrinsic::cttz, {Builder.getInt32Ty()},
+          {Builder.CreateSelect(
+               Builder.CreateICmpNE(Covered, Builder.getInt32(0)), Covered,
+               Enabled),
+           Builder.getTrue()});
+      First = Builder.CreateAnd(First, Builder.getInt32(15));
+      Value *D3DX = Builder.CreateSelect(
+          AtCenter, PixelCenterX,
+          Builder.CreateFAdd(FloorX, LoadSampleOffset(First, 0)));
+      Value *D3DY = Builder.CreateSelect(
+          AtCenter, PixelCenterY,
+          Builder.CreateFAdd(FloorY, LoadSampleOffset(First, 1)));
+      PointX = Builder.CreateSelect(UseD3D, D3DX, PointX);
+      PointY = Builder.CreateSelect(UseD3D, D3DY, PointY);
       break;
     }
     default:

@@ -466,6 +466,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpPrototypeProbe.cpp
   ../windows-adapter-probe/WarpGraphicsProbe.cpp
   ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsMSAAProbe.cpp
   ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
   ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
   ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp)
@@ -553,6 +554,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpPrototypeProbe.cpp
     ../windows-adapter-probe/WarpGraphicsProbe.cpp
     ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsMSAAProbe.cpp
     ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
     ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
     ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp)
@@ -1577,9 +1579,23 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${raster_mode}_source GraphicsRaster.hlsl)
       set(graphics_pipeline_${raster_mode}_entries ${graphics_raster_entries})
     endforeach()
+    set(graphics_msaa_entries FullVS PlainVS ColorPS IndexPS CoverageInPS
+      CoverageOutPS LinearPS CentroidPS SamplePS EvalSamplePS EvalCentroidPS
+      EvalSnappedPS DepthPS CountPS DumpCS DumpDepthCS DumpUintCS DumpArrayCS
+      PositionsCS)
+    set(graphics_msaa_modes msaa-coverage msaa-shading msaa-resolve msaa-depth
+      msaa-forced sample-positions sample-positions-programmable
+      msaa-format-support msaa-share msaa-views)
+    # Stock WARP miscovers and removes the device for most programmable
+    # sample patterns, so only FeMe runs the exhaustive pattern checks.
+    set(graphics_owned_only_modes sample-positions-programmable)
+    foreach(msaa_mode IN LISTS graphics_msaa_modes)
+      set(graphics_pipeline_${msaa_mode}_source GraphicsMSAA.hlsl)
+      set(graphics_pipeline_${msaa_mode}_entries ${graphics_msaa_entries})
+    endforeach()
     foreach(pipeline_mode IN ITEMS topologies linkage bindings depth stencil
         depth-bias depth-output blend logic-op mrt rt-formats
-        ${graphics_raster_modes})
+        ${graphics_raster_modes} ${graphics_msaa_modes})
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")
@@ -1590,6 +1606,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           set(profile ps_6_6)
         elseif(entry MATCHES "PS$")
           set(profile ps_6_0)
+        elseif(entry MATCHES "CS$")
+          set(profile cs_6_0)
         endif()
         add_custom_command(OUTPUT "${prefix}-${entry}.dxil"
           COMMAND "${FEME_DXC_EXECUTABLE}" -T ${profile} -E ${entry}
@@ -1605,6 +1623,9 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       foreach(owner IN ITEMS owned reference)
         set(mode "")
         if(owner STREQUAL "reference")
+          if(pipeline_mode IN_LIST graphics_owned_only_modes)
+            continue()
+          endif()
           set(mode "reference-")
         endif()
         feme_add_probe_test(

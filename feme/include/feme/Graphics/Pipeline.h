@@ -762,6 +762,28 @@ public:
   void setDirect3DRasterization(bool Enable) { Direct3DRasterization = Enable; }
   bool getDirect3DRasterization() const { return Direct3DRasterization; }
 
+  /// Selects Direct3D's multisample rules where they differ from Vulkan's:
+  /// depth is interpolated at each sample; a centroid attribute is evaluated
+  /// at the pixel center when every sample is covered and otherwise at the
+  /// first covered sample (or the first sample-mask sample when none is);
+  /// alpha-to-coverage keeps sample i when alpha exceeds
+  /// (dither + 2i + 1) / 2N with WARP's 8x8 dither, and is skipped when
+  /// the shader writes its coverage; and only an SV_SampleIndex input or a
+  /// sample attribute shades per sample, once per sample-mask sample,
+  /// evaluating only sample attributes at the sample.
+  void setDirect3DMultisample(bool Enable) { Direct3DMultisample = Enable; }
+  bool getDirect3DMultisample() const { return Direct3DMultisample; }
+
+  /// Places every sample at the pixel center
+  /// (D3D12_CENTER_MULTISAMPLE_PATTERN).
+  void setCenterSamplePattern(bool Enable) { CenterSamplePattern = Enable; }
+  bool getCenterSamplePattern() const { return CenterSamplePattern; }
+
+  /// Direct3D's ForcedSampleCount: nonzero rasterizes at this many samples
+  /// regardless of the targets' count, ignores the sample mask, and covers
+  /// every target sample of a pixel when any rasterized sample is covered.
+  void setForcedSampleCount(uint32_t Count) { ForcedSampleCount = Count; }
+  uint32_t getForcedSampleCount() const { return ForcedSampleCount; }
   /// Attaches the three compiled stages a tessellation-enabled pipeline
   /// runs between its vertex stage and rasterization -- a hull shader's
   /// control-point phase and patch-constant phase, and a domain shader --
@@ -924,6 +946,9 @@ private:
   bool TruncateSmallFloats = false;
   bool SinglePrecisionUnorm = false;
   bool Direct3DRasterization = false;
+  bool Direct3DMultisample = false;
+  bool CenterSamplePattern = false;
+  uint32_t ForcedSampleCount = 0;
 };
 
 } // namespace feme::graphics
