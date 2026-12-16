@@ -721,9 +721,7 @@ HRESULT exerciseGraphicsFormatSupport(ID3D12Device *Device) {
   // Every render-target format, whether it blends, and whether it takes
   // output-merger logic ops; other formats report none of the three bits.
   // Video formats go unchecked here; the video-render-targets mode checks
-  // the AYUV, NV12, P010 and P016 render targets on both drivers. The
-  // runtime withholds every R9G9B9E5 driver bit beyond sampling from the
-  // owned driver, so it may also report none of the three.
+  // the AYUV, NV12, P010 and P016 render targets on both drivers.
   struct TargetCase {
     DXGI_FORMAT Format;
     bool Blendable;
@@ -827,10 +825,8 @@ HRESULT exerciseGraphicsFormatSupport(ID3D12Device *Device) {
     bool Blend = Support.Support1 & D3D12_FORMAT_SUPPORT1_BLENDABLE;
     bool Logic =
         Support.Support2 & D3D12_FORMAT_SUPPORT2_OUTPUT_MERGER_LOGIC_OP;
-    bool Gated = Value == DXGI_FORMAT_R9G9B9E5_SHAREDEXP;
-    if ((RT != bool(Target) || Blend != (Target && Target->Blendable) ||
-         Logic != (Target && Target->LogicOp)) &&
-        !(Gated && !RT && !Blend && !Logic)) {
+    if (RT != bool(Target) || Blend != (Target && Target->Blendable) ||
+        Logic != (Target && Target->LogicOp)) {
       std::fprintf(stderr,
                    "Format %u: render target %d blendable %d logic op %d, "
                    "expected %d %d %d\n",

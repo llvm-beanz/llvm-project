@@ -2080,8 +2080,7 @@ bool feme::cpu::isSupportedDXILImageAtomic(const CallInst &CI) {
   if (!Image ||
       getIntrinsicID(Image) != Intrinsic::dx_resource_handlefromheap || !Ty ||
       Ty->getNumTypeParameters() != 1 || Ty->getNumIntParameters() != 4 ||
-      !Ty->isWriteable() || Ty->isROV() ||
-      !Ty->getResourceType()->isIntegerTy(32))
+      !Ty->isWriteable() || !Ty->getResourceType()->isIntegerTy(32))
     return false;
   auto Kind = Ty->getDimension();
   bool Is1D = Kind == dxil::ResourceKind::Texture1D ||
@@ -2120,7 +2119,7 @@ bool feme::cpu::isSupportedDXILStore(const CallInst &CI) {
   if (!Image ||
       getIntrinsicID(Image) != Intrinsic::dx_resource_handlefromheap || !Ty ||
       Ty->getNumTypeParameters() != 1 || Ty->getNumIntParameters() != 4 ||
-      !Ty->isWriteable() || Ty->isROV())
+      !Ty->isWriteable())
     return false;
   auto Kind = Ty->getDimension();
   bool Is1D = Kind == dxil::ResourceKind::Texture1D ||

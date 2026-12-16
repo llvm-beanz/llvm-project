@@ -1426,6 +1426,9 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     Caps->MinPrecision = D3D12DDI_SHADER_MIN_PRECISION_10_BIT |
                          D3D12DDI_SHADER_MIN_PRECISION_16_BIT;
     Caps->Doubles = TRUE;
+    // A tile shades its binned primitives in submission order, so every
+    // pixel's rasterizer ordered accesses are already primitive ordered.
+    Caps->ROVs = TRUE;
     if (Args->DataSize >= sizeof(D3D12DDI_SHADER_CAPS_0015))
       static_cast<D3D12DDI_SHADER_CAPS_0015 *>(Args->pData)->Int64Ops = TRUE;
     if (Args->DataSize >= sizeof(D3D12DDI_SHADER_CAPS_0042))
@@ -1505,11 +1508,15 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
   case D3D12DDICAPS_TYPE_OPTIONS_0093:
     return Options(D3D12DDI_OPTIONS_DATA_0093{});
   case D3D12DDICAPS_TYPE_OPTIONS_0102: {
-    // Single-sample rendering without outputs, and the heap sizes
-    // descriptor-heap creation enforces. Static samplers are baked into root
-    // signatures and use no sampler-heap space.
+    // Rendering without outputs at every sample count, as stock does, and
+    // the heap sizes descriptor-heap creation enforces. Static samplers are
+    // baked into root signatures and use no sampler-heap space.
     D3D12DDI_OPTIONS_DATA_0102 Value{};
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    Value.SupportedSampleCountsWithNoOutputs = 0b11111;
+#else
     Value.SupportedSampleCountsWithNoOutputs = 1;
+#endif
     Value.MaxSamplerDescriptorHeapSize = 4000;
     Value.MaxSamplerDescriptorHeapSizeWithStaticSamplers = 4000;
     Value.MaxViewDescriptorHeapSize = 1000000;
@@ -1534,6 +1541,14 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
   default:
     break;
   }
+  // The compiler-backed driver reports feature level 11_1, the lowest that
+  // exposes rasterizer ordered views and shader stencil references. The
+  // runtime then requires UAV-only rendering at 1, 4, 8 and 16 samples.
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  constexpr D3D12DDI_3DPIPELINELEVEL MaxLevel = D3D12DDI_3DPIPELINELEVEL_11_1;
+#else
+  constexpr D3D12DDI_3DPIPELINELEVEL MaxLevel = D3D12DDI_3DPIPELINELEVEL_11_0;
+#endif
   if (Args->Type == D3D12DDICAPS_TYPE_0081_3DPIPELINESUPPORT1) {
     if (!Args->pData ||
         Args->DataSize != sizeof(D3D12DDI_3DPIPELINESUPPORT1_DATA_0081))
@@ -1541,18 +1556,14 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     auto *Data =
         static_cast<D3D12DDI_3DPIPELINESUPPORT1_DATA_0081 *>(Args->pData);
     Data->MaximumDriverSupportedFeatureLevel =
-        Data->HighestRuntimeSupportedFeatureLevel <
-                D3D12DDI_3DPIPELINELEVEL_11_0
+        Data->HighestRuntimeSupportedFeatureLevel < MaxLevel
             ? Data->HighestRuntimeSupportedFeatureLevel
-            : D3D12DDI_3DPIPELINELEVEL_11_0;
+            : MaxLevel;
     return RecordResult(S_OK);
   }
   if (Args->Type == D3D12DDICAPS_TYPE_3DPIPELINESUPPORT && Args->pData &&
       Args->DataSize >= sizeof(D3D12DDI_3DPIPELINELEVEL)) {
-    // Keep negotiation at the requested 11_0 floor; this probe does not claim
-    // support for higher feature levels or a complete device implementation.
-    *static_cast<D3D12DDI_3DPIPELINELEVEL *>(Args->pData) =
-        D3D12DDI_3DPIPELINELEVEL_11_0;
+    *static_cast<D3D12DDI_3DPIPELINELEVEL *>(Args->pData) = MaxLevel;
     return RecordResult(S_OK);
   }
 

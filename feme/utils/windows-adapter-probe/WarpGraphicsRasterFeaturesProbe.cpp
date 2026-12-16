@@ -17,6 +17,7 @@
 #include <windows.h>
 
 #include <d3d12.h>
+#include <d3dcompiler.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -290,6 +291,8 @@ D3D12_RASTERIZER_DESC rasterState() {
 struct PipelineShape {
   const wchar_t *VS = L"DepthVS";
   const wchar_t *PS = L"ColorPS";
+  // Bytecode that overrides the VS and PS fixtures when set.
+  D3D12_SHADER_BYTECODE VSCode{}, PSCode{};
   bool Target = true;
   DXGI_FORMAT DSV = DXGI_FORMAT_UNKNOWN;
   D3D12_DEPTH_STENCIL_DESC1 Depth = depthState();
@@ -299,7 +302,8 @@ struct PipelineShape {
 struct Context {
   ID3D12Device *Device = nullptr;
   ID3D12CommandQueue *Queue = nullptr;
-  // Input layout and a root UAV at u0 visible to every stage.
+  // Input layout, a root UAV at u0 and a table of UAVs u1-u2, all visible
+  // to every stage.
   ComPtr<ID3D12RootSignature> Root;
   std::wstring Prefix;
   std::deque<std::vector<unsigned char>> Blobs;
@@ -326,13 +330,17 @@ struct Context {
   }
 
   HRESULT init() {
-    D3D12_ROOT_PARAMETER UAV{};
-    UAV.ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
-    UAV.Descriptor = {0, 0};
-    UAV.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    D3D12_ROOT_PARAMETER Params[2]{};
+    Params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    Params[0].Descriptor = {0, 0};
+    Params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    D3D12_DESCRIPTOR_RANGE Range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 1, 0, 0};
+    Params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    Params[1].DescriptorTable = {1, &Range};
+    Params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     D3D12_ROOT_SIGNATURE_DESC Desc{};
-    Desc.NumParameters = 1;
-    Desc.pParameters = &UAV;
+    Desc.NumParameters = 2;
+    Desc.pParameters = Params;
     Desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
     ComPtr<ID3DBlob> Blob, Error;
     HRESULT Result =
@@ -349,9 +357,11 @@ struct Context {
 
   HRESULT pipeline(const PipelineShape &Shape,
                    ComPtr<ID3D12PipelineState> &Out) {
-    D3D12_SHADER_BYTECODE VS{}, PS{};
-    HRESULT Result = shader(Shape.VS, VS);
-    if (SUCCEEDED(Result) && Shape.PS)
+    D3D12_SHADER_BYTECODE VS = Shape.VSCode, PS = Shape.PSCode;
+    HRESULT Result = S_OK;
+    if (!VS.pShaderBytecode)
+      Result = shader(Shape.VS, VS);
+    if (SUCCEEDED(Result) && Shape.PS && !PS.pShaderBytecode)
       Result = shader(Shape.PS, PS);
     if (FAILED(Result))
       return Result;
@@ -371,7 +381,7 @@ struct Context {
     Stream S;
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, Root.Get());
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VS, VS);
-    if (Shape.PS)
+    if (PS.pShaderBytecode)
       S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, PS);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND, Blend);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, UINT_MAX);
@@ -459,8 +469,39 @@ public:
                      createBuffer(Device, D3D12_HEAP_TYPE_DEFAULT, 4096,
                                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, UAV,
                                   D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS));
+    Desc.Format = DXGI_FORMAT_R32_UINT;
+    Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    if (SUCCEEDED(Result))
+      Result = check(
+          "Create texture UAV",
+          Device->CreateCommittedResource(&Default, D3D12_HEAP_FLAG_NONE, &Desc,
+                                          D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                          nullptr, IID_PPV_ARGS(&TextureUAV)));
+    if (SUCCEEDED(Result))
+      Result =
+          check("Create typed UAV",
+                createBuffer(Device, D3D12_HEAP_TYPE_DEFAULT, 4096,
+                             D3D12_RESOURCE_STATE_UNORDERED_ACCESS, TypedUAV,
+                             D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS));
+    D3D12_DESCRIPTOR_HEAP_DESC ViewDesc{
+        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2,
+        D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+    if (SUCCEEDED(Result))
+      Result =
+          check("Create view heap",
+                Device->CreateDescriptorHeap(&ViewDesc, IID_PPV_ARGS(&Views)));
     if (FAILED(Result))
       return Result;
+    D3D12_CPU_DESCRIPTOR_HANDLE View =
+        Views->GetCPUDescriptorHandleForHeapStart();
+    Device->CreateUnorderedAccessView(TextureUAV.Get(), nullptr, nullptr, View);
+    View.ptr += Device->GetDescriptorHandleIncrementSize(
+        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    D3D12_UNORDERED_ACCESS_VIEW_DESC Typed{};
+    Typed.Format = DXGI_FORMAT_R32_UINT;
+    Typed.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    Typed.Buffer.NumElements = 1024;
+    Device->CreateUnorderedAccessView(TypedUAV.Get(), nullptr, &Typed, View);
     RTV = RTVs->GetCPUDescriptorHandleForHeapStart();
     Device->CreateRenderTargetView(Target.Get(), nullptr, RTV);
     const float Clear[4] = {0, 0, 0, 0};
@@ -472,6 +513,10 @@ public:
     List->OMSetRenderTargets(1, &RTV, FALSE, Depth ? &DSV : nullptr);
     List->SetGraphicsRootSignature(Ctx.Root.Get());
     List->SetGraphicsRootUnorderedAccessView(0, UAV->GetGPUVirtualAddress());
+    ID3D12DescriptorHeap *Heaps[] = {Views.Get()};
+    List->SetDescriptorHeaps(1, Heaps);
+    List->SetGraphicsRootDescriptorTable(
+        1, Views->GetGPUDescriptorHandleForHeapStart());
     List->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     D3D12_VIEWPORT Viewport{0, 0, float(Size), float(Size), 0, 1};
     D3D12_RECT Scissor{0, 0, LONG(Size), LONG(Size)};
@@ -558,6 +603,29 @@ public:
     return S_OK;
   }
 
+  // Records a copy of a whole buffer in \p State; \p Out is filled by
+  // submit() as one row.
+  HRESULT readBuffer(ID3D12Resource *Resource, D3D12_RESOURCE_STATES State,
+                     Plane &Out) {
+    UINT64 Bytes = Resource->GetDesc().Width;
+    Readback Entry;
+    HRESULT Result =
+        check("Create buffer readback",
+              createBuffer(Ctx.Device, D3D12_HEAP_TYPE_READBACK, Bytes,
+                           D3D12_RESOURCE_STATE_COPY_DEST, Entry.Buffer));
+    if (FAILED(Result))
+      return Result;
+    transition(Resource, State, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    List->CopyBufferRegion(Entry.Buffer.Get(), 0, Resource, 0, Bytes);
+    Entry.Footprint.Footprint.Width = UINT(Bytes / 4);
+    Entry.Footprint.Footprint.RowPitch = UINT(Bytes);
+    Entry.Rows = 1;
+    Entry.RowBytes = Bytes;
+    Entry.Out = &Out;
+    Reads.push_back(std::move(Entry));
+    return S_OK;
+  }
+
   // Copies back the render target, the depth plane and, for formats with
   // stencil, the stencil plane.
   HRESULT readAll(Plane &Color, Plane *DepthOut = nullptr,
@@ -612,8 +680,8 @@ public:
   Context &Ctx;
   ComPtr<ID3D12CommandAllocator> Allocator;
   ComPtr<ID3D12GraphicsCommandList1> List;
-  ComPtr<ID3D12DescriptorHeap> RTVs, DSVs;
-  ComPtr<ID3D12Resource> Target, Depth, UAV;
+  ComPtr<ID3D12DescriptorHeap> RTVs, DSVs, Views;
+  ComPtr<ID3D12Resource> Target, Depth, UAV, TextureUAV, TypedUAV;
   D3D12_CPU_DESCRIPTOR_HANDLE RTV{}, DSV{};
   std::vector<ComPtr<ID3D12Resource>> Keep;
 
@@ -924,6 +992,231 @@ HRESULT exerciseDepthBounds(Context &Ctx) {
   return Status;
 }
 
+//===----------------------------------------------------------------------===//
+// Rasterizer ordered views: per-pixel primitive order.
+//===----------------------------------------------------------------------===//
+
+// The rov fixtures for the shader model 5.1 (DXBC) run.
+constexpr char RovSource[] = R"(
+struct VSIn { float3 Pos : POSITION; float4 C : COLOR; };
+struct VSOut { float4 Pos : SV_Position; float4 C : COLOR; };
+VSOut DepthVS(VSIn In) {
+  VSOut Out;
+  Out.Pos = float4(In.Pos.x / 16.0 - 1.0, 1.0 - In.Pos.y / 16.0, In.Pos.z, 1.0);
+  Out.C = In.C;
+  return Out;
+}
+RasterizerOrderedByteAddressBuffer RawROV : register(u0);
+RasterizerOrderedTexture2D<uint> TexROV : register(u1);
+RasterizerOrderedBuffer<uint> TypedROV : register(u2);
+float4 RovPS(VSOut In) : SV_Target {
+  uint2 P = uint2(In.Pos.xy);
+  uint Id = uint(In.C.x + 0.5);
+  uint I = P.y * 32 + P.x;
+  TexROV[P] = TexROV[P] * 3 + Id;
+  RawROV.Store(I * 4, RawROV.Load(I * 4) * 5 + Id);
+  TypedROV[I] = TypedROV[I] * 7 + Id;
+  return float4(0, 1, 0, 1);
+}
+)";
+
+HRESULT compileDxbc(Context &Ctx, const char *Entry, const char *Profile,
+                    D3D12_SHADER_BYTECODE &Out) {
+  ComPtr<ID3DBlob> Code, Errors;
+  HRESULT Result = D3DCompile(RovSource, sizeof(RovSource) - 1, "rov", nullptr,
+                              nullptr, Entry, Profile, 0, 0, &Code, &Errors);
+  if (FAILED(Result)) {
+    if (Errors)
+      std::fprintf(stderr, "%s\n",
+                   static_cast<const char *>(Errors->GetBufferPointer()));
+    return check("D3DCompile", Result);
+  }
+  auto *Bytes = static_cast<const unsigned char *>(Code->GetBufferPointer());
+  Ctx.Blobs.emplace_back(Bytes, Bytes + Code->GetBufferSize());
+  Out = {Ctx.Blobs.back().data(), Ctx.Blobs.back().size()};
+  return S_OK;
+}
+
+// Overlapping rectangles, each tagged with an id: the first draw's six in
+// one call, then a second draw's two.
+struct TaggedRect {
+  float X0, Y0, X1, Y1;
+  UINT Id;
+};
+constexpr TaggedRect RovRects[] = {
+    {0, 0, 32, 32, 1},  {0, 0, 24, 24, 2},  {8, 8, 32, 32, 3},
+    {4, 4, 28, 28, 4},  {0, 12, 32, 20, 5}, {0, 0, 32, 32, 6},
+    {0, 16, 16, 32, 7}, {2, 0, 30, 32, 8},
+};
+constexpr UINT RovFirstDraw = 6;
+
+// Every pixel folds the ids of the rectangles covering it, in primitive
+// order, into each view: v * K + id with K = 3 (texture), 5 (raw buffer)
+// and 7 (typed buffer), wrapping modulo 2^32.
+HRESULT rovCase(Context &Ctx, bool Dxbc) {
+  Checker Check{Dxbc ? "rov DXBC" : "rov DXIL"};
+  PipelineShape Shape;
+  Shape.PS = L"RovPS";
+  HRESULT Result = S_OK;
+  if (Dxbc) {
+    Result = compileDxbc(Ctx, "DepthVS", "vs_5_1", Shape.VSCode);
+    if (SUCCEEDED(Result))
+      Result = compileDxbc(Ctx, "RovPS", "ps_5_1", Shape.PSCode);
+  }
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Shape, Pipeline);
+  Frame F(Ctx);
+  if (SUCCEEDED(Result))
+    Result = F.begin(DXGI_FORMAT_UNKNOWN);
+  if (FAILED(Result))
+    return Result;
+  std::vector<Vertex> First, Second;
+  for (UINT I = 0; I < std::size(RovRects); ++I) {
+    const TaggedRect &R = RovRects[I];
+    rect(I < RovFirstDraw ? First : Second, R.X0, R.Y0, R.X1, R.Y1, 0.5f,
+         {float(R.Id), 0, 0, 1});
+  }
+  Result = F.draw(Pipeline.Get(), First);
+  if (SUCCEEDED(Result))
+    Result = F.draw(Pipeline.Get(), Second);
+  Plane Color, Texture, Raw, Typed;
+  if (SUCCEEDED(Result))
+    Result = F.readAll(Color);
+  if (SUCCEEDED(Result)) {
+    F.transition(F.TextureUAV.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Result = F.read(F.TextureUAV.Get(), 0, Texture);
+  }
+  if (SUCCEEDED(Result))
+    Result =
+        F.readBuffer(F.UAV.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, Raw);
+  if (SUCCEEDED(Result))
+    Result = F.readBuffer(F.TypedUAV.Get(),
+                          D3D12_RESOURCE_STATE_UNORDERED_ACCESS, Typed);
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  if (FAILED(Result))
+    return Result;
+  Check.color(Color, [](UINT, UINT) { return Green; });
+  for (UINT Y = 0; Y < Size; ++Y)
+    for (UINT X = 0; X < Size; ++X) {
+      std::uint32_t Want[3] = {0, 0, 0};
+      for (const TaggedRect &R : RovRects)
+        if (X + 0.5f > R.X0 && X + 0.5f < R.X1 && Y + 0.5f > R.Y0 &&
+            Y + 0.5f < R.Y1) {
+          Want[0] = Want[0] * 3 + R.Id;
+          Want[1] = Want[1] * 5 + R.Id;
+          Want[2] = Want[2] * 7 + R.Id;
+        }
+      UINT I = Y * Size + X;
+      std::uint32_t Got[3] = {Texture.at<std::uint32_t>(X, Y),
+                              Raw.at<std::uint32_t>(I, 0),
+                              Typed.at<std::uint32_t>(I, 0)};
+      const char *Names[3] = {"texture", "raw", "typed"};
+      for (UINT V = 0; V < 3; ++V)
+        if (Got[V] != Want[V])
+          Check.fail("%s (%u,%u) got 0x%08x expected 0x%08x", Names[V], X, Y,
+                     Got[V], Want[V]);
+    }
+  return Check.result();
+}
+
+HRESULT exerciseRov(Context &Ctx) {
+  D3D12_FEATURE_DATA_D3D12_OPTIONS Options{};
+  HRESULT Status =
+      check("Query options",
+            Ctx.Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS,
+                                            &Options, sizeof(Options)));
+  if (SUCCEEDED(Status) && !Options.ROVsSupported)
+    Status = check("ROVsSupported", E_FAIL);
+  for (bool Dxbc : {false, true})
+    if (FAILED(rovCase(Ctx, Dxbc)))
+      Status = E_FAIL;
+  return Status;
+}
+
+//===----------------------------------------------------------------------===//
+// Shader stencil references (feature level 11_1).
+//===----------------------------------------------------------------------===//
+
+// Columns of 4 pixels take references from the shader: the first draw
+// replaces the cleared 0x10 with each column's reference, and the second
+// increments (wrapping) where its own shader reference equals the stored
+// value, on every other row, and zeroes elsewhere. References use their low
+// 8 bits.
+HRESULT stencilRefCase(Context &Ctx, DXGI_FORMAT Format) {
+  Checker Check{std::string("stencil ref ") + formatName(Format)};
+  constexpr UINT Refs[] = {0, 1, 0x10, 0x7f, 0x80, 0xff, 0x1a5, 0x300};
+  constexpr UINT Seconds[] = {0, 2, 0x10, 0x7f, 0x81, 0xff, 0xa5, 0x300};
+  D3D12_DEPTH_STENCIL_DESC1 Replace = depthState();
+  Replace.StencilEnable = TRUE;
+  Replace.FrontFace = {D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP,
+                       D3D12_STENCIL_OP_REPLACE, D3D12_COMPARISON_FUNC_ALWAYS};
+  Replace.BackFace = Replace.FrontFace;
+  D3D12_DEPTH_STENCIL_DESC1 Equal = Replace;
+  Equal.FrontFace = {D3D12_STENCIL_OP_ZERO, D3D12_STENCIL_OP_KEEP,
+                     D3D12_STENCIL_OP_INCR, D3D12_COMPARISON_FUNC_EQUAL};
+  Equal.BackFace = Equal.FrontFace;
+  ComPtr<ID3D12PipelineState> First, Second;
+  PipelineShape Shape;
+  Shape.PS = L"StencilRefPS";
+  Shape.DSV = Format;
+  Shape.Depth = Replace;
+  HRESULT Result = Ctx.pipeline(Shape, First);
+  Shape.Depth = Equal;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Shape, Second);
+  Frame F(Ctx);
+  if (SUCCEEDED(Result))
+    Result = F.begin(Format);
+  if (FAILED(Result))
+    return Result;
+  F.clearDepth({{{0, 0, LONG(Size), LONG(Size)}, 1.0f, 0x10}});
+  F.List->OMSetStencilRef(0x33);
+  std::vector<Vertex> A, B;
+  for (UINT C = 0; C < 8; ++C) {
+    rect(A, float(C * 4), 0, float(C * 4 + 4), 32, 0.5f,
+         {float(Refs[C]), 0, 0, 1});
+    for (UINT R = 0; R < 4; ++R)
+      rect(B, float(C * 4), float(R * 8), float(C * 4 + 4), float(R * 8 + 4),
+           0.5f, {float(Seconds[C]), 0, 0, 1});
+  }
+  Result = F.draw(First.Get(), A);
+  if (SUCCEEDED(Result))
+    Result = F.draw(Second.Get(), B);
+  Plane Color, Stencil;
+  if (SUCCEEDED(Result))
+    Result = F.readAll(Color, nullptr, &Stencil);
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  if (FAILED(Result))
+    return Result;
+  Check.color(Color, [](UINT, UINT) { return Green; });
+  Check.stencil(Stencil, [&](UINT X, UINT Y) -> UINT {
+    UINT Stored = Refs[X / 4] & 0xff;
+    if (Y % 8 >= 4)
+      return Stored;
+    return (Seconds[X / 4] & 0xff) == Stored ? (Stored + 1) & 0xff : 0;
+  });
+  return Check.result();
+}
+
+HRESULT exerciseStencilRef(Context &Ctx) {
+  D3D12_FEATURE_DATA_D3D12_OPTIONS Options{};
+  HRESULT Status =
+      check("Query options",
+            Ctx.Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS,
+                                            &Options, sizeof(Options)));
+  if (SUCCEEDED(Status) && !Options.PSSpecifiedStencilRefSupported)
+    Status = check("PSSpecifiedStencilRefSupported", E_FAIL);
+  for (DXGI_FORMAT Format :
+       {DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_D32_FLOAT_S8X24_UINT})
+    if (FAILED(stencilRefCase(Ctx, Format)))
+      Status = E_FAIL;
+  return Status;
+}
+
 struct ModeEntry {
   const wchar_t *Name;
   HRESULT (*Run)(Context &);
@@ -931,6 +1224,8 @@ struct ModeEntry {
 
 constexpr ModeEntry Modes[] = {
     {L"depth-bounds", exerciseDepthBounds},
+    {L"rov", exerciseRov},
+    {L"stencil-ref", exerciseStencilRef},
 };
 } // namespace
 

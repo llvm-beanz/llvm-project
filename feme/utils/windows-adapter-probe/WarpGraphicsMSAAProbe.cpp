@@ -1120,6 +1120,14 @@ Color decode(DXGI_FORMAT Format, const unsigned char *Bytes) {
       C[I] = halfToFloat(H);
     }
     break;
+  case DXGI_FORMAT_R9G9B9E5_SHAREDEXP: {
+    std::uint32_t V;
+    std::memcpy(&V, Bytes, 4);
+    for (unsigned I = 0; I < 3; ++I)
+      C[I] = std::ldexp(float((V >> (9 * I)) & 511), int(V >> 27) - 24);
+    C[3] = 1.0f;
+    break;
+  }
   default:
     for (unsigned I = 0; I < 4; ++I)
       C[I] = float(Bytes[I]);
@@ -1140,13 +1148,17 @@ HRESULT exerciseResolve(Context &Ctx) {
   const ResolveFormat Formats[] = {
       {DXGI_FORMAT_R32G32B32A32_FLOAT, 16, "R32G32B32A32_FLOAT"},
       {DXGI_FORMAT_R16G16B16A16_FLOAT, 8, "R16G16B16A16_FLOAT"},
+      {DXGI_FORMAT_R9G9B9E5_SHAREDEXP, 4, "R9G9B9E5_SHAREDEXP"},
       {DXGI_FORMAT_R8G8B8A8_UNORM, 4, "R8G8B8A8_UNORM"},
       {DXGI_FORMAT_B8G8R8A8_UNORM, 4, "B8G8R8A8_UNORM"},
       {DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 4, "R8G8B8A8_UNORM_SRGB"}};
   HRESULT Result = S_OK;
   for (const auto &Fmt : Formats) {
+    // R9G9B9E5 has no alpha (it reads 1) and rounds every channel to a
+    // mantissa step of its largest one, 2^-9 for these colors.
+    bool Shared = Fmt.Format == DXGI_FORMAT_R9G9B9E5_SHAREDEXP;
     bool Float = Fmt.Format == DXGI_FORMAT_R32G32B32A32_FLOAT ||
-                 Fmt.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+                 Fmt.Format == DXGI_FORMAT_R16G16B16A16_FLOAT || Shared;
     bool SRGB = Fmt.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     bool BGRA = Fmt.Format == DXGI_FORMAT_B8G8R8A8_UNORM;
     // Floats store byte values divided by 255; sRGB stores linear colors
@@ -1278,10 +1290,13 @@ HRESULT exerciseResolve(Context &Ctx) {
         std::swap(C[0], C[2]);
       if (SRGB)
         C = Linear(SampleColor(X, Y, Sm));
+      if (Shared)
+        C[3] = 1.0f;
       return C;
     };
     float LoadTolerance = Fmt.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 1e-3f
                           : SRGB                                       ? 1e-3f
+                          : Shared                                     ? 2e-3f
                                                                        : 1e-5f;
     Result = compareSamples(
         Name + " multisample source", SourceSamples,
@@ -1353,6 +1368,7 @@ HRESULT exerciseResolve(Context &Ctx) {
       return decode(Fmt.Format, Bytes.data() + (Y * Size + X) * Fmt.Bytes);
     };
     float Tolerance = Fmt.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 1e-3f
+                      : Shared                                     ? 2e-3f
                       : Float                                      ? 1e-6f
                                                                    : 0.0f;
     // sRGB encodes may round either way; allow one byte.
@@ -1397,6 +1413,8 @@ HRESULT exerciseResolve(Context &Ctx) {
           Cleared[Ch] = Encode(RegionClear[Ch]);
       if (BGRA)
         std::swap(Cleared[0], Cleared[2]);
+      if (Shared)
+        Cleared[3] = 1.0f;
       Result =
           Compare(Name + " region resolve", RegionBytes, [&](UINT X, UINT Y) {
             LONG SX = LONG(X) - LONG(DstX) + Rect.left,
@@ -1629,7 +1647,21 @@ HRESULT exerciseForced(Context &Ctx) {
                                                  &Levels, sizeof(Levels)));
   if (FAILED(Result))
     return Result;
-  for (UINT N : {1u, 4u, 8u, 16u}) {
+  // Without outputs, the pipeline's own sample count rasterizes the same
+  // way (OPTIONS19.SupportedSampleCountsWithNoOutputs).
+  struct NoOutputRun {
+    UINT N;
+    bool Forced;
+  };
+  for (NoOutputRun Run : {NoOutputRun{1, true},
+                          {4, true},
+                          {8, true},
+                          {16, true},
+                          {2, false},
+                          {4, false},
+                          {8, false},
+                          {16, false}}) {
+    UINT N = Run.N;
     if (N == 16 && Levels.MaxSupportedFeatureLevel < D3D_FEATURE_LEVEL_11_1)
       continue;
     Positions P(standardPattern(N));
@@ -1638,9 +1670,9 @@ HRESULT exerciseForced(Context &Ctx) {
     auto Tris = triangles(V);
     Shape S;
     S.Format = DXGI_FORMAT_UNKNOWN;
-    S.Samples = 1;
+    S.Samples = Run.Forced ? 1 : N;
     S.PS = L"CountPS";
-    S.Raster.ForcedSampleCount = N;
+    S.Raster.ForcedSampleCount = Run.Forced ? N : 0;
     ComPtr<ID3D12PipelineState> Pipeline;
     Result = createPipeline(Ctx, S, Pipeline);
     Frame F(Ctx);
@@ -1682,12 +1714,14 @@ HRESULT exerciseForced(Context &Ctx) {
         std::memcpy(Got, Bytes.data() + (Y * Size + X) * 8, 8);
         if ((Got[0] != Union || Got[1] != Count) && ++Mismatches <= 8)
           std::fprintf(stderr,
-                       "forced %ux (%u,%u): got coverage 0x%x count %u, "
+                       "%s %ux (%u,%u): got coverage 0x%x count %u, "
                        "expected 0x%x count %u\n",
-                       N, X, Y, Got[0], Got[1], Union, Count);
+                       Run.Forced ? "forced" : "no-output", N, X, Y, Got[0],
+                       Got[1], Union, Count);
       }
     if (Mismatches) {
-      std::fprintf(stderr, "forced %ux: %u mismatched pixels\n", N, Mismatches);
+      std::fprintf(stderr, "%s %ux: %u mismatched pixels\n",
+                   Run.Forced ? "forced" : "no-output", N, Mismatches);
       return E_FAIL;
     }
   }
@@ -1972,9 +2006,8 @@ HRESULT exerciseFormatSupport(Context &Ctx) {
       {DXGI_FORMAT_R24G8_TYPELESS, true, false, false, false},
       {DXGI_FORMAT_R24_UNORM_X8_TYPELESS, false, false, true, false},
       {DXGI_FORMAT_BC1_UNORM, false, false, false, false},
-      // Stock also renders, multisamples and resolves R9G9B9E5_SHAREDEXP, but
-      // the runtime at DDI 0110 still withholds those bits from FeMe
-      // (WARPRoadmap W3 cleanup part B, deferred to W7).
+      // Exposed by the runtime once the device reports FL 11_1.
+      {DXGI_FORMAT_R9G9B9E5_SHAREDEXP, true, true, true, true},
       {DXGI_FORMAT_R8G8_B8G8_UNORM, false, false, false, false},
   };
   HRESULT Result = S_OK;

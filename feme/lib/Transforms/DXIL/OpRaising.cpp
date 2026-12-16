@@ -2435,7 +2435,7 @@ Value *getAtomicResourcePointer(IRBuilder<> &Builder, Value *Handle,
   if (auto *Texture = dyn_cast<dxil::TextureExtType>(Ty)) {
     if (Texture->getNumTypeParameters() != 1 ||
         Texture->getNumIntParameters() != 4 || !Texture->isWriteable() ||
-        Texture->isROV() || !Texture->getResourceType()->isIntegerTy(32))
+        !Texture->getResourceType()->isIntegerTy(32))
       return nullptr;
     auto Dimension = Texture->getDimension();
     unsigned Width = getTextureCoordComponents(Dimension);

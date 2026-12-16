@@ -569,7 +569,6 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsGeometryProbe.cpp
     ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
     ../windows-adapter-probe/WarpGraphicsRasterFeaturesProbe.cpp
-  ../windows-adapter-probe/WarpGraphicsRasterFeaturesProbe.cpp
     ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
     ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
     ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
@@ -1723,12 +1722,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${sm_mode}_model 6_5)
     endforeach()
     # The raster-feature modes check group C of the W4 acceptance list.
-    set(graphics_raster_feature_modes depth-bounds)
+    set(graphics_raster_feature_modes depth-bounds rov stencil-ref)
     foreach(feature_mode IN LISTS graphics_raster_feature_modes)
       set(graphics_pipeline_${feature_mode}_source GraphicsRasterFeatures.hlsl)
       set(graphics_pipeline_${feature_mode}_model 6_5)
     endforeach()
     set(graphics_pipeline_depth-bounds_entries DepthVS ColorPS)
+    set(graphics_pipeline_rov_entries DepthVS RovPS)
+    set(graphics_pipeline_stencil-ref_entries DepthVS StencilRefPS)
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)

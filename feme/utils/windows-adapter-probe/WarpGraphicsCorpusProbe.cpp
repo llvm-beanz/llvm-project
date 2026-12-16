@@ -274,16 +274,12 @@ struct OwnedOption {
 };
 const OwnedOption OwnedOptions[] = {
     // Features not implemented yet (W4).
-    {"OPTIONS.ROVsSupported", 0},
     {"OPTIONS.ConservativeRasterizationTier", 0},
     {"OPTIONS.StandardSwizzle64KBSupported", 0},
     {"OPTIONS3.ViewInstancingTier", 0},
     {"OPTIONS4.MSAA64KBAlignedTextureSupported", 0},
     {"OPTIONS6.AdditionalShadingRatesSupported", 0},
     {"OPTIONS6.VariableShadingRateTier", 0},
-    // The runtime reports shader stencil references only at feature level
-    // 11_1, and FeMe reports 11_0 (W7, F2). The driver sets the DDI cap.
-    {"OPTIONS.PSSpecifiedStencilRefSupported", 0},
     // Mesh shaders and sampler feedback (W4 rows E1-E6 and F1-F5).
     {"OPTIONS7.MeshShaderTier", 0},
     {"OPTIONS7.SamplerFeedbackTier", 0},
@@ -295,9 +291,6 @@ const OwnedOption OwnedOptions[] = {
     {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 0},
     {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 0},
     {"OPTIONS14.WriteableMSAATexturesSupported", 0},
-    // OPTIONS_0102: UAV-only rendering without forced samples is
-    // single-sample (W7).
-    {"OPTIONS19.SupportedSampleCountsWithNoOutputs", 1},
     // OPTIONS_0110: DISPATCH_MESH indirect arguments (W4 row E4).
     {"OPTIONS21.ExecuteIndirectTier", 10},
 };
@@ -382,10 +375,10 @@ struct DDICap {
   std::uint64_t Stock, Owned;
 };
 const DDICap DDICaps[] = {
-    // FeMe stays at feature level 11_0 until W7 and at shader model 6.5 until
-    // W5 (6.6) and W6 (6.7 and 6.8).
+    // FeMe stays at feature level 11_1, which rasterizer ordered views need,
+    // until W7 and at shader model 6.5 until W5 (6.6) and W6 (6.7 and 6.8).
     {"FEATURE_LEVELS.MaxSupportedFeatureLevel", D3D_FEATURE_LEVEL_12_1,
-     D3D_FEATURE_LEVEL_11_0},
+     D3D_FEATURE_LEVEL_11_1},
     {"SHADER_MODEL.HighestShaderModel", D3D_SHADER_MODEL_6_8,
      D3D_SHADER_MODEL_6_5},
     {"ROOT_SIGNATURE.HighestVersion", D3D_ROOT_SIGNATURE_VERSION_1_2,
@@ -419,10 +412,10 @@ const DDICap DDICaps[] = {
     {"OPTIONS19.NarrowQuadrilateralLinesSupported", 1, 1},
     {"OPTIONS19.AnisoFilterWithPointMipSupported", 1, 1},
     {"OPTIONS17.NonNormalizedCoordinateSamplersSupported", 1, 1},
-    // OPTIONS_0102: UAV-only rendering without forced samples is
-    // single-sample (W7). FeMe's descriptor heaps stop at the runtime's
-    // minimums (W7, W2 row a7); stock accepts 2^21 descriptors of each type.
-    {"OPTIONS19.SupportedSampleCountsWithNoOutputs", 0x1f, 1},
+    // OPTIONS_0102: UAV-only rendering at every sample count. FeMe's
+    // descriptor heaps stop at the runtime's minimums (W7, W2 row a7); stock
+    // accepts 2^21 descriptors of each type.
+    {"OPTIONS19.SupportedSampleCountsWithNoOutputs", 0x1f, 0x1f},
     {"OPTIONS19.MaxSamplerDescriptorHeapSize", 0x200000, 4000},
     {"OPTIONS19.MaxSamplerDescriptorHeapSizeWithStaticSamplers", 0x200000,
      4000},

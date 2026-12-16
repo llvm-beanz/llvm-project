@@ -14734,16 +14734,14 @@ constexpr FormatCase FormatCases[] = {
      true,
      false,
      true},
-    // The D3D12 runtime does not surface driver-reported R9G9B9E5 buffer or
-    // typed UAV support, so only its texture paths are reachable.
     {"R9G9B9E5_SHAREDEXP",
      DXGI_FORMAT_R9G9B9E5_SHAREDEXP,
      FormatKind::Rgb9e5,
      4,
      {{0, 9}, {9, 9}, {18, 9}},
      true,
-     false,
-     false},
+     true,
+     true},
     {"B5G6R5_UNORM",
      DXGI_FORMAT_B5G6R5_UNORM,
      FormatKind::Unorm,

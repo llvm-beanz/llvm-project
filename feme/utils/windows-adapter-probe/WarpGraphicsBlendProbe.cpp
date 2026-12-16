@@ -1976,16 +1976,9 @@ bool reportsRenderTarget(ID3D12Device *Device, DXGI_FORMAT Format) {
          (Support.Support1 & D3D12_FORMAT_SUPPORT1_RENDER_TARGET);
 }
 
-HRESULT formatCase(Context &Ctx, const FormatInfo &F, bool &Skipped) {
+HRESULT formatCase(Context &Ctx, const FormatInfo &F) {
   constexpr UINT W = 4, H = 2;
-  Skipped = false;
   if (!reportsRenderTarget(Ctx.Device, F.Format)) {
-    // The runtime withholds this from the owned driver (see the
-    // format-support probe).
-    if (F.Format == DXGI_FORMAT_R9G9B9E5_SHAREDEXP) {
-      Skipped = true;
-      return S_OK;
-    }
     std::fprintf(stderr, "%s reports no render-target support\n", F.Name);
     return E_FAIL;
   }
@@ -2125,18 +2118,14 @@ HRESULT unormRounding(Context &Ctx) {
 }
 HRESULT exerciseRenderTargetFormats(Context &Ctx) {
   HRESULT Status = unormRounding(Ctx);
-  unsigned Passed = 0, Skipped = 0;
+  unsigned Passed = 0;
   for (const auto &F : targetFormats()) {
-    bool Skip = false;
-    if (FAILED(formatCase(Ctx, F, Skip)))
+    if (FAILED(formatCase(Ctx, F)))
       Status = E_FAIL;
-    else if (Skip)
-      ++Skipped;
     else
       ++Passed;
   }
-  return pass("render-target formats: " + std::to_string(Passed) +
-                  " rendered, " + std::to_string(Skipped) + " withheld",
+  return pass("render-target formats: " + std::to_string(Passed) + " rendered",
               Status);
 }
 } // namespace
