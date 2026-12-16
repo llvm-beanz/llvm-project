@@ -1147,14 +1147,15 @@ HRESULT blendFormat(Context &Ctx, DXGI_FORMAT Format) {
   else if (Float)
     Lo = -HUGE_VAL;
   double Big = Signed ? -2 : 2;
-  // Sources avoid 0.5, whose scaled form ties against a cleared UNORM code,
-  // and the first destination alpha avoids the one-bit alpha tie at 0.5.
+  // Sources avoid 0.5, whose scaled form ties against a cleared UNORM code.
+  // The first destination alpha is the one-bit alpha tie at 0.5, which
+  // rounds to even (0).
   std::vector<RangeCase> Cases = {
       {"add",
        blending(D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_ADD,
                 D3D12_BLEND_ONE, D3D12_BLEND_ONE),
        {0.25, 0.375, 0.125, 0.25},
-       {0.25, 0.25, 0.5, 0.75}},
+       {0.25, 0.25, 0.5, 0.5}},
       {"saturate",
        blending(D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_ADD,
                 D3D12_BLEND_ONE, D3D12_BLEND_ONE),
@@ -2030,8 +2031,101 @@ HRESULT formatCase(Context &Ctx, const FormatInfo &F, bool &Skipped) {
   });
 }
 
-HRESULT exerciseRenderTargetFormats(Context &Ctx) {
+// UNORM conversion of clears and shader output rounds the single-precision
+// product to nearest even: 0.5 is 0 in a one-bit channel, 1.5 is 2 in a
+// two-bit channel, and 0.3 * 15 (exactly 4.5 in single precision) is 4.
+struct UnormLayout {
+  DXGI_FORMAT Format;
+  unsigned Bytes;
+  // Shift and width of R, G, B and A; a zero width is an absent channel.
+  std::array<std::pair<unsigned, unsigned>, 4> Channels;
+};
+
+HRESULT unormRounding(Context &Ctx) {
+  const float Values[] = {0.5f,   0.50001f, 0.51f,   0.6f,    0.75f,  0.9f,
+                          0.99f,  0.25f,    0.49f,   0.4999f, 0.125f, 0.375f,
+                          0.625f, 0.875f,   0.0625f, 0.3f};
+  constexpr UINT N = 16;
+  const UnormLayout Layouts[] = {
+      {DXGI_FORMAT_B5G5R5A1_UNORM, 2, {{{10, 5}, {5, 5}, {0, 5}, {15, 1}}}},
+      {DXGI_FORMAT_B5G6R5_UNORM, 2, {{{11, 5}, {5, 6}, {0, 5}, {0, 0}}}},
+      {DXGI_FORMAT_B4G4R4A4_UNORM, 2, {{{8, 4}, {4, 4}, {0, 4}, {12, 4}}}},
+      {DXGI_FORMAT_R10G10B10A2_UNORM,
+       4,
+       {{{0, 10}, {10, 10}, {20, 10}, {30, 2}}}},
+      {DXGI_FORMAT_R8G8B8A8_UNORM, 4, {{{0, 8}, {8, 8}, {16, 8}, {24, 8}}}},
+      {DXGI_FORMAT_R16G16B16A16_UNORM,
+       8,
+       {{{0, 16}, {16, 16}, {32, 16}, {48, 16}}}}};
   HRESULT Status = S_OK;
+  for (const UnormLayout &L : Layouts) {
+    for (bool Draw : {false, true}) {
+      Frame Frame(Ctx);
+      ComPtr<ID3D12Resource> Target;
+      HRESULT Result = Frame.begin();
+      if (SUCCEEDED(Result))
+        Result = Frame.texture(textureDesc(L.Format, N, 1), Target);
+      PipelineShape Shape;
+      Shape.Formats = {L.Format};
+      ComPtr<ID3D12PipelineState> Pipeline;
+      if (SUCCEEDED(Result))
+        Result = createPipeline(Ctx, Shape, Pipeline);
+      if (FAILED(Result))
+        return Result;
+      auto Handle = Frame.rtv(Target.Get(), nullptr);
+      Frame.bind({Handle});
+      for (UINT I = 0; I < N; ++I) {
+        float V = Values[I];
+        // Distinct values per channel so each width sees several ties.
+        float C[4] = {V, 1.0f - V, V * 0.5f, V};
+        if (!Draw) {
+          D3D12_RECT R{LONG(I), 0, LONG(I + 1), 1};
+          Frame.clear(Handle, C, &R);
+        } else {
+          Frame.values({Value::f(C[0], C[1], C[2], C[3])});
+          Frame.area(N, 1, I, 0, I + 1, 1);
+          Frame.draw(Pipeline.Get());
+        }
+      }
+      Plane Got;
+      Frame.transition(Target.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+                       D3D12_RESOURCE_STATE_COPY_SOURCE);
+      Result = Frame.read(Target.Get(), 0, Got);
+      if (SUCCEEDED(Result))
+        Result = Frame.submit();
+      if (FAILED(Result))
+        return Result;
+      for (UINT I = 0; I < N; ++I) {
+        float V = Values[I];
+        float C[4] = {V, 1.0f - V, V * 0.5f, V};
+        std::uint64_t Want = 0, Mask = 0;
+        for (unsigned Ch = 0; Ch < 4; ++Ch) {
+          auto [Shift, Bits] = L.Channels[Ch];
+          if (!Bits)
+            continue;
+          float Max = float((1u << Bits) - 1u);
+          std::uint64_t Code = std::uint64_t(std::nearbyint(C[Ch] * Max));
+          Want |= Code << Shift;
+          Mask |= std::uint64_t((1u << Bits) - 1u) << Shift;
+        }
+        std::uint64_t Texel = 0;
+        std::memcpy(&Texel, Got.at(I, 0, 0, L.Bytes), L.Bytes);
+        if ((Texel & Mask) != Want) {
+          std::fprintf(stderr,
+                       "unorm rounding format %d %s %u: got %llx expected "
+                       "%llx\n",
+                       int(L.Format), Draw ? "draw" : "clear", I,
+                       (unsigned long long)(Texel & Mask),
+                       (unsigned long long)Want);
+          Status = E_FAIL;
+        }
+      }
+    }
+  }
+  return pass("render-target unorm rounding", Status);
+}
+HRESULT exerciseRenderTargetFormats(Context &Ctx) {
+  HRESULT Status = unormRounding(Ctx);
   unsigned Passed = 0, Skipped = 0;
   for (const auto &F : targetFormats()) {
     bool Skip = false;

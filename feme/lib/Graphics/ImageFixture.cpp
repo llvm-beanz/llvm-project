@@ -626,6 +626,56 @@ Expected<bool> isFixtureFormatFloat(ResourceFormat Format) {
   return Info->IsFloat;
 }
 
+void quantizeUnormSinglePrecision(ResourceFormat Format,
+                                  MutableArrayRef<double> Color) {
+  // Channel widths in logical RGBA order.
+  std::array<unsigned, 4> Bits{};
+  switch (Format) {
+  case ResourceFormat::R8G8B8A8_UNORM:
+  case ResourceFormat::B8G8R8A8_UNORM:
+  case ResourceFormat::A8_UNORM:
+  case ResourceFormat::R8_UNORM:
+  case ResourceFormat::R8G8_UNORM:
+    Bits = {8, 8, 8, 8};
+    break;
+  case ResourceFormat::R16G16B16A16_UNORM:
+  case ResourceFormat::R16_UNORM:
+  case ResourceFormat::R16G16_UNORM:
+    Bits = {16, 16, 16, 16};
+    break;
+  case ResourceFormat::R10G10B10A2_UNORM:
+    Bits = {10, 10, 10, 2};
+    break;
+  case ResourceFormat::A1B5G5R5_UNORM:
+  case ResourceFormat::R5G5B5A1_UNORM:
+  case ResourceFormat::B5G5R5A1_UNORM:
+  case ResourceFormat::A1R5G5B5_UNORM:
+    Bits = {5, 5, 5, 1};
+    break;
+  case ResourceFormat::R5G6B5_UNORM:
+  case ResourceFormat::B5G6R5_UNORM:
+    Bits = {5, 6, 5, 0};
+    break;
+  case ResourceFormat::A4R4G4B4_UNORM:
+  case ResourceFormat::A4B4G4R4_UNORM:
+  case ResourceFormat::R4G4B4A4_UNORM:
+  case ResourceFormat::B4G4R4A4_UNORM:
+    Bits = {4, 4, 4, 4};
+    break;
+  default:
+    return;
+  }
+  for (size_t C = 0; C < Color.size() && C < Bits.size(); ++C) {
+    if (!Bits[C])
+      continue;
+    float Max = float((1u << Bits[C]) - 1u);
+    double V = std::isnan(Color[C]) ? 0.0 : std::clamp(Color[C], 0.0, 1.0);
+    // Scale in single precision, then round to nearest even.
+    float Scaled = float(V) * Max;
+    Color[C] = double(std::nearbyint(Scaled)) / double(Max);
+  }
+}
+
 Error packClearColor(ResourceFormat Format, ArrayRef<double> Clear,
                      MutableArrayRef<uint8_t> Texel) {
   // `R10G10B10A2_UNORM` is a single packed 32-bit word in the fixture/

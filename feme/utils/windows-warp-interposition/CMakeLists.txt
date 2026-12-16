@@ -467,6 +467,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsProbe.cpp
   ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp
   ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
   ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp)
 target_include_directories(warp-prototype-harness PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}")
@@ -553,6 +554,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsProbe.cpp
     ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp
     ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
     ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp)
   target_include_directories(warp-compiler-harness PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}")
@@ -1565,15 +1567,28 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${blend_mode}_source GraphicsBlend.hlsl)
       set(graphics_pipeline_${blend_mode}_entries ${graphics_blend_entries})
     endforeach()
+    set(graphics_raster_entries ClipVS ColorPS FacePS PositionPS InterpVS
+      LinearPS CentroidPS SamplePS NoPerspPS FlatPS IndexVS IndexPS CoarsePS
+      FinePS AttrDerivPS DiscardPS CountPS CountOnlyPS Clip8VS ClipReadPS
+      Cull8VS MixedVS WhitePS Helper66PS)
+    set(graphics_raster_modes raster-rules cull-fill lines viewports
+      interpolation derivatives clip-distance)
+    foreach(raster_mode IN LISTS graphics_raster_modes)
+      set(graphics_pipeline_${raster_mode}_source GraphicsRaster.hlsl)
+      set(graphics_pipeline_${raster_mode}_entries ${graphics_raster_entries})
+    endforeach()
     foreach(pipeline_mode IN ITEMS topologies linkage bindings depth stencil
-        depth-bias depth-output blend logic-op mrt rt-formats)
+        depth-bias depth-output blend logic-op mrt rt-formats
+        ${graphics_raster_modes})
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")
       set(fixtures)
       foreach(entry IN LISTS graphics_pipeline_${pipeline_mode}_entries)
         set(profile vs_6_0)
-        if(entry MATCHES "PS$")
+        if(entry MATCHES "66PS$")
+          set(profile ps_6_6)
+        elseif(entry MATCHES "PS$")
           set(profile ps_6_0)
         endif()
         add_custom_command(OUTPUT "${prefix}-${entry}.dxil"

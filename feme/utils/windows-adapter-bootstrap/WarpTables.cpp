@@ -2532,12 +2532,11 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   }
   if (OtherGraphics)
     return E_NOTIMPL;
-  // A pipeline without attachments is vertex-only; a pixel stage writes
-  // render targets, a depth-stencil target or both. Depth-stencil-only
-  // pipelines may omit the pixel stage.
+  // A pipeline without attachments or a pixel stage is vertex-only; one with
+  // a pixel stage but no attachments renders only through UAVs.
+  // Depth-stencil-only pipelines may omit the pixel stage.
   bool HasDepth = Args->DSVFormat != DXGI_FORMAT_UNKNOWN;
-  if ((Args->NumRenderTargets && !Pixel) ||
-      (Args->NumRenderTargets == 0 && Pixel && !HasDepth))
+  if (Args->NumRenderTargets && !Pixel)
     return E_NOTIMPL;
   RegistryReadAccess ImmutableAccess(ImmutableStateLock);
   auto *Raster = RasterState::find(&Owner, Args->hRasterizerState);
@@ -2554,14 +2553,11 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   if ((!HasDepth && (Depth->Desc.DepthEnable || Depth->Desc.StencilEnable ||
                      Raster->Desc.DepthBias || Raster->Desc.DepthBiasClamp ||
                      Raster->Desc.SlopeScaledDepthBias)) ||
-      Depth->Desc.DepthBoundsTestEnable || Raster->Desc.ForcedSampleCount ||
+      Depth->Desc.DepthBoundsTestEnable ||
+      // Rasterizing at more than one sample needs multisampling.
+      Raster->Desc.ForcedSampleCount > 1 ||
       Raster->Desc.ConservativeRasterizationMode !=
-          D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_OFF ||
-      Raster->Desc.AntialiasedLineEnable ||
-      // Multisample lines are 1.4-pixel-wide quadrilaterals; only aliased
-      // lines are implemented.
-      (Args->PrimitiveTopologyType == D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_LINE &&
-       Raster->Desc.MultisampleEnable))
+          D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_OFF)
     return E_NOTIMPL;
   switch (Args->PrimitiveTopologyType) {
   case D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_POINT:
@@ -2596,6 +2592,11 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   Desc.Wireframe = Raster->Desc.FillMode == D3D12DDI_FILL_MODE_WIREFRAME;
   Desc.FrontCounterClockwise = Raster->Desc.FrontCounterClockwise != FALSE;
   Desc.DepthClamp = Raster->Desc.DepthClipEnable == FALSE;
+  // Multisample-enabled lines are quadrilaterals; otherwise
+  // AntialiasedLineEnable selects alpha-antialiased lines.
+  Desc.LineMode = Raster->Desc.MultisampleEnable       ? 2
+                  : Raster->Desc.AntialiasedLineEnable ? 1
+                                                       : 0;
   Desc.SampleMask = Args->SampleMask;
   Stage = Vertex;
   // Each stage must find its bindings among the parameters visible to it.
@@ -2608,8 +2609,6 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
         return Result;
   if (!Pixel && !HasDepth)
     return S_OK;
-  if (Desc.Wireframe)
-    return E_NOTIMPL;
   for (UINT I = 0; I < Args->NumRenderTargets; ++I)
     if (Args->RTVFormats[I] != DXGI_FORMAT_UNKNOWN &&
         !renderTargetFormat(Args->RTVFormats[I]))
@@ -3166,9 +3165,9 @@ struct GraphicsBindings {
       VertexBuffers{};
   D3D12DDI_INDEX_BUFFER_VIEW IndexBuffer{};
   UINT ViewportCount = 0;
-  D3D12DDI_VIEWPORT Viewport{};
+  std::array<D3D12DDI_VIEWPORT, FeMeWarpMaxViewports> Viewports{};
   UINT ScissorCount = 0;
-  D3D12DDI_RECT Scissor{};
+  std::array<D3D12DDI_RECT, FeMeWarpMaxViewports> Scissors{};
   UINT TargetCount = 0;
   std::array<RenderTargetBinding, FeMeWarpMaxRenderTargets> Targets{};
   std::array<float, 4> BlendFactor{1.0f, 1.0f, 1.0f, 1.0f};
@@ -5863,9 +5862,8 @@ void APIENTRY setViewports(D3D12DDI_HCOMMANDLIST List, UINT Count,
     reportObjectError(List, E_INVALIDARG);
     return;
   }
-  // Only viewport zero is consumed until SV_ViewportArrayIndex is supported.
   State->Graphics.ViewportCount = Count;
-  State->Graphics.Viewport = Count ? Viewports[0] : D3D12DDI_VIEWPORT{};
+  std::copy_n(Viewports, Count, State->Graphics.Viewports.begin());
 }
 
 void APIENTRY setScissors(D3D12DDI_HCOMMANDLIST List, UINT Count,
@@ -5878,7 +5876,7 @@ void APIENTRY setScissors(D3D12DDI_HCOMMANDLIST List, UINT Count,
     return;
   }
   State->Graphics.ScissorCount = Count;
-  State->Graphics.Scissor = Count ? Rects[0] : D3D12DDI_RECT{};
+  std::copy_n(Rects, Count, State->Graphics.Scissors.begin());
 }
 
 void APIENTRY setBlend(D3D12DDI_HCOMMANDLIST List, const FLOAT Factor[4]) {
@@ -6724,14 +6722,12 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
                     const RecordedCommand &Command) {
   const auto &Draw = *Command.Graphics;
   const auto &Bindings = Draw.Bindings;
-  // Drawing with no render target or depth-stencil target, null views or an
-  // empty viewport writes nothing.
-  bool HasTarget = false;
-  for (UINT I = 0; I < Bindings.TargetCount; ++I)
-    HasTarget |= Bindings.Targets[I].Resource.pDrvPrivate != nullptr;
+  // Drawing with no viewport writes nothing. Without render targets or a
+  // depth-stencil target, the runtime still runs a target-less pipeline's
+  // pixel shader for its UAV writes.
   bool HasDepth =
       Bindings.HasDepth && Bindings.Depth.Resource.pDrvPrivate != nullptr;
-  if ((!HasTarget && !HasDepth) || !Bindings.ViewportCount)
+  if (!Bindings.ViewportCount)
     return S_OK;
   FeMeWarpDrawDesc Desc;
   std::array<FeMeWarpVertexBufferView, FeMeWarpMaxVertexBuffers> Views{};
@@ -6759,25 +6755,31 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
       return Result;
     Desc.IndexFormat = Bindings.IndexBuffer.Format;
   }
-  const auto &Viewport = Bindings.Viewport;
-  Desc.Viewport[0] = Viewport.TopLeftX;
-  Desc.Viewport[1] = Viewport.TopLeftY;
-  Desc.Viewport[2] = Viewport.Width;
-  Desc.Viewport[3] = Viewport.Height;
-  Desc.Viewport[4] = Viewport.MinDepth;
-  Desc.Viewport[5] = Viewport.MaxDepth;
+  Desc.ViewportCount = Bindings.ViewportCount;
+  for (UINT I = 0; I < Bindings.ViewportCount; ++I) {
+    const auto &Viewport = Bindings.Viewports[I];
+    Desc.Viewports[I][0] = Viewport.TopLeftX;
+    Desc.Viewports[I][1] = Viewport.TopLeftY;
+    Desc.Viewports[I][2] = Viewport.Width;
+    Desc.Viewports[I][3] = Viewport.Height;
+    Desc.Viewports[I][4] = Viewport.MinDepth;
+    Desc.Viewports[I][5] = Viewport.MaxDepth;
+  }
   // The scissor test is always enabled in D3D12; an unset scissor is empty.
-  if (Bindings.ScissorCount) {
-    Desc.Scissor[0] = Bindings.Scissor.left;
-    Desc.Scissor[1] = Bindings.Scissor.top;
-    Desc.Scissor[2] = Bindings.Scissor.right;
-    Desc.Scissor[3] = Bindings.Scissor.bottom;
+  Desc.ScissorCount = Bindings.ScissorCount;
+  for (UINT I = 0; I < Bindings.ScissorCount; ++I) {
+    const auto &Scissor = Bindings.Scissors[I];
+    Desc.Scissors[I][0] = Scissor.left;
+    Desc.Scissors[I][1] = Scissor.top;
+    Desc.Scissors[I][2] = Scissor.right;
+    Desc.Scissors[I][3] = Scissor.bottom;
   }
   HRESULT Result = S_OK;
-  // The executor writes tightly pitched targets; rows padded to the 4-byte
-  // texture alignment draw through a tight copy.
+  // The executor writes tightly pitched, consecutive slices; rows padded to
+  // the 4-byte texture alignment and array slices in separate subresources
+  // draw through a tight copy.
   struct StagedTarget {
-    unsigned char *Data = nullptr;
+    std::vector<unsigned char *> Slices;
     std::vector<unsigned char> Tight;
     UINT RowPitch = 0, RowBytes = 0, Height = 0;
   };
@@ -6791,25 +6793,56 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     if (FAILED(Result))
       return Result;
     UINT RowBytes = Target.Width * warpTextureElementSize(Target.Format);
-    if (Target.RowPitch != RowBytes) {
+    UINT SliceCount = std::max(Target.Slices, 1u);
+    if (Target.RowPitch != RowBytes || SliceCount > 1) {
       auto &Stage = Staged[I];
-      Stage.Data = static_cast<unsigned char *>(Data);
       Stage.RowPitch = Target.RowPitch;
       Stage.RowBytes = RowBytes;
       Stage.Height = Target.Height;
-      Stage.Tight.resize(size_t(RowBytes) * Target.Height);
-      for (UINT Y = 0; Y < Target.Height; ++Y)
-        std::memcpy(Stage.Tight.data() + size_t(Y) * RowBytes,
-                    Stage.Data + size_t(Y) * Target.RowPitch, RowBytes);
+      Stage.Slices.push_back(static_cast<unsigned char *>(Data));
+      D3D12DDIARG_CREATERESOURCE_0003 Resource{};
+      if (SliceCount > 1 && !Target.SlicePitch) {
+        Result = Access.description(Target.Resource, Resource);
+        if (FAILED(Result))
+          return Result;
+      }
+      for (UINT Slice = 1; Slice < SliceCount; ++Slice) {
+        RenderTargetBinding Layer = Target;
+        if (Target.SlicePitch) {
+          Layer.Offset += UINT64(Slice) * Target.SlicePitch;
+        } else {
+          D3D12DDI_SUBRESOURCE_INFO Info{};
+          Result = Access.subresource(Target.Resource,
+                                      Target.Mip + (Target.FirstSlice + Slice) *
+                                                       Resource.MipLevels,
+                                      Info);
+          if (FAILED(Result))
+            return Result;
+          Layer.Offset = Info.Offset;
+        }
+        void *SliceData = nullptr;
+        Result = targetStorage(Access, Layer, SliceData);
+        if (FAILED(Result))
+          return Result;
+        Stage.Slices.push_back(static_cast<unsigned char *>(SliceData));
+      }
+      size_t SliceBytes = size_t(RowBytes) * Target.Height;
+      Stage.Tight.resize(SliceBytes * SliceCount);
+      for (UINT Slice = 0; Slice < SliceCount; ++Slice)
+        for (UINT Y = 0; Y < Target.Height; ++Y)
+          std::memcpy(
+              Stage.Tight.data() + Slice * SliceBytes + size_t(Y) * RowBytes,
+              Stage.Slices[Slice] + size_t(Y) * Target.RowPitch, RowBytes);
       Data = Stage.Tight.data();
     }
     auto &View = Desc.RenderTargets[I];
     View.Data = Data;
-    View.SizeInBytes = UINT64(RowBytes) * Target.Height;
+    View.SizeInBytes = UINT64(RowBytes) * Target.Height * SliceCount;
     View.Format = Target.Format;
     View.Width = Target.Width;
     View.Height = Target.Height;
     View.RowPitch = RowBytes;
+    View.ArraySize = SliceCount;
   }
   std::copy(Bindings.BlendFactor.begin(), Bindings.BlendFactor.end(),
             Desc.BlendFactor);
@@ -6859,11 +6892,15 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
   Desc.VertexBindings = Stages[0];
   Desc.PixelBindings = Stages[1];
   Result = FeMeWarpDrawGraphics(Draw.Pipeline, &Desc);
-  for (const auto &Stage : Staged)
-    for (UINT Y = 0; Stage.Data && Y < Stage.Height; ++Y)
-      std::memcpy(Stage.Data + size_t(Y) * Stage.RowPitch,
-                  Stage.Tight.data() + size_t(Y) * Stage.RowBytes,
-                  Stage.RowBytes);
+  for (const auto &Stage : Staged) {
+    size_t SliceBytes = size_t(Stage.RowBytes) * Stage.Height;
+    for (size_t Slice = 0; Slice < Stage.Slices.size(); ++Slice)
+      for (UINT Y = 0; Y < Stage.Height; ++Y)
+        std::memcpy(Stage.Slices[Slice] + size_t(Y) * Stage.RowPitch,
+                    Stage.Tight.data() + Slice * SliceBytes +
+                        size_t(Y) * Stage.RowBytes,
+                    Stage.RowBytes);
+  }
   return Result;
 }
 

@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 29;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 30;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -140,6 +140,9 @@ struct FeMeWarpVertexPipelineDesc {
   std::uint32_t Wireframe = 0;
   std::uint32_t DepthClamp = 0;
   std::uint32_t SampleMask = 0xffffffffu;
+  /// Line and wireframe rasterization: 0 aliased, 1 alpha-antialiased,
+  /// 2 multisample quadrilateral.
+  std::uint32_t LineMode = 0;
 };
 
 /// One D3D12 DDI input-layout element. InputRegister names the vertex shader
@@ -228,7 +231,11 @@ struct FeMeWarpRenderTargetView {
   std::uint32_t Width = 0;
   std::uint32_t Height = 0;
   std::uint32_t RowPitch = 0;
+  /// Consecutive array slices of RowPitch * Height bytes each.
+  std::uint32_t ArraySize = 1;
 };
+
+inline constexpr std::uint32_t FeMeWarpMaxViewports = 16;
 
 /// One conventional draw into borrowed render target subresources and/or a
 /// borrowed depth-stencil subresource. Depth-stencil texels use the pipeline
@@ -236,8 +243,11 @@ struct FeMeWarpRenderTargetView {
 /// D32S8X24 keeps it in the low byte of the second word.
 /// DepthStencilReadOnly holds D3D12 DSV read-only flags (1 depth,
 /// 2 stencil).
-/// Topology is a D3D_PRIMITIVE_TOPOLOGY; Scissor is left, top, right, bottom;
-/// Viewport is TopLeftX, TopLeftY, Width, Height, MinDepth, MaxDepth.
+/// Topology is a D3D_PRIMITIVE_TOPOLOGY. Each scissor is left, top, right,
+/// bottom and each viewport TopLeftX, TopLeftY, Width, Height, MinDepth,
+/// MaxDepth; SV_ViewportArrayIndex selects among the first ViewportCount
+/// and ScissorCount entries. Without render targets or a depth-stencil
+/// target, the draw still runs its pixel shader for its UAV writes.
 struct FeMeWarpDrawDesc {
   std::uint32_t Size = sizeof(FeMeWarpDrawDesc);
   std::uint32_t Version = FeMeWarpCompilerBridgeVersion;
@@ -247,8 +257,10 @@ struct FeMeWarpDrawDesc {
   const void *IndexData = nullptr;
   std::uint64_t IndexSizeInBytes = 0;
   std::uint32_t IndexFormat = 0;
-  float Viewport[6] = {};
-  std::int32_t Scissor[4] = {};
+  std::uint32_t ViewportCount = 0;
+  float Viewports[FeMeWarpMaxViewports][6] = {};
+  std::uint32_t ScissorCount = 0;
+  std::int32_t Scissors[FeMeWarpMaxViewports][4] = {};
   /// Null Data leaves that target unwritten.
   FeMeWarpRenderTargetView RenderTargets[FeMeWarpMaxRenderTargets] = {};
   float BlendFactor[4] = {1.0f, 1.0f, 1.0f, 1.0f};

@@ -104,6 +104,13 @@ llvm::Error packClearColor(cpu::ResourceFormat Format,
                            llvm::ArrayRef<double> Clear,
                            llvm::MutableArrayRef<uint8_t> Texel);
 
+/// Rounds each UNORM channel of \p Color the way WARP converts floats to
+/// UNORM: the clamped value is scaled in single precision and rounded to
+/// nearest even. The result is a value `packClearColor` packs to that code
+/// exactly. Formats other than the UNORM color formats are left unchanged.
+void quantizeUnormSinglePrecision(cpu::ResourceFormat Format,
+                                  llvm::MutableArrayRef<double> Color);
+
 /// The inverse of `packClearColor`: unpacks one texel's worth of \p Format
 /// components from \p Texel into \p Out as `[0, 1]`-range (or raw, for a
 /// floating-point format) doubles. Used by blending (roadmap R33), which

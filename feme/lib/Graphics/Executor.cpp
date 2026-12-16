@@ -818,6 +818,8 @@ struct ScreenTriangle {
   bool FrontFacing;
   uint32_t PrimitiveID;
   uint32_t TargetLayer = 0;
+  // The `gl_Layer`/`SV_RenderTargetArrayIndex` value a fragment shader reads.
+  uint32_t ShaderLayer = 0;
   // (Roadmap H3a) The resolved `gl_ViewportIndex` value, carried through to
   // `FemeFragmentInvocation::ViewportIndex` for a fragment shader reading it
   // back as an input -- see `PrimitiveState::ViewportIndex`'s own comment.
@@ -1741,7 +1743,8 @@ Error mergeColor(const BlendState &Blend, bool LogicOpEnable, LogicOp Logic,
                  cpu::ResourceFormat Format, const std::array<double, 4> &Src,
                  const std::array<double, 4> &Src1,
                  MutableArrayRef<uint8_t> Texel,
-                 bool TruncateSmallFloats = false) {
+                 bool TruncateSmallFloats = false,
+                 bool SinglePrecisionUnorm = false) {
   if (LogicOpEnable && formatSupportsLogicOp(Format)) {
     std::optional<unsigned> CompWidth = logicOpComponentByteWidth(Format);
     if (!CompWidth && Format == cpu::ResourceFormat::R10G10B10A2_UINT) {
@@ -1845,6 +1848,8 @@ Error mergeColor(const BlendState &Blend, bool LogicOpEnable, LogicOp Logic,
   if (TruncateSmallFloats && Format == cpu::ResourceFormat::R11G11B10_FLOAT)
     for (unsigned C = 0; C != 3; ++C)
       Final[C] = truncateUnsignedMinifloat(Final[C], C == 2 ? 5 : 6);
+  if (SinglePrecisionUnorm)
+    quantizeUnormSinglePrecision(Format, Final);
   return packClearColor(Format, Final, Texel);
 }
 
@@ -2031,6 +2036,7 @@ static void captureTransformFeedback(llvm::ArrayRef<const SignatureElement *>
 
 Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                    uint32_t WorkerCount) {
+  const bool D3DRaster = Pipeline.getDirect3DRasterization();
   uint32_t SampleCount = Pipeline.getSampleCount();
   if (SampleCount != 1 && SampleCount != 2 && SampleCount != 4 &&
       SampleCount != 8)
@@ -2406,10 +2412,29 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
   const SignatureElement *VSCullDistance =
       findElement(RasterSig, SignatureDirection::Output,
                   SignatureSystemValue::CullDistance);
-  unsigned ClipDistanceCount =
-      VSClipDistance ? std::min<unsigned>(VSClipDistance->RowCount, 8) : 0;
-  unsigned CullDistanceCount =
-      VSCullDistance ? std::min<unsigned>(VSCullDistance->RowCount, 8) : 0;
+  // Each plane is one component of one row: SPIR-V declares a single
+  // one-component array, while DXIL declares up to two four-component
+  // elements by semantic index.
+  struct DistancePlane {
+    uint32_t ElementID, Component, Row;
+  };
+  auto collectPlanes = [&](SignatureSystemValue SystemValue) {
+    SmallVector<DistancePlane, 8> Planes;
+    for (const SignatureElement &E : RasterSig.Elements)
+      if (E.Direction == SignatureDirection::Output &&
+          E.SystemValue == SystemValue)
+        for (uint32_t Row = 0; Row != E.RowCount; ++Row)
+          for (uint32_t C = 0; C != E.ComponentCount; ++C)
+            if (Planes.size() < 8)
+              Planes.push_back({E.ElementID, E.FirstComponent + C, Row});
+    return Planes;
+  };
+  SmallVector<DistancePlane, 8> ClipPlanes =
+      collectPlanes(SignatureSystemValue::ClipDistance);
+  SmallVector<DistancePlane, 8> CullPlanes =
+      collectPlanes(SignatureSystemValue::CullDistance);
+  unsigned ClipDistanceCount = ClipPlanes.size();
+  unsigned CullDistanceCount = CullPlanes.size();
   // (roadmap H21d) The same "an entirely empty signature is legal, not a
   // validation failure" relaxation the early-return above already applies
   // to a geometry stage that can never emit at all (`MaxOutputVertices ==
@@ -2463,20 +2488,26 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         FSIn.SystemValue == SignatureSystemValue::CullDistance) {
       bool IsClip = FSIn.SystemValue == SignatureSystemValue::ClipDistance;
       const SignatureElement *VSOut = IsClip ? VSClipDistance : VSCullDistance;
+      for (const SignatureElement &E : RasterSig.Elements)
+        if (E.Direction == SignatureDirection::Output &&
+            E.SystemValue == FSIn.SystemValue &&
+            E.SemanticIndex == FSIn.SemanticIndex)
+          VSOut = &E;
       if (!VSOut)
         return createStringError(inconvertibleErrorCode(),
                                  "fragment stage reads gl_%sDistance but the "
                                  "last pre-rasterization stage does not "
                                  "write it",
                                  IsClip ? "Clip" : "Cull");
-      if (FSIn.ComponentCount != 1 || FSIn.RowCount > VSOut->RowCount)
+      if (FSIn.ComponentCount > VSOut->ComponentCount ||
+          FSIn.RowCount > VSOut->RowCount)
         return createStringError(inconvertibleErrorCode(),
                                  "vertex output and fragment input "
                                  "gl_%sDistance disagree on element count",
                                  IsClip ? "Clip" : "Cull");
       Varyings.push_back({VSOut->ElementID, FSIn.ElementID, FSIn.ComponentCount,
-                          FSIn.RowCount, FSIn.ComponentType,
-                          FSIn.Interpolation});
+                          FSIn.RowCount, FSIn.ComponentType, FSIn.Interpolation,
+                          VSOut->FirstComponent, FSIn.FirstComponent});
       continue;
     }
     if (FSIn.SystemValue != SignatureSystemValue::None)
@@ -3133,12 +3164,14 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         V.Clip[C] = RasterOut->readFloat(VSPosition->ElementID, C, Flat);
       if (VSPointSize)
         V.PointSize = RasterOut->readFloat(VSPointSize->ElementID, 0, Flat);
-      for (unsigned Row = 0; Row != ClipDistanceCount; ++Row)
-        V.ClipDistances[Row] =
-            RasterOut->readFloat(VSClipDistance->ElementID, 0, Flat, Row);
-      for (unsigned Row = 0; Row != CullDistanceCount; ++Row)
-        V.CullDistances[Row] =
-            RasterOut->readFloat(VSCullDistance->ElementID, 0, Flat, Row);
+      for (unsigned I = 0; I != ClipDistanceCount; ++I)
+        V.ClipDistances[I] = RasterOut->readFloat(ClipPlanes[I].ElementID,
+                                                  ClipPlanes[I].Component, Flat,
+                                                  ClipPlanes[I].Row);
+      for (unsigned I = 0; I != CullDistanceCount; ++I)
+        V.CullDistances[I] = RasterOut->readFloat(CullPlanes[I].ElementID,
+                                                  CullPlanes[I].Component, Flat,
+                                                  CullPlanes[I].Row);
       V.Varyings.resize(0);
       for (const LinkedVarying &LV : Varyings)
         for (uint32_t Row = 0; Row != LV.RowCount; ++Row)
@@ -3157,6 +3190,9 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       const ViewportState *Viewport = nullptr;
       const ScissorRect *Scissor = nullptr;
       uint32_t TargetLayer = 0;
+      // The layer a fragment shader reads back: `TargetLayer`, or under
+      // Direct3D rasterization the shader's unresolved output.
+      uint32_t ShaderLayer = 0;
       // (Roadmap H3a) The resolved `gl_ViewportIndex` value itself, not
       // just the `Draw.Viewports`/`Draw.Scissors` slot it selects: a
       // fragment shader reading `gl_ViewportIndex` back as an input (e.g.
@@ -3172,6 +3208,9 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       // `gl_CullPrimitiveEXT` output requested this primitive be
       // discarded; see `VSCullPrimitiveOut`'s own comment.
       bool Culled = false;
+      // The facing of the polygon a point or line was decomposed from;
+      // line and point primitives are front facing.
+      bool FrontFacing = true;
     };
     auto resolvePrimitiveState =
         [&](uint32_t Invocation) -> std::optional<PrimitiveState> {
@@ -3185,6 +3224,12 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           resolveViewportArrayIndex(RequestedViewport, Draw.Viewports.size());
       std::optional<uint32_t> ScissorIndex =
           resolveViewportArrayIndex(RequestedViewport, Draw.Scissors.size());
+      if (D3DRaster) {
+        uint32_t Requested = static_cast<uint32_t>(RequestedViewport);
+        ViewportIndex = std::min<uint32_t>(
+            Requested, static_cast<uint32_t>(Draw.Viewports.size()) - 1);
+        ScissorIndex = Requested < Draw.Scissors.size() ? Requested : 0;
+      }
       if (!ViewportIndex || !ScissorIndex)
         return std::nullopt;
 
@@ -3204,6 +3249,8 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             readSignedStageValue(*RasterOut, *VSLayerOut, Invocation);
       std::optional<uint32_t> Layer =
           resolveRenderTargetArrayLayer(RequestedLayer, DrawLayerCount);
+      if (D3DRaster && !Layer)
+        Layer = 0;
       if (!Layer)
         return std::nullopt;
 
@@ -3236,12 +3283,15 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                                     VSCullPrimitiveOut->FirstComponent,
                                     Invocation) != 0;
 
-      return PrimitiveState{&Draw.Viewports[*ViewportIndex],
-                            &Draw.Scissors[*ScissorIndex],
-                            *Layer,
-                            *ViewportIndex,
-                            PrimitiveID,
-                            Culled};
+      // Direct3D's pixel shader reads back the indices as written.
+      return PrimitiveState{
+          &Draw.Viewports[*ViewportIndex],
+          &Draw.Scissors[*ScissorIndex],
+          *Layer,
+          D3DRaster ? static_cast<uint32_t>(RequestedLayer) : *Layer,
+          D3DRaster ? static_cast<uint32_t>(RequestedViewport) : *ViewportIndex,
+          PrimitiveID,
+          Culled};
     };
 
     auto projectVertex = [&](const RasterVertex &Vtx,
@@ -3384,10 +3434,12 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       // `PolygonMode::Line`/`Point` triangle's own decomposed edges/
       // vertices: the *triangle* itself was already culled by the caller
       // before decomposing it, using its own real winding, so the
-      // synthetic sub-primitives below never need a second cull test.
-      ST.FrontFacing = true;
+      // synthetic sub-primitives below never need a second cull test. They
+      // keep that triangle's facing.
+      ST.FrontFacing = Primitive.FrontFacing;
       ST.PrimitiveID = Primitive.PrimitiveID;
       ST.TargetLayer = Primitive.TargetLayer;
+      ST.ShaderLayer = Primitive.ShaderLayer;
       ST.ViewportIndex = Primitive.ViewportIndex;
       ST.ScissorMinX = std::max<int32_t>(0, Primitive.Scissor->X);
       ST.ScissorMinY = std::max<int32_t>(0, Primitive.Scissor->Y);
@@ -3696,6 +3748,35 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           }
         }
         return StippleCounter;
+      } else if (Raster.LineMode == LineRasterizationMode::D3DAntialiased ||
+                 Raster.LineMode == LineRasterizationMode::D3DQuadrilateral) {
+        // See `LineRasterizationMode::D3DAntialiased` for the rule.
+        auto Snap = [](float V) { return std::nearbyint(V * 256.0f); };
+        float F0X = Snap(P0[0]), F0Y = Snap(P0[1]);
+        float F1X = Snap(P1[0]), F1Y = Snap(P1[1]);
+        float PerpX = (F1Y - F0Y) / 256.0f, PerpY = -(F1X - F0X) / 256.0f;
+        float PerpLen = std::sqrt(PerpX * PerpX + PerpY * PerpY);
+        if (PerpLen == 0.0f)
+          return ArcAccum;
+        float HalfWidth =
+            Raster.LineMode == LineRasterizationMode::D3DAntialiased ? 2.0f
+                                                                     : 0.7f;
+        float Scale = HalfWidth / PerpLen;
+        float FX = std::nearbyint(PerpX * Scale * 256.0f) / 256.0f;
+        float FY = std::nearbyint(PerpY * Scale * 256.0f) / 256.0f;
+        F0X /= 256.0f;
+        F0Y /= 256.0f;
+        F1X /= 256.0f;
+        F1Y /= 256.0f;
+        // The corners' signed distances from the snapped centerline.
+        float Edge = (FX * PerpX + FY * PerpY) / PerpLen;
+        QuadCorner Q0{
+            {F0X - FX, F0Y - FY}, InvW0, Depth0, &V0, -Edge, ArcAccum};
+        QuadCorner Q1{{F0X + FX, F0Y + FY}, InvW0, Depth0, &V0, Edge, ArcAccum};
+        QuadCorner Q2{{F1X + FX, F1Y + FY}, InvW1, Depth1, &V1, Edge, ArcEnd};
+        QuadCorner Q3{{F1X - FX, F1Y - FY}, InvW1, Depth1, &V1, -Edge, ArcEnd};
+        pushQuadTriangle(Q0, Q1, Q2, Primitive, /*IsLine=*/true);
+        pushQuadTriangle(Q0, Q2, Q3, Primitive, /*IsLine=*/true);
       } else {
         // `Rectangular`/`RectangularSmooth`: a screen-space rectangle
         // `Raster.LineWidth` pixels wide, generalizing the fixed 1-pixel-
@@ -3877,10 +3958,12 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         // strip" stipple continuity to preserve, unlike a real
         // `LineStrip`'s segments.
         PolygonMode Polygon = Pipeline.getRasterState().Polygon;
+        PrimitiveState Faced = *Primitive;
+        Faced.FrontFacing = FrontFacing;
         if (Polygon == PolygonMode::Point) {
           for (unsigned K = 0; K != 3; ++K)
-            emitPointQuad(Screen[K], InvW[K], Depth[K] + FragmentBias,
-                         *Poly[K], *Primitive);
+            emitPointQuad(Screen[K], InvW[K], Depth[K] + FragmentBias, *Poly[K],
+                          Faced);
           continue;
         }
         if (Polygon == PolygonMode::Line) {
@@ -3888,7 +3971,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             unsigned N = (K + 1) % 3;
             emitLineSegment(Screen[K], InvW[K], Depth[K] + FragmentBias,
                             *Poly[K], Screen[N], InvW[N],
-                            Depth[N] + FragmentBias, *Poly[N], *Primitive,
+                            Depth[N] + FragmentBias, *Poly[N], Faced,
                             /*ArcAccum=*/0.0f);
           }
           continue;
@@ -3921,6 +4004,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         ST.FrontFacing = FrontFacing;
         ST.PrimitiveID = Primitive->PrimitiveID;
         ST.TargetLayer = Primitive->TargetLayer;
+        ST.ShaderLayer = Primitive->ShaderLayer;
         ST.ViewportIndex = Primitive->ViewportIndex;
         ST.ScissorMinX = std::max<int32_t>(0, Primitive->Scissor->X);
         ST.ScissorMinY = std::max<int32_t>(0, Primitive->Scissor->Y);
@@ -4284,6 +4368,14 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                 float HalfWidth = Raster.LineWidth * 0.5f;
                 Quad.LineCoverage[Lane] = std::clamp(
                     HalfWidth + 0.5f - std::abs(EdgeDist), 0.0f, 1.0f);
+              } else if (Tri.IsLine &&
+                         Raster.LineMode ==
+                             LineRasterizationMode::D3DAntialiased) {
+                float EdgeDist = Quad.Bary0[Lane] * Tri.EdgeDistance[0] +
+                                 Quad.Bary1[Lane] * Tri.EdgeDistance[1] +
+                                 Quad.Bary2[Lane] * Tri.EdgeDistance[2];
+                Quad.LineCoverage[Lane] =
+                    std::clamp((1.5f - std::abs(EdgeDist)) * 0.45f, 0.0f, 1.0f);
               }
             }
             if (!AnyCovered)
@@ -4350,7 +4442,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               Inv.Position[Lane][0] = PosX;
               Inv.Position[Lane][1] = PosY;
               Inv.Position[Lane][2] = Depth;
-              Inv.Position[Lane][3] = InvW;
+              Inv.Position[Lane][3] = D3DRaster ? 1.0f / InvW : InvW;
               Inv.PrimitiveID[Lane] = Tri.PrimitiveID;
               Inv.SampleIndex[Lane] = 0;
               Inv.Coverage[Lane] = Quad.SampleMask[Lane];
@@ -4389,7 +4481,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               // depth/stencil/color attachments above through to the
               // invocation record, mirroring `ViewportIndex` immediately
               // above.
-              Inv.RenderTargetArrayIndex[Lane] = Tri.TargetLayer;
+              Inv.RenderTargetArrayIndex[Lane] = Tri.ShaderLayer;
               // (roadmap L110) `VK_PIPELINE_CREATE_VIEW_INDEX_FROM_DEVICE_
               // INDEX_BIT`, when set on this pipeline's own fragment-
               // shader stage group, substitutes the physical device index
@@ -5072,7 +5164,10 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                 // triangle) multiplies into the written alpha so a
                 // partially-covered edge fragment blends proportionally
                 // rather than writing fully opaque or not at all.
-                RGBA[3] *= Quad.LineCoverage[Lane];
+                // Direct3D scales the first target's alpha only.
+                if (AttIdx == 0 ||
+                    Raster.LineMode != LineRasterizationMode::D3DAntialiased)
+                  RGBA[3] *= Quad.LineCoverage[Lane];
                 // (roadmap H7f) `alphaToOneEnable` forces every color
                 // attachment's own output alpha to the maximum
                 // representable value -- always `1.0` here, since `RGBA`
@@ -5104,7 +5199,8 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                         Att.Format, RGBA, RGBA1,
                         MutableArrayRef(Att.Data.data() + Off,
                                         ColorElemSizes[AttIdx]),
-                        Pipeline.getTruncateSmallFloats()))
+                        Pipeline.getTruncateSmallFloats(),
+                        Pipeline.getSinglePrecisionUnorm()))
                   return E;
               }
             }
@@ -5795,8 +5891,8 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       // (`splitStripPrimitiveAdjacency`), honoring restart exactly as
       // `TriangleStrip` does.
       auto emitCoreStripSegment =
-          [](uint32_t Start, uint32_t End,
-             SmallVectorImpl<std::array<uint32_t, 3>> &Out) {
+          [D3DRaster](uint32_t Start, uint32_t End,
+                      SmallVectorImpl<std::array<uint32_t, 3>> &Out) {
             SmallVector<uint32_t, 16> Window;
             for (uint32_t T = Start; T != End; ++T)
               Window.push_back(T);
@@ -5806,8 +5902,14 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             for (uint32_t P = 0; P != Count; ++P) {
               SplitPrimitiveAdjacency Split = splitStripPrimitiveAdjacency(
                   PrimitiveTopology::TriangleStripWithAdjacency, Window, P);
-              Out.push_back({Split.Primitive[0], Split.Primitive[1],
-                             Split.Primitive[2]});
+              // Direct3D provokes odd triangles from their second vertex;
+              // rotating keeps the winding.
+              if (D3DRaster && (P & 1))
+                Out.push_back({Split.Primitive[1], Split.Primitive[2],
+                               Split.Primitive[0]});
+              else
+                Out.push_back({Split.Primitive[0], Split.Primitive[1],
+                               Split.Primitive[2]});
             }
           };
       if (RestartEnabled) {

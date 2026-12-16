@@ -419,11 +419,22 @@ struct DepthState {
 /// y-major lines. That differs from Vulkan's diamond-exit rule: a pulled-in
 /// end pixel is still lit when the segment crosses the diamond's span that
 /// is parallel to the line's major axis.
+///
+/// `D3DAntialiased` and `D3DQuadrilateral` are WARP's alpha-antialiased and
+/// multisample-enabled lines. Both snap the endpoints to the 1/256 subpixel
+/// grid and offset them by the segment's perpendicular scaled to a
+/// half-width (2 and 0.7 pixels), itself snapped, with no end caps. The
+/// four corners form two triangles rasterized like any other. An
+/// antialiased line scales the first target's alpha by
+/// `clamp((1.5 - d) * 0.45, 0, 1)`, where `d` is the pixel center's
+/// distance from the snapped centerline.
 enum class LineRasterizationMode : uint8_t {
   Rectangular,
   Bresenham,
   RectangularSmooth,
   D3DAliased,
+  D3DAntialiased,
+  D3DQuadrilateral,
 };
 
 /// Fixed-function rasterization state that does not vary per draw.
@@ -735,6 +746,22 @@ public:
   void setTruncateSmallFloats(bool Enable) { TruncateSmallFloats = Enable; }
   bool getTruncateSmallFloats() const { return TruncateSmallFloats; }
 
+  /// Selects WARP's float-to-UNORM color conversion (scaled in single
+  /// precision and rounded to nearest even) when color output is packed.
+  void setSinglePrecisionUnorm(bool Enable) { SinglePrecisionUnorm = Enable; }
+  bool getSinglePrecisionUnorm() const { return SinglePrecisionUnorm; }
+
+  /// Selects Direct3D's rasterizer conventions where they differ from
+  /// Vulkan's: the pixel shader's `SV_Position.w` is the interpolated
+  /// clip-space w rather than its reciprocal; odd triangles of a strip with
+  /// adjacency provoke from vertex 2i rather than 2i+2; a viewport index
+  /// past the viewport array transforms through the last viewport and
+  /// scissors through the first; and a render-target array index past the
+  /// bound layers renders to layer 0. Vulkan discards the latter two. The
+  /// pixel shader reads both indices back as the vertex shader wrote them.
+  void setDirect3DRasterization(bool Enable) { Direct3DRasterization = Enable; }
+  bool getDirect3DRasterization() const { return Direct3DRasterization; }
+
   /// Attaches the three compiled stages a tessellation-enabled pipeline
   /// runs between its vertex stage and rasterization -- a hull shader's
   /// control-point phase and patch-constant phase, and a domain shader --
@@ -895,6 +922,8 @@ private:
   uint32_t SampleMask = ~0u;
   bool DualSourceAtLocationOne = false;
   bool TruncateSmallFloats = false;
+  bool SinglePrecisionUnorm = false;
+  bool Direct3DRasterization = false;
 };
 
 } // namespace feme::graphics

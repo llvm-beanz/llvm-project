@@ -1072,8 +1072,9 @@ static bool testGraphicsDraw(const std::vector<std::uint32_t> &Vertex,
   Draw.VertexBufferCount = 1;
   Draw.VertexBuffers = &View;
   float Viewport[6] = {0, 0, 8, 8, 0, 1};
-  std::memcpy(Draw.Viewport, Viewport, sizeof(Viewport));
-  Draw.Scissor[2] = Draw.Scissor[3] = 8;
+  Draw.ViewportCount = Draw.ScissorCount = 1;
+  std::memcpy(Draw.Viewports[0], Viewport, sizeof(Viewport));
+  Draw.Scissors[0][2] = Draw.Scissors[0][3] = 8;
   Draw.RenderTargets[0] = {
       Target.data(), sizeof(Target), DXGI_FORMAT_R8G8B8A8_UNORM, 8, 8, 8 * 4};
   Draw.CountPerInstance = 3;

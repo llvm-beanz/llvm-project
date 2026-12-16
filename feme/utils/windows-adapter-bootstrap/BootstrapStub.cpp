@@ -1373,6 +1373,11 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     Options->ResourceHeapTier = D3D12DDI_RESOURCE_HEAP_TIER_2;
     Options->ResourceBindingTier = D3D12DDI_RESOURCE_BINDING_TIER_3;
     Options->OutputMergerLogicOp = TRUE;
+    // The vertex shader writes SV_ViewportArrayIndex and
+    // SV_RenderTargetArrayIndex directly.
+    Options
+        ->VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation =
+        TRUE;
     if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0031))
       static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0031 *>(Args->pData)
           ->CopyQueueTimestampQueriesSupported = TRUE;

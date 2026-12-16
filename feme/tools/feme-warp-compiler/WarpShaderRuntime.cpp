@@ -1368,6 +1368,8 @@ std::int32_t FeMeWarpPackUAVClear(std::uint32_t Format,
       Color[I] = (Normalized || Integer) && std::isnan(Input[I]) ? 0.0
                  : Integer ? std::trunc(double(Input[I]))
                            : double(Input[I]);
+    if (FloatValues == 2)
+      feme::graphics::quantizeUnormSinglePrecision(Typed, Color);
     if (auto Error = feme::graphics::packClearColor(
             Typed, Color, llvm::MutableArrayRef(Packed).take_front(Size))) {
       llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
@@ -1760,8 +1762,8 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   if (!VertexShader || !Desc || !Pipeline || Desc->Size != sizeof(*Desc) ||
       Desc->Raster.Size != sizeof(Desc->Raster) || Desc->Raster.Cull > 2 ||
       Desc->Raster.FrontCounterClockwise > 1 || Desc->Raster.Wireframe > 1 ||
-      Desc->Raster.DepthClamp > 1 || Desc->StripCut > 2 ||
-      Desc->ElementCount > FeMeWarpMaxInputElements ||
+      Desc->Raster.DepthClamp > 1 || Desc->Raster.LineMode > 2 ||
+      Desc->StripCut > 2 || Desc->ElementCount > FeMeWarpMaxInputElements ||
       (Desc->ElementCount && !Desc->Elements) || Desc->DepthEnable > 1 ||
       Desc->DepthWrite > 1 || Desc->DepthFunc < 1 || Desc->DepthFunc > 8 ||
       Desc->StencilEnable > 1 || Desc->StencilReadMask > 0xff ||
@@ -1808,12 +1810,12 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   bool Target = TargetCount != 0;
   bool DepthTarget = Desc->DepthStencilFormat != 0;
   // Render targets need a pixel shader; without one, only depth-stencil
-  // work remains.
+  // work remains. A pipeline with neither runs its pixel shader for UAVs.
   if (!BindingsSupported(Vertex) || !BindingsSupported(Pixel) ||
       (Target && (!Pixel || !FormatsSupported)) ||
       (DepthTarget && graphicsDepthFormat(Desc->DepthStencilFormat) ==
                           feme::cpu::ResourceFormat::Unknown) ||
-      (!Target && !DepthTarget) || Desc->Raster.Wireframe) {
+      (!Target && !DepthTarget && !Pixel)) {
     llvm::errs() << "FeMe WARP compiler: graphics pipeline shape is not "
                     "implemented\n";
     return NotImplemented;
@@ -1880,8 +1882,14 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
     Object->Raster.DepthBiasClamp = Desc->DepthBiasClamp;
     Object->Raster.DepthBiasSlopeFactor = Desc->SlopeScaledDepthBias;
   }
-  // D3D rasterizes aliased lines with the diamond-exit rule.
-  Object->Raster.LineMode = LineRasterizationMode::D3DAliased;
+  // D3D rasterizes aliased lines with the diamond-exit rule; wireframe
+  // triangles draw their edges as lines of the same mode.
+  constexpr LineRasterizationMode LineModes[] = {
+      LineRasterizationMode::D3DAliased, LineRasterizationMode::D3DAntialiased,
+      LineRasterizationMode::D3DQuadrilateral};
+  Object->Raster.LineMode = LineModes[Desc->Raster.LineMode];
+  if (Desc->Raster.Wireframe)
+    Object->Raster.Polygon = PolygonMode::Line;
   Object->SampleMask = Desc->Raster.SampleMask;
   Object->TargetCount = TargetCount;
   if (auto Result = graphicsOutputMerger(*Object, *Desc))
@@ -1991,7 +1999,9 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
       Desc->Version != FeMeWarpCompilerBridgeVersion ||
       Desc->VertexBufferCount > FeMeWarpMaxVertexBuffers ||
       (Desc->VertexBufferCount && !Desc->VertexBuffers) || Desc->Indexed > 1 ||
-      Desc->DepthStencilReadOnly > 3 || Desc->StencilRef > 0xff) {
+      Desc->DepthStencilReadOnly > 3 || Desc->StencilRef > 0xff ||
+      Desc->ViewportCount > FeMeWarpMaxViewports ||
+      Desc->ScissorCount > FeMeWarpMaxViewports) {
     llvm::errs() << "FeMe WARP graphics draw: invalid descriptor\n";
     return InvalidArgument;
   }
@@ -2049,8 +2059,9 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     std::uint64_t TexelSize =
         graphicsTargetTexelSize(graphicsTargetFormat(Object.TargetFormats[I]));
     if (View.Format != Object.TargetFormats[I] || !View.Width || !View.Height ||
-        View.RowPitch != View.Width * TexelSize ||
-        View.SizeInBytes < std::uint64_t(View.RowPitch) * View.Height) {
+        View.RowPitch != View.Width * TexelSize || !View.ArraySize ||
+        View.SizeInBytes <
+            std::uint64_t(View.RowPitch) * View.Height * View.ArraySize) {
       llvm::errs() << "FeMe WARP graphics draw: render target " << I
                    << " does not match the pipeline\n";
       return InvalidArgument;
@@ -2058,7 +2069,9 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     HasTarget = true;
   }
   bool HasDepth = Object.DepthFormat && Desc->DepthStencil;
-  if (!HasTarget && !HasDepth)
+  // Without a bound target, only a target-less pipeline's UAV writes remain.
+  if (!HasTarget && !HasDepth &&
+      (Object.TargetCount || Object.DepthFormat || !Desc->ViewportCount))
     return 0;
   auto DepthFormat = graphicsDepthFormat(Object.DepthFormat);
   if (HasDepth && (Desc->DepthStencilFormat != Object.DepthFormat ||
@@ -2162,10 +2175,12 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     auto &Attachment = Attachments[I];
     Attachment.Data = llvm::MutableArrayRef(
         static_cast<std::uint8_t *>(View.Data),
-        static_cast<std::size_t>(std::uint64_t(View.RowPitch) * View.Height));
+        static_cast<std::size_t>(std::uint64_t(View.RowPitch) * View.Height *
+                                 View.ArraySize));
     Attachment.Format = Format;
     Attachment.Width = View.Width;
     Attachment.Height = View.Height;
+    Attachment.ArrayLayers = View.ArraySize;
   }
   GraphicsPipeline Graphics(
       Object.Vertex->Stage, Object.Pixel ? Object.Pixel->Stage : nullptr,
@@ -2182,6 +2197,8 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   // D3D's SV_Target1 is the second source of dual-source blending.
   Graphics.setDualSourceAtLocationOne(true);
   Graphics.setTruncateSmallFloats(true);
+  Graphics.setSinglePrecisionUnorm(true);
+  Graphics.setDirect3DRasterization(true);
   DepthStencilAttachment DepthStencil;
   if (HasDepth) {
     AttachmentView View;
@@ -2209,16 +2226,40 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   Draw.Attachments = llvm::MutableArrayRef(Attachments).take_front(TargetCount);
   Draw.DepthStencil = DepthStencil;
   // D3D viewports grow downward from TopLeftY; the executor follows
-  // Vulkan, where a negative height selects the same mapping.
-  Draw.Viewports[0] = {Desc->Viewport[0], Desc->Viewport[1] + Desc->Viewport[3],
-                       Desc->Viewport[2], -Desc->Viewport[3],
-                       Desc->Viewport[4], Desc->Viewport[5]};
-  Draw.Scissors[0] = {
-      Desc->Scissor[0], Desc->Scissor[1],
-      static_cast<std::uint32_t>(std::max<std::int64_t>(
-          0, std::int64_t(Desc->Scissor[2]) - Desc->Scissor[0])),
-      static_cast<std::uint32_t>(std::max<std::int64_t>(
-          0, std::int64_t(Desc->Scissor[3]) - Desc->Scissor[1]))};
+  // Vulkan, where a negative height selects the same mapping. All sixteen
+  // slots are passed: an index past the set viewports has an empty clip
+  // rectangle, and one past the array transforms through the last slot.
+  // WARP draws only pixels whose centers lie within the viewport and
+  // within its extent floored to whole pixels; the executor clips against
+  // a guard band, so that rectangle narrows the scissor.
+  Draw.Viewports.resize(FeMeWarpMaxViewports);
+  Draw.Scissors.resize(FeMeWarpMaxViewports);
+  for (std::uint32_t I = 0; I < FeMeWarpMaxViewports; ++I) {
+    const float *VP = Desc->Viewports[I < Desc->ViewportCount ? I : 0];
+    Draw.Viewports[I] = {VP[0], VP[1] + VP[3], VP[2], -VP[3], VP[4], VP[5]};
+    std::int64_t Left = 0, Top = 0, Right = 0, Bottom = 0;
+    if (I < Desc->ViewportCount && I < Desc->ScissorCount) {
+      const std::int32_t *S = Desc->Scissors[I];
+      auto Lower = [](float Origin) {
+        return std::max(std::floor(Origin), std::ceil(Origin - 0.5f));
+      };
+      auto Upper = [](float End) {
+        return std::min(std::floor(End), std::ceil(End - 0.5f));
+      };
+      auto Clamp = [](float V) {
+        return static_cast<std::int64_t>(
+            std::clamp(V, -2147483648.0f, 2147483520.0f));
+      };
+      Left = std::max<std::int64_t>({S[0], Clamp(Lower(VP[0])), 0});
+      Top = std::max<std::int64_t>({S[1], Clamp(Lower(VP[1])), 0});
+      Right = std::min<std::int64_t>(S[2], Clamp(Upper(VP[0] + VP[2])));
+      Bottom = std::min<std::int64_t>(S[3], Clamp(Upper(VP[1] + VP[3])));
+    }
+    Draw.Scissors[I] = {
+        static_cast<std::int32_t>(Left), static_cast<std::int32_t>(Top),
+        static_cast<std::uint32_t>(std::max<std::int64_t>(0, Right - Left)),
+        static_cast<std::uint32_t>(std::max<std::int64_t>(0, Bottom - Top))};
+  }
   Draw.VertexBuffers = llvm::ArrayRef(Bindings).take_front(BindingCount);
   Draw.IndexBuffer = Index;
   Draw.CutIndex = CutIndex;
