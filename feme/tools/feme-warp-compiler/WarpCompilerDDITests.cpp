@@ -3070,18 +3070,18 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       Good &= LastError == S_OK;
       Bundles.pfnSetDescriptorHeaps(Bundle, 0, nullptr);
       Good &= LastError == S_OK;
-      Bundles.pfnSetDescriptorHeaps(Bundle, 1, nullptr);
-      Good &= LastError == E_NOTIMPL;
-      LastError = S_OK;
+      // Bundles log their DDIs; ExecuteBundle replays them through the
+      // calling list's validation.
       Bundles.pfnSetPipelineState(Bundle, Pipeline);
-      Good &= LastError == E_NOTIMPL;
-      LastError = S_OK;
+      Good &= LastError == S_OK;
       Bundles.pfnDispatch(Bundle, 1, 1, 1);
-      Good &= LastError == E_NOTIMPL;
-      LastError = S_OK;
+      Good &= LastError == S_OK;
+      Bundles.pfnSetDescriptorHeaps(Bundle, 1, nullptr);
+      Good &= LastError == S_OK;
       Bundles.pfnCloseCommandList(Bundle);
       Lists.pfnExecuteBundle(Direct, Bundle);
-      Good &= LastError == S_OK;
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
       Lists.pfnExecuteBundle(List, Bundle);
       Good &= LastError == E_INVALIDARG;
       Lists.pfnExecuteBundle(Direct, Direct);
@@ -3725,7 +3725,15 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Good &= !Core.pfnCalcPrivateCommandSignatureSize(Device, &SignatureArgs) &&
             LastError == E_INVALIDARG;
     SignatureArgs.hRootSignature = {};
+    LastError = S_OK;
     IndirectArgument.Type = D3D12DDI_INDIRECT_ARGUMENT_TYPE_DRAW;
+    Good &= Core.pfnCalcPrivateCommandSignatureSize(Device, &SignatureArgs) &&
+            LastError == S_OK;
+    IndirectArgument.Type = D3D12DDI_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+    Good &= !Core.pfnCalcPrivateCommandSignatureSize(Device, &SignatureArgs) &&
+            LastError == E_INVALIDARG;
+    LastError = S_OK;
+    IndirectArgument.Type = D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH;
     Good &= !Core.pfnCalcPrivateCommandSignatureSize(Device, &SignatureArgs) &&
             LastError == E_NOTIMPL;
     LastError = S_OK;

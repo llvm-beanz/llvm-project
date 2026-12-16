@@ -5865,13 +5865,13 @@ pass. The stock behaviour below was observed with those twins.
   EQUAL_ZERO and NOT_EQUAL_ZERO predicates on zero, one and two. That
   includes occlusion culling: a predicate resolved from an occlusion or
   binary-occlusion query skips the draw it guards. Query commands, including
-  ResolveQueryData, stay unpredicated as in W2. Indirect draws do not exist
-  yet; they will honour predication when B7 adds them.
+  ResolveQueryData, stay unpredicated as in W2. Slice 9 extends this to
+  indirect and bundle draws.
 
 Not covered:
 - PIPELINE_STATISTICS1 (AS and MS invocations) is in DDI 0072 but needs mesh
   shaders; it belongs to W4.
-- Query results for bundle draws belong to slice 9 (bundles).
+- Query results for bundle draws are covered by slice 9 (bundles).
 - A draw that the runtime skips (no viewport and no stream output, or no
   bound target on a targeted pipeline) adds no statistics. Stock still
   counts its input assembly; no test relies on that.
@@ -5880,6 +5880,58 @@ With every counter wired but the vertex batch raised from 512 to 4096
 entries, the owned `-pipeline-statistics` test failed its `batches` case
 while the reference twin passed. Before the counters were connected, every
 owned case reported zero.
+### W3 indirect draws and bundles
+
+Slice 9 extends the W2 command-signature and bundle machinery to graphics.
+A command signature may now end in DRAW or DRAW_INDEXED, preceded by
+VERTEX_BUFFER_VIEW and INDEX_BUFFER_VIEW arguments and by root CONSTANT,
+CBV, SRV and UAV arguments on a graphics root signature.
+`ExecuteIndirect` records one draw snapshot. At execution, each command
+patches that snapshot's views, root values and draw parameters from the
+argument buffer, clamped by the optional count buffer. Bundles log each
+admitted DDI call. `ExecuteBundle` replays the log through the direct-list
+DDIs at record time, as stock replays bundles inline. Tests:
+`os-routed-warp-compiler-owned-graphics-execute-indirect` and
+`-graphics-bundles`. Each has a `-reference-` twin that runs the same probe
+and analytic oracles on stock WARP, and both pass. The stock behaviour below
+was observed with those twins.
+
+- **Indirect draws (B7).** A count buffer clamps MaxCommandCount from below
+  and above, and a zero count draws nothing. Argument-buffer offsets and
+  padded strides are honoured. Commands with zero vertices or zero instances
+  are skipped. StartVertex, StartInstance, StartIndex and a negative
+  BaseVertex apply per command. Each command can bind its own 16- or 32-bit
+  index view and vertex views. Root CBV, SRV and UAV arguments work at pixel
+  visibility; raw SRV and UAV addresses need only 4-byte alignment.
+- **State after ExecuteIndirect (B7).** Root constants the signature set read
+  as 0 afterwards, and a vertex slot the signature set is null, so a later
+  draw from it draws nothing. Root addresses and the index view the
+  signature set are also reset. State set directly before the call is
+  inherited by every command and survives the call.
+- **Predication and queries (B9, E1, E2).** Predication skips
+  `ExecuteIndirect` draws and `ExecuteBundle` draws. Occlusion and
+  pipeline-statistics queries count indirect and bundle draws exactly as
+  direct draws.
+- **Bundles (B8).** Bundles record draws, topology, vertex and index
+  buffers, pipeline state, root signatures and arguments, descriptor heaps,
+  blend factor and stencil reference. The caller supplies render targets and
+  viewports. A bundle that sets the caller's root signature inherits its root
+  constants, descriptor tables (without setting heaps), vertex buffers and
+  index buffer. It does not inherit the pipeline or topology; the runtime
+  resets both, and the descriptor heaps, when the bundle is created or reset.
+  The pipeline, topology, vertex buffers, root constants, blend factor and
+  stencil reference a bundle sets leak back to the caller. One bundle can be
+  replayed several times in a list and in several lists.
+- **Indirect calls in bundles (B7, B8).** A bundle may call
+  `ExecuteIndirect` with a draw-only signature, clamped by MaxCommandCount.
+  A count buffer or a signature that changes root arguments makes the
+  runtime fail the bundle's Close with E_INVALIDARG, which both drivers
+  reproduce.
+
+With the draw path ignoring the count buffer, the owned `-execute-indirect`
+test failed its `draw` case while the reference twin passed. With the
+runtime's empty `SetDescriptorHeaps` replayed from bundles, every owned
+inheriting bundle case failed while the reference twin passed.
 ### W3 finite acceptance list (from stock WARP)
 
 Like the W2 list, this bounds W3 by what the stock WARP user-mode driver
@@ -5911,9 +5963,9 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 | B4 | `OMSetBlendFactor` and `OMSetStencilRef` (DeviceDDITables12.cpp:96-100, 332-336) | Covered (slice 2, [W3 depth and stencil](#w3-depth-and-stencil)): `OMSetStencilRef` between draws, masked to the stencil width. Slice 3 ([W3 blending and render targets](#w3-blending-and-render-targets)): `OMSetBlendFactor` between draws feeds BLEND_FACTOR and INV_BLEND_FACTOR (`-graphics-blend`). `OMSetBlendFactor(nullptr)` is untested because stock WARP dereferences it |
 | B5 | `ClearRenderTargetView` and `ClearDepthStencilView` with flags and rectangles (CommandList.cpp:132-181) | Gap. Partially covered (slice 1, same tests): `ClearRenderTargetView` of the whole view and with rectangles on all four render-target formats. Slice 2 ([W3 depth and stencil](#w3-depth-and-stencil)) adds `ClearDepthStencilView` with DEPTH, STENCIL and both flags, with rectangles (including one partly outside the view), on every array slice of an array DSV and on all four depth formats. Covered |
 | B6 | `DrawInstanced` and `DrawIndexedInstanced` with start vertex/index, base vertex and start instance (CommandList.cpp:75-128) | Covered (slice 1 and slice 1b, [W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage)): `DrawInstanced` and `DrawIndexedInstanced` with start vertex/index, negative and non-negative base vertex and start instance, matching stock SV_VertexID/SV_InstanceID numbering for both draw kinds (`os-routed-warp-compiler-owned-graphics-topologies` and `-first-triangle`, with `-reference-` controls) |
-| B7 | `ExecuteIndirect` DRAW, DRAW_INDEXED, VERTEX_BUFFER_VIEW and INDEX_BUFFER_VIEW arguments with count buffers (CommandList.cpp:1916-1929; Draw.cpp:3406-3421) | Gap |
-| B8 | Bundles that record and inherit graphics state (CommandQueue.cpp:309-510) | Gap |
-| B9 | Draws and indirect draws honor predication (Draw.cpp:2487, 3174, 3420-3421) | Covered (slice 8, [W3 graphics queries and predication](#w3-graphics-queries-and-predication)): DrawInstanced and DrawIndexedInstanced, plus render-target and depth clears and ResolveSubresource, under EQUAL_ZERO and NOT_EQUAL_ZERO, including occlusion culling from resolved occlusion and binary-occlusion queries (`os-routed-warp-compiler-owned-graphics-predicated-draws`, with a `-reference-` twin). Indirect draws inherit the same skip when B7 adds them |
+| B7 | `ExecuteIndirect` DRAW, DRAW_INDEXED, VERTEX_BUFFER_VIEW and INDEX_BUFFER_VIEW arguments with count buffers (CommandList.cpp:1916-1929; Draw.cpp:3406-3421) | Covered (slice 9, [W3 indirect draws and bundles](#w3-indirect-draws-and-bundles)): DRAW and DRAW_INDEXED terminals with vertex and index view arguments and graphics root constant, CBV, SRV and UAV arguments, count-buffer clamps, offsets and strides, zero count, post-call state reset and queries over indirect draws (`os-routed-warp-compiler-owned-graphics-execute-indirect`, with a `-reference-` twin) |
+| B8 | Bundles that record and inherit graphics state (CommandQueue.cpp:309-510) | Covered (slice 9, [W3 indirect draws and bundles](#w3-indirect-draws-and-bundles)): bundles record draws, input assembly, pipeline, root signature and arguments, blend factor and stencil reference; inherit root arguments and views from the caller; leak their state back; are reused across lists; and replay draw-only indirect calls, queries and predication (`os-routed-warp-compiler-owned-graphics-bundles`, with a `-reference-` twin) |
+| B9 | Draws and indirect draws honor predication (Draw.cpp:2487, 3174, 3420-3421) | Covered (slice 8, [W3 graphics queries and predication](#w3-graphics-queries-and-predication)): DrawInstanced and DrawIndexedInstanced, plus render-target and depth clears and ResolveSubresource, under EQUAL_ZERO and NOT_EQUAL_ZERO, including occlusion culling from resolved occlusion and binary-occlusion queries (`os-routed-warp-compiler-owned-graphics-predicated-draws`, with a `-reference-` twin). Slice 9 ([W3 indirect draws and bundles](#w3-indirect-draws-and-bundles)) adds predicated `ExecuteIndirect` and `ExecuteBundle` draws (`os-routed-warp-compiler-owned-graphics-execute-indirect` and `-graphics-bundles`) |
 | B10 | `SetSamplePositions`, programmable sample positions tier 2 (CommandList.cpp:547-563; Adapter.cpp:3730-3740) | Covered (slice 5, [W3 multisampling](#w3-multisampling)): one-pixel and 2x2 patterns (`-graphics-sample-positions`, plus the owned-only `-graphics-sample-positions-programmable`, because stock miscovers most patterns) |
 | B11 | `OMSetDepthBounds` (CommandList.cpp:526-546) | Deferred: W4 (depth bounds) |
 | C1 | Rasterization: viewport transform, clipping, top-left fill rules, culling and depth clip/clamp (DeviceFunctions.cpp:552-555, 755-765) | Covered (slices 1, 2 and 4, [W3 rasterizer and interpolation](#w3-rasterizer-and-interpolation)): viewport transform, clipping, scissor, depth clip and clamp, cull and front-face settings and wireframe; top-left rule with fractional vertices at 8-bit subpixel precision, a watertight mesh, degenerate and NaN or infinite triangles (dropped), one-pixel points, clip-space w < 0 and very large triangles (`os-routed-warp-compiler-{owned,reference}-graphics-raster-rules`, `-cull-fill`) |

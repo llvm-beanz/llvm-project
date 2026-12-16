@@ -23,6 +23,7 @@
 #endif
 
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -3301,13 +3302,27 @@ struct IndirectBufferArgument {
   UINT SourceOffset = 0;
 };
 
+struct IndirectVertexBufferArgument {
+  UINT Slot = 0;
+  UINT SourceOffset = 0;
+};
+
+/// A command signature's packed record. DispatchOffset locates the terminal
+/// DISPATCH, DRAW or DRAW_INDEXED arguments named by Terminal.
 struct IndirectDispatchLayout {
   UINT64 RootIdentity = 0;
+  D3D12DDI_INDIRECT_ARGUMENT_TYPE Terminal =
+      D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH;
   UINT DispatchOffset = 0;
   UINT ConstantArgumentCount = 0;
   std::array<IndirectConstantArgument, MaxRootParameters> Constants{};
   UINT BufferArgumentCount = 0;
   std::array<IndirectBufferArgument, MaxRootParameters> Buffers{};
+  UINT VertexBufferArgumentCount = 0;
+  std::array<IndirectVertexBufferArgument, FeMeWarpMaxVertexBuffers>
+      VertexBuffers{};
+  bool HasIndexBuffer = false;
+  UINT IndexBufferOffset = 0;
 };
 
 struct RecordedCommand;
@@ -3432,6 +3447,7 @@ struct RecordedCommandData {
   enum class Kind {
     Dispatch,
     IndirectDispatch,
+    IndirectDraw,
     Copy,
     AtomicCopy,
     UAVClear,
@@ -3780,6 +3796,54 @@ struct RootBindingState {
   }
 };
 
+/// A bundle's logged DDI calls. ExecuteBundle replays them through the direct
+/// list's own DDIs, so bundle commands see and leave the caller's state
+/// exactly as inline recording would.
+struct BundleReader {
+  const std::uint64_t *Words;
+  std::size_t Offset = 0;
+
+  template <typename T> T value() {
+    static_assert(std::is_trivially_copyable_v<T>);
+    T Value;
+    std::memcpy(&Value, Words + Offset, sizeof(T));
+    Offset += (sizeof(T) + 7) / 8;
+    return Value;
+  }
+
+  template <typename T> const T *array(std::size_t Count) {
+    static_assert(alignof(T) <= alignof(std::uint64_t));
+    if (!value<bool>())
+      return nullptr;
+    const T *Data = reinterpret_cast<const T *>(Words + Offset);
+    Offset += (Count * sizeof(T) + 7) / 8;
+    return Data;
+  }
+};
+
+using BundleReplay = void (*)(D3D12DDI_HCOMMANDLIST, BundleReader &);
+
+struct BundleOp {
+  BundleReplay Replay = nullptr;
+  std::size_t Offset = 0;
+};
+
+struct BundleRecording {
+  std::atomic<UINT64> References{1};
+  feme::probe::WarpMemoryReservation Charge{}, OpsCharge{}, WordsCharge{};
+  FeMeWarpBindingStorage<BundleOp> Ops;
+  FeMeWarpBindingStorage<std::uint64_t> Words;
+  std::size_t OpCount = 0, WordCount = 0;
+};
+
+void releaseBundle(BundleRecording *Bundle) {
+  if (!Bundle || --Bundle->References)
+    return;
+  feme::probe::WarpMemoryReservation Charge;
+  Charge.swap(Bundle->Charge);
+  delete Bundle;
+}
+
 struct CommandList {
   feme::probe::WarpDeviceState *Owner;
   D3D12DDI_COMMAND_QUEUE_FLAGS Flags;
@@ -3804,10 +3868,12 @@ struct CommandList {
   RecordedCommand *First = nullptr;
   RecordedCommand *Last = nullptr;
   ImmutableRecording *Closed = nullptr;
+  BundleRecording *Bundle = nullptr;
   feme::probe::WarpMemoryReservation Charge{};
 
   void clear() {
     releaseRecording(std::exchange(Closed, nullptr));
+    releaseBundle(std::exchange(Bundle, nullptr));
     clearCommands(First, Last);
     if (Pipeline)
       FeMeWarpDestroyComputePipeline(Pipeline);
@@ -3907,28 +3973,82 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
       !Args->pArgumentDescs || Args->ByteStride < 3 * sizeof(UINT) ||
       Args->ByteStride % sizeof(UINT))
     return E_INVALIDARG;
-  if (Args->NumArgumentDescs > MaxRootParameters + 1)
-    return E_NOTIMPL;
-  if (Args->pArgumentDescs[Args->NumArgumentDescs - 1].Type !=
-      D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH)
+  if (Args->NumArgumentDescs > MaxRootParameters + FeMeWarpMaxVertexBuffers + 2)
     return E_NOTIMPL;
   Layout = {};
-  if (Args->NumArgumentDescs == 1)
-    return Args->hRootSignature.pDrvPrivate ? E_INVALIDARG : S_OK;
-  if (!Owner)
+  Layout.Terminal = Args->pArgumentDescs[Args->NumArgumentDescs - 1].Type;
+  UINT TerminalBytes = 0;
+  switch (Layout.Terminal) {
+  case D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH:
+    TerminalBytes = 3 * sizeof(UINT);
+    break;
+  case D3D12DDI_INDIRECT_ARGUMENT_TYPE_DRAW:
+    TerminalBytes = 4 * sizeof(UINT);
+    break;
+  case D3D12DDI_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED:
+    TerminalBytes = 5 * sizeof(UINT);
+    break;
+  default:
+    return E_NOTIMPL;
+  }
+  bool Draw = Layout.Terminal != D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+  bool ChangesRoot = false;
+  for (UINT I = 0; I + 1 < Args->NumArgumentDescs; ++I)
+    ChangesRoot |= Args->pArgumentDescs[I].Type !=
+                       D3D12DDI_INDIRECT_ARGUMENT_TYPE_VERTEX_BUFFER_VIEW &&
+                   Args->pArgumentDescs[I].Type !=
+                       D3D12DDI_INDIRECT_ARGUMENT_TYPE_INDEX_BUFFER_VIEW;
+  // Only signatures that change root arguments name a root signature.
+  if (!ChangesRoot && Args->hRootSignature.pDrvPrivate)
     return E_INVALIDARG;
-  RegistryReadAccess Access(Owner->RootSignatureLock);
-  auto *Root = findRoot(*Owner, Args->hRootSignature);
-  if (!Root)
+  if (ChangesRoot && !Owner)
     return E_INVALIDARG;
-  Layout.RootIdentity = Root->Identity;
+  std::optional<RegistryReadAccess> Access;
+  const RootSignature *Root = nullptr;
+  if (ChangesRoot) {
+    Access.emplace(Owner->RootSignatureLock);
+    Root = findRoot(*Owner, Args->hRootSignature);
+    if (!Root)
+      return E_INVALIDARG;
+    Layout.RootIdentity = Root->Identity;
+  }
   constexpr UINT WordBytes = sizeof(UINT);
   bool HasPreviousRoot = false;
   UINT PreviousRoot = 0, PreviousConstantEnd = 0;
+  // Graphics signatures may target any stage's root parameters; compute
+  // sees only ALL visibility.
+  auto Visible = [&](D3D12DDI_SHADER_VISIBILITY Visibility) {
+    return Draw || Visibility == D3D12DDI_SHADER_VISIBILITY_ALL;
+  };
   for (UINT I = 0; I + 1 < Args->NumArgumentDescs; ++I) {
     const auto &Argument = Args->pArgumentDescs[I];
-    if (Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH)
+    if (Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH ||
+        Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DRAW ||
+        Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED)
       return E_INVALIDARG;
+    if (Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_VERTEX_BUFFER_VIEW) {
+      UINT Slot = Argument.VertexBuffer.Slot;
+      if (!Draw || Slot >= FeMeWarpMaxVertexBuffers)
+        return E_INVALIDARG;
+      for (UINT J = 0; J < Layout.VertexBufferArgumentCount; ++J)
+        if (Layout.VertexBuffers[J].Slot == Slot)
+          return E_INVALIDARG;
+      Layout.VertexBuffers[Layout.VertexBufferArgumentCount++] = {
+          Slot, Layout.DispatchOffset};
+      Layout.DispatchOffset += sizeof(D3D12DDI_VERTEX_BUFFER_VIEW);
+      continue;
+    }
+    if (Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_INDEX_BUFFER_VIEW) {
+      if (!Draw || Layout.HasIndexBuffer)
+        return E_INVALIDARG;
+      Layout.HasIndexBuffer = true;
+      Layout.IndexBufferOffset = Layout.DispatchOffset;
+      Layout.DispatchOffset += sizeof(D3D12DDI_INDEX_BUFFER_VIEW);
+      continue;
+    }
+    if (Layout.ConstantArgumentCount + Layout.BufferArgumentCount >=
+        MaxRootParameters)
+      return E_NOTIMPL;
     if (Argument.Type != D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT) {
       UINT Index = 0, Namespace = 0;
       switch (Argument.Type) {
@@ -3951,8 +4071,7 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
         return E_INVALIDARG;
       const auto &Parameter = Root->Parameters[Index];
       if (Parameter.Namespace != Namespace || Parameter.ConstantCount ||
-          Parameter.RangeCount ||
-          Parameter.Visibility != D3D12DDI_SHADER_VISIBILITY_ALL)
+          Parameter.RangeCount || !Visible(Parameter.Visibility))
         return E_INVALIDARG;
       Layout.Buffers[Layout.BufferArgumentCount++] = {Index,
                                                       Layout.DispatchOffset};
@@ -3967,8 +4086,7 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
         !Constant.Num32BitValuesToSet)
       return E_INVALIDARG;
     const auto &Parameter = Root->Parameters[Constant.RootParameterIndex];
-    if (!Parameter.ConstantCount ||
-        Parameter.Visibility != D3D12DDI_SHADER_VISIBILITY_ALL ||
+    if (!Parameter.ConstantCount || !Visible(Parameter.Visibility) ||
         Constant.DestOffsetIn32BitValues > Parameter.ConstantCount ||
         Constant.Num32BitValuesToSet >
             Parameter.ConstantCount - Constant.DestOffsetIn32BitValues)
@@ -3988,7 +4106,7 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
     PreviousConstantEnd =
         Constant.DestOffsetIn32BitValues + Constant.Num32BitValuesToSet;
   }
-  return Args->ByteStride >= Layout.DispatchOffset + 3 * sizeof(UINT)
+  return Args->ByteStride >= Layout.DispatchOffset + TerminalBytes
              ? S_OK
              : E_INVALIDARG;
 }
@@ -4624,15 +4742,9 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
     return;
   }
   if (!Object->Compute) {
-    if (!Object->Graphics || State->Type == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
-      // Bundles keep the neutral vertex-only behaviour; draws are recorded
-      // only on direct lists.
-      bool Unsupported = Object->Graphics;
+    if (!Object->Graphics) {
+      // The runtime's neutral pipeline clears both pipeline slots.
       Access.unlock();
-      if (Unsupported) {
-        reportObjectError(List, E_NOTIMPL);
-        return;
-      }
       if (State->Pipeline)
         FeMeWarpDestroyComputePipeline(State->Pipeline);
       State->Pipeline = nullptr;
@@ -4659,11 +4771,6 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
       FeMeWarpDestroyGraphicsPipeline(State->GraphicsPipeline);
     State->GraphicsPipeline = Retained;
     State->GraphicsStreamOutput = StreamOutput;
-    return;
-  }
-  if (State->Type == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
-    Access.unlock();
-    reportObjectError(List, E_NOTIMPL);
     return;
   }
   void *Retained = nullptr;
@@ -5088,18 +5195,23 @@ HRESULT prepareDispatch(CommandList *State,
 
 // Graphics stage bindings borrow the draw's retained pipeline.
 HRESULT prepareGraphicsStage(CommandList &State, RecordedCommand &Draw,
-                             UINT Stage) {
+                             UINT Stage,
+                             const IndirectDispatchLayout *Indirect) {
   auto &Command = Draw.StageBindings[Stage];
   HRESULT Result = allocateRecordedCommand(Command);
   if (FAILED(Result))
     return Result;
   Command->GraphicsPipeline = Draw.Graphics->Pipeline;
   Command->Stage = Stage;
-  Result = prepareBindings(State, State.GraphicsRoot, Command.get(), nullptr);
+  Result = prepareBindings(State, State.GraphicsRoot, Command.get(), Indirect);
   if (FAILED(Result))
     return Result;
   return allocateDispatchWorkspace(Command.get());
 }
+
+HRESULT prepareDraw(CommandList &State,
+                    std::unique_ptr<RecordedCommand> &Command,
+                    const IndirectDispatchLayout *Indirect);
 
 void APIENTRY dispatch(D3D12DDI_HCOMMANDLIST List, UINT X, UINT Y, UINT Z) {
   auto *State = recordingList(List);
@@ -5137,9 +5249,10 @@ void APIENTRY executeIndirect(D3D12DDI_HCOMMANDLIST List,
       Layout = Object->Layout;
     }
   }
+  bool Draw = Layout.Terminal != D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+  auto &Root = Draw ? State->GraphicsRoot : State->ComputeRoot;
   if (!ByteStride ||
-      (Layout.RootIdentity &&
-       Layout.RootIdentity != State->ComputeRoot.RootIdentity) ||
+      (Layout.RootIdentity && Layout.RootIdentity != Root.RootIdentity) ||
       ArgumentBuffer.BaseAddress.UMD.Offset % sizeof(UINT) ||
       CountBuffer.BaseAddress.UMD.Offset % sizeof(UINT) ||
       (!CountBuffer.BaseAddress.UMD.hResource.pDrvPrivate &&
@@ -5158,26 +5271,36 @@ void APIENTRY executeIndirect(D3D12DDI_HCOMMANDLIST List,
         CountBuffer.BaseAddress.UMD.Offset, sizeof(UINT), Data);
   std::unique_ptr<RecordedCommand> Command;
   if (SUCCEEDED(Result))
-    Result = prepareDispatch(State, Command, &Layout);
+    Result = Draw ? prepareDraw(*State, Command, &Layout)
+                  : prepareDispatch(State, Command, &Layout);
   if (FAILED(Result)) {
     reportRecordingError(State, Result);
     return;
   }
-  Command->Type = RecordedCommand::Kind::IndirectDispatch;
+  Command->Type = Draw ? RecordedCommand::Kind::IndirectDraw
+                       : RecordedCommand::Kind::IndirectDispatch;
+  if (Draw)
+    Command->Graphics->Indexed =
+        Layout.Terminal == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
   Command->ArgumentBuffer = ArgumentBuffer;
   Command->CountBuffer = CountBuffer;
   Command->MaxCommandCount = MaxCommandCount;
   Command->ByteStride = ByteStride;
   Command->IndirectLayout = Layout;
   State->append(Command.release());
+  // State the signature changes is reset after the call, even when no
+  // command executes.
   for (UINT I = 0; I < Layout.ConstantArgumentCount; ++I) {
     const auto &Constant = Layout.Constants[I];
-    std::fill_n(State->ComputeRoot.RootConstants.data() +
-                    Constant.ConstantOffset,
+    std::fill_n(Root.RootConstants.data() + Constant.ConstantOffset,
                 Constant.ConstantCount, 0);
   }
   for (UINT I = 0; I < Layout.BufferArgumentCount; ++I)
-    State->ComputeRoot.RootAddresses[Layout.Buffers[I].RootParameterIndex] = 0;
+    Root.RootAddresses[Layout.Buffers[I].RootParameterIndex] = 0;
+  for (UINT I = 0; I < Layout.VertexBufferArgumentCount; ++I)
+    State->Graphics.VertexBuffers[Layout.VertexBuffers[I].Slot] = {};
+  if (Layout.HasIndexBuffer)
+    State->Graphics.IndexBuffer = {};
 }
 
 void recordBufferCopy(D3D12DDI_HCOMMANDLIST List, CommandList &State,
@@ -5233,6 +5356,31 @@ void APIENTRY atomicCopyBuffer(D3D12DDI_HCOMMANDLIST List,
     recordBufferCopy(List, *State, Destination, Source, Bytes, true);
 }
 
+HRESULT validateImmediateWrites(
+    CommandList *State, UINT Count,
+    const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *Parameters,
+    const D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 *Modes) {
+  if (Count && !Parameters)
+    return E_INVALIDARG;
+  for (UINT I = 0; I < Count; ++I) {
+    auto Mode = Modes ? Modes[I] : D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_DEFAULT;
+    if (Parameters[I].Dst % sizeof(UINT32) ||
+        (Mode != D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_DEFAULT &&
+         Mode != D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN &&
+         Mode != D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT))
+      return E_INVALIDARG;
+    void *Data = nullptr;
+    UINT64 Size = 0;
+    HRESULT Result = feme::probe::getWarpBufferAddress(
+        State->Owner, Parameters[I].Dst, Data, Size);
+    if (SUCCEEDED(Result) && Size < sizeof(UINT32))
+      Result = E_INVALIDARG;
+    if (FAILED(Result))
+      return Result;
+  }
+  return S_OK;
+}
+
 void APIENTRY writeBufferImmediate(
     D3D12DDI_HCOMMANDLIST List, UINT Count,
     const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *Parameters,
@@ -5240,30 +5388,14 @@ void APIENTRY writeBufferImmediate(
   auto *State = recordingList(List);
   if (!State)
     return;
-  if (Count && !Parameters) {
-    reportObjectError(List, E_INVALIDARG);
+  HRESULT Result = validateImmediateWrites(State, Count, Parameters, Modes);
+  if (FAILED(Result)) {
+    reportObjectError(List, Result);
     return;
   }
   CommandChain Prepared;
   for (UINT I = 0; I < Count; ++I) {
     auto Mode = Modes ? Modes[I] : D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_DEFAULT;
-    if (Parameters[I].Dst % sizeof(UINT32) ||
-        (Mode != D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_DEFAULT &&
-         Mode != D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN &&
-         Mode != D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT)) {
-      reportObjectError(List, E_INVALIDARG);
-      return;
-    }
-    void *Data = nullptr;
-    UINT64 Size = 0;
-    HRESULT Result = feme::probe::getWarpBufferAddress(
-        State->Owner, Parameters[I].Dst, Data, Size);
-    if (SUCCEEDED(Result) && Size < sizeof(UINT32))
-      Result = E_INVALIDARG;
-    if (FAILED(Result)) {
-      reportObjectError(List, Result);
-      return;
-    }
     std::unique_ptr<RecordedCommand> Command;
     Result = allocateRecordedCommand(Command);
     if (FAILED(Result)) {
@@ -5281,72 +5413,6 @@ void APIENTRY writeBufferImmediate(
     State->Last = Prepared.Last;
     Prepared.First = Prepared.Last = nullptr;
   }
-}
-
-HRESULT copyCommand(const RecordedCommand *Command, CommandChain &Prepared) {
-  // Bundles record no conventional draws or render-target clears.
-  if (Command->Graphics)
-    return E_NOTIMPL;
-  std::unique_ptr<RecordedCommand> Owned;
-  UINT64 ExtraBytes = 0;
-  HRESULT Result =
-      Command->Clear
-          ? clearPayloadBytes(Command->Clear->Rects.size(), ExtraBytes)
-          : S_OK;
-  if (SUCCEEDED(Result))
-    Result = allocateRecordedCommand(Owned, ExtraBytes);
-  if (FAILED(Result))
-    return Result;
-  auto *Copy = Owned.get();
-  static_cast<RecordedCommandData &>(*Copy) = *Command;
-  Copy->Next = nullptr;
-  Copy->Pipeline = nullptr;
-  Copy->Queries = nullptr;
-  Result = allocateBindingStorage(Copy->Bindings, Copy->BindingsCharge,
-                                  Command->BindingCount);
-  if (FAILED(Result))
-    return Result;
-  if (Command->BindingCount)
-    std::copy_n(Command->Bindings.data(), Command->BindingCount,
-                Copy->Bindings.data());
-  Result = allocateBindingStorage(Copy->RuntimeExtents, Copy->ExtentsCharge,
-                                  Command->RuntimeExtentCount);
-  if (FAILED(Result))
-    return Result;
-  if (Command->RuntimeExtentCount)
-    std::copy_n(Command->RuntimeExtents.data(), Command->RuntimeExtentCount,
-                Copy->RuntimeExtents.data());
-  Result = allocateBindingStorage(Copy->StaticSamplers, Copy->SamplersCharge,
-                                  Command->StaticSamplerCount);
-  if (FAILED(Result))
-    return Result;
-  if (Command->StaticSamplerCount)
-    std::copy_n(Command->StaticSamplers.data(), Command->StaticSamplerCount,
-                Copy->StaticSamplers.data());
-  if (Command->Clear) {
-    const auto &Clear = *Command->Clear;
-    Copy->Clear.reset(new (std::nothrow) UAVClear);
-    if (!Copy->Clear || !Copy->Clear->Rects.allocate(Clear.Rects.size()))
-      return E_OUTOFMEMORY;
-    Copy->Clear->View = Clear.View;
-    Copy->Clear->BufferOffset = Clear.BufferOffset;
-    Copy->Clear->BufferSize = Clear.BufferSize;
-    Copy->Clear->Value = Clear.Value;
-    Copy->Clear->ElementSize = Clear.ElementSize;
-    if (Clear.Rects.size())
-      std::copy_n(Clear.Rects.data(), Clear.Rects.size(),
-                  Copy->Clear->Rects.data());
-  }
-  Copy->Queries = Command->Queries;
-  if (Copy->Queries)
-    ++Copy->Queries->References;
-  Copy->Workspace = Command->Workspace;
-  if (Copy->Workspace)
-    ++Copy->Workspace->References;
-  appendCommand(Prepared.First, Prepared.Last, Owned.release());
-  if (Command->Pipeline)
-    return FeMeWarpRetainComputePipeline(Command->Pipeline, &Copy->Pipeline);
-  return S_OK;
 }
 
 void APIENTRY executeBundle(D3D12DDI_HCOMMANDLIST List,
@@ -5367,26 +5433,17 @@ void APIENTRY executeBundle(D3D12DDI_HCOMMANDLIST List,
     reportObjectError(List, E_INVALIDARG);
     return;
   }
-  CommandChain Prepared;
-  for (auto *Command = Source->First; Command; Command = Command->Next) {
-    // This bundle subset has no inherited graphics or root state.
-    if (Command->Type != RecordedCommand::Kind::ImmediateWrite) {
-      Access.unlock();
-      reportObjectError(List, E_NOTIMPL);
-      return;
-    }
-    HRESULT Result = copyCommand(Command, Prepared);
-    if (FAILED(Result)) {
-      Access.unlock();
-      reportRecordingError(State, Result);
-      return;
-    }
+  BundleRecording *Log = Source->Bundle;
+  if (Log)
+    ++Log->References;
+  Access.unlock();
+  if (!Log)
+    return;
+  for (std::size_t I = 0; I < Log->OpCount; ++I) {
+    BundleReader Reader{Log->Words.data(), Log->Ops[I].Offset};
+    Log->Ops[I].Replay(List, Reader);
   }
-  if (Prepared.First) {
-    State->append(Prepared.First);
-    State->Last = Prepared.Last;
-    Prepared.First = Prepared.Last = nullptr;
-  }
+  releaseBundle(Log);
 }
 
 std::unique_ptr<RecordedCommand> prepareQuery(CommandList *State,
@@ -6275,10 +6332,6 @@ void APIENTRY setDescriptorHeaps(D3D12DDI_HCOMMANDLIST List, UINT Count,
   auto *State = recordingList(List);
   if (!State)
     return;
-  if (State->Type == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE && Count) {
-    reportObjectError(List, E_NOTIMPL);
-    return;
-  }
   if (Count > 2 || (Count && !Heaps)) {
     reportObjectError(List, E_INVALIDARG);
     return;
@@ -6521,24 +6574,21 @@ HRESULT recordGraphicsCommand(CommandList &State, UINT64 RectCount,
   return S_OK;
 }
 
-void recordDraw(D3D12DDI_HCOMMANDLIST List, bool Indexed, UINT Count,
-                UINT Instances, UINT Start, INT BaseVertex,
-                UINT StartInstance) {
-  auto *State = recordingList(List);
-  if (!State)
-    return;
-  if (State->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
-      !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D) ||
-      !State->GraphicsPipeline) {
-    reportObjectError(List, E_INVALIDARG);
-    return;
-  }
-  bool Patch = State->Graphics.Topology >=
+// Snapshot the bound pipeline, conventional state and per-stage root
+// bindings of a direct or indirect draw.
+HRESULT prepareDraw(CommandList &State,
+                    std::unique_ptr<RecordedCommand> &Command,
+                    const IndirectDispatchLayout *Indirect) {
+  if (State.Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
+      !(State.Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D) ||
+      !State.GraphicsPipeline)
+    return E_INVALIDARG;
+  bool Patch = State.Graphics.Topology >=
                    D3D12DDI_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST &&
-               State->Graphics.Topology <=
+               State.Graphics.Topology <=
                    D3D12DDI_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST;
   switch (Patch ? D3D12DDI_PRIMITIVE_TOPOLOGY_POINTLIST
-                : State->Graphics.Topology) {
+                : State.Graphics.Topology) {
   case D3D12DDI_PRIMITIVE_TOPOLOGY_POINTLIST:
   case D3D12DDI_PRIMITIVE_TOPOLOGY_LINELIST:
   case D3D12DDI_PRIMITIVE_TOPOLOGY_LINESTRIP:
@@ -6550,33 +6600,40 @@ void recordDraw(D3D12DDI_HCOMMANDLIST List, bool Indexed, UINT Count,
   case D3D12DDI_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP_ADJ:
     break;
   default:
-    reportObjectError(List, E_NOTIMPL);
-    return;
+    return E_NOTIMPL;
   }
-  std::unique_ptr<RecordedCommand> Command;
-  HRESULT Result = recordGraphicsCommand(*State, 0, Command);
+  HRESULT Result = recordGraphicsCommand(State, 0, Command);
   if (SUCCEEDED(Result))
-    Result = FeMeWarpRetainGraphicsPipeline(State->GraphicsPipeline,
+    Result = FeMeWarpRetainGraphicsPipeline(State.GraphicsPipeline,
                                             &Command->Graphics->Pipeline);
+  if (FAILED(Result))
+    return Result;
+  Command->Type = RecordedCommand::Kind::Draw;
+  Command->Graphics->StreamOutput = State.GraphicsStreamOutput;
+  for (UINT Stage = 0; Stage != (Patch ? 6u : 3u) && SUCCEEDED(Result); ++Stage)
+    Result = prepareGraphicsStage(State, *Command, Stage, Indirect);
+  return Result;
+}
+
+void recordDraw(D3D12DDI_HCOMMANDLIST List, bool Indexed, UINT Count,
+                UINT Instances, UINT Start, INT BaseVertex,
+                UINT StartInstance) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  std::unique_ptr<RecordedCommand> Command;
+  HRESULT Result = prepareDraw(*State, Command, nullptr);
   if (FAILED(Result)) {
     reportRecordingError(State, Result);
     return;
   }
   auto &Draw = *Command->Graphics;
-  Command->Type = RecordedCommand::Kind::Draw;
-  Draw.StreamOutput = State->GraphicsStreamOutput;
   Draw.Indexed = Indexed;
   Draw.CountPerInstance = Count;
   Draw.InstanceCount = Instances;
   Draw.StartVertexOrIndex = Start;
   Draw.BaseVertex = BaseVertex;
   Draw.StartInstance = StartInstance;
-  for (UINT Stage = 0; Stage != (Patch ? 6u : 3u) && SUCCEEDED(Result); ++Stage)
-    Result = prepareGraphicsStage(*State, *Command, Stage);
-  if (FAILED(Result)) {
-    reportRecordingError(State, Result);
-    return;
-  }
   State->append(Command.release());
 }
 
@@ -7222,9 +7279,46 @@ HRESULT vertexInputRange(feme::probe::WarpBufferAccess &Access, UINT64 Address,
 }
 
 HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
-                    const RecordedCommand &Command) {
+                    const RecordedCommand &Command,
+                    const char *Argument = nullptr) {
   const auto &Draw = *Command.Graphics;
-  const auto &Bindings = Draw.Bindings;
+  const auto &Layout = Command.IndirectLayout;
+  // Indirect commands patch the recorded views and draw parameters.
+  std::optional<GraphicsBindings> Patched;
+  UINT DrawArguments[5] = {Draw.CountPerInstance, Draw.InstanceCount,
+                           Draw.StartVertexOrIndex, UINT(Draw.BaseVertex),
+                           Draw.StartInstance};
+  if (Argument) {
+    Patched.emplace(Draw.Bindings);
+    for (UINT I = 0; I < Layout.VertexBufferArgumentCount; ++I)
+      std::memcpy(&Patched->VertexBuffers[Layout.VertexBuffers[I].Slot],
+                  Argument + Layout.VertexBuffers[I].SourceOffset,
+                  sizeof(D3D12DDI_VERTEX_BUFFER_VIEW));
+    if (Layout.HasIndexBuffer)
+      std::memcpy(&Patched->IndexBuffer, Argument + Layout.IndexBufferOffset,
+                  sizeof(D3D12DDI_INDEX_BUFFER_VIEW));
+    if (Draw.Indexed) {
+      std::memcpy(DrawArguments, Argument + Layout.DispatchOffset,
+                  5 * sizeof(UINT));
+    } else {
+      std::memcpy(DrawArguments, Argument + Layout.DispatchOffset,
+                  2 * sizeof(UINT));
+      std::memcpy(DrawArguments + 2, Argument + Layout.DispatchOffset + 8,
+                  sizeof(UINT));
+      DrawArguments[3] = 0;
+      std::memcpy(DrawArguments + 4, Argument + Layout.DispatchOffset + 12,
+                  sizeof(UINT));
+    }
+    // Empty commands are skipped, as are index views without an index
+    // format, which no direct draw can bind.
+    if (!DrawArguments[0] || !DrawArguments[1])
+      return S_OK;
+    if (Draw.Indexed && Patched->IndexBuffer.BufferLocation &&
+        Patched->IndexBuffer.Format != DXGI_FORMAT_R16_UINT &&
+        Patched->IndexBuffer.Format != DXGI_FORMAT_R32_UINT)
+      return S_OK;
+  }
+  const auto &Bindings = Patched ? *Patched : Draw.Bindings;
   // Drawing with no viewport rasterizes nothing but still streams out.
   // Without render targets or a depth-stencil target, the runtime still runs
   // a target-less pipeline's pixel shader for its UAV writes.
@@ -7372,11 +7466,11 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
   std::memcpy(Desc.SamplePositions, Bindings.SamplePositions,
               sizeof(Desc.SamplePositions));
   Desc.Indexed = Draw.Indexed;
-  Desc.CountPerInstance = Draw.CountPerInstance;
-  Desc.InstanceCount = Draw.InstanceCount;
-  Desc.StartVertexOrIndex = Draw.StartVertexOrIndex;
-  Desc.BaseVertex = Draw.BaseVertex;
-  Desc.StartInstance = Draw.StartInstance;
+  Desc.CountPerInstance = DrawArguments[0];
+  Desc.InstanceCount = DrawArguments[1];
+  Desc.StartVertexOrIndex = DrawArguments[2];
+  Desc.BaseVertex = INT(DrawArguments[3]);
+  Desc.StartInstance = DrawArguments[4];
   if (Draw.StreamOutput) {
     // Stream output writes from the current BufferFilledSize offset, which
     // the runtime reads and updates through the counter address.
@@ -7436,9 +7530,16 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     const auto *Stored = Command.StageBindings[Stage].get();
     auto &Prepared =
         Stored->Workspace ? Stored->Workspace->Prepared : Local[Stage];
-    Result = resolveDispatchBindings(Queue, Stored, Access, Prepared, nullptr);
+    Result = resolveDispatchBindings(Queue, Stored, Access, Prepared, Argument);
     if (FAILED(Result))
       return Result;
+    if (Argument)
+      for (UINT J = 0; J < Layout.ConstantArgumentCount; ++J) {
+        const auto &Constant = Layout.Constants[J];
+        std::memcpy(Prepared.RootConstants.data() + Constant.ConstantOffset,
+                    Argument + Constant.SourceOffset,
+                    UINT64(Constant.ConstantCount) * sizeof(UINT));
+      }
     // Draws run on the calling thread, and a mismatched table descriptor
     // binds no data instead of faulting the access.
     Prepared.Dispatch.ExecutionFlags = 0;
@@ -7462,6 +7563,41 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
                         size_t(Y) * Stage.RowBytes,
                     Stage.RowBytes);
   }
+  return Result;
+}
+
+// Read an indirect command's effective count, clamped by its count buffer,
+// and the argument records it executes.
+HRESULT indirectArguments(feme::probe::WarpBufferAccess &Access,
+                          const RecordedCommand &Command, UINT &Count,
+                          void *&Arguments) {
+  Count = Command.MaxCommandCount;
+  Arguments = nullptr;
+  HRESULT Result =
+      Access.range(Command.ArgumentBuffer.BaseAddress.UMD.hResource,
+                   Command.ArgumentBuffer.BaseAddress.UMD.Offset,
+                   UINT64(Count) * Command.ByteStride, Arguments);
+  if (SUCCEEDED(Result) &&
+      Command.CountBuffer.BaseAddress.UMD.hResource.pDrvPrivate) {
+    void *Data = nullptr;
+    Result = Access.range(Command.CountBuffer.BaseAddress.UMD.hResource,
+                          Command.CountBuffer.BaseAddress.UMD.Offset,
+                          sizeof(UINT), Data, false, true,
+                          D3D12DDI_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    if (SUCCEEDED(Result)) {
+      UINT Requested = 0;
+      std::memcpy(&Requested, Data, sizeof(Requested));
+      if (Requested < Count)
+        Count = Requested;
+    }
+  }
+  if (SUCCEEDED(Result) && Count)
+    Result = Access.range(Command.ArgumentBuffer.BaseAddress.UMD.hResource,
+                          Command.ArgumentBuffer.BaseAddress.UMD.Offset,
+                          UINT64(Count) * Command.ByteStride, Arguments, false,
+                          true, D3D12DDI_RESOURCE_STATE_INDIRECT_ARGUMENT);
+  if (FAILED(Result))
+    Count = 0;
   return Result;
 }
 
@@ -7644,6 +7780,16 @@ HRESULT executeRecording(CommandQueue *State,
       Result = executeDraw(State, Access, *Command);
       continue;
     }
+    if (Command->Type == RecordedCommand::Kind::IndirectDraw) {
+      UINT Count = 0;
+      void *Arguments = nullptr;
+      Result = indirectArguments(Access, *Command, Count, Arguments);
+      for (UINT I = 0; I < Count && SUCCEEDED(Result); ++I)
+        Result = executeDraw(State, Access, *Command,
+                             static_cast<const char *>(Arguments) +
+                                 UINT64(I) * Command->ByteStride);
+      continue;
+    }
     if (Command->Type == RecordedCommand::Kind::ImmediateWrite) {
       void *Data = nullptr;
       UINT64 Size = 0;
@@ -7675,32 +7821,8 @@ HRESULT executeRecording(CommandQueue *State,
       UINT Count = 1;
       void *Arguments = nullptr;
       if (SUCCEEDED(Result) &&
-          Command->Type == RecordedCommand::Kind::IndirectDispatch) {
-        Count = Command->MaxCommandCount;
-        Result = Access.range(Command->ArgumentBuffer.BaseAddress.UMD.hResource,
-                              Command->ArgumentBuffer.BaseAddress.UMD.Offset,
-                              UINT64(Count) * Command->ByteStride, Arguments);
-        if (SUCCEEDED(Result) &&
-            Command->CountBuffer.BaseAddress.UMD.hResource.pDrvPrivate) {
-          void *Data = nullptr;
-          Result = Access.range(Command->CountBuffer.BaseAddress.UMD.hResource,
-                                Command->CountBuffer.BaseAddress.UMD.Offset,
-                                sizeof(UINT), Data, false, true,
-                                D3D12DDI_RESOURCE_STATE_INDIRECT_ARGUMENT);
-          if (SUCCEEDED(Result)) {
-            UINT Requested = 0;
-            std::memcpy(&Requested, Data, sizeof(Requested));
-            if (Requested < Count)
-              Count = Requested;
-          }
-        }
-        if (SUCCEEDED(Result) && Count)
-          Result = Access.range(
-              Command->ArgumentBuffer.BaseAddress.UMD.hResource,
-              Command->ArgumentBuffer.BaseAddress.UMD.Offset,
-              UINT64(Count) * Command->ByteStride, Arguments, false, true,
-              D3D12DDI_RESOURCE_STATE_INDIRECT_ARGUMENT);
-      }
+          Command->Type == RecordedCommand::Kind::IndirectDispatch)
+        Result = indirectArguments(Access, *Command, Count, Arguments);
       for (UINT I = 0; I < Count && SUCCEEDED(Result); ++I) {
         const char *Argument = Arguments
                                    ? static_cast<const char *>(Arguments) +
@@ -8047,6 +8169,193 @@ void APIENTRY executeLists(D3D12DDI_HCOMMANDQUEUE Queue, UINT Count,
   if (FAILED(Result))
     failQueue(State, Result);
 }
+
+struct BundleWriter {
+  std::uint64_t *Words = nullptr;
+  std::size_t Offset = 0;
+
+  template <typename T> void value(const T &Value) {
+    static_assert(std::is_trivially_copyable_v<T>);
+    if (Words)
+      std::memcpy(Words + Offset, &Value, sizeof(T));
+    Offset += (sizeof(T) + 7) / 8;
+  }
+
+  template <typename T> void array(const T *Data, std::size_t Count) {
+    value<bool>(Data != nullptr);
+    if (!Data)
+      return;
+    if (Words && Count)
+      std::memcpy(Words + Offset, Data, Count * sizeof(T));
+    Offset += (Count * sizeof(T) + 7) / 8;
+  }
+};
+
+// Append one admitted bundle op whose payload Encode writes.
+template <typename Encoder>
+void logBundleOp(D3D12DDI_HCOMMANDLIST List, BundleReplay Replay,
+                 Encoder &&Encode) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  BundleWriter Size;
+  Encode(Size);
+  HRESULT Result = S_OK;
+  if (!State->Bundle) {
+    feme::probe::WarpMemoryReservation Charge;
+    Result = Charge.reserve(sizeof(BundleRecording));
+    if (SUCCEEDED(Result)) {
+      State->Bundle = new (std::nothrow) BundleRecording;
+      if (State->Bundle)
+        State->Bundle->Charge.swap(Charge);
+      else
+        Result = E_OUTOFMEMORY;
+    }
+  }
+  auto *Bundle = State->Bundle;
+  while (SUCCEEDED(Result) && Bundle->Ops.size() <= Bundle->OpCount)
+    Result =
+        growBindingStorage(Bundle->Ops, Bundle->OpsCharge, Bundle->OpCount);
+  while (SUCCEEDED(Result) &&
+         Bundle->Words.size() - Bundle->WordCount < Size.Offset)
+    Result = growBindingStorage(Bundle->Words, Bundle->WordsCharge,
+                                Bundle->WordCount);
+  if (FAILED(Result)) {
+    std::fprintf(stderr, "FeMe WARP bundle recording admission failed\n");
+    reportRecordingError(State, E_OUTOFMEMORY);
+    return;
+  }
+  BundleWriter Writer{Bundle->Words.data() + Bundle->WordCount};
+  Encode(Writer);
+  Bundle->Ops[Bundle->OpCount++] = {Replay, Bundle->WordCount};
+  Bundle->WordCount += Size.Offset;
+}
+
+/// Bundle DDIs whose arguments are all values log them and replay the
+/// direct-list DDI.
+template <auto Fn> struct BundleLogged;
+
+template <typename... Args, void(APIENTRY *Fn)(D3D12DDI_HCOMMANDLIST, Args...)>
+struct BundleLogged<Fn> {
+  static void replay(D3D12DDI_HCOMMANDLIST List, BundleReader &Reader) {
+    std::tuple<Args...> Values{Reader.value<Args>()...};
+    std::apply([&](auto... Value) { Fn(List, Value...); }, Values);
+  }
+
+  static void APIENTRY call(D3D12DDI_HCOMMANDLIST List, Args... Values) {
+    logBundleOp(List, replay,
+                [&](BundleWriter &Writer) { (Writer.value(Values), ...); });
+  }
+};
+
+void APIENTRY bundleSetDescriptorHeaps(D3D12DDI_HCOMMANDLIST List, UINT Count,
+                                       D3D12DDI_HDESCRIPTORHEAP *Heaps) {
+  // The runtime initializes each bundle with no heaps; bundles inherit the
+  // caller's heaps and tables, so that initialization is not replayed.
+  if (!Count) {
+    recordingList(List);
+    return;
+  }
+  logBundleOp(
+      List,
+      [](D3D12DDI_HCOMMANDLIST Target, BundleReader &Reader) {
+        UINT Count = Reader.value<UINT>();
+        setDescriptorHeaps(Target, Count,
+                           const_cast<D3D12DDI_HDESCRIPTORHEAP *>(
+                               Reader.array<D3D12DDI_HDESCRIPTORHEAP>(Count)));
+      },
+      [&](BundleWriter &Writer) {
+        Writer.value(Count);
+        Writer.array(Heaps, Count);
+      });
+}
+
+template <bool Graphics>
+void APIENTRY bundleSetRootConstants(D3D12DDI_HCOMMANDLIST List, UINT Index,
+                                     UINT Count, const void *Data,
+                                     UINT Offset) {
+  logBundleOp(
+      List,
+      [](D3D12DDI_HCOMMANDLIST Target, BundleReader &Reader) {
+        UINT Index = Reader.value<UINT>(), Count = Reader.value<UINT>(),
+             Offset = Reader.value<UINT>();
+        setRootConstantsFor<Graphics>(Target, Index, Count,
+                                      Reader.array<UINT>(Count), Offset);
+      },
+      [&](BundleWriter &Writer) {
+        Writer.value(Index);
+        Writer.value(Count);
+        Writer.value(Offset);
+        Writer.array(static_cast<const UINT *>(Data), Count);
+      });
+}
+
+void APIENTRY bundleSetBlend(D3D12DDI_HCOMMANDLIST List,
+                             const FLOAT Factor[4]) {
+  logBundleOp(
+      List,
+      [](D3D12DDI_HCOMMANDLIST Target, BundleReader &Reader) {
+        setBlend(Target, Reader.array<FLOAT>(4));
+      },
+      [&](BundleWriter &Writer) { Writer.array(Factor, 4); });
+}
+
+void APIENTRY bundleSetIndexBuffer(D3D12DDI_HCOMMANDLIST List,
+                                   const D3D12DDI_INDEX_BUFFER_VIEW *View) {
+  logBundleOp(
+      List,
+      [](D3D12DDI_HCOMMANDLIST Target, BundleReader &Reader) {
+        setIndexBuffer(Target, Reader.array<D3D12DDI_INDEX_BUFFER_VIEW>(1));
+      },
+      [&](BundleWriter &Writer) { Writer.array(View, 1); });
+}
+
+void APIENTRY bundleSetVertexBuffers(D3D12DDI_HCOMMANDLIST List, UINT Start,
+                                     UINT Count,
+                                     const D3D12DDI_VERTEX_BUFFER_VIEW *Views) {
+  logBundleOp(
+      List,
+      [](D3D12DDI_HCOMMANDLIST Target, BundleReader &Reader) {
+        UINT Start = Reader.value<UINT>(), Count = Reader.value<UINT>();
+        setVertexBuffers(Target, Start, Count,
+                         Reader.array<D3D12DDI_VERTEX_BUFFER_VIEW>(Count));
+      },
+      [&](BundleWriter &Writer) {
+        Writer.value(Start);
+        Writer.value(Count);
+        Writer.array(Views, Count);
+      });
+}
+
+// Immediate writes keep their record-time validation in the bundle.
+void APIENTRY bundleWriteBufferImmediate(
+    D3D12DDI_HCOMMANDLIST List, UINT Count,
+    const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *Parameters,
+    const D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 *Modes) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  HRESULT Result = validateImmediateWrites(State, Count, Parameters, Modes);
+  if (FAILED(Result)) {
+    reportObjectError(List, Result);
+    return;
+  }
+  logBundleOp(
+      List,
+      [](D3D12DDI_HCOMMANDLIST Target, BundleReader &Reader) {
+        UINT Count = Reader.value<UINT>();
+        const auto *Parameters =
+            Reader.array<D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032>(Count);
+        writeBufferImmediate(
+            Target, Count, Parameters,
+            Reader.array<D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032>(Count));
+      },
+      [&](BundleWriter &Writer) {
+        Writer.value(Count);
+        Writer.array(Parameters, Count);
+        Writer.array(Modes, Count);
+      });
+}
 #endif
 
 HRESULT APIENTRY extendedFeatures(D3D12DDI_HDEVICE, UINT32 *Count,
@@ -8265,8 +8574,8 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnWriteBufferImmediate = writeBufferImmediate;
     Table.pfnExecuteBundle = executeBundle;
     if (TableIndex == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
-      // Keep unsupported stateful bundle operations explicit. Only immediate
-      // writes and the runtime's neutral initialization are admitted.
+      // Bundles log their state and work for replay into the calling list;
+      // other DDIs remain explicitly unsupported.
 #define WARP_CORE_DDI(Name)
 #define WARP_LIST_DDI(Name)                                                    \
   Table.Name = UnsupportedDDI<decltype(Table.Name), Name##ListEntry>::call;
@@ -8275,21 +8584,51 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
 #undef WARP_LIST_DDI
       Table.pfnCloseCommandList = closeList;
       Table.pfnResetCommandList = resetList;
-      Table.pfnSetPipelineState = setPipeline;
-      Table.pfnSetDescriptorHeaps = setDescriptorHeaps;
-      Table.pfnSetMarker = setMarker;
-      Table.pfnClearRootArguments = clearRootArguments;
-      Table.pfnIaSetTopology = setTopology;
+      Table.pfnSetPipelineState = BundleLogged<setPipeline>::call;
+      Table.pfnSetComputeRootSignature = BundleLogged<setComputeRoot>::call;
+      Table.pfnSetComputeRootUnorderedAccessView =
+          BundleLogged<setRootView<false, 2>>::call;
+      Table.pfnSetComputeRootShaderResourceView =
+          BundleLogged<setRootView<false, 1>>::call;
+      Table.pfnSetComputeRootConstantBufferView =
+          BundleLogged<setRootView<false, 3>>::call;
+      Table.pfnSetComputeRoot32BitConstant =
+          BundleLogged<setRootConstant<false>>::call;
+      Table.pfnSetComputeRoot32BitConstants = bundleSetRootConstants<false>;
+      Table.pfnSetComputeRootDescriptorTable =
+          BundleLogged<setRootTable<false>>::call;
+      Table.pfnSetGraphicsRootSignature = BundleLogged<setGraphicsRoot>::call;
+      Table.pfnSetGraphicsRootUnorderedAccessView =
+          BundleLogged<setRootView<true, 2>>::call;
+      Table.pfnSetGraphicsRootShaderResourceView =
+          BundleLogged<setRootView<true, 1>>::call;
+      Table.pfnSetGraphicsRootConstantBufferView =
+          BundleLogged<setRootView<true, 3>>::call;
+      Table.pfnSetGraphicsRoot32BitConstant =
+          BundleLogged<setRootConstant<true>>::call;
+      Table.pfnSetGraphicsRoot32BitConstants = bundleSetRootConstants<true>;
+      Table.pfnSetGraphicsRootDescriptorTable =
+          BundleLogged<setRootTable<true>>::call;
+      Table.pfnDispatch = BundleLogged<dispatch>::call;
+      Table.pfnDrawInstanced = BundleLogged<drawInstanced>::call;
+      Table.pfnDrawIndexedInstanced = BundleLogged<drawIndexedInstanced>::call;
+      Table.pfnExecuteIndirect = BundleLogged<executeIndirect>::call;
+      Table.pfnSetDescriptorHeaps = bundleSetDescriptorHeaps;
+      Table.pfnSetMarker = BundleLogged<setMarker>::call;
+      Table.pfnClearRootArguments = BundleLogged<clearRootArguments>::call;
+      Table.pfnIaSetTopology = BundleLogged<setTopology>::call;
+      Table.pfnOmSetBlendFactor = bundleSetBlend;
+      Table.pfnOmSetStencilRef = BundleLogged<setStencil>::call;
+      Table.pfnIASetIndexBuffer = bundleSetIndexBuffer;
+      Table.pfnIASetVertexBuffers = bundleSetVertexBuffers;
+      Table.pfnWriteBufferImmediate = bundleWriteBufferImmediate;
+      // Bundles inherit the caller's rasterizer and output state; only the
+      // runtime's neutral initialization reaches these DDIs.
       Table.pfnRsSetViewports = setViewports;
       Table.pfnRsSetScissorRects = setScissors;
-      Table.pfnOmSetBlendFactor = setBlend;
-      Table.pfnOmSetStencilRef = setStencil;
       Table.pfnSetSamplePositions = setSamplePositions;
-      Table.pfnIASetIndexBuffer = setIndexBuffer;
-      Table.pfnIASetVertexBuffers = setVertexBuffers;
       Table.pfnSOSetTargets = setStreamOutput;
       Table.pfnOMSetRenderTargets = setRenderTargets;
-      Table.pfnWriteBufferImmediate = writeBufferImmediate;
     }
 #endif
     return publish(Destination, Size, Table, 2);

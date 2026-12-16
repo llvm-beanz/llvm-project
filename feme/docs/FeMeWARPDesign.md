@@ -4545,7 +4545,38 @@ source and rebound addresses are four-byte but not 16-byte aligned. Multiple
 live addresses, count/zero-group cases, inherited output/constant roots, explicit
 post-indirect buffer rebinding, full input/output/guard bytes, fresh replay and
 held code/signature lifetime pass. Structured-root stride/volatility validation
-and graphics signatures remain open.
+remains open.
+
+W3 graphics signatures end in DRAW or DRAW_INDEXED. Before the terminal they
+may also carry VERTEX_BUFFER_VIEW arguments for distinct slots, one
+INDEX_BUFFER_VIEW argument for an indexed draw, and constant/CBV/SRV/UAV
+arguments checked against the graphics root signature at each parameter's
+visibility. ExecuteIndirect prepares one ordinary draw snapshot, with the
+pipeline, views, root state and query statistics of a direct draw, and stores
+the signature layout beside it. Execution reads the clamped argument range once
+through the shared indirect-argument helper. Each command copies the snapshot's
+bindings and patches its views, root values and draw parameters. Commands with
+zero vertices or instances are skipped, as stock skips them. After recording,
+every root constant range, root address, vertex slot and index view the
+signature set resets, even for a zero count, matching stock. Predication and
+open queries apply to the whole call exactly as to a direct draw.
+
+Graphics bundles keep an admitted log instead of a command snapshot. Each bundle
+DDI encodes its by-value arguments, plus any caller arrays it copies, into
+reserved word storage and appends an op holding its replay function and offset.
+Allocation failure reports through the list-local recording error, so Close
+fails. Most DDIs log through one generic wrapper that replays the matching
+direct-list DDI; entries with arrays or handles have small custom encoders.
+ExecuteBundle validates the bundle as before, retains its log, and replays
+every op through the real direct-list DDIs into the caller at record time.
+Replayed calls therefore get the caller's inheritance and leak-back for free:
+a bundle sees the caller's root arguments, views and targets, and the state it
+sets persists in the caller. The runtime's empty SetDescriptorHeaps at bundle
+creation or reset is not logged, so bundles use the caller's heaps. A log is
+reference-counted and can be replayed into many lists. The runtime rejects
+bundle ExecuteIndirect with a count buffer or state-changing signature at
+Close, and replayed draw-only indirect calls use the graphics indirect path
+above.
 
 Before resource normalization, compute compilation captures owned primitive
 binding requirements from the entry point and reachable helpers. Retained
@@ -5483,11 +5514,11 @@ decision. The serial worker supplies legal stronger ordering for marker-in/out.
 Direct/bundle/compute/copy bits are advertised after owned/reference execution
 controls. Immediate-write-only bundles have a separate list type and DDI table.
 ExecuteBundle checks live owner/type, closed recording and current pool epoch,
-then snapshots commands into the direct parent without introducing a submission
-boundary or resetting its predicate. Runtime initialization admits neutral
-bindings and owned initialization graphics PSOs; other stateful bundle
-operations stay explicitly unsupported. No general graphics inheritance is
-claimed. Direct/compute controls validate predicate
+then replays the recorded commands into the direct parent without introducing a
+submission boundary or resetting its predicate. Runtime initialization admits neutral
+bindings and owned initialization graphics PSOs. W3 graphics bundles replay
+their logged DDI calls into the parent (see the indirect section above), which
+gives D3D12 inheritance and leak-back. Direct/compute controls validate predicate
 storage changes and suppression across all three modes; copy controls omit
 predication unsupported by the current runtime/DDI path. Null modes, zero
 count, repeated marker destinations, last-word bounds, untouched bytes,
