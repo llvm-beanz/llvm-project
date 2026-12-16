@@ -1393,10 +1393,14 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
           ->WriteBufferImmediateQueueFlags =
           D3D12DDI_COMMAND_QUEUE_FLAG_3D | D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE |
           D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
-    // SV_Barycentrics and GetAttributeAtVertex (SM 6.1).
-    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0033))
-      static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0033 *>(Args->pData)
-          ->BarycentricsSupported = TRUE;
+    // SV_Barycentrics and GetAttributeAtVertex (SM 6.1), and view
+    // instancing by replaying each draw per view, as stock WARP does.
+    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0033)) {
+      auto *Options33 =
+          static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0033 *>(Args->pData);
+      Options33->BarycentricsSupported = TRUE;
+      Options33->ViewInstancingTier = D3D12DDI_VIEW_INSTANCING_TIER_1;
+    }
 #endif
     return RecordResult(S_OK);
   }

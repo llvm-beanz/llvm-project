@@ -443,6 +443,14 @@ TEST(PatchConstantWrapperTest, LowersViewIndexInput) {
     if (const auto *CI = dyn_cast<CallInst>(&I))
       EXPECT_FALSE(isStageOpCall(*CI)) << *CI;
 
+  // The read must come from the pipeline-supplied view index, not from the
+  // generic input storage.
+  bool UsesViewIndex = false;
+  for (const Argument &Arg : M->getFunction("pc_main")->args())
+    if (Arg.getName() == "stage_view_index")
+      UsesViewIndex = !Arg.use_empty();
+  EXPECT_TRUE(UsesViewIndex);
+
   EXPECT_FALSE(verifyModule(*M, &errs()));
 }
 

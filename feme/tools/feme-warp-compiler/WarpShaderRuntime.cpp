@@ -1695,6 +1695,11 @@ struct GraphicsPipelineObject {
   feme::graphics::DepthState Depth;
   feme::graphics::StencilState Stencil;
   std::uint32_t StripCut = 0;
+  // View instancing: zero, or the view count with each view's viewport and
+  // render-target array offsets.
+  std::uint32_t ViewCount = 0;
+  std::array<std::array<std::uint32_t, 2>, 4> ViewLocations{};
+  bool ViewMasking = false;
   std::uint32_t ElementCount = 0;
   std::array<GraphicsInputElement, FeMeWarpMaxInputElements> Elements{};
   std::array<GraphicsSlot, FeMeWarpMaxVertexBuffers> Slots{};
@@ -2522,6 +2527,15 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
     }
   }
   Object->StripCut = Desc->StripCut;
+  if (Desc->ViewInstanceCount > 4) {
+    llvm::errs() << "FeMe WARP graphics pipeline: more than four views\n";
+    return InvalidArgument;
+  }
+  Object->ViewCount = Desc->ViewInstanceCount;
+  for (std::uint32_t View = 0; View < Object->ViewCount; ++View)
+    Object->ViewLocations[View] = {Desc->ViewInstanceLocations[View][0],
+                                   Desc->ViewInstanceLocations[View][1]};
+  Object->ViewMasking = Desc->ViewInstanceMasking != 0;
   *Pipeline = Object.release();
   return 0;
 }
@@ -3018,19 +3032,30 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   }
   if (auto Result = ExecutionStatus())
     return Result;
-  if (auto Error = executeDraws(Graphics, Draw)) {
-    llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
-                                "FeMe WARP graphics draw: ");
-    return CompileFailure;
+  // Like stock WARP, view instancing replays the whole draw once per view
+  // the mask leaves enabled.
+  std::uint64_t Replays = 0;
+  for (std::uint32_t View = 0; View < std::max(Object.ViewCount, 1u); ++View) {
+    if (Object.ViewMasking && !(Desc->ViewInstanceMask >> View & 1))
+      continue;
+    Draw.ViewIndex = View;
+    Draw.D3DViewportOffset = Object.ViewLocations[View][0];
+    Draw.D3DLayerOffset = Object.ViewLocations[View][1];
+    ++Replays;
+    if (auto Error = executeDraws(Graphics, Draw)) {
+      llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
+                                  "FeMe WARP graphics draw: ");
+      return CompileFailure;
+    }
   }
   if (auto *Out = Desc->Statistics) {
     // Input assembly and vertex shading follow WARP's own batching rather
     // than the executor's; every instance assembles identically.
     auto Assembly = countInputAssembly(*Desc, CutIndex);
-    Out->IAVertices +=
-        std::uint64_t(Desc->CountPerInstance) * Desc->InstanceCount;
-    Out->IAPrimitives += Assembly.Primitives * Desc->InstanceCount;
-    Out->VSInvocations += Assembly.VertexInvocations * Desc->InstanceCount;
+    std::uint64_t Instances = std::uint64_t(Desc->InstanceCount) * Replays;
+    Out->IAVertices += std::uint64_t(Desc->CountPerInstance) * Instances;
+    Out->IAPrimitives += Assembly.Primitives * Instances;
+    Out->VSInvocations += Assembly.VertexInvocations * Instances;
     Out->GSInvocations += Stats.GeometryShaderInvocations;
     Out->GSPrimitives += Stats.GeometryShaderPrimitives;
     // Like stock WARP, a pipeline with no pixel shader, target or stream

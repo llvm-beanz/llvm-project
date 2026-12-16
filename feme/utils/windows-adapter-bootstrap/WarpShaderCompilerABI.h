@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 35;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 36;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -242,6 +242,15 @@ struct FeMeWarpGraphicsPipelineDesc {
   /// With a depth-stencil target, samples whose stored depth lies outside
   /// the draw's DepthBounds write neither color nor depth, like stock WARP.
   std::uint32_t DepthBoundsTestEnable = 0;
+  /// View instancing: a nonzero count of at most four replays each draw once
+  /// per view, with SV_ViewID set to the view and that view's viewport and
+  /// render-target array index offsets (D3D12_VIEW_INSTANCE_LOCATION order)
+  /// added to the indices the pre-raster stages write. With
+  /// ViewInstanceMasking, views whose FeMeWarpDrawDesc::ViewInstanceMask bit
+  /// is clear are skipped.
+  std::uint32_t ViewInstanceCount = 0;
+  std::uint32_t ViewInstanceLocations[4][2] = {};
+  std::uint32_t ViewInstanceMasking = 0;
 };
 
 /// One stream-output declaration entry, writing ComponentCount dwords of
@@ -390,6 +399,8 @@ struct FeMeWarpDrawDesc {
   FeMeWarpGraphicsStatistics *Statistics = nullptr;
   /// OMSetDepthBounds' minimum and maximum, unvalidated.
   float DepthBounds[2] = {0.0f, 1.0f};
+  /// The queue's SetViewInstanceMask value for masking pipelines.
+  std::uint32_t ViewInstanceMask = 0;
 };
 /// Borrowed buffer storage; namespaces 1/2/3 are SRV/UAV/CBV.
 /// Kind 0 is raw, kind 1 is structured and kind 2 is typed.

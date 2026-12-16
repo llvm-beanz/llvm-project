@@ -43,3 +43,90 @@ float4 StencilRefPS(VSOut In, out uint Ref : SV_StencilRef) : SV_Target {
   Ref = uint(In.C.x + 0.5);
   return float4(0, 1, 0, 1);
 }
+
+// view-instancing: every stage folds its SV_ViewID into VSView as
+// VSView * 16 + id, and the pixel shader returns (VSView, its own id, the
+// draw tag in C.x, 1). ViewIndexVS also writes the render-target and
+// viewport array indices from C.y and C.z, which ViewIndexPS reads back.
+struct ViewOut {
+  float4 Pos : SV_Position;
+  float4 C : COLOR;
+  nointerpolation uint VSView : VSVIEW;
+};
+
+ViewOut ViewVS(VSIn In, uint View : SV_ViewID) {
+  ViewOut Out;
+  Out.Pos = float4(In.Pos.x / 16.0 - 1.0, 1.0 - In.Pos.y / 16.0, In.Pos.z, 1.0);
+  Out.C = In.C;
+  Out.VSView = View;
+  return Out;
+}
+
+float4 ViewPS(ViewOut In, uint View : SV_ViewID) : SV_Target {
+  return float4(In.VSView, View, In.C.x, 1);
+}
+
+struct ViewIndexOut {
+  float4 Pos : SV_Position;
+  float4 C : COLOR;
+  nointerpolation uint VSView : VSVIEW;
+  uint RT : SV_RenderTargetArrayIndex;
+  uint VP : SV_ViewportArrayIndex;
+};
+
+ViewIndexOut ViewIndexVS(VSIn In, uint View : SV_ViewID) {
+  ViewIndexOut Out;
+  Out.Pos = float4(In.Pos.x / 16.0 - 1.0, 1.0 - In.Pos.y / 16.0, In.Pos.z, 1.0);
+  Out.C = In.C;
+  Out.VSView = View;
+  Out.RT = uint(In.C.y + 0.5);
+  Out.VP = uint(In.C.z + 0.5);
+  return Out;
+}
+
+float4 ViewIndexPS(ViewIndexOut In, uint View : SV_ViewID) : SV_Target {
+  return float4(In.VSView * 16 + View, In.RT, In.VP, In.C.x);
+}
+
+[maxvertexcount(3)] void ViewGS(triangle ViewOut In[3], uint View : SV_ViewID,
+                                inout TriangleStream<ViewOut> Out) {
+  for (uint I = 0; I < 3; ++I) {
+    ViewOut V = In[I];
+    V.VSView = V.VSView * 16 + View;
+    Out.Append(V);
+  }
+}
+
+struct ViewPatch {
+  float Edge[3] : SV_TessFactor;
+  float Inside : SV_InsideTessFactor;
+  nointerpolation uint PatchView : PATCHVIEW;
+};
+
+ViewPatch ViewPatchConstants(InputPatch<ViewOut, 3> P,
+                             uint View : SV_ViewID) {
+  ViewPatch Out;
+  Out.Edge[0] = Out.Edge[1] = Out.Edge[2] = 1;
+  Out.Inside = 1;
+  Out.PatchView = P[0].VSView * 16 + View;
+  return Out;
+}
+
+[domain("tri")] [partitioning("integer")] [outputtopology("triangle_cw")]
+[outputcontrolpoints(3)] [patchconstantfunc("ViewPatchConstants")]
+ViewOut ViewHS(InputPatch<ViewOut, 3> P, uint I : SV_OutputControlPointID,
+               uint View : SV_ViewID) {
+  ViewOut Out = P[I];
+  Out.VSView = View;
+  return Out;
+}
+
+[domain("tri")] ViewOut ViewDS(ViewPatch K, float3 B : SV_DomainLocation,
+                               const OutputPatch<ViewOut, 3> P,
+                               uint View : SV_ViewID) {
+  ViewOut Out;
+  Out.Pos = P[0].Pos * B.x + P[1].Pos * B.y + P[2].Pos * B.z;
+  Out.C = P[0].C;
+  Out.VSView = (K.PatchView * 16 + P[0].VSView) * 16 + View;
+  return Out;
+}

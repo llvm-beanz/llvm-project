@@ -628,16 +628,18 @@ bool lowerPatchConstantStageOps(Function &F) {
       // addressable to a *different* control point), `PatchVertices`
       // (a true per-patch scalar count), and `PrimitiveID` (roadmap L82:
       // this patch's own index, uniform for the whole invocation, with no
-      // per-control-point storage at all -- see `lowerPatchConstantSystemValue`'s
-      // own comment) are the genuinely non-addressable system values
-      // `lowerPatchConstantSystemValue` below handles -- any other system
-      // value here (or none at all) is an ordinary array element read the
-      // same `InputPatch`-addressed way as any other linked input, keyed by
-      // `Elt.ElementID` the same way.
+      // per-control-point storage at all -- see
+      // `lowerPatchConstantSystemValue`'s own comment), and `ViewIndex`
+      // (likewise uniform and pipeline-supplied) are the genuinely
+      // non-addressable system values `lowerPatchConstantSystemValue` below
+      // handles -- any other system value here (or none at all) is an ordinary
+      // array element read the same `InputPatch`-addressed way as any other
+      // linked input, keyed by `Elt.ElementID` the same way.
       bool IsScalarSystemValue =
           Elt->SystemValue == SignatureSystemValue::OutputControlPointID ||
           Elt->SystemValue == SignatureSystemValue::PatchVertices ||
-          Elt->SystemValue == SignatureSystemValue::PrimitiveID;
+          Elt->SystemValue == SignatureSystemValue::PrimitiveID ||
+          Elt->SystemValue == SignatureSystemValue::ViewIndex;
       Value *Lowered = IsScalarSystemValue
                            ? lowerPatchConstantSystemValue(*CI, *Elt, *WEnv,
                                                            *PEnv)

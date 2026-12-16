@@ -276,7 +276,6 @@ const OwnedOption OwnedOptions[] = {
     // Features not implemented yet (W4).
     {"OPTIONS.ConservativeRasterizationTier", 0},
     {"OPTIONS.StandardSwizzle64KBSupported", 0},
-    {"OPTIONS3.ViewInstancingTier", 0},
     {"OPTIONS4.MSAA64KBAlignedTextureSupported", 0},
     {"OPTIONS6.AdditionalShadingRatesSupported", 0},
     {"OPTIONS6.VariableShadingRateTier", 0},

@@ -3502,7 +3502,8 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       std::optional<uint32_t> ScissorIndex =
           resolveViewportArrayIndex(RequestedViewport, Draw.Scissors.size());
       if (D3DRaster) {
-        uint32_t Requested = static_cast<uint32_t>(RequestedViewport);
+        uint32_t Requested =
+            static_cast<uint32_t>(RequestedViewport) + Draw.D3DViewportOffset;
         ViewportIndex = std::min<uint32_t>(
             Requested, static_cast<uint32_t>(Draw.Viewports.size()) - 1);
         ScissorIndex = Requested < Draw.Scissors.size() ? Requested : 0;
@@ -3524,8 +3525,12 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       if (VSLayerOut)
         RequestedLayer =
             readSignedStageValue(*RasterOut, *VSLayerOut, Invocation);
-      std::optional<uint32_t> Layer =
-          resolveRenderTargetArrayLayer(RequestedLayer, DrawLayerCount);
+      std::optional<uint32_t> Layer = resolveRenderTargetArrayLayer(
+          D3DRaster
+              ? static_cast<int32_t>(static_cast<uint32_t>(RequestedLayer) +
+                                     Draw.D3DLayerOffset)
+              : RequestedLayer,
+          DrawLayerCount);
       if (D3DRaster && !Layer)
         Layer = 0;
       if (!Layer)

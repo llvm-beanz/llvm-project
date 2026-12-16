@@ -441,6 +441,12 @@ struct PreparedDraw {
   /// pre-raster stage writes `RenderTargetArrayIndex`, this is also the
   /// default array layer a multiview draw targets.
   uint32_t ViewIndex = 0;
+  /// Direct3D view instancing (`D3DRasterization` draws only): this view's
+  /// offsets, added to the viewport and render-target array indices the
+  /// pre-raster stages write before they select a viewport, scissor and
+  /// layer. The pixel shader still reads back the indices as written.
+  uint32_t D3DViewportOffset = 0;
+  uint32_t D3DLayerOffset = 0;
   /// Programmable sample positions replacing the pipeline's pattern when
   /// CustomSampleCount equals its rasterization sample count. Offsets are
   /// relative to the pixel's top-left corner; pixel (x & 1) + (y & 1) * 2

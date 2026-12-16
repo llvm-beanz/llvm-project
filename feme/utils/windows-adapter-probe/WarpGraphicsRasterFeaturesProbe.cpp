@@ -297,6 +297,9 @@ struct PipelineShape {
   DXGI_FORMAT DSV = DXGI_FORMAT_UNKNOWN;
   D3D12_DEPTH_STENCIL_DESC1 Depth = depthState();
   D3D12_RASTERIZER_DESC Raster = rasterState();
+  // Optional geometry and tessellation stage fixtures.
+  const wchar_t *GS = nullptr, *HS = nullptr, *DS = nullptr;
+  const D3D12_VIEW_INSTANCING_DESC *ViewInstancing = nullptr;
 };
 
 struct Context {
@@ -363,6 +366,13 @@ struct Context {
       Result = shader(Shape.VS, VS);
     if (SUCCEEDED(Result) && Shape.PS && !PS.pShaderBytecode)
       Result = shader(Shape.PS, PS);
+    D3D12_SHADER_BYTECODE GS{}, HS{}, DS{};
+    if (SUCCEEDED(Result) && Shape.GS)
+      Result = shader(Shape.GS, GS);
+    if (SUCCEEDED(Result) && Shape.HS)
+      Result = shader(Shape.HS, HS);
+    if (SUCCEEDED(Result) && Shape.DS)
+      Result = shader(Shape.DS, DS);
     if (FAILED(Result))
       return Result;
     D3D12_BLEND_DESC Blend{};
@@ -383,6 +393,15 @@ struct Context {
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VS, VS);
     if (PS.pShaderBytecode)
       S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, PS);
+    if (GS.pShaderBytecode)
+      S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_GS, GS);
+    if (HS.pShaderBytecode)
+      S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_HS, HS);
+    if (DS.pShaderBytecode)
+      S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DS, DS);
+    if (Shape.ViewInstancing)
+      S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VIEW_INSTANCING,
+            *Shape.ViewInstancing);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND, Blend);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, UINT_MAX);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER, Shape.Raster);
@@ -390,7 +409,8 @@ struct Context {
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_INPUT_LAYOUT,
           D3D12_INPUT_LAYOUT_DESC{Elements, UINT(std::size(Elements))});
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY,
-          D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE);
+          HS.pShaderBytecode ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH
+                             : D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS, Formats);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT, Shape.DSV);
     S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC,
@@ -565,6 +585,39 @@ public:
     List->SetPipelineState(Pipeline);
     List->IASetVertexBuffers(0, 1, &View);
     List->DrawInstanced(UINT(Vertices.size()), 1, 0, 0);
+    return S_OK;
+  }
+
+  // Replaces the render target with a cleared \p Slices-slice array, bound
+  // through one array view.
+  HRESULT arrayTarget(UINT Slices) {
+    D3D12_HEAP_PROPERTIES Default{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC Desc{};
+    Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    Desc.Width = Desc.Height = Size;
+    Desc.DepthOrArraySize = UINT16(Slices);
+    Desc.MipLevels = 1;
+    Desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    Desc.SampleDesc.Count = 1;
+    Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    // The list still clears the original target.
+    Keep.push_back(Target);
+    Target.Reset();
+    HRESULT Result = check("Create array render target",
+                           Ctx.Device->CreateCommittedResource(
+                               &Default, D3D12_HEAP_FLAG_NONE, &Desc,
+                               D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
+                               IID_PPV_ARGS(&Target)));
+    if (FAILED(Result))
+      return Result;
+    D3D12_RENDER_TARGET_VIEW_DESC View{};
+    View.Format = Desc.Format;
+    View.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+    View.Texture2DArray.ArraySize = Slices;
+    Ctx.Device->CreateRenderTargetView(Target.Get(), &View, RTV);
+    const float Clear[4] = {0, 0, 0, 0};
+    List->ClearRenderTargetView(RTV, Clear, 0, nullptr);
+    List->OMSetRenderTargets(1, &RTV, FALSE, nullptr);
     return S_OK;
   }
 
@@ -1217,6 +1270,263 @@ HRESULT exerciseStencilRef(Context &Ctx) {
   return Status;
 }
 
+//===----------------------------------------------------------------------===//
+// View instancing: the VIEW_INSTANCING subobject, SV_ViewID in every stage,
+// the per-view viewport and render-target array offsets and
+// SetViewInstanceMask.
+//===----------------------------------------------------------------------===//
+
+constexpr UINT ViewSlices = 6;
+
+// A rectangle in viewport pixel coordinates with its draw tag and the
+// render-target and viewport array indices ViewIndexVS writes.
+struct ViewRect {
+  float X0, Y0, X1, Y1;
+  UINT Tag, RT, VP;
+};
+
+struct ViewCase {
+  const char *Name;
+  const wchar_t *VS, *PS, *GS, *HS, *DS;
+  // ViewIndexVS/ViewIndexPS: the shader writes and reads back the indices.
+  bool Indices;
+  UINT Count;
+  D3D12_VIEW_INSTANCE_LOCATION Locations[4];
+  bool Masking;
+  // The list's SetViewInstanceMask calls, in order.
+  std::vector<UINT> Masks;
+  // The pixel shader's VSView for view v is v * Fold.
+  UINT Fold;
+  std::vector<ViewRect> Rects;
+};
+
+const std::vector<ViewRect> ViewRects = {{0, 0, 32, 32, 1, 0, 0},
+                                         {8, 8, 24, 24, 2, 0, 0}};
+
+// Like stock, the view-instance mask is queue state: it starts at 0, a list
+// that does not set it inherits the last list's, and masks with bits past
+// the four views are ignored. The cases run in order on one queue.
+const ViewCase ViewCases[] = {
+    {"view-instancing initial mask",
+     L"ViewVS",
+     L"ViewPS",
+     nullptr,
+     nullptr,
+     nullptr,
+     false,
+     2,
+     {{0, 0}, {1, 1}},
+     true,
+     {},
+     1,
+     ViewRects},
+    {"view-instancing four views",
+     L"ViewVS",
+     L"ViewPS",
+     nullptr,
+     nullptr,
+     nullptr,
+     false,
+     4,
+     {{0, 0}, {1, 1}, {2, 3}, {3, 5}},
+     false,
+     {0x5},
+     1,
+     ViewRects},
+    {"view-instancing inherited mask",
+     L"ViewVS",
+     L"ViewPS",
+     nullptr,
+     nullptr,
+     nullptr,
+     false,
+     4,
+     {{0, 0}, {1, 1}, {2, 3}, {3, 5}},
+     true,
+     {},
+     1,
+     ViewRects},
+    {"view-instancing masked",
+     L"ViewVS",
+     L"ViewPS",
+     nullptr,
+     nullptr,
+     nullptr,
+     false,
+     4,
+     {{0, 0}, {1, 1}, {2, 3}, {3, 5}},
+     true,
+     {0xa, 0x3a},
+     1,
+     ViewRects},
+    {"view-instancing one view",
+     L"ViewVS",
+     L"ViewPS",
+     nullptr,
+     nullptr,
+     nullptr,
+     false,
+     1,
+     {{2, 4}},
+     false,
+     {},
+     1,
+     ViewRects},
+    {"view-instancing geometry shader",
+     L"ViewVS",
+     L"ViewPS",
+     L"ViewGS",
+     nullptr,
+     nullptr,
+     false,
+     2,
+     {{1, 2}, {2, 0}},
+     false,
+     {},
+     17,
+     ViewRects},
+    {"view-instancing tessellation",
+     L"ViewVS",
+     L"ViewPS",
+     nullptr,
+     L"ViewHS",
+     L"ViewDS",
+     false,
+     2,
+     {{3, 1}, {0, 4}},
+     false,
+     {},
+     4369,
+     ViewRects},
+    {"view-instancing shader indices",
+     L"ViewIndexVS",
+     L"ViewIndexPS",
+     nullptr,
+     nullptr,
+     nullptr,
+     true,
+     2,
+     {{1, 1}, {0, 2}},
+     false,
+     {},
+     17,
+     {{0, 0, 32, 32, 1, 1, 2}, {8, 8, 24, 24, 2, 4, 0}}},
+};
+
+HRESULT viewCase(Context &Ctx, const ViewCase &Case, UINT &QueueMask) {
+  Checker Check{Case.Name};
+  D3D12_VIEW_INSTANCING_DESC Desc{
+      Case.Count, Case.Locations,
+      Case.Masking ? D3D12_VIEW_INSTANCING_FLAG_ENABLE_VIEW_INSTANCE_MASKING
+                   : D3D12_VIEW_INSTANCING_FLAG_NONE};
+  PipelineShape Shape;
+  Shape.VS = Case.VS;
+  Shape.PS = Case.PS;
+  Shape.GS = Case.GS;
+  Shape.HS = Case.HS;
+  Shape.DS = Case.DS;
+  Shape.ViewInstancing = &Desc;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  HRESULT Result = Ctx.pipeline(Shape, Pipeline);
+  Frame F(Ctx);
+  if (SUCCEEDED(Result))
+    Result = F.begin(DXGI_FORMAT_UNKNOWN);
+  if (SUCCEEDED(Result))
+    Result = F.arrayTarget(ViewSlices);
+  if (FAILED(Result))
+    return Result;
+  // Viewport i is the i-th 16x16 quadrant; every scissor is the target.
+  D3D12_VIEWPORT Viewports[4];
+  D3D12_RECT Scissors[4];
+  for (UINT I = 0; I < 4; ++I) {
+    Viewports[I] = {float(I % 2 * 16), float(I / 2 * 16), 16, 16, 0, 1};
+    Scissors[I] = {0, 0, LONG(Size), LONG(Size)};
+  }
+  F.List->RSSetViewports(4, Viewports);
+  F.List->RSSetScissorRects(4, Scissors);
+  for (UINT Mask : Case.Masks) {
+    F.List->SetViewInstanceMask(Mask);
+    if (Mask < 16)
+      QueueMask = Mask;
+  }
+  F.List->SetPipelineState(Pipeline.Get());
+  F.List->IASetPrimitiveTopology(
+      Case.HS ? D3D_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST
+              : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  // One draw per rectangle: stock transforms a batch of vertices through
+  // its first vertex's viewport.
+  for (const ViewRect &R : Case.Rects) {
+    std::vector<Vertex> Vertices;
+    rect(Vertices, R.X0, R.Y0, R.X1, R.Y1, 0.5f,
+         {float(R.Tag), float(R.RT), float(R.VP), 1});
+    D3D12_VERTEX_BUFFER_VIEW View;
+    Result = F.vertices(Vertices, View);
+    if (FAILED(Result))
+      return Result;
+    F.List->IASetVertexBuffers(0, 1, &View);
+    F.List->DrawInstanced(UINT(Vertices.size()), 1, 0, 0);
+  }
+  F.transition(F.Target.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+  Plane Slices[ViewSlices];
+  for (UINT S = 0; S < ViewSlices && SUCCEEDED(Result); ++S)
+    Result = F.read(F.Target.Get(), S, Slices[S]);
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  if (FAILED(Result))
+    return Result;
+  // Each view replays the draw with the location's offsets added to the
+  // shader's indices; an index past the array selects slice 0.
+  std::vector<Color> Want(ViewSlices * Size * Size, Black);
+  for (UINT V = 0; V < Case.Count; ++V) {
+    if (Case.Masking && !(QueueMask >> V & 1))
+      continue;
+    for (const ViewRect &R : Case.Rects) {
+      UINT Layer = R.RT + Case.Locations[V].RenderTargetArrayIndex;
+      if (Layer >= ViewSlices)
+        Layer = 0;
+      UINT VP = R.VP + Case.Locations[V].ViewportArrayIndex;
+      UINT OX = VP % 2 * 16, OY = VP / 2 * 16;
+      Color C = Case.Indices
+                    ? Color{float(V * Case.Fold), float(R.RT), float(R.VP),
+                            float(R.Tag)}
+                    : Color{float(V * Case.Fold), float(V), float(R.Tag), 1};
+      for (UINT Y = OY; Y < OY + 16; ++Y)
+        for (UINT X = OX; X < OX + 16; ++X) {
+          float LX = (X - OX + 0.5f) * 2, LY = (Y - OY + 0.5f) * 2;
+          if (LX > R.X0 && LX < R.X1 && LY > R.Y0 && LY < R.Y1)
+            Want[(Layer * Size + Y) * Size + X] = C;
+        }
+    }
+  }
+  for (UINT S = 0; S < ViewSlices; ++S)
+    for (UINT Y = 0; Y < Size; ++Y)
+      for (UINT X = 0; X < Size; ++X) {
+        Color W = Want[(S * Size + Y) * Size + X], G = Slices[S].color(X, Y);
+        if (W != G)
+          Check.fail("slice %u (%u,%u) got (%g %g %g %g) expected "
+                     "(%g %g %g %g)",
+                     S, X, Y, G[0], G[1], G[2], G[3], W[0], W[1], W[2], W[3]);
+      }
+  return Check.result();
+}
+
+HRESULT exerciseViewInstancing(Context &Ctx) {
+  D3D12_FEATURE_DATA_D3D12_OPTIONS3 Options{};
+  HRESULT Status =
+      check("Query options3",
+            Ctx.Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3,
+                                            &Options, sizeof(Options)));
+  if (SUCCEEDED(Status) &&
+      Options.ViewInstancingTier != D3D12_VIEW_INSTANCING_TIER_1)
+    Status = check("ViewInstancingTier", E_FAIL);
+  UINT QueueMask = 0;
+  for (const ViewCase &Case : ViewCases)
+    if (FAILED(viewCase(Ctx, Case, QueueMask)))
+      Status = E_FAIL;
+  return Status;
+}
+
 struct ModeEntry {
   const wchar_t *Name;
   HRESULT (*Run)(Context &);
@@ -1226,6 +1536,7 @@ constexpr ModeEntry Modes[] = {
     {L"depth-bounds", exerciseDepthBounds},
     {L"rov", exerciseRov},
     {L"stencil-ref", exerciseStencilRef},
+    {L"view-instancing", exerciseViewInstancing},
 };
 } // namespace
 

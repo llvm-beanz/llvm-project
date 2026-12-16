@@ -2834,9 +2834,13 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
     return E_INVALIDARG;
   if ((Args->DSVFormat != DXGI_FORMAT_UNKNOWN &&
        !depthStencilFormat(Args->DSVFormat)) ||
-      Args->ViewInstancingDesc.ViewInstanceCount || Args->Flags ||
-      Args->hMeshShader.pDrvPrivate || Args->hAmplificationShader.pDrvPrivate)
+      Args->Flags || Args->hMeshShader.pDrvPrivate ||
+      Args->hAmplificationShader.pDrvPrivate)
     return E_NOTIMPL;
+  const auto &Views = Args->ViewInstancingDesc;
+  if (Views.ViewInstanceCount > 4 ||
+      (Views.ViewInstanceCount && !Views.pViewInstanceLocations))
+    return E_INVALIDARG;
   // WARP's one quality level per count, or a standard or center pattern.
   if (!isOneOf(Args->SampleDesc.Count, {1u, 2u, 4u, 8u, 16u}) ||
       (Args->SampleDesc.Quality &&
@@ -3048,6 +3052,16 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
     }
     Graphics->Desc.AlphaToCoverage = Blend->Desc.AlphaToCoverageEnable != FALSE;
     Graphics->Desc.StripCut = Args->IBStripCutValue;
+    Graphics->Desc.ViewInstanceCount = Views.ViewInstanceCount;
+    for (UINT I = 0; I < Views.ViewInstanceCount; ++I) {
+      const auto &Location = Views.pViewInstanceLocations[I];
+      Graphics->Desc.ViewInstanceLocations[I][0] = Location.ViewportArrayIndex;
+      Graphics->Desc.ViewInstanceLocations[I][1] =
+          Location.RenderTargetArrayIndex;
+    }
+    Graphics->Desc.ViewInstanceMasking =
+        (Views.Flags &
+         D3D12DDI_VIEW_INSTANCING_FLAG_ENABLE_VIEW_INSTANCE_MASKING) != 0;
 
     Graphics->Desc.ElementCount = Layout ? Layout->Count : 0;
     if (Layout)
@@ -3351,6 +3365,9 @@ struct CommandQueue {
   // statistics only while one is open.
   UINT ActiveGraphicsQueries = 0;
   std::array<FeMeWarpStreamOutputStatistics, 4> StreamOutputStatistics{};
+  // SetViewInstanceMask's value: like stock, queue state that each list
+  // inherits from the lists executed before it.
+  UINT ViewInstanceMask = 0;
   CommandQueue *Next = nullptr;
   feme::probe::WarpMemoryReservation Charge{};
 };
@@ -3752,7 +3769,8 @@ struct RecordedCommandData {
     Draw,
     TargetClear,
     DepthClear,
-    Resolve
+    Resolve,
+    ViewInstanceMask
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
   void *Pipeline = nullptr;
@@ -6768,6 +6786,23 @@ void APIENTRY setDepthBounds(D3D12DDI_HCOMMANDLIST List, FLOAT Min, FLOAT Max) {
   State->Graphics.DepthBounds[1] = Max;
 }
 
+// Like stock, the mask is applied in submission order to the queue's state,
+// and a mask naming views past the fourth is ignored.
+void APIENTRY setViewInstanceMask(D3D12DDI_HCOMMANDLIST List, UINT Mask) {
+  auto *State = graphicsList(List, Mask == 0);
+  if (!State || Mask >= 1u << 4)
+    return;
+  std::unique_ptr<RecordedCommand> Command;
+  HRESULT Result = allocateRecordedCommand(Command);
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
+    return;
+  }
+  Command->Type = RecordedCommand::Kind::ViewInstanceMask;
+  Command->ImmediateValue = Mask;
+  State->append(Command.release());
+}
+
 // The dynamic depth bias and strip cut only apply to pipelines created with
 // the matching dynamic flags, which pipeline creation refuses; the runtime's
 // list initialization reaches these DDIs regardless.
@@ -7809,6 +7844,7 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     Desc.DepthBounds[0] = Bindings.DepthBounds[0];
     Desc.DepthBounds[1] = Bindings.DepthBounds[1];
   }
+  Desc.ViewInstanceMask = Queue->ViewInstanceMask;
   Desc.SamplePositionCount = Bindings.SamplePositionCount;
   Desc.SamplePositionPixels = Bindings.SamplePositionPixels;
   std::memcpy(Desc.SamplePositions, Bindings.SamplePositions,
@@ -7962,6 +7998,10 @@ HRESULT executeRecording(CommandQueue *State,
     if (FAILED(Result))
       break;
     feme::probe::WarpBufferAccess Access(State->Owner, &Batch);
+    if (Command->Type == RecordedCommand::Kind::ViewInstanceMask) {
+      State->ViewInstanceMask = Command->ImmediateValue;
+      continue;
+    }
     if (Command->Type == RecordedCommand::Kind::Predication) {
       Predicated = false;
       if (Command->Predicate.Resource.pDrvPrivate) {
@@ -8920,6 +8960,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnOmSetStencilRef = setStencil;
     Table.pfnOmSetFrontAndBackStencilRef = setFrontAndBackStencil;
     Table.pfnOMSetDepthBounds = setDepthBounds;
+    Table.pfnSetViewInstanceMask = setViewInstanceMask;
     Table.pfnRSSetDepthBias = setDepthBias;
     Table.pfnIASetIndexBufferStripCutValue = setStripCut;
     Table.pfnSetSamplePositions = setSamplePositions;
@@ -8991,6 +9032,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnOmSetFrontAndBackStencilRef =
           BundleLogged<setFrontAndBackStencil>::call;
       Table.pfnOMSetDepthBounds = BundleLogged<setDepthBounds>::call;
+      Table.pfnSetViewInstanceMask = BundleLogged<setViewInstanceMask>::call;
       Table.pfnRSSetDepthBias = setDepthBias;
       Table.pfnIASetIndexBufferStripCutValue = setStripCut;
       Table.pfnIASetIndexBuffer = bundleSetIndexBuffer;
