@@ -5594,18 +5594,43 @@ Deferred:
 - W4: conservative rasterization, depth bounds, VRS, ROVs, view
   instancing, mesh shaders, sampler feedback, tiled resources and
   cross-driver MS sharing.
-- W6: SM 6.6 heap indexing and WaveIsHelperLane, barycentrics and minimum
-  precision.
+- W6: SM 6.6 heap indexing and WaveIsHelperLane. Barycentrics and minimum
+  precision were deferred here and move to W4 under W4-D2.
 - W7: feature level 11_1 and above, with `ForcedSampleCount` 16 and
   shader stencil references; ALPHA_FACTOR blending; R9G9B9E5 and A4B4G4R4
-  rendering; options from DDI revisions after 0072; and the
+  rendering; matching stock on options outside W4 from DDI revisions
+  after 0072 (the DDI migration itself is W4, under W4-D1); and the
   Vulkan-frontend comparison.
 
 ### W4: Feature level 12_2 advanced graphics and resources
 
+W4 is in progress. Its scope is the
+[W4 finite acceptance list](WARPRoadmap.md#w4-finite-acceptance-list-from-stock-warp),
+derived from stock WARP. Three decisions shape it:
+- **W4-D1:** migrate the DDI from 0072 to 0110 as the first W4 slice.
+  0110 is the version stock WARP negotiates with the inbox runtime, and
+  it is the runtime's own DDI build. Stock exposes most W4 features only
+  at DDI 0073 or later: the mesh and sampler-feedback tiers,
+  `DispatchMesh`, the mesh, amplification and feedback-UAV entry points,
+  and ExecuteIndirect tier 1.1. FeMe answers every cap queried at 0110
+  with its real value. Matching stock on options outside W4 stays W7.
+- **W4-D2:** report shader model 6.5, with every SM 6.1 to 6.5 operation
+  working except the DXR ops, which are W5. SM 6.6 and later is W6. The
+  W4 features need SM 6.1 or later, so barycentrics and minimum
+  precision move from W6 to W4, matching stock.
+- **W4-D3:** feature-level reporting stays W7, unless a runtime
+  feature-level gate blocks a W4 feature.
+
+FeMe matches stock where stock falls short of the FL 12_2 table. The
+installed stock binary reports VRS tier 1, 32 GPU virtual-address bits
+per resource and maximum feature level 12_1.
+
+- Migrate the DDI to 0110 and report shader model 6.5 (W4-D1, W4-D2).
 - Implement mesh and amplification shaders on the shared G6 stage model.
-- Implement VRS Tier 2, sampler feedback Tier 0.9, Tiled Resources Tier 3,
-  Conservative Rasterization Tier 3, depth bounds, typed-format casting, and
+- Implement VRS at stock's Tier 1 (FL 12_2's Tier 2 is a stock
+  limitation that FeMe matches), sampler feedback at stock's Tier 1.0,
+  Tiled Resources Tier 3, Conservative Rasterization Tier 3, depth
+  bounds, ROVs, view instancing, typed and relaxed format casting, and
   the remaining feature level 12_2 raster/resource requirements.
 - Complete Resource Binding Tier 3, Root Signature 1.1, required
   `WriteBufferImmediate` queue support, copy-queue timestamps, GPU virtual
@@ -5613,6 +5638,10 @@ Deferred:
   required feature-level boolean.
 - Generate a machine-readable gap report by comparing the implementation
   profile with the selected SDK's normative feature level 12_2 table.
+  The final W4 slice generates it as JSON from the graphics caps probe.
+  For each requirement it records FeMe's value, stock's value and a
+  status: meets, stock limitation, or deferred to a named milestone
+  (roadmap row H3).
 
 ### W5: DXR 1.1 and feature level 12_2 closure
 
