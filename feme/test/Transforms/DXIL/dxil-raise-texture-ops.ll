@@ -55,6 +55,29 @@ define <4 x float> @sample_2d(i32 %idx, i32 %sampidx, float %u, float %v) {
   ret <4 x float> %v3
 }
 
+; A real `Clamp` on `dx.op.sample` (60) raises to a zero-bias
+; `llvm.dx.resource.samplebias.clamp`. Raised accesses always read present
+; storage (unmapped tiles read zero), so the status reads as fully mapped (1)
+; and `CheckAccessFullyMapped` (71) tests it against zero.
+; CHECK-LABEL: define i1 @sample_clamp_status(
+define i1 @sample_clamp_status(i32 %idx, i32 %sampidx, float %u, float %v, float %clamp, ptr %out) {
+  ; CHECK: [[RES:%.*]] = call <4 x float> @llvm.dx.resource.samplebias.clamp{{.*}}(target("dx.Texture", <4 x float>, 0, 0, 1, 2) {{%.*}}, target("dx.Sampler", 0) {{%.*}}, <2 x float> {{%.*}}, float 0.000000e+00, <2 x i32> zeroinitializer, float %clamp)
+  ; CHECK: [[X:%.*]] = extractelement <4 x float> [[RES]], i64 0
+  ; CHECK: store float [[X]], ptr %out
+  ; CHECK: ret i1 true
+  ; CHECK-NOT: @dx.op.
+  %tex1 = call %dx.types.Handle @dx.op.createHandleFromHeap(i32 218, i32 %idx, i1 false, i1 false)
+  %tex2 = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %tex1, %dx.types.ResourceProperties { i32 2, i32 1033 })
+  %samp1 = call %dx.types.Handle @dx.op.createHandleFromHeap(i32 218, i32 %sampidx, i1 true, i1 false)
+  %samp2 = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %samp1, %dx.types.ResourceProperties { i32 14, i32 0 })
+  %r = call %dx.types.ResRet.f32 @dx.op.sample.f32(i32 60, %dx.types.Handle %tex2, %dx.types.Handle %samp2, float %u, float %v, float poison, float poison, i32 0, i32 0, i32 poison, float %clamp)
+  %r0 = extractvalue %dx.types.ResRet.f32 %r, 0
+  store float %r0, ptr %out
+  %status = extractvalue %dx.types.ResRet.f32 %r, 4
+  %mapped = call i1 @dx.op.checkAccessFullyMapped.i32(i32 71, i32 %status)
+  ret i1 %mapped
+}
+
 ; A `Texture2D<float4>` explicit-LOD sample: `dx.op.sampleLevel` (62) raises
 ; to `llvm.dx.resource.samplelevel`, carrying the LOD operand through
 ; unchanged (unlike `Sample`, `SampleLevel` has no trailing `Clamp` operand
@@ -267,3 +290,4 @@ declare %dx.types.ResRet.f32 @dx.op.sampleLevel.f32(i32, %dx.types.Handle, %dx.t
 declare %dx.types.ResRet.f32 @dx.op.textureLoad.f32(i32, %dx.types.Handle, i32, i32, i32, i32, i32, i32, i32)
 declare void @dx.op.textureStore.f32(i32, %dx.types.Handle, i32, i32, i32, float, float, float, float, i8)
 declare %dx.types.Dimensions @dx.op.getDimensions(i32, %dx.types.Handle, i32)
+declare i1 @dx.op.checkAccessFullyMapped.i32(i32, i32)

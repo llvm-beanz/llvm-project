@@ -54,8 +54,9 @@ define float @partial() {
   ret float %v
 }
 ; CHECK-LABEL: define i32 @status(
-; CHECK-NOT: @llvm.dx.resource.load.ms
-; CHECK: call %dx.types.ResRet.f32 @dx.op.textureLoad.f32
+; CHECK: call float @llvm.dx.resource.load.ms
+; CHECK-NOT: @dx.op.textureLoad
+; CHECK: ret i32 1
 define i32 @status() {
   %h = call %dx.types.Handle @dx.op.createHandleFromHeap(i32 218, i32 0, i1 false, i1 false)
   %t = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %h, %dx.types.ResourceProperties { i32 3, i32 262409 })

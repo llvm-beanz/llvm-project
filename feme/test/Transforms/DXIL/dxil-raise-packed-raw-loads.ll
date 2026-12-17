@@ -181,15 +181,14 @@ define i32 @reject_result_types() {
   ret i32 %all
 }
 
-; Status use must not create a duplicate read even when data is also used.
-; CHECK-LABEL: define i32 @reject_status(
-define i32 @reject_status() {
+; A status read folds to fully mapped (1), leaving one raised data read.
+; CHECK-LABEL: define i32 @status(
+define i32 @status() {
   %h = call %dx.types.Handle @llvm.dx.resource.casthandle.raw(target("dx.RawBuffer", i8, 1, 0) poison)
-  ; CHECK-NOT: call {{.*}} @llvm.dx.resource.load.rawbuffer
-  ; CHECK: [[L:%.*]] = call %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32
-  ; CHECK: extractvalue %dx.types.ResRet.i32 [[L]], 0
-  ; CHECK: extractvalue %dx.types.ResRet.i32 [[L]], 4
-  ; CHECK-NOT: call {{.*}} @llvm.dx.resource.load.rawbuffer
+  ; CHECK: call { <4 x i32>, i1 } @llvm.dx.resource.load.rawbuffer
+  ; CHECK-NOT: @dx.op.rawBufferLoad
+  ; CHECK-NOT: @llvm.dx.resource.load.rawbuffer
+  ; CHECK: add i32 {{.*}}, 1
   %r = call %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32(i32 139, %dx.types.Handle %h, i32 0, i32 poison, i8 15, i32 4)
   %x = extractvalue %dx.types.ResRet.i32 %r, 0
   %s = extractvalue %dx.types.ResRet.i32 %r, 4

@@ -10,7 +10,8 @@
 ; this raised end-to-end through `feme-run`. Contiguous two/three/four-
 ; component i32/FP32 loads/stores also raise. Sparse legacy structured loads
 ; use scalar accesses at checked constant byte offsets. Sparse raw loads,
-; dynamic sparse offsets and status stay unraised.
+; dynamic sparse offsets stay unraised. A status read folds to fully mapped
+; (1).
 
 target datalayout = "e-m:e-p:32:32-i1:32-i8:8-i16:16-i32:32-i64:64-f16:16-f32:32-f64:64-n8:16:32:64"
 target triple = "dxil-ms-dx"
@@ -179,8 +180,8 @@ define i32 @load_legacy_second_component(i32 %idx) {
 
 ; CHECK-LABEL: define i32 @load_legacy_status(
 define i32 @load_legacy_status(i32 %idx) {
-  ; CHECK: [[LOAD:%.*]] = call %dx.types.ResRet.i32 @dx.op.bufferLoad.i32(i32 68,
-  ; CHECK: extractvalue %dx.types.ResRet.i32 [[LOAD]], 4
+  ; CHECK-NOT: extractvalue
+  ; CHECK: ret i32 1
   %h = call %dx.types.Handle @dx.op.createHandle(i32 57, i8 1, i32 1, i32 1, i1 false)
   %v = call %dx.types.ResRet.i32 @dx.op.bufferLoad.i32(i32 68, %dx.types.Handle %h, i32 %idx, i32 undef)
   %r = extractvalue %dx.types.ResRet.i32 %v, 4

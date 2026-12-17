@@ -12,8 +12,10 @@
 # CHECK: call <4 x float> @llvm.dx.resource.sample.v4f32
 # CHECK-SAME: <3 x i32> <i32 1, i32 -2, i32 1>)
 # CHECK-NOT: call %dx.types.ResRet.f32 @dx.op.sample
-# CLAMP: call %dx.types.ResRet.f32 @dx.op.sample.f32(i32 60
-# CLAMP-NOT: call <4 x float> @llvm.dx.resource.sample
+# SampleClamp raises to a zero-bias clamped sample.
+# CLAMP: call <4 x float> @llvm.dx.resource.samplebias.clamp
+# CLAMP-SAME: float 0.000000e+00, <3 x i32> <i32 1, i32 -2, i32 1>, float
+# CLAMP-NOT: call %dx.types.ResRet.f32 @dx.op.sample
 #--- shader.hlsl
 Texture3D<float4> Input : register(t0);
 SamplerState S : register(s0);

@@ -38,7 +38,9 @@ define float @clamps_and_dynamic_operands(target("dx.Texture", <4 x float>, 0, 0
 }
 
 ; CHECK-LABEL: define void @rejected(
-; CHECK-COUNT-18: call {{.*}}@dx.op.sampleGrad
+; CHECK: call <4 x float> @llvm.dx.resource.samplegrad.v4f32
+; CHECK: call void @consume(float {{.*}}, i32 1)
+; CHECK-COUNT-17: call {{.*}}@dx.op.sampleGrad
 ; CHECK: ret void
 define void @rejected(target("dx.Texture", <4 x float>, 0, 0, 0, 2) %t, target("dx.Texture", float, 0, 0, 0, 2) %scalar, target("dx.Texture", <4 x float>, 0, 0, 0, 5) %cube, target("dx.Texture", <4 x float>, 0, 0, 0, 6) %array, target("dx.Texture", <4 x float>, 0, 0, 0, 3) %ms, target("dx.Texture", <4 x half>, 0, 0, 0, 2) %half, target("dx.Texture", <4 x i32>, 0, 0, 0, 2) %integer, target("dx.Sampler", 0) %s, target("dx.Sampler", 1) %cmp, float %grad, i32 %offset) {
   %th = call %dx.types.Handle @llvm.dx.resource.casthandle.s_dx.types.Handles.tdx.Texture_v4f32_0_0_0_2t(target("dx.Texture", <4 x float>, 0, 0, 0, 2) %t)
@@ -50,7 +52,8 @@ define void @rejected(target("dx.Texture", <4 x float>, 0, 0, 0, 2) %t, target("
   %ih = call %dx.types.Handle @llvm.dx.resource.casthandle.s_dx.types.Handles.tdx.Texture_v4i32_0_0_0_2t(target("dx.Texture", <4 x i32>, 0, 0, 0, 2) %integer)
   %sh = call %dx.types.Handle @llvm.dx.resource.casthandle.s_dx.types.Handles.tdx.Sampler_0t(target("dx.Sampler", 0) %s)
   %ch = call %dx.types.Handle @llvm.dx.resource.casthandle.s_dx.types.Handles.tdx.Sampler_1t(target("dx.Sampler", 1) %cmp)
-  ; Mixed value/status and aggregate users must not introduce another sample.
+  ; A status read folds to fully mapped (1) and its sample raises; aggregate
+  ; users must not introduce another sample.
   %status = call %dx.types.ResRet.f32 @dx.op.sampleGrad.f32(i32 63, %dx.types.Handle %th, %dx.types.Handle %sh, float 0.25, float 0.75, float undef, float undef, i32 0, i32 0, i32 undef, float 0.5, float 0.25, float undef, float -0.25, float 0.5, float undef, float undef)
   %value = extractvalue %dx.types.ResRet.f32 %status, 0
   %code = extractvalue %dx.types.ResRet.f32 %status, 4

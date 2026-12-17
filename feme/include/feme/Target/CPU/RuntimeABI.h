@@ -704,6 +704,11 @@ enum FemeImageDescriptorFlagBits : uint32_t {
   FEME_IMAGE_CENTER_SAMPLES = 1u << 8,
 };
 
+/// The high 16 bits of `FemeImageDescriptor::Flags` hold the view's minimum
+/// sampled LOD (Direct3D's ResourceMinLODClamp) as unsigned 8.8 fixed point.
+/// Zero preserves unclamped mip selection.
+constexpr uint32_t FemeImageMinLodClampShift = 16;
+
 /// One subresource's byte layout within a `FemeImageDescriptor::Data`
 /// allocation: the base offset of mip level 0 of one array layer, plus the
 /// strides needed to address any row, slice (3D depth or array layer), or

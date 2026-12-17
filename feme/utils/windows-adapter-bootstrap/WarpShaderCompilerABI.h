@@ -473,6 +473,9 @@ struct FeMeWarpImageBinding {
   std::uint32_t FirstDepthSlice = 0;
   /// A multisampled resource created with D3D12_CENTER_MULTISAMPLE_PATTERN.
   bool CenterSamples = false;
+  /// The SRV's ResourceMinLODClamp: sampling never selects a more detailed
+  /// mip. Zero leaves sampling unclamped.
+  float MinLODClamp = 0;
 };
 
 /// Direct3D sampler state without SDK types, identified by space/register.

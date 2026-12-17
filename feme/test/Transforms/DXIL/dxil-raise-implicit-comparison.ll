@@ -33,10 +33,9 @@ define float @zero_clamp() {
   ret float %v
 }
 ; CHECK-LABEL: define i32 @status(
-; CHECK-NOT: call float @llvm.dx.resource.samplecmp
-; CHECK: call %dx.types.ResRet.f32 @dx.op.sampleCmp.f32
-; CHECK-NOT: call float @llvm.dx.resource.samplecmp
-; CHECK: ret i32
+; CHECK: call float @llvm.dx.resource.samplecmp
+; CHECK-NOT: @dx.op.sampleCmp
+; CHECK: ret i32 1
 define i32 @status() {
   %t0 = call %dx.types.Handle @dx.op.createHandleFromHeap(i32 218, i32 0, i1 false, i1 false)
   %t = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %t0, %dx.types.ResourceProperties {i32 2, i32 1033})

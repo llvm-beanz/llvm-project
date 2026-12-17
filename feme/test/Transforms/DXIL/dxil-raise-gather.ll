@@ -6,7 +6,8 @@
 ;
 ; TextureGather (73) and TextureGatherCmp (74) raise to four-wide gathers
 ; whatever the texture width, keeping the channel and (programmable) offsets.
-; Status or aggregate uses leave the operation unraised.
+; Status reads fold to fully mapped (1) and the gather still raises; aggregate
+; uses leave the operation unraised.
 
 %dx.types.Handle = type { ptr }
 %dx.types.ResourceProperties = type { i32, i32 }
@@ -60,9 +61,9 @@ define float @gather_cmp_cube_array(<4 x float> %c, float %reference) {
 
 ; CHECK-LABEL: define i32 @status(
 define i32 @status() {
-  ; CHECK-NOT: @llvm.dx.resource.gather
-  ; CHECK: call %dx.types.ResRet.f32 @dx.op.textureGather.f32
-  ; CHECK: ret i32
+  ; CHECK: call <4 x float> @llvm.dx.resource.gather
+  ; CHECK-NOT: @dx.op.textureGather
+  ; CHECK: ret i32 1
   %t0 = call %dx.types.Handle @dx.op.createHandleFromHeap(i32 218, i32 0, i1 false, i1 false)
   %t = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %t0, %dx.types.ResourceProperties {i32 2, i32 1033})
   %s0 = call %dx.types.Handle @dx.op.createHandleFromHeap(i32 218, i32 0, i1 true, i1 false)

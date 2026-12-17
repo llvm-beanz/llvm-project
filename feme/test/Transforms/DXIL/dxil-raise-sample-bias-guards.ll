@@ -56,10 +56,9 @@ define float @dynamic_operands(target("dx.Texture", <4 x float>, 0, 0, 0, 2) %t,
   ret float %v
 }
 ; CHECK-LABEL: define i32 @mixed_status(
-; CHECK: call %dx.types.ResRet.f32 @dx.op.sampleBias.f32
-; CHECK: extractvalue %dx.types.ResRet.f32 {{.*}}, 0
-; CHECK: extractvalue %dx.types.ResRet.f32 {{.*}}, 4
-; CHECK: ret i32
+; CHECK: call <4 x float> @llvm.dx.resource.samplebias.v4f32
+; CHECK-NOT: @dx.op.sampleBias
+; CHECK: ret i32 1
 define i32 @mixed_status(target("dx.Texture", <4 x float>, 0, 0, 0, 2) %t, target("dx.Sampler", 0) %s) {
   %th = call %dx.types.Handle @llvm.dx.resource.casthandle.s_dx.types.Handles.tdx.Texture_v4f32_0_0_0_2t(target("dx.Texture", <4 x float>, 0, 0, 0, 2) %t)
   %sh = call %dx.types.Handle @llvm.dx.resource.casthandle.s_dx.types.Handles.tdx.Sampler_0t(target("dx.Sampler", 0) %s)

@@ -555,6 +555,10 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
                         feme::cpu::FEME_IMAGE_OOB_FORMAT_DEFAULTS;
   if (Image.CenterSamples)
     Descriptor.Flags |= feme::cpu::FEME_IMAGE_CENTER_SAMPLES;
+  if (Image.Namespace == 1 && Image.MinLODClamp > 0)
+    Descriptor.Flags |=
+        std::uint32_t(std::min(Image.MinLODClamp * 256.0f + 0.5f, 65535.0f))
+        << feme::cpu::FemeImageMinLodClampShift;
   Descriptor.MipLayouts = Layouts.data();
   Descriptor.MipLayoutCount = Image.MipLevels;
   Descriptor.Swizzle = viewSwizzle(Image.Format, Image.Shader4ComponentMapping);

@@ -1530,10 +1530,8 @@ bool replaceResRetExtracts(CallInst &CI, unsigned Width, Value *Loaded,
 /// expects (see `lowerSampleOp` in
 /// `llvm/lib/Target/DirectX/DXILOpLowering.cpp`, the exact forward direction
 /// this inverts), keyed by the handle's dimensionality for how many of each
-/// are meaningful. `Clamp` (the trailing operand) must be `undef`/`poison`:
-/// a real clamp value means the op was actually lowered from
-/// `int_dx_resource_sample_clamp`, a separate call this pass does not (yet)
-/// raise to.
+/// are meaningful. A real `Clamp` (the trailing operand) raises to
+/// `int_dx_resource_samplebias_clamp` with a zero bias, which is equivalent.
 bool raiseSample(CallInst &CI) {
   if (CI.arg_size() !=
       11) // opcode, Handle, Sampler, Coord0-3, Offset0-2, Clamp
@@ -1545,7 +1543,8 @@ bool raiseSample(CallInst &CI) {
   if (!HandleTy || !Sampler || !isa<dxil::SamplerExtType>(Sampler->getType()))
     return false;
   Value *Clamp = CI.getArgOperand(10);
-  if (!isa<UndefValue>(Clamp))
+  bool HasClamp = !isa<UndefValue>(Clamp);
+  if (HasClamp && !Clamp->getType()->isFloatTy())
     return false;
 
   unsigned NumCoords = getTextureCoordComponents(HandleTy->getDimension());
@@ -1570,12 +1569,24 @@ bool raiseSample(CallInst &CI) {
   unsigned Width = isa<FixedVectorType>(ElemTy)
                        ? cast<FixedVectorType>(ElemTy)->getNumElements()
                        : 1;
-  Function *SampleFn = Intrinsic::getOrInsertDeclaration(
-      CI.getModule(), Intrinsic::dx_resource_sample,
-      {ElemTy, HandleTy, Sampler->getType(), Coord->getType(),
-       Offset->getType()});
-  Value *Loaded =
-      Builder.CreateCall(SampleFn, {Handle, Sampler, Coord, Offset});
+  Value *Loaded;
+  if (HasClamp) {
+    // An implicit-LOD sample with a MinLOD clamp is a zero-bias clamped
+    // biased sample.
+    Function *SampleFn = Intrinsic::getOrInsertDeclaration(
+        CI.getModule(), Intrinsic::dx_resource_samplebias_clamp,
+        {ElemTy, HandleTy, Sampler->getType(), Coord->getType(),
+         Offset->getType()});
+    Loaded = Builder.CreateCall(
+        SampleFn, {Handle, Sampler, Coord,
+                   ConstantFP::get(Builder.getFloatTy(), 0.0), Offset, Clamp});
+  } else {
+    Function *SampleFn = Intrinsic::getOrInsertDeclaration(
+        CI.getModule(), Intrinsic::dx_resource_sample,
+        {ElemTy, HandleTy, Sampler->getType(), Coord->getType(),
+         Offset->getType()});
+    Loaded = Builder.CreateCall(SampleFn, {Handle, Sampler, Coord, Offset});
+  }
   if (!replaceResRetExtracts(CI, Width, Loaded, Builder))
     return false;
   CI.eraseFromParent();
@@ -2645,6 +2656,55 @@ bool raiseRawBufferLoad(CallInst &CI, bool Legacy) {
   return true;
 }
 
+/// The status a raised access reports; any nonzero value is fully mapped.
+constexpr uint32_t FullyMappedStatus = 1;
+
+/// Raises tiled-resource residency feedback: every read of a `ResRet`
+/// status field becomes a constant fully-mapped status and
+/// `CheckAccessFullyMapped` (71) becomes a nonzero test of its status. Raised
+/// accesses always read storage that is present -- unmapped tiles read as zero
+/// -- so the status reports every access as fully mapped (see "W4 tiled
+/// resources" in feme/docs/WARPRoadmap.md).
+bool raiseResidencyFeedback(Module &M) {
+  bool Changed = false;
+  for (Function &F : M.functions()) {
+    if (!F.isDeclaration() || !F.getName().starts_with("dx.op."))
+      continue;
+    auto *RetTy = dyn_cast<StructType>(F.getReturnType());
+    bool IsResRet = RetTy && RetTy->hasName() &&
+                    RetTy->getName().starts_with("dx.types.ResRet") &&
+                    RetTy->getNumElements() == 5 &&
+                    RetTy->getElementType(4)->isIntegerTy(32);
+    for (User *U : llvm::make_early_inc_range(F.users())) {
+      auto *CI = dyn_cast<CallInst>(U);
+      if (!CI || CI->getCalledFunction() != &F || CI->arg_size() == 0)
+        continue;
+      if (getConstInt(CI->getArgOperand(0)) == 71 && CI->arg_size() == 2 &&
+          CI->getType()->isIntegerTy(1) &&
+          CI->getArgOperand(1)->getType()->isIntegerTy(32)) {
+        IRBuilder<> Builder(CI);
+        CI->replaceAllUsesWith(Builder.CreateICmpNE(
+            CI->getArgOperand(1), Builder.getInt32(0), CI->getName()));
+        CI->eraseFromParent();
+        Changed = true;
+        continue;
+      }
+      if (!IsResRet)
+        continue;
+      for (User *R : llvm::make_early_inc_range(CI->users())) {
+        auto *EV = dyn_cast<ExtractValueInst>(R);
+        if (!EV || EV->getNumIndices() != 1 || EV->getIndices()[0] != 4)
+          continue;
+        EV->replaceAllUsesWith(
+            ConstantInt::get(EV->getType(), FullyMappedStatus));
+        EV->eraseFromParent();
+        Changed = true;
+      }
+    }
+  }
+  return Changed;
+}
+
 /// Runs the resource-op raising phases in dependency order over \p M: handle
 /// creation first (so that the accesses below have a `target("dx.")` handle
 /// to consume), then the buffer accesses that consume those handles, then
@@ -2671,6 +2731,7 @@ bool raiseResourceOps(Module &M) {
     return Changed;
   };
 
+  Changed |= raiseResidencyFeedback(M);
   Changed |= forEachDXOpCall(216, [](CallInst &CI) { // AnnotateHandle
     // A handle bridged from either CreateHandleFromBinding (register-bound)
     // or CreateHandleFromHeap (bindless); each raiser recognizes its own

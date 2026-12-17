@@ -5806,7 +5806,11 @@ femeRTSelectMipLevels(const FemeRTImageDescriptor *Img, float ClampedLod) {
     return Plan;
   }
   float MaxLevel = (float)(Img->MipLevels - 1);
-  float L = __builtin_fmaxf(0.0f, __builtin_fminf(ClampedLod, MaxLevel));
+  // The view's minimum LOD (`FemeImageMinLodClampShift`, RuntimeABI.h).
+  float ViewMinLod = (float)(Img->Flags >> 16) * (1.0f / 256.0f);
+  float L = __builtin_fmaxf(__builtin_fmaxf(0.0f, ViewMinLod),
+                            __builtin_fminf(ClampedLod, MaxLevel));
+  L = __builtin_fminf(L, MaxLevel);
   float Floor = __builtin_floorf(L);
   Plan.Level0 = (uint32_t)Floor;
   Plan.Frac = L - Floor;

@@ -27,10 +27,9 @@ define float @comparison(float %u, float %v, float %reference) {
 
 ; CHECK-LABEL: define i32 @status(
 define i32 @status() {
-  ; CHECK-NOT: call float @llvm.dx.resource.samplecmplevelzero
-  ; CHECK: call %dx.types.ResRet.f32 @dx.op.sampleCmpLevelZero.f32
-  ; CHECK-NOT: call float @llvm.dx.resource.samplecmplevelzero
-  ; CHECK: ret i32
+  ; CHECK: call float @llvm.dx.resource.samplecmplevelzero
+  ; CHECK-NOT: @dx.op.sampleCmpLevelZero
+  ; CHECK: ret i32 1
   %t0 = call %dx.types.Handle @dx.op.createHandleFromHeap(i32 218, i32 0, i1 false, i1 false)
   %t = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %t0, %dx.types.ResourceProperties {i32 2, i32 1033})
   %s0 = call %dx.types.Handle @dx.op.createHandleFromHeap(i32 218, i32 0, i1 true, i1 false)
