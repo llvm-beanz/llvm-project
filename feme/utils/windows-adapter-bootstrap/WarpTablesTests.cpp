@@ -274,6 +274,54 @@ int main() {
                Device, Feature, &Count, nullptr) == E_NOTIMPL &&
            Count == 0;
   Valid &= Extended.pfnEnableExtendedFeature(Device, Feature, 0) == E_NOTIMPL;
+
+  // The DXGI 1.4 table, as stock WARP publishes it; the runtime may pass a
+  // newer, larger table.
+  struct alignas(void *) {
+    DXGI1_4_DDI_BASE_FUNCTIONS Funcs;
+    void *Newer;
+  } Dxgi;
+  std::memset(&Dxgi, 0xcd, sizeof(Dxgi));
+  const auto OriginalDxgi = Dxgi;
+  Valid &= feme::probe::fillWarpPrototypeTable(
+               D3D12DDI_TABLE_TYPE_DXGI, &Dxgi,
+               sizeof(DXGI1_4_DDI_BASE_FUNCTIONS) - 1, 0) == E_INVALIDARG &&
+           std::memcmp(&Dxgi, &OriginalDxgi, sizeof(Dxgi)) == 0;
+  Valid &= feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DXGI, &Dxgi,
+                                               sizeof(Dxgi), 0) == S_OK;
+  const auto &D = Dxgi.Funcs;
+  Valid &=
+      !D.pfnPresent && D.pfnGetGammaCaps && D.pfnSetDisplayMode &&
+      D.pfnSetResourcePriority && D.pfnQueryResourceResidency &&
+      D.pfnRotateResourceIdentities && D.pfnBlt && D.pfnResolveSharedResource &&
+      D.pfnBlt1 && D.pfnOfferResources && D.pfnReclaimResources &&
+      !D.pfnGetMultiplaneOverlayCaps && !D.pfnGetMultiplaneOverlayGroupCaps &&
+      !D.pfnReserved1 && !D.pfnPresentMultiplaneOverlay && !D.pfnReserved2 &&
+      !D.pfnCheckPresentDurationSupport && D.pfnPresent1 &&
+      D.pfnTrimResidencySet && !D.pfnCheckMultiplaneOverlayColorSpaceSupport &&
+      !D.pfnPresentMultiplaneOverlay1 && !Dxgi.Newer;
+  DXGI_DDI_RESIDENCY Status[2] = {DXGI_DDI_RESIDENCY_EVICTED_TO_DISK,
+                                  DXGI_DDI_RESIDENCY_EVICTED_TO_DISK};
+  DXGI_DDI_HRESOURCE Resources[2] = {};
+  DXGI_DDI_ARG_QUERYRESOURCERESIDENCY Residency{};
+  Residency.pResources = Resources;
+  Residency.pStatus = Status;
+  Residency.Resources = 2;
+  Valid &= D.pfnQueryResourceResidency(&Residency) == S_OK &&
+           Status[0] == DXGI_DDI_RESIDENCY_RESIDENT_IN_SHARED_MEMORY &&
+           Status[1] == DXGI_DDI_RESIDENCY_RESIDENT_IN_SHARED_MEMORY;
+  DXGI_GAMMA_CONTROL_CAPABILITIES Gamma{};
+  Gamma.NumGammaControlPoints = 999;
+  DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS GammaArgs{};
+  GammaArgs.pGammaCapabilities = &Gamma;
+  Valid &= D.pfnGetGammaCaps(&GammaArgs) == S_OK &&
+           !Gamma.ScaleAndOffsetSupported && Gamma.MaxConvertedValue == 1.0f &&
+           Gamma.MinConvertedValue == 0.0f &&
+           (Gamma.NumGammaControlPoints == 0 ||
+            (Gamma.NumGammaControlPoints == 256 &&
+             Gamma.ControlPointPositions[255] == 1.0f));
+  DXGI_DDI_ARG_BLT Blt{};
+  Valid &= D.pfnBlt(&Blt) == E_NOTIMPL;
   std::printf("WARP diagnostic table contracts: %s\n", Valid ? "PASS" : "FAIL");
   return Valid ? 0 : 1;
 }

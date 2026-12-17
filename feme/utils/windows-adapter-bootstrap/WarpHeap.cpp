@@ -4522,6 +4522,32 @@ HRESULT getWarpBufferAddress(WarpDeviceState *Owner, UINT64 Address,
   return Access.address(Address, Data, Size, UnorderedAccess);
 }
 
+HRESULT getWarpPresentAllocation(WarpDeviceState *Owner,
+                                 D3D12DDI_HRESOURCE Resource, UINT Subresource,
+                                 D3DKMT_HANDLE &Allocation) {
+  Allocation = 0;
+  bool Presentable = false;
+  if (!queryResource(Owner, Resource.pDrvPrivate,
+                     [&](const ResourceState &State) {
+                       const auto &Desc = State.Desc;
+                       auto *Heap = ownerHeap(State);
+                       bool Tiled = false;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+                       Tiled = State.Tiled != nullptr;
+#endif
+                       Presentable =
+                           Desc.ResourceType == D3D12DDI_RT_TEXTURE2D &&
+                           !Tiled && Desc.SampleDesc.Count == 1 &&
+                           Subresource < subresourceCount(Desc) && Heap &&
+                           Heap->Allocation && !State.Offset;
+                       if (Presentable)
+                         Allocation = Heap->Allocation;
+                     }) ||
+      !Presentable)
+    return E_INVALIDARG;
+  return S_OK;
+}
+
 // Translate a 0109 resource description to the legacy one the resource code
 // keeps, and its castable formats to a set. The runtime has validated the
 // castable list against the relaxed casting rules. Creation at a chosen

@@ -2,6 +2,7 @@
 # See https://llvm.org/LICENSE.txt for license information.
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+import ctypes
 import os
 
 import lit.formats
@@ -13,3 +14,32 @@ config.suffixes = [".test"]
 config.test_source_root = os.path.dirname(__file__)
 config.test_exec_root = config.test_source_root
 config.environment = dict(os.environ)
+
+# Presentation probes need a real window on a composed interactive desktop:
+# a user session (not session 0) whose input desktop this process can open,
+# with DWM composition on.
+def _interactive_desktop():
+    if os.name != "nt":
+        return False
+    try:
+        session = ctypes.c_ulong()
+        if not ctypes.windll.kernel32.ProcessIdToSessionId(
+            ctypes.windll.kernel32.GetCurrentProcessId(), ctypes.byref(session)
+        ) or session.value == 0:
+            return False
+        desktop = ctypes.windll.user32.OpenInputDesktop(0, False, 0x0001)
+        if not desktop:
+            return False
+        ctypes.windll.user32.CloseDesktop(desktop)
+        composed = ctypes.c_int()
+        return (
+            ctypes.windll.dwmapi.DwmIsCompositionEnabled(ctypes.byref(composed))
+            == 0
+            and bool(composed.value)
+        )
+    except (AttributeError, OSError):
+        return False
+
+
+if _interactive_desktop():
+    config.available_features.add("interactive-desktop")

@@ -3716,6 +3716,44 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Lists.pfnCopyTextureRegion(List, &CopyPlacement, PlacedCopy, 0, 0, 0,
                                &CopyPlacement, PlacedCopy, &CopyBox);
     Good &= LastError == E_INVALIDARG;
+    // Present blits copy unscaled, unrotated rectangles; FeMe refuses the
+    // other forms, and an empty rectangle records nothing.
+    const struct {
+      UINT DstRight, SrcRight;
+      UINT Flags;
+      DXGI_DDI_MODE_ROTATION Rotate;
+      HRESULT Expected;
+    } BltCases[] = {
+        {4, 1, 0, DXGI_DDI_MODE_ROTATION_IDENTITY, E_INVALIDARG},
+        {4, 4, 1, DXGI_DDI_MODE_ROTATION_IDENTITY, E_NOTIMPL},
+        {8, 4, 4, DXGI_DDI_MODE_ROTATION_IDENTITY, E_NOTIMPL},
+        {4, 4, 0, DXGI_DDI_MODE_ROTATION_ROTATE90, E_NOTIMPL},
+        {2, 2, 0, DXGI_DDI_MODE_ROTATION_IDENTITY, S_OK},
+        {4, 4, 0, DXGI_DDI_MODE_ROTATION_UNSPECIFIED, E_INVALIDARG}};
+    for (const auto &Case : BltCases) {
+      D3D12DDIARG_BLT Blt{};
+      Blt.DstLeft = 2;
+      Blt.DstRight = Case.DstRight;
+      Blt.SrcLeft = 2;
+      Blt.SrcRight = Case.SrcRight;
+      Blt.SrcBottom = Blt.DstBottom = 4;
+      Blt.Flags.Value = Case.Flags;
+      Blt.Rotate = Case.Rotate;
+      LastError = S_OK;
+      Lists.pfnBlt(List, &Blt);
+      Good &= LastError == Case.Expected;
+    }
+    LastError = S_OK;
+    Lists.pfnBlt(List, nullptr);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    D3D12DDIARG_PRESENT_0001 PresentArgs{};
+    PresentArgs.Flags.Blt = 1;
+    D3D12DDI_PRESENT_0051 PresentOut{};
+    D3D12DDI_PRESENT_CONTEXTS_0051 PresentContexts{};
+    Lists.pfnPresent(List, {}, &PresentArgs, &PresentOut, &PresentContexts,
+                     nullptr);
+    Good &= LastError == E_INVALIDARG && PresentOut.BackBufferMultiplicity == 1;
     LastError = S_OK;
     VertexViews[31].BufferLocation = 1;
     Lists.pfnIASetVertexBuffers(List, 0, 32, VertexViews);

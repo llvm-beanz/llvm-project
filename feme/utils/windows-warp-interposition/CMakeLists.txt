@@ -475,6 +475,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsMeshProbe.cpp
   ../windows-adapter-probe/WarpGraphicsFeedbackProbe.cpp
   ../windows-adapter-probe/WarpGraphicsBarrierProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsPresentProbe.cpp
   ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
   ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
   ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
@@ -488,7 +489,8 @@ target_include_directories(warp-prototype-harness PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
 set_target_properties(warp-prototype-harness PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${WARP_PROTOTYPE_OUTPUT_DIR}")
-target_link_libraries(warp-prototype-harness PRIVATE d3d12 dxgi d3dcompiler)
+target_link_libraries(warp-prototype-harness PRIVATE d3d12 dxgi d3dcompiler
+  dwmapi)
 add_dependencies(warp-prototype-harness warp-prototype-shim)
 target_compile_options(warp-prototype-shim PRIVATE /W4 /WX /wd4201 /UNDEBUG)
 target_compile_options(warp-prototype-harness PRIVATE /W4 /WX /wd4201 /UNDEBUG)
@@ -577,6 +579,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsMeshProbe.cpp
     ../windows-adapter-probe/WarpGraphicsFeedbackProbe.cpp
     ../windows-adapter-probe/WarpGraphicsBarrierProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsPresentProbe.cpp
     ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
     ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
     ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
@@ -590,7 +593,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
-  target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
+  target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler
+    dwmapi)
   if(FEME_WARP_COMPILER_SERVICE)
     target_compile_definitions(warp-compiler-shim PRIVATE
       FEME_BOOTSTRAP_WARP_COMPILER_SERVICE=1)
@@ -1838,6 +1842,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${barrier_mode}_source GraphicsEnhancedBarriers.hlsl)
       set(graphics_pipeline_${barrier_mode}_entries FillCS ReadCS StepCS)
     endforeach()
+    # The presentation modes check group A of the W6 acceptance list in a real
+    # window on the interactive desktop.
+    set(graphics_present_modes present-flip present-resize present-blt
+      present-queries)
+    foreach(present_mode IN LISTS graphics_present_modes)
+      set(graphics_pipeline_${present_mode}_source GraphicsPresent.hlsl)
+      set(graphics_pipeline_${present_mode}_entries TriVS TriPS)
+    endforeach()
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)
@@ -1858,7 +1870,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         ${graphics_shader_model_modes} ${graphics_sm65_modes}
         ${graphics_raster_feature_modes} ${graphics_tiled_modes}
         ${graphics_mesh_modes} ${graphics_feedback_modes}
-        ${graphics_barrier_modes})
+        ${graphics_barrier_modes} ${graphics_present_modes})
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")
@@ -1941,6 +1953,15 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
               --required "Graphics pipeline mesh-admission PASS"
               "$<TARGET_FILE:warp-compiler-harness>" --graphics-pipeline
               mesh-admission "${prefix}")
+          continue()
+        endif()
+        if(pipeline_mode IN_LIST graphics_present_modes)
+          # Each case waits for DWM to compose its frames into the window.
+          feme_add_probe_test(
+            NAME os-routed-warp-compiler-${owner}-graphics-${pipeline_mode}
+            TIMEOUT 120 REQUIRES interactive-desktop
+            COMMAND warp-compiler-harness "--${mode}graphics-pipeline"
+              ${pipeline_mode} "${prefix}")
           continue()
         endif()
         feme_add_probe_test(

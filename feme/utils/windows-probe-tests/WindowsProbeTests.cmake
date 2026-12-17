@@ -30,7 +30,7 @@ function(feme_initialize_probe_tests)
 endfunction()
 
 function(feme_add_probe_test)
-  cmake_parse_arguments(TEST "WILL_FAIL" "NAME;TIMEOUT" "COMMAND" ${ARGN})
+  cmake_parse_arguments(TEST "WILL_FAIL" "NAME;TIMEOUT;REQUIRES" "COMMAND" ${ARGN})
   if(NOT TEST_NAME OR NOT TEST_COMMAND OR TEST_UNPARSED_ARGUMENTS OR
      TEST_KEYWORDS_MISSING_VALUES)
     message(FATAL_ERROR "Expected NAME and COMMAND for a Windows probe LIT test.")
@@ -74,7 +74,11 @@ function(feme_add_probe_test)
       set_property(DIRECTORY PROPERTY "FEME_PROBE_TIMEOUT_${TEST_TIMEOUT}" TRUE)
     endif()
   endif()
+  set(requires "")
+  if(TEST_REQUIRES)
+    set(requires "# REQUIRES: ${TEST_REQUIRES}\n")
+  endif()
   file(GENERATE
     OUTPUT "${test_dir}/${TEST_NAME}.test"
-    CONTENT "${run}\n")
+    CONTENT "${requires}${run}\n")
 endfunction()

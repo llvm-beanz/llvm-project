@@ -3644,6 +3644,13 @@ chains directly or must present by sharing/copying completed frames to a
 display adapter. Off-screen-only operation is a supported mode, not a
 substitute for resolving the product's presentation path.
 
+W6 resolved the path for the app-local WARP replacement: the driver takes
+part in DXGI swap chains directly. Back buffers are ordinary resources
+with their own kernel allocations, and the command-list `Present` DDI
+hands the back buffer's allocation to the kernel present callback on the
+queue's context, with no copy. See the W6 presentation section of the
+roadmap.
+
 Cross-adapter presentation introduces shared-resource handles, synchronization
 with another adapter, format/modifier compatibility, and ownership transitions.
 It must be designed against the actual WDDM/DDI contract. A CPU copy into a

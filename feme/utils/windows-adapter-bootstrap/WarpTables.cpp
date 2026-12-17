@@ -185,6 +185,59 @@ QUEUE_ENTRY(pfnSignalFence)
 QUEUE_ENTRY(pfnWaitForFence)
 #undef QUEUE_ENTRY
 
+#define DXGI_ENTRY(Slot)                                                       \
+  struct Slot##DxgiEntry {                                                     \
+    static constexpr const char *Name = "DXGI " #Slot;                         \
+  };
+DXGI_ENTRY(pfnSetDisplayMode)
+DXGI_ENTRY(pfnRotateResourceIdentities)
+DXGI_ENTRY(pfnBlt)
+DXGI_ENTRY(pfnResolveSharedResource)
+DXGI_ENTRY(pfnBlt1)
+DXGI_ENTRY(pfnOfferResources)
+DXGI_ENTRY(pfnReclaimResources)
+DXGI_ENTRY(pfnPresent1)
+#undef DXGI_ENTRY
+
+// Gamma control follows the desktop device's capability, like stock WARP.
+HRESULT APIENTRY dxgiGammaCaps(DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS *Args) {
+  if (!Args || !Args->pGammaCapabilities)
+    return E_INVALIDARG;
+  auto &Caps = *Args->pGammaCapabilities;
+  Caps.ScaleAndOffsetSupported = FALSE;
+  Caps.MaxConvertedValue = 1.0f;
+  Caps.MinConvertedValue = 0.0f;
+  Caps.NumGammaControlPoints = 0;
+  HDC Desktop = GetDC(nullptr);
+  if (Desktop && (GetDeviceCaps(Desktop, COLORMGMTCAPS) & CM_GAMMA_RAMP)) {
+    Caps.NumGammaControlPoints = 256;
+    for (UINT I = 0; I < Caps.NumGammaControlPoints; ++I)
+      Caps.ControlPointPositions[I] = float(I) / 255.0f;
+  }
+  if (Desktop)
+    ReleaseDC(nullptr, Desktop);
+  return S_OK;
+}
+
+// Priorities only steer eviction, and every FeMe allocation is system memory
+// that stays resident.
+HRESULT APIENTRY dxgiResourcePriority(DXGI_DDI_ARG_SETRESOURCEPRIORITY *Args) {
+  return Args ? S_OK : E_INVALIDARG;
+}
+
+HRESULT APIENTRY
+dxgiResourceResidency(DXGI_DDI_ARG_QUERYRESOURCERESIDENCY *Args) {
+  if (!Args || (Args->Resources && !Args->pStatus))
+    return E_INVALIDARG;
+  for (SIZE_T I = 0; I < Args->Resources; ++I)
+    Args->pStatus[I] = DXGI_DDI_RESIDENCY_RESIDENT_IN_SHARED_MEMORY;
+  return S_OK;
+}
+
+HRESULT APIENTRY dxgiTrimResidencySet(DXGI_DDI_ARG_TRIMRESIDENCYSET *Args) {
+  return Args ? S_OK : E_INVALIDARG;
+}
+
 void APIENTRY queryNodeMap(D3D12DDI_HDEVICE Device, UINT Count, UINT *Map) {
   if (!Map || Count != 1) {
     reportError(Device, E_INVALIDARG);
@@ -2537,6 +2590,15 @@ DXGI_FORMAT videoPlaneFamily(DXGI_FORMAT Format, UINT Plane) {
   }
 }
 
+// The runtime admits an sRGB render-target view of a swap chain's UNORM back
+// buffer, because flip-model buffers cannot themselves be sRGB.
+bool srgbBackBufferView(DXGI_FORMAT Resource, DXGI_FORMAT View) {
+  return (Resource == DXGI_FORMAT_R8G8B8A8_UNORM &&
+          View == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) ||
+         (Resource == DXGI_FORMAT_B8G8R8A8_UNORM &&
+          View == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
+}
+
 // Render-target views snapshot one tightly pitched subresource row range: a
 // buffer element range or the first selected slice of a 1D, 2D or 3D
 // texture. Draws write that slice; clears write every slice in the view. The
@@ -2620,7 +2682,8 @@ HRESULT renderTargetSlot(feme::probe::WarpDeviceState *Owner,
                  Format == DXGI_FORMAT_R16G16_UINT)
           : !Plane && (feme::probe::warpTextureViewFormatCompatible(
                            Resource.Format, Format) ||
-                       feme::probe::warpCastableTo(Castable, Format));
+                       feme::probe::warpCastableTo(Castable, Format) ||
+                       srgbBackBufferView(Resource.Format, Format));
   if (Resource.ResourceType != ResourceType || Mip >= Resource.MipLevels ||
       !Compatible)
     return E_INVALIDARG;
@@ -9417,6 +9480,104 @@ void submitTileMapping(CommandQueue *State,
     failQueue(State, Result);
 }
 
+// The runtime presents a swap-chain buffer through the queue's kernel
+// context. Every single-sample 2D texture is one linear KM allocation that the
+// kernel presents in place, so like stock WARP on its software GPU a present
+// adds no list work: the context's GPU wait for the queue worker, queued by
+// each execution, orders the kernel present after the work executed before
+// it. D3D12 sends only Blt presents. Redirected (DWM) presents into a
+// destination need the KMD's present handshake, which FeMe does not implement.
+void APIENTRY presentList(D3D12DDI_HCOMMANDLIST List,
+                          D3D12DDI_HCOMMANDQUEUE Queue,
+                          const D3D12DDIARG_PRESENT_0001 *Args,
+                          D3D12DDI_PRESENT_0051 *Out,
+                          D3D12DDI_PRESENT_CONTEXTS_0051 *Contexts,
+                          D3D12DDI_PRESENT_HWQUEUES_0051 *Queues) {
+  if (Out)
+    *Out = {};
+  auto *State = lookupCommandList(List);
+  auto *Target = lookupCommandQueue(Queue);
+  if (!State) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  HRESULT Result = E_INVALIDARG;
+  if (Contexts) {
+    *Contexts = {};
+    if (Target)
+      Contexts->hContext = Target->Context;
+  }
+  if (Queues)
+    *Queues = {};
+  if (Target && Target->Owner == State->Owner && Out && Args && Contexts &&
+      (Args->phSurfacesToPresent || !Args->SurfacesToPresent)) {
+    if (Args->hDstResource.pDrvPrivate)
+      Result = E_NOTIMPL;
+    else if (Args->Flags.Blt && !Args->Flags.Flip)
+      Result = S_OK;
+    for (UINT I = 0; I < Args->SurfacesToPresent && SUCCEEDED(Result); ++I)
+      Result = feme::probe::getWarpPresentAllocation(
+          State->Owner, Args->phSurfacesToPresent[I].hSurface,
+          Args->phSurfacesToPresent[I].SubResourceIndex,
+          Out->BroadcastSrcAllocation[0]);
+  }
+  if (Out)
+    Out->BackBufferMultiplicity = 1;
+  if (FAILED(Result))
+    reportRecordingError(State, Result);
+}
+
+UINT APIENTRY presentDataSize(D3D12DDI_HDEVICE,
+                              const D3D12DDIARG_PRESENT_0001 *) {
+  return 0;
+}
+
+// A present blit into a resource. FeMe records the unscaled, unrotated case
+// as a texture copy between copy-compatible formats; resolves, format
+// conversion, stretching and rotation are refused through the list error.
+void APIENTRY bltList(D3D12DDI_HCOMMANDLIST List, const D3D12DDIARG_BLT *Args) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  HRESULT Result = E_INVALIDARG;
+  RecordedCommand *Copy = nullptr;
+  if (Args && Args->DstLeft <= Args->DstRight &&
+      Args->DstTop <= Args->DstBottom && Args->SrcLeft <= Args->SrcRight &&
+      Args->SrcTop <= Args->SrcBottom && Args->SrcRight <= LONG_MAX &&
+      Args->SrcBottom <= LONG_MAX) {
+    UINT Width = Args->SrcRight - Args->SrcLeft;
+    UINT Height = Args->SrcBottom - Args->SrcTop;
+    if (Args->Flags.Resolve ||
+        (Args->Rotate != DXGI_DDI_MODE_ROTATION_UNSPECIFIED &&
+         Args->Rotate != DXGI_DDI_MODE_ROTATION_IDENTITY) ||
+        Width != Args->DstRight - Args->DstLeft ||
+        Height != Args->DstBottom - Args->DstTop)
+      Result = E_NOTIMPL;
+    else if (!Width || !Height)
+      Result = S_OK;
+    else {
+      D3D12DDIARG_BUFFER_PLACEMENT Dst{}, Src{};
+      Dst.BaseAddress.UMD = {Args->hDstResource, Args->DstSubresource};
+      Src.BaseAddress.UMD = {Args->hSrcResource, Args->SrcSubresource};
+      const D3D12DDIARG_PLACED_RESOURCE Layout{D3D12DDI_RL_SELECT_SUBRESOURCE,
+                                               nullptr};
+      const D3D12DDI_BOX Box{LONG(Args->SrcLeft),  LONG(Args->SrcTop),    0,
+                             LONG(Args->SrcRight), LONG(Args->SrcBottom), 1};
+      feme::probe::WarpBufferAccess Access(State->Owner);
+      Result = prepareTextureCopy(Access, Dst, Layout, Args->DstLeft,
+                                  Args->DstTop, 0, Src, Layout, &Box, Copy);
+    }
+  }
+  if (FAILED(Result)) {
+    if (Copy) {
+      RecordedCommand *Last = Copy;
+      clearCommands(Copy, Last);
+    }
+    reportRecordingError(State, Result);
+  } else if (Copy)
+    State->append(Copy);
+}
+
 void APIENTRY updateTileMappings(
     D3D12DDI_HCOMMANDQUEUE Queue, D3D12DDI_HRESOURCE Resource, UINT RegionCount,
     const D3D12DDI_TILED_RESOURCE_COORDINATE *Coordinates,
@@ -9817,6 +9978,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnCalcPrivateQueryHeapSize = queryHeapSize;
     Table.pfnCreateQueryHeap = createQueryHeap;
     Table.pfnDestroyQueryHeap = destroyQueryHeap;
+    Table.pfnGetPresentPrivateDriverDataSize = presentDataSize;
 #endif
     return publish(Destination, Size, Table, 0);
   }
@@ -9913,6 +10075,8 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnResolveQueryData = resolveQueries;
     Table.pfnWriteBufferImmediate = writeBufferImmediate;
     Table.pfnExecuteBundle = executeBundle;
+    Table.pfnPresent = presentList;
+    Table.pfnBlt = bltList;
 #define WARP_REFUSED_LIST_WORK(Name)                                           \
   Table.Name = RefusedListWork<decltype(Table.Name), Name##ListEntry>::call;
 #define WARP_REFUSED_LIST_WORK_ENTRIES                                         \
@@ -9992,6 +10156,32 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
 #undef WARP_REFUSED_LIST_WORK
 #endif
     return publish(Destination, Size, Table, 2);
+  }
+  case D3D12DDI_TABLE_TYPE_DXGI: {
+    // Stock publishes the DXGI 1.4 base table; its present, multiplane
+    // overlay and present-duration entries stay null. The inbox D3D12 runtime
+    // presents through the command list and does not query this table.
+    if (!Destination || Size < sizeof(DXGI1_4_DDI_BASE_FUNCTIONS))
+      return E_INVALIDARG;
+    DXGI1_4_DDI_BASE_FUNCTIONS Table{};
+    Table.pfnGetGammaCaps = dxgiGammaCaps;
+    Table.pfnSetResourcePriority = dxgiResourcePriority;
+    Table.pfnQueryResourceResidency = dxgiResourceResidency;
+    Table.pfnTrimResidencySet = dxgiTrimResidencySet;
+#define DXGI_UNSUPPORTED(Slot)                                                 \
+  Table.Slot = UnsupportedDDI<decltype(Table.Slot), Slot##DxgiEntry>::call;
+    DXGI_UNSUPPORTED(pfnSetDisplayMode)
+    DXGI_UNSUPPORTED(pfnRotateResourceIdentities)
+    DXGI_UNSUPPORTED(pfnBlt)
+    DXGI_UNSUPPORTED(pfnResolveSharedResource)
+    DXGI_UNSUPPORTED(pfnBlt1)
+    DXGI_UNSUPPORTED(pfnOfferResources)
+    DXGI_UNSUPPORTED(pfnReclaimResources)
+    DXGI_UNSUPPORTED(pfnPresent1)
+#undef DXGI_UNSUPPORTED
+    std::memset(Destination, 0, Size);
+    std::memcpy(Destination, &Table, sizeof(Table));
+    return S_OK;
   }
   case D3D12DDI_TABLE_TYPE_0096_EXTENDED_FEATURES: {
     D3D12DDI_EXTENDED_FEATURES_FUNCS_0096 Table{

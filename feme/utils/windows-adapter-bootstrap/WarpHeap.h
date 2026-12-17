@@ -266,6 +266,12 @@ HRESULT getWarpBufferRange(WarpDeviceState *Owner, D3D12DDI_HRESOURCE Resource,
 HRESULT getWarpBufferAddress(WarpDeviceState *Owner, UINT64 Address,
                              void *&Data, UINT64 &Size,
                              bool UnorderedAccess = false);
+/// The KM allocation the runtime presents for a single-sample 2D texture
+/// subresource. Every such texture is one linear KM allocation, so the
+/// kernel presents it in place, like stock WARP on its software GPU.
+HRESULT getWarpPresentAllocation(WarpDeviceState *Owner,
+                                 D3D12DDI_HRESOURCE Resource, UINT Subresource,
+                                 D3DKMT_HANDLE &Allocation);
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 /// Validate a CopyTiles command when it is recorded.
 HRESULT validateWarpTileCopy(WarpDeviceState *Owner,

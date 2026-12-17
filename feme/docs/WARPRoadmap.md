@@ -515,7 +515,7 @@ exceptions.
 | ~~W3 — Conventional graphics~~ | **Complete** | Closed 2026-12-16 against the [finite acceptance list](#w3-finite-acceptance-list-from-stock-warp) derived from stock WARP: PSOs with every stage, input assembly, rasterization, interpolation, depth/stencil, blending, logic ops, MSAA, geometry shaders, stream output, tessellation, graphics queries, predication, indirect draws, bundles, pipeline libraries, graphics caps and an off-screen corpus are Covered with owned and stock-reference controls. Advanced features (conservative rasterization, depth bounds, VRS, ROVs, tiled resources, sampler feedback) move to W4; SM 6.6 items to W6; feature level 11_1, DDI-gated options and formats, and the Vulkan corpus comparison to W7. |
 | ~~W4 — FL 12_2 advanced graphics/resources~~ | **Complete** | Closed 2026-12-17 against the [finite acceptance list](#w4-finite-acceptance-list-from-stock-warp) derived from stock WARP: DDI 0110, SM 6.5, depth bounds, conservative rasterization tier 3, ROVs, view instancing, VRS tier 1, tiled resources tier 3, mesh and amplification shaders, sampler feedback, the OPTIONS14 to 19 features, cross-driver MS sharing, the machine-readable gap report and an off-screen W4 corpus are Covered with owned and stock-reference controls. DXR moves to W5; SM 6.6 and later, enhanced barriers and work graphs to W6; feature level 12_2 reporting, the non-W4 options and bit-exact sloped depth to W7. VRS tier 2, per-primitive shading rate and 40-bit resource addresses are stock limitations that FeMe matches. |
 | W5 — DXR 1.1 | **Open** | Portable acceleration-structure planning exists; no BVH/ray execution, DXR objects, or ray conformance evidence. |
-| W6 — Presentation and modern options | **In progress** | Opened 2026-12-17 against the [finite acceptance list](#w6-finite-acceptance-list-from-stock-warp) derived from stock WARP: presentation, enhanced barriers and shader models 6.6 to 6.8. Work graphs follow W5 (W6-D2). |
+| W6 — Presentation and modern options | **In progress** | Opened 2026-12-17 against the [finite acceptance list](#w6-finite-acceptance-list-from-stock-warp) derived from stock WARP: presentation, enhanced barriers and shader models 6.6 to 6.8. Work graphs follow W5 (W6-D2). Slice 1 covers [enhanced barriers](#w6-enhanced-barriers) and slice 2 [windowed presentation](#w6-presentation). |
 | W7 — Product/conformance evidence | **Open** | No complete capability profile, applicable Direct3D conformance result, or release evidence. |
 
 Shared extractions WS0-WS3 (image mechanics, task execution, and regression
@@ -7689,12 +7689,12 @@ is the highest DDI the runtime negotiates (W4 DDI findings).
 
 | ID | Stock WARP behavior (citation) | Status |
 |---|---|---|
-| A1 | DXGI table (`D3D12DDI_TABLE_TYPE_DXGI`): stock fills `DXGI1_4_DDI_BASE_FUNCTIONS` (Adapter.cpp:979-988); FeMe refuses the table type | Gap |
-| A2 | Command-list `Present` (0051) on direct queues (CommandList.cpp:1140-1260): the present copy is queued with the list's work and the runtime's present callback data is filled | Gap |
-| A3 | Command-list `Blt` (DeviceFunctions.cpp:2195-2304): a resource blit with copy-state transitions | Gap |
-| A4 | `GetPresentPrivateDriverDataSize` returns 0 outside host-managed presentation (Device.cpp:9643-9651) | Gap |
-| A5 | Swap-chain back buffers: flip-model (FLIP_DISCARD, FLIP_SEQUENTIAL) and bitblt-model swap chains in the display formats stock reports (R8G8B8A8_UNORM with SRGB views, B8G8R8A8_UNORM, R10G10B10A2_UNORM, R16G16B16A16_FLOAT), `ResizeBuffers`, and the present-related format support bits | Gap |
-| A6 | Windowed presentation end to end: a windowed program draws and presents frames on the WARP adapter and the window shows them | Gap |
+| A1 | DXGI table (`D3D12DDI_TABLE_TYPE_DXGI`): stock fills `DXGI1_4_DDI_BASE_FUNCTIONS` (Adapter.cpp:979-988); FeMe refuses the table type | Covered (slice 2, [W6 presentation](#w6-presentation)): FeMe fills the table with stock's null and non-null entries; gamma caps, residency, priority and residency trim answer like stock and the others refuse. The inbox D3D12 runtime never asks for the table, so only `warp-table-contract` (`feme-warp-table-tests`) reaches it |
+| A2 | Command-list `Present` (0051) on direct queues (CommandList.cpp:1140-1260): the present copy is queued with the list's work and the runtime's present callback data is filled | Covered (slice 2): `os-routed-warp-compiler-{owned,reference}-graphics-present-{flip,resize,blt,queries}`; refusals in `feme-warp-compiler-test --ddi` |
+| A3 | Command-list `Blt` (DeviceFunctions.cpp:2195-2304): a resource blit with copy-state transitions | Covered (slice 2) for unscaled, unrotated copies between copy-compatible formats; resolves, stretching and rotation refuse. The inbox runtime never calls it, so only `feme-warp-compiler-test --ddi` reaches it |
+| A4 | `GetPresentPrivateDriverDataSize` returns 0 outside host-managed presentation (Device.cpp:9643-9651) | Covered (slice 2): FeMe returns 0; every present test reaches it |
+| A5 | Swap-chain back buffers: flip-model (FLIP_DISCARD, FLIP_SEQUENTIAL) and bitblt-model swap chains in the display formats stock reports (R8G8B8A8_UNORM with SRGB views, B8G8R8A8_UNORM, R10G10B10A2_UNORM, R16G16B16A16_FLOAT), `ResizeBuffers`, and the present-related format support bits | Covered (slice 2): `os-routed-warp-compiler-{owned,reference}-graphics-present-{flip,resize,blt}`; format support in `-graphics-caps`. D3D12 refuses bitblt-model chains before the driver, on both drivers |
+| A6 | Windowed presentation end to end: a windowed program draws and presents frames on the WARP adapter and the window shows them | Covered (slice 2): `os-routed-warp-compiler-{owned,reference}-graphics-present-{flip,resize,blt,queries}` check every frame in a readback and in the window |
 | B1 | `EnhancedBarriersSupported` 1 (Adapter.cpp:3788-3797) | Covered (slice 1). FeMe reports 1, as stock does (`-graphics-ddi-caps`) |
 | B2 | Command-list `Barrier` (0094): global, texture and buffer barrier groups with sync, access and layout transitions, subresource ranges and the discard flag (CommandList.cpp:3151-3164) | Covered (slice 1, [W6 enhanced barriers](#w6-enhanced-barriers)): `-graphics-enhanced-barriers` and the `testWarpEnhancedBarrierHistory` heap unit test |
 | B3 | Layout-based creation: committed, placed and reserved resources with an initial layout through the 0109 descriptor, mixed with legacy barriers | Covered (slice 1): `-graphics-enhanced-layouts` |
@@ -7815,6 +7815,111 @@ Results: the five owned/reference twin pairs pass; the package filter
 241/241; the full package lit passes 11304/11309 with only the known
 private-ordinal/public-exports/reference-forwarding failures and the two
 stride-2048 load timeouts.
+
+### W6 presentation
+
+W6 slice 2 closes rows A1 to A6 of the
+[W6 finite acceptance list](#w6-finite-acceptance-list-from-stock-warp):
+an ordinary windowed D3D12 program with a DXGI swap chain on the WARP
+adapter runs on FeMe's app-local `d3d10warp.dll`.
+
+**Runtime behavior.** Measured on the inbox runtime at DDI 0110, with the
+same results on stock WARP and FeMe:
+
+- The runtime never asks for the DXGI table (type 3) and never calls the
+  command-list `Blt` on a D3D12 device. This holds for flip-discard and
+  flip-sequential chains, `ResizeBuffers`, `Present1` with dirty rects,
+  `SetSourceSize`, `SCALING_NONE`, composition chains, frame-latency
+  waitable objects and tearing presents. Every present arrives as the
+  command-list `Present` (0051) on the direct queue's list, with
+  `pfnPresentCb` left for the driver to call.
+- Back buffers are ordinary 0109 creations (render target and shader
+  resource flags, no primary or shared flag); the runtime then asks for
+  SRGB render-target views of the UNORM back buffers.
+- The runtime ignores `BroadcastSrcAllocation` in the present arguments:
+  zeroing it changed nothing.
+- D3D12 refuses the bitblt-model effects (`DISCARD`, `SEQUENTIAL`) with
+  `DXGI_ERROR_INVALID_CALL` before reaching the driver. The WARP adapter
+  has no outputs, so `SetFullscreenState(TRUE)` returns
+  `DXGI_ERROR_NOT_CURRENTLY_AVAILABLE` and `GetContainingOutput` returns
+  `DXGI_ERROR_UNSUPPORTED`. `GetFrameStatistics` returns
+  `DXGI_ERROR_FRAME_STATISTICS_DISJOINT`. `ResizeBuffers` keeps the
+  chain's colour space.
+
+**Design.**
+
+- `pfnPresent` (A2) fills `D3D12DDI_PRESENT_0051` from the back buffer's
+  own kernel allocation (`getWarpPresentAllocation` in the heap) and calls
+  `pfnPresentCb` on the queue's kernel context. The present is in place
+  and adds no list work: `ExecuteCommandLists` already queues a GPU wait
+  on the queue's completion fence, so the kernel present follows earlier
+  queue work. Redirected presents (a destination resource) refuse with
+  E_NOTIMPL, and a flip flag without a blit refuses with E_INVALIDARG.
+- `GetPresentPrivateDriverDataSize` returns 0 (A4).
+- The DXGI 1.4 table (A1) keeps stock's null entries (the DXGI `Present`,
+  multiplane-overlay and duration entries). Gamma caps, resource
+  priority, residency queries and residency trim answer as stock does;
+  display mode, rotation, the two blits, shared-resource resolve,
+  offer/reclaim and `Present1` refuse with E_NOTIMPL.
+- The command-list `Blt` (A3) records an unscaled, unrotated copy between
+  copy-compatible formats through the texture-copy path. Resolves,
+  stretching and rotation refuse with E_NOTIMPL, inverted rectangles with
+  E_INVALIDARG, and empty rectangles are no-ops. It is published on
+  direct lists only.
+- Back buffers (A5) use the ordinary resource path. SRGB render-target
+  views of UNORM back buffers are admitted as a view-format
+  compatibility, so flip chains render in R8G8B8A8_UNORM (with SRGB
+  views), B8G8R8A8_UNORM, R10G10B10A2_UNORM and R16G16B16A16_FLOAT.
+
+**Tests.** The `-graphics-present-*` twins create a real window. Each
+frame clears the current back buffer and draws a triangle with a
+per-frame palette, copies the back buffer to a readback buffer, presents,
+calls `DwmFlush`, captures the window's client area with `PrintWindow`
+and checks both images texel by texel against the analytic frame
+(triangle or clear colour, skipping texels on the triangle's edges, with
+SRGB encoding where the view needs it, and the compositor's SRGB
+encoding of linear float back buffers in the window). Lit runs these tests only with the `interactive-desktop`
+feature (an interactive session with an input desktop and DWM
+composition); without it they report UNSUPPORTED.
+
+- `-graphics-present-flip` (A2, A5, A6): both flip effects in the six
+  format and view combinations, four frames each.
+- `-graphics-present-resize` (A5): `ResizeBuffers` to new sizes, buffer
+  counts and formats, including the keep-current-size form, with frames
+  after each resize.
+- `-graphics-present-blt` (A5): the bitblt effects refuse on both
+  drivers; a flip-sequential chain on the same window then presents.
+- `-graphics-present-queries` (A6): an R16G16B16A16_FLOAT chain with a
+  frame-latency waitable object and tearing presents, fullscreen and
+  output queries, rotation, scRGB colour space, a composition chain, a
+  test present and the last present count.
+- `warp-table-contract` (`feme-warp-table-tests`, A1): table size, null
+  and non-null entries, gamma caps, residency answers and the refusing
+  blit.
+- `testWarpCompilerDDIs` (`feme-warp-compiler-test --ddi`, A2 and A3):
+  `Blt` copies, empty, inverted, stretched, rotated and resolve cases and
+  null arguments; `Present` refuses a null queue and reports a back
+  buffer multiplicity of 1.
+
+Deliberate breaks:
+
+- `pfnPresent` refusing every present failed all four owned modes
+  (`Present` returned `DXGI_ERROR_DEVICE_REMOVED`).
+- Refusing the SRGB back-buffer view failed the owned flip and resize
+  modes; blt and queries, which use no SRGB view, passed.
+- Zeroing `BroadcastSrcAllocation` and dropping the queue's wait on its
+  completion fence both still passed. The runtime ignores the first, and
+  DWM samples the shared back buffer after the work completes, so the
+  window capture cannot see the missing order. The wait stays, as the
+  kernel present contract requires.
+
+All breaks were reverted and the owned modes passed again.
+
+Results: the four owned/reference twin pairs pass; the package filter
+`admission|quota|dispatch|graphics|barrier|castable|enhanced|present`
+passes 249/249; the full package lit passes 11313/11318
+with only the known private-ordinal/public-exports/reference-forwarding
+failures and the two stride-2048 load timeouts.
 
 Root-signature lifecycle, pipeline admission, indirect signature admission
 and compute root binding check the live root registry. Shader creation and

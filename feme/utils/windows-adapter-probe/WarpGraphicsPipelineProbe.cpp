@@ -76,6 +76,9 @@ bool isGraphicsRasterFeaturesMode(const wchar_t *Mode);
 bool isGraphicsTiledMode(const wchar_t *Mode);
 bool isGraphicsMeshMode(const wchar_t *Mode);
 bool isGraphicsBarrierMode(const wchar_t *Mode);
+bool isGraphicsPresentMode(const wchar_t *Mode);
+HRESULT exerciseGraphicsPresent(ID3D12Device *Device, ID3D12CommandQueue *Queue,
+                                const wchar_t *Mode, const wchar_t *Prefix);
 HRESULT exerciseGraphicsBarrier(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                                 const wchar_t *Mode, const wchar_t *Prefix);
 bool isGraphicsFeedbackMode(const wchar_t *Mode);
@@ -1508,6 +1511,8 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
     Result = exerciseGraphicsFeedback(Device, Ctx.Queue.Get(), Mode, Prefix);
   else if (isGraphicsBarrierMode(Mode))
     Result = exerciseGraphicsBarrier(Device, Ctx.Queue.Get(), Mode, Prefix);
+  else if (isGraphicsPresentMode(Mode))
+    Result = exerciseGraphicsPresent(Device, Ctx.Queue.Get(), Mode, Prefix);
   else
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))
