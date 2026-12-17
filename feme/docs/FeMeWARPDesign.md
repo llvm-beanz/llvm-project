@@ -5600,13 +5600,19 @@ Deferred:
   shader stencil references; ALPHA_FACTOR blending; R9G9B9E5 and A4B4G4R4
   rendering; matching stock on options outside W4 from DDI revisions
   after 0072 (the DDI migration itself is W4, under W4-D1); and the
-  Vulkan-frontend comparison.
+  Vulkan-frontend comparison. Revised by W4: ALPHA_FACTOR blending and
+  A4B4G4R4 close with the DDI migration. W4 slice 3 reports feature level
+  11_1 for ROVs (W4-D3), which makes PS-specified stencil references and
+  R9G9B9E5 render targets public. Feature level 12_x reporting, the
+  options outside W4 and the Vulkan-frontend comparison stay W7.
 
 ### W4: Feature level 12_2 advanced graphics and resources
 
-W4 is in progress. Its scope is the
+W4 is complete as of 2026-12-17. Its scope is the
 [W4 finite acceptance list](WARPRoadmap.md#w4-finite-acceptance-list-from-stock-warp),
-derived from stock WARP. Three decisions shape it:
+derived from stock WARP. Every row is Covered or Deferred, with owned and
+stock-reference controls on the production service package. Three
+decisions shape it:
 - **W4-D1:** migrate the DDI from 0072 to 0110 as the first W4 slice.
   0110 is the version stock WARP negotiates with the inbox runtime, and
   it is the runtime's own DDI build. Stock exposes most W4 features only
@@ -5643,6 +5649,30 @@ per resource and maximum feature level 12_1.
   status: meets, stock limitation, or deferred to a named milestone
   (roadmap row H3).
 
+Result: `feme/docs/WARPW4GapReport.json` (row H3) and an off-screen W4
+corpus that matches stock exactly (row H4). FeMe reports DDI 0110, SM
+6.5, feature level 11_1, tiled resources tier 3, mesh shader tier 1,
+sampler feedback 1.0, VRS tier 1, conservative rasterization tier 3, ROVs
+and view instancing tier 1
+([W4 caps, gap report and close](WARPRoadmap.md#w4-caps-gap-report-and-close)).
+Where stock has a quirk, FeMe matches it behind WARP-only switches, and
+the Vulkan path is unchanged. Examples are coarse depth and stencil
+under VRS and inner coverage from the unclipped triangle. FeMe does not
+copy stock's view-instancing replay leak, which is a stock bug.
+Deferred:
+- W5: DXR and `RayQuery` (B4, H2).
+- W6: SM 6.6 64-bit atomics and mesh derivatives (B9, B10); executing
+  A12 sampler flags at SM 6.7; relaxed casting with enhanced barriers
+  (G7); enhanced barriers and work graphs (G10).
+- W7: feature level 12_2 reporting (H1); stock's values for the options
+  outside W4 (G10); bit-exact sloped per-sample depth (plane equation
+  rather than barycentric interpolation); a guard band, if the inbox
+  WARP adopts the source's; and tiled decoded storage for feedback
+  resolves.
+- Stock does not support, and FeMe matches: VRS tier 2 (C5), per-primitive
+  shading rate (E7), 40 address bits per resource (G5), and tiled
+  resources tiers 4 and 5 (D1).
+
 ### W5: DXR 1.1 and feature level 12_2 closure
 
 - Implement acceleration-structure prebuild queries, build/update, compaction,
@@ -5658,6 +5688,9 @@ per resource and maximum feature level 12_1.
 ### W6: Modern options, presentation, and compatibility
 
 - Implement enhanced barriers on the shared dependency model.
+- Close the W4 deferrals: 64-bit atomics (B9) and mesh derivatives (B10)
+  with SM 6.6, executing A12 sampler flags at SM 6.7, relaxed format
+  casting with enhanced barriers (G7), and work graphs (G10).
 - Implement the highest feasible post-6.5 shader model for the selected
   runtime/DDI and add Work Graphs, including the complete reported tier.
 - Add newly selected D3D12 option tiers through the same inventory-and-test
@@ -5682,6 +5715,11 @@ makes the full-feature product contract measurable rather than aspirational.
   support table, shader model, runtime/DDI requirement, and optional feature)
   against what is actually implemented, the same way roadmap V9 reconciles the
   Vulkan inventories.
+- Close the W4 deferrals: feature level 12_2 reporting (H1, W4-D3, which
+  also needs W5), stock's values for the options outside W4 (G10),
+  bit-exact sloped per-sample depth, tiled decoded storage for feedback
+  resolves, and a guard band if the inbox WARP adopts one. Regenerate
+  `WARPW4GapReport.json` against the conformance profile.
 - Record the result alongside the Vulkan measurement of record, so a
   regression in the shared `feme::graphics`/`feme::raytracing` core is
   visible from either API's side.

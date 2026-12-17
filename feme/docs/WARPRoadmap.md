@@ -398,7 +398,8 @@ The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
 The generated v204 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
-conformance. W2-W7 remain open.
+conformance. W2-W7 remained open at v204; W2, W3 and W4 have since closed,
+and W5-W7 remain open.
 The v204 main regression passes 4,570 `check-feme` tests, and the complete
 public run passes 8,091/8,091 cases. All 8,070 unique required inventory gates
 are registered and have exact full-run PASS records. Both suites run
@@ -512,7 +513,7 @@ exceptions.
 | ~~W1 — Device and headless compute~~ | **Complete** | Owned queues/lists/PSOs, grouped DXBC/DXIL dispatch, raw root buffers, copy/readback, monitored fences, pending teardown, exact exports and DXC/Vulkan coexistence; versioned internal capability inventory. |
 | ~~W2 — Binding, resources, synchronization~~ | **Complete** | Closed 2026-12-15 against the [finite acceptance list](#w2-finite-acceptance-list-from-stock-warp) derived from stock WARP: binding, resources/views/formats, bounded residency admission, synchronization, queries, predication and indirect dispatch are Covered with owned and stock-reference controls. DDI-gated items (a2, a7, R9G9B9E5/A4B4G4R4 typed UAVs) move to W6/W7; graphics, tiled and presentation items move to W3, W4 and W6. |
 | ~~W3 — Conventional graphics~~ | **Complete** | Closed 2026-12-16 against the [finite acceptance list](#w3-finite-acceptance-list-from-stock-warp) derived from stock WARP: PSOs with every stage, input assembly, rasterization, interpolation, depth/stencil, blending, logic ops, MSAA, geometry shaders, stream output, tessellation, graphics queries, predication, indirect draws, bundles, pipeline libraries, graphics caps and an off-screen corpus are Covered with owned and stock-reference controls. Advanced features (conservative rasterization, depth bounds, VRS, ROVs, tiled resources, sampler feedback) move to W4; SM 6.6 items to W6; feature level 11_1, DDI-gated options and formats, and the Vulkan corpus comparison to W7. |
-| W4 — FL 12_2 advanced graphics/resources | **In progress** | Opened 2026-12-17 against the [finite acceptance list](#w4-finite-acceptance-list-from-stock-warp) derived from stock WARP. Decisions: migrate the DDI from 0072 to 0110, the version stock negotiates (W4-D1); report SM 6.5 with all of 6.1 to 6.5 except the DXR ops (W4-D2); keep feature-level reporting in W7 (W4-D3). Slice 1 ([W4 DDI migration](#w4-ddi-migration)) negotiates DDI 0110 and closes group A except A4 (tile mappings, with D3); rows A8 to A13 track the work the runtime now advertises for every 0110 driver. |
+| ~~W4 — FL 12_2 advanced graphics/resources~~ | **Complete** | Closed 2026-12-17 against the [finite acceptance list](#w4-finite-acceptance-list-from-stock-warp) derived from stock WARP: DDI 0110, SM 6.5, depth bounds, conservative rasterization tier 3, ROVs, view instancing, VRS tier 1, tiled resources tier 3, mesh and amplification shaders, sampler feedback, the OPTIONS14 to 19 features, cross-driver MS sharing, the machine-readable gap report and an off-screen W4 corpus are Covered with owned and stock-reference controls. DXR moves to W5; SM 6.6 and later, enhanced barriers and work graphs to W6; feature level 12_2 reporting, the non-W4 options and bit-exact sloped depth to W7. VRS tier 2, per-primitive shading rate and 40-bit resource addresses are stock limitations that FeMe matches. |
 | W5 — DXR 1.1 | **Open** | Portable acceleration-structure planning exists; no BVH/ray execution, DXR objects, or ray conformance evidence. |
 | W6 — Presentation and modern options | **Open** | Portable enhanced-barrier and presentation contracts exist; no enhanced-barrier execution, DXGI presentation, or modern-profile implementation. |
 | W7 — Product/conformance evidence | **Open** | No complete capability profile, applicable Direct3D conformance result, or release evidence. |
@@ -531,7 +532,7 @@ not a device or runtime.
 | **~~W1: Device and headless compute~~** | Completed: owned headless objects and asynchronous compute/copy/fence execution, original DXIL and converted legacy inputs, scalar/system-WARP controls, lifecycle/error gates and versioned subset inventory. |
 | **W2: Binding, resources, synchronization** | Implement root signatures, descriptors, resource creation/views/residency, memory safety, copy footprints, command ordering, barriers, queries, and cross-queue synchronization. |
 | **~~W3: Conventional graphics~~** | Completed: map D3D12 graphics state and stages to the shared executor; validate rasterization, depth/stencil, blending, MSAA, tessellation/geometry, indirect drawing, and off-screen output. |
-| **W4: FL 12_2 advanced graphics/resources** | Migrate the DDI to 0110 and report SM 6.5; implement and test mesh/amplification, VRS, sampler feedback, tiled resources, conservative rasterization, and the remaining FL 12_2 limits and formats at stock WARP's values; and generate the machine-readable gap report. |
+| **~~W4: FL 12_2 advanced graphics/resources~~** | Completed: migrate the DDI to 0110 and report SM 6.5; implement and test mesh/amplification, VRS, sampler feedback, tiled resources, conservative rasterization, and the remaining FL 12_2 limits and formats at stock WARP's values; and generate the machine-readable gap report. |
 | **W5: DXR 1.1** | Implement shared acceleration structures, traversal, shader/state-object execution, dispatch, updates, compaction, and the complete selected DXR 1.1 contract. |
 | **W6: Presentation and independent options** | Separately complete enhanced barriers, display-capable DXGI presentation/interoperability, and any explicitly selected later shader-model/options profiles. |
 | **W7: Product and conformance** | Reconcile every reported capability with focused tests and applicable Microsoft runtime conformance; record runtime identities, skips, failures, performance, and any separate certification scope. |
@@ -6385,7 +6386,8 @@ the inbox runtime (W4-D1). The shader model stays 6.0 and the feature level
   `-graphics-rt-formats` renders 52 formats on FeMe and 53 on stock.
   Root signature 1.2 creates (W2 a2 moves to A12). The heap sizes are
   reachable but stay at the runtime's minimums (W2 a7, W7). R9G9B9E5 is still
-  withheld by the runtime at 0110 (W7).
+  withheld by the runtime at 0110 and feature level 11_0; slice 3's feature
+  level 11_1 makes its render targets public.
 
 New tests: `os-routed-warp-compiler-{owned,reference}-graphics-ddi-caps`. The
 probe compares 32 public answers that derive from the 0110 caps with each
@@ -6413,8 +6415,9 @@ W0 filter 11/11; `feme-warp-table-tests` and `feme-warp-heap-tests` pass; the
 full package lit shows only the three known shim-link failures
 (private-ordinal, public-exports and reference forwarding).
 
-Remaining in group A: the new rows A8 to A13. A4 is covered by slice 4
-([W4 tiled resources](#w4-tiled-resources)).
+Remaining in group A at the time: the new rows A8 to A13, since closed by
+slice 7 ([W4 binding and misc caps](#w4-binding-and-misc-caps)). A4 is
+covered by slice 4 ([W4 tiled resources](#w4-tiled-resources)).
 
 ### W4 shader model 6.5
 
@@ -6520,9 +6523,10 @@ are the known ones: `private-ordinal-interception`,
 `public-exports-interception`, `reference-forwarding` and the two
 stride-2048 timeouts.
 
-Remaining: full view instancing (C4, slice 3); mesh and amplification
-(slice 5); sampler feedback (slice 6); RayQuery and DXR (W5); and SM 6.6
-and later, including the 64-bit atomics (B9, B10), in W6.
+Remaining at the time, since closed by slices 3, 5 and 6: full view
+instancing (C4, slice 3); mesh and amplification (slice 5); and sampler
+feedback (slice 6). RayQuery and DXR are W5, and SM 6.6 and later,
+including the 64-bit atomics (B9, B10), is W6.
 
 ### W4 raster features
 
@@ -6654,14 +6658,18 @@ filter `admission|quota|dispatch|graphics|caps` 164/164; full package lit
 `reference-forwarding` and the two stride-2048 timeouts.
 
 Deviations and gaps:
-- Stock clips or splits triangles that extend past the viewport, and at
-  coarse rates it shades duplicates along the split; FeMe uses a guard
-  band, so it does not. The VRS probe keeps its geometry inside the
-  viewport. For the same reason a conservative triangle that the guard
-  band clips is rasterized per fan triangle, which stock may not match.
-- Conservative rasterization with VRS, per-sample depth under
-  conservative MSAA, and lines under VRS are untested.
-- Stencil under coarse shading stays per fine sample.
+- (Corrected by slice 8,
+  [W4 caps, gap report and close](#w4-caps-gap-report-and-close).)
+  The installed stock clips triangles at the viewport, with no guard
+  band, and at coarse rates shades duplicates along the split. FeMe clips
+  the same way and matches (`vrs` "viewport clipped" cases). Stock
+  computes conservative inner coverage from the unclipped triangle, and
+  FeMe now does too.
+- (Tested by slice 8.) Conservative rasterization with VRS, per-sample
+  depth under conservative MSAA, lines under VRS and stencil under coarse
+  shading are corpus scenes that match stock.
+- (Fixed by slice 8.) Stock's coarse depth-stencil path ignores the
+  stencil test and stores stencil 0, and FeMe now matches.
 - `RSSetShadingRate` on a device that reports tier 0 makes Close fail.
 - The tile band depends on the host's processor count, as on stock, so
   the owned and reference twins must run on the same machine.
@@ -6757,7 +6765,8 @@ source only guided where to look.
 - Placed multisample textures with an UNKNOWN layout keep FeMe's own
   byte layout, which differs from stock's. Only reserved MSAA layouts
   are visible through aliasing and compared. (Fixed in slice 7.)
-- Zero-element null buffer views are still rejected (pre-existing).
+- Zero-element null buffer views were rejected (pre-existing). (Fixed in
+  slice 8; `null-buffer-views` matches stock.)
 
 **Deliberate breaks** (each failed as expected and was reverted):
 
@@ -6783,9 +6792,9 @@ lit passes 11246 tests, and the only failures are the three known
 shim-link failures (private-ordinal, public-exports and reference
 forwarding).
 
-Remaining work: zero-element null buffer views. Slice 7 implemented
-stock's byte layout for placed multisample textures and multisample 64KB
-shares, and slice 7b per-texel residency feedback for
+Remaining work: zero-element null buffer views (done in slice 8). Slice
+7 implemented stock's byte layout for placed multisample textures and
+multisample 64KB shares, and slice 7b per-texel residency feedback for
 `CheckAccessFullyMapped`.
 
 ### W4 mesh and amplification shaders
@@ -6908,7 +6917,7 @@ in-process package. The full package lit passes 11261 tests, and the
 only failures are the three known shim-link failures (private-ordinal,
 public-exports and reference forwarding).
 
-Remaining work: derivatives in mesh and amplification shaders (W6).
+Deferred: derivatives in mesh and amplification shaders (W6, row B10).
 
 ### W4 sampler feedback
 
@@ -7039,7 +7048,7 @@ passes 11271 tests; the only failures are the three known shim-link
 failures (private-ordinal, public-exports and reference forwarding) and
 the two known stride-2048 record-counter timeouts.
 
-Remaining work: tiled decoded storage for resolves (E_NOTIMPL, untested
+Deferred to W7: tiled decoded storage for resolves (E_NOTIMPL, untested
 against stock). The probe does not check MinMip decodes to buffers, float
 clears, wrap in a grid that is not a power of two, or array views with a
 nonzero `FirstArraySlice`.
@@ -7175,10 +7184,10 @@ failures are the three known shim-link failures (private-ordinal,
 public-exports and reference forwarding) and the two known stride-2048
 record-counter timeouts.
 
-Remaining work:
+Follow-up work:
 
-- zero-element null buffer views;
-- executing A12 sampler flags once FeMe reports shader model 6.7;
+- zero-element null buffer views (done in slice 8);
+- executing A12 sampler flags once FeMe reports shader model 6.7 (W6);
 - G7 relaxed casting once enhanced barriers land (W6).
 
 ### W4 tile residency status
@@ -7253,13 +7262,129 @@ passes 11293 of 11298 tests. The only failures are the three known
 shim-link failures (private-ordinal, public-exports and reference
 forwarding) and the two known stride-2048 record-counter timeouts.
 
-Remaining work: none for D5. W4 slice 7's other remaining items
-(zero-element null buffer views, A12 sampler flags at shader model 6.7
-and G7 relaxed casting with W6) are unchanged.
+Remaining work: none for D5. Slice 8 closes zero-element null buffer
+views; A12 sampler flags at shader model 6.7 and G7 relaxed casting move
+to W6.
+
+### W4 caps, gap report and close
+
+W4 slice 8 closes rows H3 and H4 of the
+[W4 finite acceptance list](#w4-finite-acceptance-list-from-stock-warp),
+closes or defers the stock deviations recorded by the earlier slices,
+and audits every W4 row.
+
+**Gap report (H3).** `feme/docs/WARPW4GapReport.json` compares FeMe's
+reported profile with the feature level 12_2 requirement table
+(DirectX-Specs `D3D12_FeatureLevel12_2.md`, plus the inherited 12_0 and
+12_1 requirements) and with stock's answers. Each of the 23 requirements
+records the cap, the requirement, the minimum and comparison, FeMe's
+value, stock's value, a status and the row. The status is one of:
+- `meets`;
+- `matches-stock-below-12_2`: C5 (VRS tier 1) and G5 (32 address bits
+  per resource);
+- `deferred Wn`: H1 (feature level 12_1 rather than 12_2; W7) and H2
+  (raytracing tier; W5).
+
+The report also lists the status of every W4 row.
+`os-routed-warp-compiler-{owned,reference}-graphics-gap-report`
+regenerate the report from the live caps of the driver under test and
+the recorded column of the other, and require a byte match. They fail
+when a live cap diverges from the JSON, and when a requirement is below
+12_2 without matching stock or carrying a deferral. Set
+`FEME_GAP_REPORT_WRITE=<path>` to write the regenerated report.
+
+**Zero-element null buffer views.** Stock accepts buffer SRVs and UAVs
+with `NumElements` 0 on a null resource: loads read zero,
+`GetDimensions` reports zero and writes are dropped. FeMe rejected them
+and removed the device. It now accepts them like stock
+(`-graphics-null-buffer-views`: typed, structured and raw SRVs and a
+typed UAV).
+
+**Guard band.** Slice 3 recorded that stock splits triangles that cross
+the viewport and FeMe does not. Testing the installed stock showed that
+both drivers clip at the viewport, with no guard band, and shade
+duplicate coarse pixels along the split edge. The `vrs` probe now has
+2x2 and 4x4 "viewport clipped" cases, and FeMe matches their invocation
+counts. The newer stock source clips to a guard band of plus or minus
+2^22 pixels. Revisit this in W7 if the inbox WARP adopts it.
+
+**Corpus (H4).** `--graphics-corpus` gains a `corpus-w4` mode
+(`GraphicsCorpusW4.hlsl`), compared exactly with hashes captured from
+stock. Its scenes are:
+- `mesh-amplification`;
+- `vrs-coarse`;
+- `conservative`, with inner coverage;
+- `rov-order`;
+- `depth-bounds`;
+- `tiled-null-tiles`, sampling with null tiles;
+- `conservative-vrs`;
+- `conservative-msaa-depth`;
+- `lines-vrs`;
+- `stencil-coarse`;
+- `view-instancing`, into an array render target.
+
+Each scene requires a minimum number of distinct output values, so an
+empty frame cannot pass. The scenes cover the combinations slice 3 left
+untested: conservative rasterization with VRS, per-sample depth under
+conservative MSAA, lines under VRS and stencil under coarse shading.
+
+**Stock behaviours the corpus found.**
+- **Inner coverage (matched, WARP only).** Stock evaluates
+  conservative inner coverage with the edge equations of the whole,
+  unclipped triangle, and reuses them for every piece of a clipped fan.
+  FeMe computed them per fan piece. The executor now computes them once
+  from the snapped, unclipped vertices when every w is positive.
+- **Coarse stencil (matched, WARP only).** Stock's coarse (VRS) depth
+  and stencil path ignores the stencil test and stores stencil 0,
+  whatever the operations and masks. This extends slice 3's coarse-depth
+  quirk. Under a coarse rate FeMe now uses a stencil state that always
+  passes and writes zero. The Vulkan path is unchanged.
+- **View-instancing replay leak (not matched).** After a pipeline with
+  view instancing, stock keeps replaying every later draw on the device
+  once per view, even in new command lists whose pipelines have no view
+  instancing. This is a stock bug. FeMe does not copy it, and the corpus
+  renders its view-instancing scene last.
+- **Sloped per-sample depth (deferred to W7).** Stock evaluates depth
+  from a plane equation, and FeMe interpolates it barycentrically. Sloped
+  per-sample depth under MSAA therefore differs by a few ULPs (up to
+  about 5e-4 on subpixel triangles), even without conservative
+  rasterization. `conservative-msaa-depth` uses a flat depth per triangle
+  and matches exactly. Bit-exact sloped depth is deferred to W7.
+
+**Deliberate breaks** (each failed as expected and was reverted):
+- computing inner coverage per fan piece failed owned `corpus-w4` on
+  `conservative`;
+- keeping the pipeline's stencil state under coarse shading failed it on
+  `stencil-coarse`, for colour and stencil;
+- changing FeMe's recorded shader model in the JSON failed both
+  gap-report twins.
+
+The reference twins, which do not load FeMe, still passed.
+
+Results: `check-feme` 4645 passed, 0 failed; the native warp-compiler lit
+suite 25/25; the package filter
+`admission|quota|dispatch|graphics|caps|reserved|64kb|mesh|feedback|residency`
+251/251, including the new gap-report, null-buffer-views and corpus-w4
+twins. The full package lit passes 11299 of 11304 tests. The only
+failures are the three known shim-link failures (private-ordinal,
+public-exports and reference forwarding) and the two known stride-2048
+record-counter timeouts.
+
+Every W4 row is now Covered or Deferred, so W4 is complete (see the
+status note at the top of the list below).
 
 ### W4 finite acceptance list (from stock WARP)
 
-**W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. Slice 2 ([W4 shader model 6.5](#w4-shader-model-65)) closes group B except the deferred B4, B9 and B10. Slice 3 ([W4 raster features](#w4-raster-features)) closes group C. Slice 4 ([W4 tiled resources](#w4-tiled-resources)) closes group D and A4. Slice 5 ([W4 mesh and amplification shaders](#w4-mesh-and-amplification-shaders)) closes group E except E7, which stock does not support. Slice 6 ([W4 sampler feedback](#w4-sampler-feedback)) closes group F. Slice 7b ([W4 tile residency status](#w4-tile-residency-status)) removes the D5 residency deviation. This
+**W4 complete (2026-12-17).** Every row below is Covered or Deferred, and the rows that stock does not support say so. Slices 1 to 8 cover the feature level 12_2 advanced graphics and resource features at stock WARP's values, with owned and stock-reference controls on the production service package: DDI 0110, shader model 6.5, depth bounds, conservative rasterization tier 3 with inner coverage, ROVs, view instancing, VRS tier 1, tiled resources tier 3 with per-texel residency, mesh and amplification shaders, sampler feedback 1.0, the OPTIONS14 to 19 binding and raster features, cross-driver MS sharing, the machine-readable gap report (`feme/docs/WARPW4GapReport.json`) and an off-screen W4 corpus that matches stock exactly ([W4 caps, gap report and close](#w4-caps-gap-report-and-close)). Deferrals and their milestones:
+
+- W5: DXR library targets (B4), and DXR 1.1 with `RayQuery` (H2).
+- W6: SM 6.6 64-bit atomics (B9) and mesh derivatives (B10); executing A12 sampler flags once FeMe reports SM 6.7; relaxed casting once enhanced barriers land (G7); enhanced barriers and work graphs (G10).
+- W7: feature level 12_2 reporting (H1, W4-D3); stock's values for the options outside W4, including the 0102 heap sizes (G10); bit-exact sloped per-sample depth, where stock evaluates a plane equation and FeMe interpolates barycentrically; tiled decoded storage for feedback resolves; and a guard band, if the inbox WARP adopts the newer source's.
+- Stock does not support; FeMe matches: VRS tier 2 (C5), per-primitive shading rate and the sum combiner (E7), 40 address bits per resource (G5), and tiled resources tiers 4 and 5 (D1).
+
+Recorded deviations that remain, each documented in its slice: stock's view-instancing replay leak, which FeMe does not copy; `RSSetShadingRate` on a tier-0 device makes Close fail; the tile band depends on the processor count, as on stock; the tiled write-then-read, aliased last-writer, destroyed-heap and out-of-grid box behaviours ([W4 tiled resources](#w4-tiled-resources)); and the mesh out-of-range index behaviour ([W4 mesh and amplification shaders](#w4-mesh-and-amplification-shaders)).
+
+Opened 2026-12-17. Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. Slice 2 ([W4 shader model 6.5](#w4-shader-model-65)) closes group B except the deferred B4, B9 and B10. Slice 3 ([W4 raster features](#w4-raster-features)) closes group C. Slice 4 ([W4 tiled resources](#w4-tiled-resources)) closes group D and A4. Slice 5 ([W4 mesh and amplification shaders](#w4-mesh-and-amplification-shaders)) closes group E except E7, which stock does not support. Slice 6 ([W4 sampler feedback](#w4-sampler-feedback)) closes group F. Slice 7 ([W4 binding and misc caps](#w4-binding-and-misc-caps)) closes A8 to A13, G7 and G9. Slice 7b ([W4 tile residency status](#w4-tile-residency-status)) removes the D5 residency deviation. Slice 8 ([W4 caps, gap report and close](#w4-caps-gap-report-and-close)) closes H3 and H4. This
 list bounds W4 by what stock WARP reports and executes for the feature
 level 12_2 advanced graphics and resource features, under the rule that
 FeMe matches stock WARP behavior. Citations are file:line in
@@ -7499,11 +7624,11 @@ the runtime and stock.
 | G7 | Relaxed format casting (`RelaxedFormatCastingSupported`, OPTIONS_0090, Adapter.cpp:3377-3388): castable-format lists through the 0109 resource descriptor | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): FeMe reports `RelaxedFormatCastingSupported` 1, as stock does, and keeps the 0109 castable-format list. Views, render targets and depth targets may take any castable format, and block-compressed resources accept uncompressed UAV and RTV views with block-scaled extents. The runtime reports relaxed casting only alongside enhanced barriers (W6), so the owned twin of `-graphics-castable-formats` checks the clean refusal; the reference twin covers stock's BC1 block writes and castable render targets for when W6 lands |
 | G8 | `OutputMergerLogicOp` and `VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, which FL 12_2 requires | Covered (W3 A4, C9) |
 | G9 | Cross-driver MS sharing: stock MS exports open in FeMe and FeMe's open in stock | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): committed and shared multisample textures use stock's 2x2-quad layout and stock's private export info (storage layout 2), and shares open in both directions, including 64KB_UNDEFINED and arrays (`-graphics-msaa-share-to-owned` and `-to-reference`, four process routes) |
-| G10 | Options reachable at 0110 that are not W4 features: enhanced barriers and the 0102 heap sizes, the other OPTIONS12 to 21 fields, `AlphaBlendFactorSupported`, R9G9B9E5 and A4B4G4R4, work graphs, `RecreateAtTier` | Deferred: W6/W7. Slice 1 (A6) answers each with FeMe's real value (`-graphics-ddi-caps`). `AlphaBlendFactorSupported` and A4B4G4R4 already pass (W3 A3, W2 b5). The 0102 heap sizes stay at 4000/4000/1,000,000 against stock's 2,097,152 (W2 a7, W7). R9G9B9E5 stays withheld by the runtime (W7). `RecreateAtTier` is 0 on both drivers. Matching stock on the rest is W6 (enhanced barriers, work graphs, SM 6.6+) or W7 (W4-D1) |
+| G10 | Options reachable at 0110 that are not W4 features: enhanced barriers and the 0102 heap sizes, the other OPTIONS12 to 21 fields, `AlphaBlendFactorSupported`, R9G9B9E5 and A4B4G4R4, work graphs, `RecreateAtTier` | Deferred: W6/W7. Slice 1 (A6) answers each with FeMe's real value (`-graphics-ddi-caps`). `AlphaBlendFactorSupported` and A4B4G4R4 already pass (W3 A3, W2 b5). The 0102 heap sizes stay at 4000/4000/1,000,000 against stock's 2,097,152 (W2 a7, W7). R9G9B9E5 render targets became public when slice 3 raised the reported feature level to 11_1 (C3), and they match stock. `RecreateAtTier` is 0 on both drivers. Matching stock on the rest is W6 (enhanced barriers, work graphs, SM 6.6+) or W7 (W4-D1) |
 | H1 | Feature-level reporting: the installed binary reports 12_1 through `3DPIPELINESUPPORT` (Adapter.cpp:4163-4183) and fails `3DPIPELINESUPPORT1` | Deferred: W7 (W4-D3). Stock does not support; FeMe matches for 12_2. The newer source reports 12_2 (Adapter.cpp:4190-4220) |
 | H2 | DXR 1.1 (`RaytracingTier` 1.1 in the installed binary; the source says 1.2, Adapter.cpp:3756) and `RayQuery` | Deferred: W5 |
 | H3 | Machine-readable gap report | Covered (W4 caps, gap report and close). `feme/docs/WARPW4GapReport.json` lists each feature level 12_2 requirement, plus the inherited 12_0/12_1 ones (23 in all). Each entry gives the requirement, the minimum, the comparison, FeMe's value, stock's value, a status (meets, matches-stock-below-12_2, or deferred Wn) and the row. It also lists the status of every W4 row. `-graphics-gap-report` (owned and reference twins) regenerates the report from the live answers plus the other driver's recorded column and requires a byte match. A live cap that diverges from the JSON fails, and so does any requirement that is below 12_2 without matching stock or carrying a deferral. `FEME_GAP_REPORT_WRITE=<path>` writes the regenerated report. Deliberate break: changing FeMe's recorded shader model in the JSON failed both twins |
-| H4 | Off-screen corpus with W4 features | Gap (final slice). Extends `-graphics-corpus` with mesh, VRS, tiled, sampler-feedback, conservative-raster and depth-bounds scenes, compared exactly with stock |
+| H4 | Off-screen corpus with W4 features | Covered (slice 8, [W4 caps, gap report and close](#w4-caps-gap-report-and-close)). `os-routed-warp-compiler-{owned,reference}-graphics-corpus-w4` render 11 scenes and compare every output hash exactly with stock: mesh and amplification, VRS coarse shading, conservative rasterization with inner coverage, ROV order-dependent blending, depth bounds, tiled sampling with null tiles, conservative rasterization with VRS, per-sample depth under conservative MSAA, lines under VRS, stencil under coarse shading, and view instancing into an array render target. Sampler feedback is covered exactly by F3 and F4 |
 
 Row IDs G10 to G14 are unused.
 
@@ -7528,10 +7653,11 @@ Row IDs G10 to G14 are unused.
 6. **Sampler feedback** (F1-F5). Done
    ([W4 sampler feedback](#w4-sampler-feedback)).
 7. **Binding and misc caps** (G7, G9): relaxed casting and cross-driver
-   MS sharing; recheck G1 to G8.
+   MS sharing; recheck G1 to G8. Done
+   ([W4 binding and misc caps](#w4-binding-and-misc-caps)).
 8. **Caps, gap report and close** (H3, H4): the generated gap report, the
    corpus extension and a final comparison of every W4 option with
-   stock's.
+   stock's. Done ([W4 caps, gap report and close](#w4-caps-gap-report-and-close)).
 
 Root-signature lifecycle, pipeline admission, indirect signature admission
 and compute root binding check the live root registry. Shader creation and
