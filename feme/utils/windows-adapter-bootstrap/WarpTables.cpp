@@ -2405,6 +2405,54 @@ createUAV(D3D12DDI_HDEVICE Device,
   *Slot = Value;
 }
 
+// The paired UAV of a sampler feedback map binds the map's mip-region masks;
+// the shader's write ops take the paired texture from their SRV operand.
+void APIENTRY createFeedbackUAV(D3D12DDI_HDEVICE Device,
+                                D3D12DDI_HRESOURCE Targeted,
+                                D3D12DDI_HRESOURCE Feedback,
+                                D3D12DDI_CPU_DESCRIPTOR_HANDLE Destination) {
+  (void)Targeted;
+  auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  if (!Owner) {
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
+  D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 View{};
+  View.hDrvResource = Feedback;
+  View.Format = DXGI_FORMAT_R32_UINT;
+  View.ResourceDimension = D3D12DDI_RD_TEXTURE2D;
+  View.Tex2D.ArraySize = 1;
+  HRESULT Result = S_OK;
+  {
+    feme::probe::WarpBufferAccess Access(Owner);
+    D3D12DDIARG_CREATERESOURCE_0003 Desc{};
+    if (Feedback.pDrvPrivate) {
+      Result = Access.description(Feedback, Desc);
+      if (SUCCEEDED(Result) && !feme::probe::isWarpFeedbackFormat(Desc.Format))
+        Result = E_INVALIDARG;
+      View.Tex2D.ArraySize = Desc.DepthOrArraySize;
+    }
+    FeMeWarpImageBinding Image;
+    std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels> Layouts{};
+    if (SUCCEEDED(Result))
+      Result = Access.imageView(View, Image, Layouts);
+  }
+  DescriptorSlot Value;
+  Value.Image = true;
+  Value.UAVImageView = View;
+  Value.Namespace = 2;
+  DescriptorAccess Access;
+  auto *Slot =
+      FAILED(Result) ? nullptr : descriptorRange(Owner, Destination.ptr, 1);
+  if (!Slot) {
+    if (SUCCEEDED(Result))
+      Result = E_INVALIDARG;
+    reportError(Device, Result);
+    return;
+  }
+  *Slot = Value;
+}
+
 void APIENTRY createSampler(D3D12DDI_HDEVICE Device,
                             const D3D12DDIARG_CREATE_SAMPLER_0096 *Args,
                             D3D12DDI_CPU_DESCRIPTOR_HANDLE Destination) {
@@ -3824,7 +3872,8 @@ struct RecordedCommandData {
     Resolve,
     ViewInstanceMask,
     TileMapping,
-    CopyTiles
+    CopyTiles,
+    FeedbackTranscode
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
   void *Pipeline = nullptr;
@@ -3887,6 +3936,20 @@ struct RecordedCommandData {
   D3D12DDI_TILED_RESOURCE_COORDINATE TileStart{};
   D3D12DDI_TILE_REGION_SIZE TileSize{};
   UINT TileFlags = 0;
+  // FeedbackTranscode: one subresource of a sampler feedback decode or
+  // encode. Source and Destination address the map slice and the decoded
+  // subresource, each accessible to the end of its resource (Bytes and
+  // SourceBytes), as stock's unchecked walks run over.
+  struct {
+    bool Encode = false;
+    bool MinMip = false;
+    bool DecodedBuffer = false;
+    UINT Mip = 0;
+    UINT MapWidth = 0, MapHeight = 0, MapPitch = 0;
+    UINT DecodedWidth = 0, DecodedHeight = 0, DecodedPitch = 0;
+    D3D12DDI_RECT Rect{};
+    UINT DstX = 0, DstY = 0;
+  } Feedback;
 };
 
 struct RecordedCommand : RecordedCommandData {
@@ -6285,6 +6348,81 @@ HRESULT prepareTextureCopy(feme::probe::WarpBufferAccess &Access,
   return S_OK;
 }
 
+// Copies that involve a sampler feedback map: stock copies only the first
+// min(4, regions) mip-region masks (16 bytes) of each row, of one slice or,
+// for a whole-resource copy, of every slice. Returns S_FALSE when neither
+// resource is a feedback map.
+HRESULT prepareFeedbackCopy(feme::probe::WarpBufferAccess &Access,
+                            D3D12DDI_HRESOURCE Destination, UINT DstSub,
+                            D3D12DDI_HRESOURCE Source, UINT SrcSub, bool Whole,
+                            RecordedCommand *&Copy) {
+  D3D12DDIARG_CREATERESOURCE_0003 DstDesc{}, SrcDesc{};
+  HRESULT Result = Access.description(Destination, DstDesc);
+  if (SUCCEEDED(Result))
+    Result = Access.description(Source, SrcDesc);
+  if (FAILED(Result))
+    return Result;
+  bool DstMap = feme::probe::isWarpFeedbackFormat(DstDesc.Format);
+  bool SrcMap = feme::probe::isWarpFeedbackFormat(SrcDesc.Format);
+  if (!DstMap && !SrcMap)
+    return S_FALSE;
+  UINT DstRW = 0, DstRH = 0, SrcRW = 0, SrcRH = 0;
+  if (!DstMap || !SrcMap ||
+      !feme::probe::warpFeedbackRegion(DstDesc, DstRW, DstRH) ||
+      !feme::probe::warpFeedbackRegion(SrcDesc, SrcRW, SrcRH))
+    return E_INVALIDARG;
+  UINT DstW = UINT((DstDesc.Width + DstRW - 1) / DstRW);
+  UINT DstH = (DstDesc.Height + DstRH - 1) / DstRH;
+  UINT SrcW = UINT((SrcDesc.Width + SrcRW - 1) / SrcRW);
+  UINT SrcH = (SrcDesc.Height + SrcRH - 1) / SrcRH;
+  UINT Slices = 1, DstSlice = 0, SrcSlice = 0;
+  if (Whole) {
+    Slices = std::min(DstDesc.DepthOrArraySize, SrcDesc.DepthOrArraySize);
+  } else {
+    if (DstSub >= UINT(DstDesc.MipLevels) * DstDesc.DepthOrArraySize ||
+        SrcSub >= UINT(SrcDesc.MipLevels) * SrcDesc.DepthOrArraySize)
+      return E_INVALIDARG;
+    DstSlice = DstSub / DstDesc.MipLevels;
+    SrcSlice = SrcSub / SrcDesc.MipLevels;
+  }
+  UINT Rows = std::min(DstH, SrcH);
+  UINT64 DstPitch = UINT64(DstW) * 4, SrcPitch = UINT64(SrcW) * 4;
+  UINT64 DstSlicePitch = DstPitch * DstH, SrcSlicePitch = SrcPitch * SrcH;
+  UINT64 RowBytes = std::min<UINT64>(16, std::min(DstPitch, SrcPitch));
+  if (!Rows || !Slices)
+    return S_OK;
+  UINT64 DstOffset = DstSlice * DstSlicePitch;
+  UINT64 SrcOffset = SrcSlice * SrcSlicePitch;
+  void *Data = nullptr;
+  Result = Access.resourceRange(Source, SrcOffset,
+                                UINT64(Slices - 1) * SrcSlicePitch +
+                                    UINT64(Rows - 1) * SrcPitch + RowBytes,
+                                Data);
+  if (SUCCEEDED(Result))
+    Result = Access.resourceRange(Destination, DstOffset,
+                                  UINT64(Slices - 1) * DstSlicePitch +
+                                      UINT64(Rows - 1) * DstPitch + RowBytes,
+                                  Data);
+  if (FAILED(Result))
+    return Result;
+  std::unique_ptr<RecordedCommand> Command;
+  Result = allocateRecordedCommand(Command);
+  if (FAILED(Result))
+    return Result;
+  Command->Type = RecordedCommand::Kind::Copy;
+  Command->Source.BaseAddress.UMD = {Source, SrcOffset};
+  Command->Destination.BaseAddress.UMD = {Destination, DstOffset};
+  Command->Bytes = RowBytes;
+  Command->CopyRows = Rows;
+  Command->CopySlices = Slices;
+  Command->SourceRowPitch = UINT(SrcPitch);
+  Command->DestinationRowPitch = UINT(DstPitch);
+  Command->SourceSlicePitch = UINT(SrcSlicePitch);
+  Command->DestinationSlicePitch = UINT(DstSlicePitch);
+  Copy = Command.release();
+  return S_OK;
+}
+
 void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
                                 const D3D12DDIARG_BUFFER_PLACEMENT *Destination,
                                 D3D12DDIARG_PLACED_RESOURCE DestinationLayout,
@@ -6299,12 +6437,28 @@ void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
   HRESULT Result = E_INVALIDARG;
   if (Destination && Source) {
     feme::probe::WarpBufferAccess Access(State->Owner);
-    Result = prepareTextureCopy(Access, *Destination, DestinationLayout, X, Y,
-                                Z, *Source, SourceLayout, Box, Copy);
+    Result = S_FALSE;
+    if (DestinationLayout.Layout == D3D12DDI_RL_SELECT_SUBRESOURCE &&
+        SourceLayout.Layout == D3D12DDI_RL_SELECT_SUBRESOURCE) {
+      Result = prepareFeedbackCopy(
+          Access, Destination->BaseAddress.UMD.hResource,
+          UINT(Destination->BaseAddress.UMD.Offset),
+          Source->BaseAddress.UMD.hResource,
+          UINT(Source->BaseAddress.UMD.Offset), false, Copy);
+      if (Result == S_OK && (X || Y || Z || Box))
+        Result = E_NOTIMPL;
+    }
+    if (Result == S_FALSE)
+      Result = prepareTextureCopy(Access, *Destination, DestinationLayout, X, Y,
+                                  Z, *Source, SourceLayout, Box, Copy);
   }
-  if (FAILED(Result))
+  if (FAILED(Result)) {
+    if (Copy) {
+      RecordedCommand *Last = Copy;
+      clearCommands(Copy, Last);
+    }
     reportRecordingError(State, Result);
-  else if (Copy)
+  } else if (Copy)
     State->append(Copy);
 }
 
@@ -6323,8 +6477,14 @@ void APIENTRY copyResource(D3D12DDI_HCOMMANDLIST List,
   HRESULT Result;
   {
     feme::probe::WarpBufferAccess Access(State->Owner);
-    Result = Access.wholeCopyGeometry(Destination, Source, BufferBytes,
-                                      Subresources);
+    RecordedCommand *FeedbackCopy = nullptr;
+    Result = prepareFeedbackCopy(Access, Destination, 0, Source, 0, true,
+                                 FeedbackCopy);
+    if (FeedbackCopy)
+      appendCommand(Prepared.First, Prepared.Last, FeedbackCopy);
+    if (Result == S_FALSE)
+      Result = Access.wholeCopyGeometry(Destination, Source, BufferBytes,
+                                        Subresources);
     const D3D12DDIARG_PLACED_RESOURCE Layout{D3D12DDI_RL_SELECT_SUBRESOURCE,
                                              nullptr};
     for (UINT I = 0; SUCCEEDED(Result) && I < Subresources; ++I) {
@@ -6371,6 +6531,137 @@ DXGI_FORMAT resolveFormat(DXGI_FORMAT Format) {
   }
 }
 
+// Sampler feedback transcodes, stock's per subresource of the decoded
+// texture: MinMip to and from one R8_UINT mip per slice, MipRegionUsed to and
+// from a mip chain. Stock walks the map and the decoded storage without bounds,
+// so a rectangle or offset past a row runs on through linear storage.
+HRESULT prepareFeedbackResolve(CommandList &State,
+                               D3D12DDI_HRESOURCE Destination, UINT DstSub,
+                               UINT DstX, UINT DstY, D3D12DDI_HRESOURCE Source,
+                               UINT SrcSub, const D3D12DDI_RECT *Rect,
+                               DXGI_FORMAT Format, bool Encode,
+                               CommandChain &Prepared) {
+  if (Format != DXGI_FORMAT_R8_UINT)
+    return E_INVALIDARG;
+  D3D12DDI_HRESOURCE Map = Encode ? Destination : Source;
+  D3D12DDI_HRESOURCE Decoded = Encode ? Source : Destination;
+  UINT MapSub = Encode ? DstSub : SrcSub;
+  UINT DecodedSub = Encode ? SrcSub : DstSub;
+  feme::probe::WarpBufferAccess Access(State.Owner);
+  D3D12DDIARG_CREATERESOURCE_0003 MapDesc{}, DecodedDesc{};
+  HRESULT Result = Access.description(Map, MapDesc);
+  if (SUCCEEDED(Result))
+    Result = Access.description(Decoded, DecodedDesc);
+  if (FAILED(Result))
+    return Result;
+  UINT RW = 0, RH = 0;
+  bool MinMip = MapDesc.Format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE;
+  bool Buffer = DecodedDesc.ResourceType == D3D12DDI_RT_BUFFER;
+  if (!feme::probe::warpFeedbackRegion(MapDesc, RW, RH) ||
+      (MapSub != UINT_MAX && MapSub != DecodedSub) ||
+      (Buffer ? !MinMip || MapDesc.DepthOrArraySize != 1
+              : DecodedDesc.ResourceType != D3D12DDI_RT_TEXTURE2D ||
+                    DecodedDesc.DepthOrArraySize != MapDesc.DepthOrArraySize ||
+                    (MinMip && DecodedDesc.MipLevels != 1) ||
+                    DecodedDesc.SampleDesc.Count != 1 ||
+                    warpTextureElementSize(DecodedDesc.Format) != 1))
+    return E_INVALIDARG;
+  // Tiled decoded storage is not implemented.
+  if (!Buffer && DecodedDesc.Layout != D3D12DDI_TL_UNDEFINED &&
+      DecodedDesc.Layout != D3D12DDI_TL_ROW_MAJOR)
+    return E_NOTIMPL;
+  UINT MapWidth = UINT((MapDesc.Width + RW - 1) / RW);
+  UINT MapHeight = (MapDesc.Height + RH - 1) / RH;
+  UINT MapPitch = MapWidth * 4;
+  UINT64 MapSlice = UINT64(MapPitch) * MapHeight;
+  UINT64 MapBytes = 0, DecodedBytes = 0;
+  Result = Access.storageBytes(Map, MapBytes);
+  if (SUCCEEDED(Result))
+    Result = Access.storageBytes(Decoded, DecodedBytes);
+  if (FAILED(Result))
+    return Result;
+  UINT Mips = Buffer ? 1 : DecodedDesc.MipLevels;
+  UINT Count = Buffer ? 1 : Mips * DecodedDesc.DepthOrArraySize;
+  if (DecodedSub != UINT_MAX && DecodedSub >= Count)
+    return E_INVALIDARG;
+  UINT First = DecodedSub == UINT_MAX ? 0 : DecodedSub;
+  UINT Last = DecodedSub == UINT_MAX ? Count : DecodedSub + 1;
+  CommandChain Built;
+  for (UINT Sub = First; Sub < Last; ++Sub) {
+    UINT Slice = Sub / Mips, Mip = Sub % Mips;
+    UINT64 MapOffset = Slice * MapSlice;
+    UINT64 DecodedOffset = 0;
+    UINT DecodedWidth = 0, DecodedHeight = 1, DecodedPitch = 0;
+    if (Buffer) {
+      DecodedWidth = UINT(std::min<UINT64>(DecodedDesc.Width, UINT_MAX));
+      DecodedPitch = MapWidth;
+    } else {
+      D3D12DDI_SUBRESOURCE_INFO Info{};
+      Result = Access.subresource(Decoded, Sub, Info);
+      if (FAILED(Result))
+        return Result;
+      DecodedOffset = Info.Offset;
+      DecodedPitch = UINT(Info.RowStride);
+      DecodedWidth = std::max(1u, UINT(DecodedDesc.Width) >> Mip);
+      DecodedHeight = std::max(1u, DecodedDesc.Height >> Mip);
+    }
+    if (MapOffset >= MapBytes || DecodedOffset >= DecodedBytes)
+      return E_INVALIDARG;
+    D3D12DDI_RECT Region{};
+    if (Rect)
+      Region = *Rect;
+    else if (Buffer)
+      Region = {0, 0, LONG(MapWidth), LONG(MapHeight)};
+    else
+      Region = {0, 0, LONG(std::min(MapWidth, DecodedWidth)),
+                LONG(std::min(MapHeight, DecodedHeight))};
+    if (Region.left < 0 || Region.top < 0 || Region.left > Region.right ||
+        Region.top > Region.bottom)
+      return E_INVALIDARG;
+    void *Data = nullptr;
+    Result = Access.resourceRange(Map, MapOffset, MapBytes - MapOffset, Data);
+    if (SUCCEEDED(Result))
+      Result = Access.resourceRange(Decoded, DecodedOffset,
+                                    DecodedBytes - DecodedOffset, Data);
+    if (FAILED(Result))
+      return Result;
+    std::unique_ptr<RecordedCommand> Command;
+    Result = allocateRecordedCommand(Command);
+    if (FAILED(Result))
+      return Result;
+    Command->Type = RecordedCommand::Kind::FeedbackTranscode;
+    Command->Source.BaseAddress.UMD = {Encode ? Decoded : Map,
+                                       Encode ? DecodedOffset : MapOffset};
+    Command->Destination.BaseAddress.UMD = {Encode ? Map : Decoded,
+                                            Encode ? MapOffset : DecodedOffset};
+    Command->SourceBytes =
+        Encode ? DecodedBytes - DecodedOffset : MapBytes - MapOffset;
+    Command->Bytes =
+        Encode ? MapBytes - MapOffset : DecodedBytes - DecodedOffset;
+    auto &F = Command->Feedback;
+    F.Encode = Encode;
+    F.MinMip = MinMip;
+    F.DecodedBuffer = Buffer;
+    F.Mip = Mip;
+    F.MapWidth = MapWidth;
+    F.MapHeight = MapHeight;
+    F.MapPitch = MapPitch;
+    F.DecodedWidth = DecodedWidth;
+    F.DecodedHeight = DecodedHeight;
+    F.DecodedPitch = DecodedPitch;
+    F.Rect = Region;
+    F.DstX = DstX;
+    F.DstY = DstY;
+    appendCommand(Built.First, Built.Last, Command.release());
+  }
+  if (Built.First) {
+    appendCommand(Prepared.First, Prepared.Last, Built.First);
+    Prepared.Last = Built.Last;
+    Built.First = Built.Last = nullptr;
+  }
+  return S_OK;
+}
+
 HRESULT prepareResolve(CommandList &State, D3D12DDI_HRESOURCE Destination,
                        UINT DstSubresource, UINT DstX, UINT DstY,
                        D3D12DDI_HRESOURCE Source, UINT SrcSubresource,
@@ -6381,7 +6672,10 @@ HRESULT prepareResolve(CommandList &State, D3D12DDI_HRESOURCE Destination,
     return E_INVALIDARG;
   if (Mode == D3D12DDI_RESOLVE_MODE_ENCODE_SAMPLER_FEEDBACK_0073 ||
       Mode == D3D12DDI_RESOLVE_MODE_DECODE_SAMPLER_FEEDBACK_0073)
-    return E_NOTIMPL;
+    return prepareFeedbackResolve(
+        State, Destination, DstSubresource, DstX, DstY, Source, SrcSubresource,
+        Rect, Format,
+        Mode == D3D12DDI_RESOLVE_MODE_ENCODE_SAMPLER_FEEDBACK_0073, Prepared);
   if (Mode != D3D12DDI_RESOLVE_MODE_DECOMPRESS &&
       Mode != D3D12DDI_RESOLVE_MODE_MIN && Mode != D3D12DDI_RESOLVE_MODE_MAX &&
       Mode != D3D12DDI_RESOLVE_MODE_AVERAGE)
@@ -6600,6 +6894,17 @@ void recordUAVClear(D3D12DDI_HCOMMANDLIST List,
   if (View.hDrvResource.pDrvPrivate != Resource.pDrvPrivate) {
     reportObjectError(List, E_INVALIDARG);
     return;
+  }
+  // Like stock, clearing a sampler feedback map empties all of it, whatever
+  // the values and rectangles.
+  if (View.hDrvResource.pDrvPrivate) {
+    feme::probe::WarpBufferAccess Access(State->Owner);
+    D3D12DDIARG_CREATERESOURCE_0003 Desc{};
+    if (SUCCEEDED(Access.description(View.hDrvResource, Desc)) &&
+        feme::probe::isWarpFeedbackFormat(Desc.Format)) {
+      Value = {};
+      Count = 0;
+    }
   }
   UINT64 ExtraBytes = 0;
   Result = clearPayloadBytes(Count, ExtraBytes);
@@ -7563,6 +7868,105 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
   return S_OK;
 }
 
+// Stock's sampler feedback transcode tasks over one subresource. Accesses
+// outside the storage that remains past each subresource are skipped.
+HRESULT executeFeedbackTranscode(feme::probe::WarpBufferAccess &Access,
+                                 const RecordedCommand &Command) {
+  void *Destination = nullptr, *Source = nullptr;
+  HRESULT Result = Access.resourceRange(
+      Command.Destination.BaseAddress.UMD.hResource,
+      Command.Destination.BaseAddress.UMD.Offset, Command.Bytes, Destination,
+      true, D3D12DDI_RESOURCE_STATE_RESOLVE_DEST);
+  if (SUCCEEDED(Result))
+    Result = Access.resourceRange(Command.Source.BaseAddress.UMD.hResource,
+                                  Command.Source.BaseAddress.UMD.Offset,
+                                  Command.SourceBytes, Source, true,
+                                  D3D12DDI_RESOURCE_STATE_RESOLVE_SOURCE);
+  if (FAILED(Result))
+    return Result;
+  const auto &F = Command.Feedback;
+  auto *MapBase = static_cast<unsigned char *>(F.Encode ? Destination : Source);
+  auto *DecodedBase =
+      static_cast<unsigned char *>(F.Encode ? Source : Destination);
+  UINT64 MapBytes = F.Encode ? Command.Bytes : Command.SourceBytes;
+  UINT64 DecodedBytes = F.Encode ? Command.SourceBytes : Command.Bytes;
+  auto MapAt = [&](UINT64 X, UINT64 Y) -> std::uint32_t * {
+    UINT64 Offset = Y * F.MapPitch + X * 4;
+    return Offset + 4 <= MapBytes
+               ? reinterpret_cast<std::uint32_t *>(MapBase + Offset)
+               : nullptr;
+  };
+  auto DecodedAt = [&](UINT64 X, UINT64 Y) -> unsigned char * {
+    UINT64 Offset =
+        F.DecodedBuffer ? Y * F.MapWidth + X : Y * F.DecodedPitch + X;
+    return Offset < DecodedBytes ? DecodedBase + Offset : nullptr;
+  };
+  const UINT Left = UINT(F.Rect.left), Top = UINT(F.Rect.top);
+  const UINT Right = UINT(F.Rect.right), Bottom = UINT(F.Rect.bottom);
+  if (F.MinMip) {
+    for (UINT64 Y = Top, DY = F.DstY; Y < Bottom; ++Y, ++DY)
+      for (UINT64 X = Left, DX = F.DstX; X < Right; ++X, ++DX) {
+        if (F.Encode) {
+          auto *To = MapAt(DX, DY);
+          auto *From = DecodedAt(X, Y);
+          if (To)
+            *To = !From || *From == 0xff ? 0 : 1u << (*From & 31);
+        } else {
+          auto *To = DecodedAt(DX, DY);
+          auto *From = MapAt(X, Y);
+          std::uint32_t Mask = From ? *From : 0;
+          unsigned long Bit = 0;
+          if (To)
+            *To = Mask && _BitScanForward(&Bit, Mask)
+                      ? static_cast<unsigned char>(Bit)
+                      : 0xff;
+        }
+      }
+    return S_OK;
+  }
+  const std::uint32_t Bit = 1u << (F.Mip & 31);
+  if (!F.Encode) {
+    float ScaleX = float(F.MapWidth) / float(F.DecodedWidth);
+    float ScaleY = float(F.MapHeight) / float(F.DecodedHeight);
+    UINT64 DstBottom = UINT64(Bottom - Top) + F.DstY;
+    UINT64 DstRight = UINT64(Right - Left) + F.DstX;
+    for (UINT64 DY = F.DstY; DY < DstBottom; ++DY) {
+      UINT64 SrcTop = Top + UINT64(float(DY) * ScaleY);
+      UINT64 SrcBottom = Top + UINT64(std::ceil(float(DY + 1) * ScaleY));
+      for (UINT64 DX = F.DstX; DX < DstRight; ++DX) {
+        UINT64 SrcLeft = Left + UINT64(float(DX) * ScaleX);
+        UINT64 SrcRight = Left + UINT64(std::ceil(float(DX + 1) * ScaleX));
+        bool Used = false;
+        for (UINT64 Y = SrcTop; Y < SrcBottom && !Used; ++Y)
+          for (UINT64 X = SrcLeft; X < SrcRight && !Used; ++X) {
+            auto *From = MapAt(X, Y);
+            Used = From && (*From & Bit);
+          }
+        if (auto *To = DecodedAt(DX, DY))
+          *To = Used ? 0xff : 0;
+      }
+    }
+    return S_OK;
+  }
+  float ScaleX = float(F.MapWidth) / float(F.DecodedWidth);
+  float ScaleY = float(F.MapHeight) / float(F.DecodedHeight);
+  for (UINT64 Y = Top; Y < Bottom; ++Y) {
+    UINT64 DstTop = F.DstY + UINT64(float(Y) * ScaleY);
+    UINT64 DstBottom = F.DstY + UINT64(std::ceil(float(Y + 1) * ScaleY));
+    for (UINT64 X = Left; X < Right; ++X) {
+      auto *From = DecodedAt(X, Y);
+      bool Used = From && *From;
+      UINT64 DstLeft = F.DstX + UINT64(float(X) * ScaleX);
+      UINT64 DstRight = F.DstX + UINT64(std::ceil(float(X + 1) * ScaleX));
+      for (UINT64 DY = DstTop; DY < DstBottom; ++DY)
+        for (UINT64 DX = DstLeft; DX < DstRight; ++DX)
+          if (auto *To = MapAt(DX, DY))
+            *To = (*To & ~Bit) | (Used ? Bit : 0);
+    }
+  }
+  return S_OK;
+}
+
 HRESULT executeUAVClear(feme::probe::WarpBufferAccess &Access,
                         const UAVClear &Clear) {
   if (Clear.BufferSize) {
@@ -8372,6 +8776,10 @@ HRESULT executeRecording(CommandQueue *State,
           Command->TiledResource, Command->TileStart, Command->TileSize,
           Command->Destination.BaseAddress.UMD.hResource,
           Command->Destination.BaseAddress.UMD.Offset, Command->TileFlags);
+      continue;
+    }
+    if (Command->Type == RecordedCommand::Kind::FeedbackTranscode) {
+      Result = executeFeedbackTranscode(Access, *Command);
       continue;
     }
     if (Command->Type == RecordedCommand::Kind::UAVClear) {
@@ -9202,6 +9610,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnCreateConstantBufferView = createCBV;
     Table.pfnCreateShaderResourceView = createSRV;
     Table.pfnCreateUnorderedAccessView = createUAV;
+    Table.pfnCreateSamplerFeedbackUnorderedAccessView = createFeedbackUAV;
     Table.pfnCreateSampler = createSampler;
     Table.pfnCreateRenderTargetView = createRTV;
     Table.pfnCreateDepthStencilView = createDSV;

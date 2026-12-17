@@ -3457,6 +3457,19 @@ HRESULT WarpBufferAccess::description(D3D12DDI_HRESOURCE Resource,
   return E_INVALIDARG;
 }
 
+HRESULT WarpBufferAccess::storageBytes(D3D12DDI_HRESOURCE Resource,
+                                       UINT64 &Bytes) {
+  if (!Owner || !Resource.pDrvPrivate)
+    return E_INVALIDARG;
+  for (auto *Entry = static_cast<ResourceState *>(Owner->ResourceList); Entry;
+       Entry = Entry->Next)
+    if (Entry == Resource.pDrvPrivate) {
+      Bytes = Entry->Geometry.ByteSize;
+      return S_OK;
+    }
+  return E_INVALIDARG;
+}
+
 HRESULT WarpBufferAccess::subresource(
     D3D12DDI_HRESOURCE Resource, UINT Index, D3D12DDI_SUBRESOURCE_INFO &Info,
     D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT *Pitched,
@@ -3622,6 +3635,30 @@ HRESULT WarpBufferAccess::imageView(
     const auto &Desc = Entry->Desc;
     bool Volume = Type == D3D12DDI_RT_TEXTURE3D;
     UINT Layers = Volume ? 1 : Desc.DepthOrArraySize;
+    // A feedback map binds, through its paired UAV, as one R32_UINT mip of
+    // mip-region masks per array slice.
+    if (isWarpFeedbackFormat(Desc.Format)) {
+      UINT RW = 0, RH = 0;
+      if (!UnorderedAccess || View.Format != DXGI_FORMAT_R32_UINT ||
+          View.ResourceDimension != D3D12DDI_RD_TEXTURE2D || Plane ||
+          !warpFeedbackRegion(Desc, RW, RH) || !Entry->Heap->Locked ||
+          !Entry->Heap->Memory || FirstMip || MipCount != 1 ||
+          FirstLayer >= Layers || LayerCount > Layers - FirstLayer)
+        return E_INVALIDARG;
+      Image.Data =
+          static_cast<unsigned char *>(Entry->Heap->Memory) + Entry->Offset;
+      Image.SizeInBytes = Entry->Geometry.ByteSize;
+      Image.Width = UINT((Desc.Width + RW - 1) / RW);
+      Image.Height = (Desc.Height + RH - 1) / RH;
+      Image.Depth = 1;
+      Image.ArrayLayers = LayerCount;
+      Image.MipLevels = Image.MipLayoutCount = 1;
+      const auto &Mip = Entry->Geometry.Mips[0];
+      Layouts[0] = {Mip.Offset + UINT64(FirstLayer) * Mip.SlicePitch,
+                    Mip.RowPitch, Mip.SlicePitch};
+      Image.MipLayouts = Layouts.data();
+      return S_OK;
+    }
     auto PlaneFormat = planeStorageFormat(Desc.Format, Plane);
     bool Planar = PlaneFormat != DXGI_FORMAT_UNKNOWN;
     // Interleaved depth-stencil planes share one texel geometry; the view

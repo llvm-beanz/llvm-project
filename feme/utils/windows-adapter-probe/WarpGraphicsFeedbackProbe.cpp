@@ -839,6 +839,9 @@ struct Maps {
   ComPtr<ID3D12Resource> Paired, MinMip, Used, MinMipOut, UsedOut;
   D3D12_RESOURCE_DESC1 MinMipDesc{}, UsedDesc{};
   Decoded MinMipDecoded, UsedDecoded;
+  // Where the MipRegionUsed results start in Back: placed footprints need
+  // D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT.
+  UINT64 UsedBase = 0;
   ComPtr<ID3D12Resource> Back;
   bool Array = false;
 
@@ -875,13 +878,16 @@ struct Maps {
     UsedDecoded.Desc = decodedDesc(UsedDesc);
     MinMipDecoded.layout(Ctx.Device8.Get());
     UsedDecoded.layout(Ctx.Device8.Get());
+    UsedBase =
+        (MinMipDecoded.Total + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) &
+        ~UINT64(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1);
     Result = Ctx.committed(D3D12_HEAP_TYPE_DEFAULT, MinMipDecoded.Desc,
                            D3D12_RESOURCE_STATE_RESOLVE_DEST, MinMipOut);
     if (SUCCEEDED(Result))
       Result = Ctx.committed(D3D12_HEAP_TYPE_DEFAULT, UsedDecoded.Desc,
                              D3D12_RESOURCE_STATE_RESOLVE_DEST, UsedOut);
     if (SUCCEEDED(Result))
-      Result = Ctx.readback(MinMipDecoded.Total + UsedDecoded.Total, Back);
+      Result = Ctx.readback(UsedBase + UsedDecoded.Total, Back);
     if (FAILED(Result))
       return check("Create decoded textures", Result);
     bind(B);
@@ -922,7 +928,7 @@ struct Maps {
     copyOut(List, MinMipOut.Get(), Back.Get(), MinMipDecoded);
     Decoded Shifted = UsedDecoded;
     for (auto &F : Shifted.Footprints)
-      F.Offset += MinMipDecoded.Total;
+      F.Offset += UsedBase;
     copyOut(List, UsedOut.Get(), Back.Get(), Shifted);
     for (auto *Out : {MinMipOut.Get(), UsedOut.Get()})
       transition(List, Out, D3D12_RESOURCE_STATE_COPY_SOURCE,
@@ -931,13 +937,12 @@ struct Maps {
 
   HRESULT fetch(Context &Ctx) {
     std::vector<unsigned char> Bytes;
-    HRESULT Result =
-        Ctx.read(Back.Get(), MinMipDecoded.Total + UsedDecoded.Total, Bytes);
+    HRESULT Result = Ctx.read(Back.Get(), UsedBase + UsedDecoded.Total, Bytes);
     if (FAILED(Result))
       return Result;
     MinMipDecoded.Bytes.assign(Bytes.begin(),
                                Bytes.begin() + MinMipDecoded.Total);
-    UsedDecoded.Bytes.assign(Bytes.begin() + MinMipDecoded.Total, Bytes.end());
+    UsedDecoded.Bytes.assign(Bytes.begin() + UsedBase, Bytes.end());
     return S_OK;
   }
 
@@ -1423,7 +1428,7 @@ HRESULT exerciseResolve(Context &Ctx) {
       Decoded Target = D;
       if (R.Used)
         for (auto &F : Target.Footprints)
-          F.Offset += M.MinMipDecoded.Total;
+          F.Offset += M.UsedBase;
       copyOut(List, Out, M.Back.Get(), Target);
       transition(List, Out, D3D12_RESOURCE_STATE_COPY_SOURCE,
                  D3D12_RESOURCE_STATE_RESOLVE_DEST);
@@ -1612,7 +1617,10 @@ HRESULT exerciseClear(Context &Ctx) {
                            });
     if (SUCCEEDED(Result))
       Result = Ctx.run([&](ID3D12GraphicsCommandList1 *List) {
+        // Clears read the descriptors as they are recorded.
+        From.bind(B);
         From.clear(B, List);
+        To.bind(B);
         To.clear(B, List);
         encode(List, From.MinMip.Get(), Source.Get());
         uavBarrier(List);

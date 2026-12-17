@@ -194,6 +194,8 @@ public:
   /// Copy an owned resource's creation description.
   HRESULT description(D3D12DDI_HRESOURCE Resource,
                       D3D12DDIARG_CREATERESOURCE_0003 &Desc);
+  /// The bytes of an owned resource's storage.
+  HRESULT storageBytes(D3D12DDI_HRESOURCE Resource, UINT64 &Bytes);
   /// Check nonempty byte ranges against owned buffer or texture subresources.
   HRESULT validateBarrierRange(D3D12DDI_HRESOURCE Resource, UINT Subresource,
                                const D3D12DDI_RANGE &Range);
