@@ -7884,6 +7884,8 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
           return Result;
         Span.Resource = Slot->Resource;
         Span.Offset = Slot->ByteOffset;
+        Buffers.bufferResidency(Slot->Resource, Slot->ByteOffset,
+                                Buffer.Residency);
       }
       Buffer.SizeInBytes = Slot->ByteSize;
       if (Slot->CounterResource.pDrvPrivate) {

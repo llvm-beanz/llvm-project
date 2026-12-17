@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 40;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 41;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -439,6 +439,30 @@ struct FeMeWarpDrawDesc {
 };
 
 inline constexpr std::uint32_t FeMeWarpPipelineStripCut = 0xffffffffu;
+/// Live tile residency of a reserved resource view, read only by shader
+/// accesses that return a residency status. Null Tiles means the view is not
+/// reserved and every access is fully mapped. A tile is mapped when the
+/// pointer-sized value at Tiles + Tile * TileStride is non-null. Images index
+/// Subresources by (FirstLayer + Layer) * MipStride + FirstMip + Level; each
+/// entry holds a uint64 first tile at offset 0 and uint32 tile counts across
+/// X and Y at offsets 8 and 12. Tile extents are in view texels. Buffers use
+/// tile (FirstByte >> 16) + (Offset >> 16). Both arrays must outlive dispatch.
+struct FeMeWarpTileResidency {
+  const void *Tiles = nullptr;
+  const void *Subresources = nullptr;
+  std::uint64_t TileCount = 0;
+  std::uint64_t FirstByte = 0;
+  std::uint32_t TileStride = 0;
+  std::uint32_t SubresourceStride = 0;
+  std::uint32_t SubresourceCount = 0;
+  std::uint32_t MipStride = 0;
+  std::uint32_t FirstMip = 0;
+  std::uint32_t FirstLayer = 0;
+  std::uint32_t TileWidth = 0;
+  std::uint32_t TileHeight = 0;
+  std::uint32_t TileDepth = 0;
+};
+
 /// Borrowed buffer storage; namespaces 1/2/3 are SRV/UAV/CBV.
 /// Kind 0 is raw, kind 1 is structured and kind 2 is typed.
 /// Storage must outlive dispatch. Format is a DXGI format for typed buffers,
@@ -458,6 +482,7 @@ struct FeMeWarpBufferBinding {
   void *CounterData = nullptr;
   std::uint64_t CounterSizeInBytes = 0;
   std::uint32_t Shader4ComponentMapping = FeMeWarpDefaultComponentMapping;
+  FeMeWarpTileResidency Residency{};
 };
 
 /// Values match the corresponding D3D12 SRV dimensions without SDK types.
@@ -509,6 +534,7 @@ struct FeMeWarpImageBinding {
   /// The SRV's ResourceMinLODClamp: sampling never selects a more detailed
   /// mip. Zero leaves sampling unclamped.
   float MinLODClamp = 0;
+  FeMeWarpTileResidency Residency{};
 };
 
 /// Direct3D sampler state without SDK types, identified by space/register.

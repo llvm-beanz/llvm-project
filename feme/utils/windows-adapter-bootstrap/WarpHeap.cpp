@@ -626,6 +626,11 @@ struct TiledSubresource {
   UINT TilesX = 0, TilesY = 0, TilesZ = 0;
   UINT BlocksX = 0, BlocksY = 0, BlocksZ = 0;
 };
+// FeMeWarpTileResidency reads these layouts directly.
+static_assert(offsetof(TileRef, Heap) == 0 && sizeof(HeapState *) == 8);
+static_assert(offsetof(TiledSubresource, FirstTile) == 0 &&
+              offsetof(TiledSubresource, TilesX) == 8 &&
+              offsetof(TiledSubresource, TilesY) == 12);
 
 /// 64KB-tiled storage. Shaders and copies address a linear shadow in FeMe's
 /// usual geometry; execution batches and barriers gather it from the mapped
@@ -3899,6 +3904,25 @@ HRESULT WarpBufferAccess::imageView(
         Volume ? std::max(1u, UINT(Desc.DepthOrArraySize) >> FirstMip) : 1;
     Image.ArrayLayers = LayerCount;
     Image.MipLevels = Image.MipLayoutCount = MipCount;
+    if (Entry->Tiled && Entry->Tiled->Reserved) {
+      // Tile extents count resource elements; scale them to view texels.
+      const TiledState &T = *Entry->Tiled;
+      auto &R = Image.Residency;
+      R.Tiles = T.Tiles.get();
+      R.TileStride = sizeof(TileRef);
+      R.TileCount = T.TileCount;
+      R.Subresources = T.Subresources.get();
+      R.SubresourceStride = sizeof(TiledSubresource);
+      R.SubresourceCount = T.SubresourceCount;
+      R.MipStride = Desc.MipLevels;
+      R.FirstMip = FirstMip;
+      R.FirstLayer = Volume ? 0 : FirstLayer;
+      R.TileWidth = T.TileWidth * warpTextureBlockWidth(Desc.Format) /
+                    (PairAlias ? 2 : 1) / ViewBlock;
+      R.TileHeight =
+          T.TileHeight * warpTextureBlockExtent(Desc.Format) / ViewBlock;
+      R.TileDepth = T.TileDepth;
+    }
     for (UINT I = 0; I < MipCount; ++I) {
       const auto &Mip =
           Entry->Geometry
@@ -3911,6 +3935,23 @@ HRESULT WarpBufferAccess::imageView(
     return S_OK;
   }
   return E_INVALIDARG;
+}
+
+void WarpBufferAccess::bufferResidency(D3D12DDI_HRESOURCE Resource,
+                                       UINT64 Offset,
+                                       FeMeWarpTileResidency &Residency) {
+  Residency = {};
+  const auto *Entry = Owner && Resource.pDrvPrivate
+                          ? findResource(*Owner, Resource.pDrvPrivate)
+                          : nullptr;
+  if (!Entry || !Entry->Tiled || !Entry->Tiled->Reserved ||
+      !Entry->Tiled->Buffer)
+    return;
+  const TiledState &T = *Entry->Tiled;
+  Residency.Tiles = T.Tiles.get();
+  Residency.TileStride = sizeof(TileRef);
+  Residency.TileCount = T.TileCount;
+  Residency.FirstByte = Offset;
 }
 
 HRESULT WarpBufferAccess::imageView(

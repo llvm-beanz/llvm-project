@@ -228,6 +228,10 @@ public:
       const D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 &View,
       FeMeWarpImageBinding &Image,
       std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels> &Layouts);
+  /// The live tile residency of a buffer view starting at Offset, left empty
+  /// unless the buffer is reserved.
+  void bufferResidency(D3D12DDI_HRESOURCE Resource, UINT64 Offset,
+                       FeMeWarpTileResidency &Residency);
   /// Write tiled shadows back to their mapped tiles, then reload every
   /// shadow, so commands after a barrier observe aliased tile memory.
   void synchronizeTiled();

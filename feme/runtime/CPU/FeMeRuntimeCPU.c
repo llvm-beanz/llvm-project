@@ -264,6 +264,47 @@ typedef struct {
   int32_t (*Read)(void *Context, uint64_t Offset, uint64_t Size, void *Output);
 } FemeRTImageReadAccessGuard;
 
+// Mirrors `feme::cpu::FemeTileResidency` (RuntimeABI.h).
+typedef struct {
+  const unsigned char *Tiles;
+  const unsigned char *Subresources;
+  uint64_t TileCount;
+  uint64_t FirstByte;
+  uint32_t TileStride;
+  uint32_t SubresourceStride;
+  uint32_t SubresourceCount;
+  uint32_t MipStride;
+  uint32_t FirstMip;
+  uint32_t FirstLayer;
+  uint32_t TileWidth;
+  uint32_t TileHeight;
+  uint32_t TileDepth;
+} FemeRTTileResidency;
+
+// Residency feedback accumulated by a `.status` entry: the AND of every
+// touched tile's residency, starting fully mapped.
+typedef struct {
+  const FemeRTTileResidency *Real;
+  uint32_t Status;
+  // Set while fetching a filter tap or mip level whose quantized weight is
+  // zero; stock WARP leaves such texels out of the residency footprint.
+  _Bool SkipTap, SkipLevel;
+} FemeRTResidencyCtx;
+
+// Plain entries see this null context. A `.status` entry's implementation
+// shadows it with a parameter of the same name, so the descriptor loads
+// below select residency tracking without changing the plain entries' code.
+static FemeRTResidencyCtx *const femeRTResidency = 0;
+
+__attribute__((always_inline)) static _Bool
+femeRTTileMapped(const FemeRTTileResidency *R, uint64_t Tile) {
+  if (Tile >= R->TileCount)
+    return 0;
+  const void *Entry;
+  __builtin_memcpy(&Entry, R->Tiles + Tile * R->TileStride, sizeof(Entry));
+  return Entry != 0;
+}
+
 // Mirrors `feme::cpu::FemeDescriptor` (RuntimeABI.h).
 typedef struct {
   void *Data;
@@ -275,6 +316,7 @@ typedef struct {
   void *Counter;
   uint32_t Swizzle;
   const FemeRTResourceAccessGuard *AccessGuard;
+  const FemeRTTileResidency *Residency;
 } FemeRTDescriptor;
 
 // An internal, already-bounds-checked view of one descriptor's fields --
@@ -294,6 +336,7 @@ typedef struct {
   uint32_t Swizzle;
   _Bool IndexOK;
   const FemeRTResourceAccessGuard *AccessGuard;
+  const FemeRTTileResidency *Residency;
 } FemeRTLoaded;
 
 //--- Shared helpers ----------------------------------------------------------
@@ -314,9 +357,9 @@ femeRTLoadDescriptor(const FemeRTDescriptor *Heap, uint32_t HeapCount,
   }
   const FemeRTDescriptor *Desc = &Heap[Index];
   FemeRTLoaded Loaded = {
-      Desc->Data,       Desc->SizeInBytes, Desc->Stride,  Desc->Format,
-      Desc->Kind,       Desc->Flags,       Desc->Swizzle, 1,
-      Desc->AccessGuard};
+      Desc->Data,        Desc->SizeInBytes, Desc->Stride,  Desc->Format,
+      Desc->Kind,        Desc->Flags,       Desc->Swizzle, 1,
+      Desc->AccessGuard, Desc->Residency};
   return Loaded;
 }
 
@@ -672,6 +715,8 @@ femeRTPackR16G16B16A16Snorm(FemeRTv4f32 Value, uint16_t Out[4]) {
 // the full per-format scope this reuse inherits.
 __attribute__((always_inline)) static uint64_t
 femeRTImageFormatElementSize(uint32_t Format);
+__attribute__((always_inline)) static uint32_t
+femeRTBufferResidency(FemeRTLoaded Desc, uint64_t ByteOffset);
 __attribute__((always_inline)) static FemeRTv4f32
 femeRTUnpackImageTexel(uint32_t Format, const unsigned char *Ptr);
 __attribute__((always_inline)) static void
@@ -1182,6 +1227,28 @@ __attribute__((always_inline)) int32_t femeCpuResourceLoadRawI32(
   int32_t V;
   __builtin_memcpy(&V, Ptr, sizeof(V));
   return V;
+}
+
+// `feme.cpu.resource.residency.typed.i32`: the tile-residency status (`~0u`
+// fully mapped, `0` otherwise) of a typed buffer load at the same operands as
+// the matching `feme.cpu.resource.load.typed.*` call. A descriptor without
+// residency info (any non-reserved buffer) is always fully mapped. Like stock
+// WARP, raw and structured loads have no residency status.
+uint32_t femeCpuResourceResidencyTypedI32(
+    const FemeRTDescriptor *Heap, uint32_t HeapCount, uint32_t DescriptorIndex,
+    uint64_t ElementIndex,
+    _Bool Mask) asm("feme.cpu.resource.residency.typed.i32");
+
+__attribute__((always_inline)) uint32_t femeCpuResourceResidencyTypedI32(
+    const FemeRTDescriptor *Heap, uint32_t HeapCount, uint32_t DescriptorIndex,
+    uint64_t ElementIndex, _Bool Mask) {
+  if (!Mask)
+    return ~0u;
+  FemeRTLoaded Desc = femeRTLoadDescriptor(Heap, HeapCount, DescriptorIndex);
+  uint64_t ElemSize = femeRTImageFormatElementSize(Desc.Format);
+  if (ElemSize == 0)
+    ElemSize = 16;
+  return femeRTBufferResidency(Desc, ElementIndex * ElemSize);
 }
 
 void femeCpuResourceStoreRawI32(
@@ -2199,6 +2266,9 @@ typedef struct {
   uint32_t BorderComponentMask;
   uint32_t FirstDepthSlice;
   const FemeRTResourceAccessGuard *AccessGuard;
+  // The heap's `const FemeRTTileResidency *`. A loaded copy instead holds
+  // the `.status` entry's `FemeRTResidencyCtx *`, or null for plain entries.
+  const void *Residency;
 } FemeRTImageDescriptor;
 
 __attribute__((always_inline)) static const unsigned char *
@@ -2252,15 +2322,116 @@ typedef struct {
 // to buffers (see "Bounds checking"), reusing `FemeImageDescriptor`'s own
 // zero-is-empty convention (see RuntimeABI.h) rather than a separate
 // `IndexOK` flag.
+//
+// The loaded copy's `Residency` is the caller's `FemeRTResidencyCtx` when it
+// tracks residency and the heap entry has any, and null otherwise; plain
+// entries therefore fold every residency check away.
 __attribute__((always_inline)) static FemeRTImageDescriptor
-femeRTLoadImageDescriptor(const FemeRTImageDescriptor *Heap, uint32_t HeapCount,
-                          uint32_t Index) {
+femeRTLoadImageDescriptorImpl(const FemeRTImageDescriptor *Heap,
+                              uint32_t HeapCount, uint32_t Index,
+                              FemeRTResidencyCtx *Ctx) {
   if (Index >= HeapCount) {
     FemeRTImageDescriptor Empty;
     __builtin_memset(&Empty, 0, sizeof(Empty));
     return Empty;
   }
-  return Heap[Index];
+  FemeRTImageDescriptor Img = Heap[Index];
+  if (Ctx && Img.Residency) {
+    Ctx->Real = (const FemeRTTileResidency *)Img.Residency;
+    Img.Residency = Ctx;
+  } else {
+    Img.Residency = 0;
+  }
+  return Img;
+}
+
+#define femeRTLoadImageDescriptor(Heap, HeapCount, Index)                      \
+  femeRTLoadImageDescriptorImpl(Heap, HeapCount, Index, femeRTResidency)
+
+// ANDs the residency of the tile holding texel `(X, Y, Z)` of view level
+// `Level`, layer `Layer` into a `.status` entry's context. Like stock WARP, an
+// out-of-range level, layer or axis coordinate checks index 0 instead.
+__attribute__((always_inline)) static void
+femeRTAccumulateResidency(const FemeRTImageDescriptor *Img, uint32_t Level,
+                          uint32_t Layer, int32_t X, int32_t Y, int32_t Z) {
+  if (!Img->Residency)
+    return;
+  FemeRTResidencyCtx *Ctx = (FemeRTResidencyCtx *)Img->Residency;
+  if (Ctx->SkipTap || Ctx->SkipLevel)
+    return;
+  const FemeRTTileResidency *R = Ctx->Real;
+  if (Level >= Img->MipLevels)
+    Level = 0;
+  if (Layer >= Img->ArrayLayers)
+    Layer = 0;
+  uint32_t Width = Img->Width >> Level, Height = Img->Height >> Level,
+           Depth = Img->Depth >> Level;
+  if (X < 0 || (uint32_t)X >= (Width ? Width : 1))
+    X = 0;
+  if (Y < 0 || (uint32_t)Y >= (Height ? Height : 1))
+    Y = 0;
+  if (Z < 0 || (uint32_t)Z >= (Depth ? Depth : 1))
+    Z = 0;
+  uint64_t Subresource =
+      (uint64_t)(R->FirstLayer + Layer) * R->MipStride + R->FirstMip + Level;
+  if (Subresource >= R->SubresourceCount || !R->TileWidth || !R->TileHeight ||
+      !R->TileDepth) {
+    Ctx->Status = 0;
+    return;
+  }
+  const unsigned char *Entry =
+      R->Subresources + Subresource * R->SubresourceStride;
+  uint64_t FirstTile;
+  uint32_t TilesX, TilesY;
+  __builtin_memcpy(&FirstTile, Entry, sizeof(FirstTile));
+  __builtin_memcpy(&TilesX, Entry + 8, sizeof(TilesX));
+  __builtin_memcpy(&TilesY, Entry + 12, sizeof(TilesY));
+  uint64_t Tile = FirstTile +
+                  ((uint64_t)((uint32_t)Z / R->TileDepth) * TilesY +
+                   (uint32_t)Y / R->TileHeight) *
+                      TilesX +
+                  (uint32_t)X / R->TileWidth;
+  if (!femeRTTileMapped(R, Tile))
+    Ctx->Status = 0;
+}
+
+// Stock WARP quantizes bilinear weights to 8 bits by truncation: the X1 (Y1)
+// tap is part of the residency footprint only when its weight is at least
+// 1/256. Count selects whether the following fetch counts.
+__attribute__((always_inline)) static void
+femeRTResidencyTap(const FemeRTImageDescriptor *Img, _Bool Count) {
+  if (Img->Residency)
+    ((FemeRTResidencyCtx *)Img->Residency)->SkipTap = !Count;
+}
+
+__attribute__((always_inline)) static _Bool femeRTResidencyWeight(float W) {
+  return W * 256.0f >= 1.0f;
+}
+
+// Trilinear mip weights are rounded to the nearest 1/256 (ties to even): the
+// lower level counts unless the weight rounds to 1, the upper unless it
+// rounds to 0.
+__attribute__((always_inline)) static void
+femeRTResidencyLevel(const FemeRTImageDescriptor *Img, float Frac,
+                     _Bool Upper) {
+  if (!Img->Residency)
+    return;
+  float Q = __builtin_rintf(Frac * 256.0f);
+  ((FemeRTResidencyCtx *)Img->Residency)->SkipLevel =
+      Upper ? Q <= 0.0f : Q >= 256.0f;
+}
+
+// The buffer counterpart: an out-of-range offset checks the view's first
+// tile, and only the access's first byte counts.
+__attribute__((always_inline)) static uint32_t
+femeRTBufferResidency(FemeRTLoaded Desc, uint64_t ByteOffset) {
+  const FemeRTTileResidency *R = Desc.Residency;
+  if (!R)
+    return ~0u;
+  if (ByteOffset >= Desc.SizeInBytes)
+    ByteOffset = 0;
+  return femeRTTileMapped(R, (R->FirstByte >> 16) + (ByteOffset >> 16)) ? ~0u
+                                                                        : 0u;
 }
 
 // Loads sampler descriptor `Index` of `Heap`/`HeapCount`. Unlike an image
@@ -5026,6 +5197,7 @@ femeRTFetchTexel2D(const FemeRTImageDescriptor *Img, uint32_t Level,
                    uint32_t Layer, int32_t X, int32_t Y, uint32_t Sample,
                    _Bool UseBorder, const float BorderColor[4],
                    _Bool ApplySwizzle) {
+  femeRTAccumulateResidency(Img, Level, Layer, X, Y, 0);
   FemeRTv4f32 Zero = femeRTImageOOBValue(Img);
   if (UseBorder) {
     FemeRTv4f32 Border = femeRTImageBorderColor(Img, BorderColor);
@@ -5086,6 +5258,7 @@ __attribute__((always_inline)) static FemeRTv4i32
 femeRTFetchTexel2DI32(const FemeRTImageDescriptor *Img, uint32_t Level,
                       uint32_t Layer, int32_t X, int32_t Y, uint32_t Sample,
                       _Bool ApplySwizzle) {
+  femeRTAccumulateResidency(Img, Level, Layer, X, Y, 0);
   FemeRTv4i32 Zero = femeRTImageOOBValueI32(Img);
   if (!Img->Data || Level >= Img->MipLayoutCount || Layer >= Img->ArrayLayers)
     return Zero;
@@ -5111,6 +5284,16 @@ femeRTFetchTexel2DI32(const FemeRTImageDescriptor *Img, uint32_t Level,
   FemeRTv4i32 Texel = femeRTUnpackImageTexelI32(Img->Format, Ptr);
   return ApplySwizzle ? femeRTApplyImageSwizzleI32(Texel, Img->Swizzle)
                       : Texel;
+}
+
+// A border tap still checks the residency of the index-0 texel its
+// address resolved to, matching stock WARP.
+__attribute__((always_inline)) static FemeRTv4i32
+femeRTResidentBorderI32(const FemeRTImageDescriptor *Img, uint32_t Level,
+                        uint32_t Layer, int32_t X, int32_t Y,
+                        FemeRTv4i32 Border) {
+  femeRTAccumulateResidency(Img, Level, Layer, X, Y, 0);
+  return Border;
 }
 
 // Writes \p Texel to the texel at integer coordinates `(X, Y)`, mip level
@@ -5650,6 +5833,8 @@ __attribute__((always_inline)) static FemeRTv4f32
 femeRTFetchTexel3D(const FemeRTImageDescriptor *Img, uint32_t Level,
                    int32_t X, int32_t Y, int32_t Z, _Bool UseBorder,
                    const float BorderColor[4], _Bool ApplySwizzle) {
+  femeRTAccumulateResidency(Img, Level, /*Layer=*/0, X, Y,
+                            Z < 0 ? Z : Z + (int32_t)Img->FirstDepthSlice);
   FemeRTv4f32 Zero = femeRTImageOOBValue(Img);
   if (UseBorder) {
     FemeRTv4f32 Border = femeRTImageBorderColor(Img, BorderColor);
@@ -5686,6 +5871,8 @@ femeRTFetchTexel3D(const FemeRTImageDescriptor *Img, uint32_t Level,
 __attribute__((always_inline)) static FemeRTv4i32
 femeRTFetchTexel3DI32(const FemeRTImageDescriptor *Img, uint32_t Level,
                       int32_t X, int32_t Y, int32_t Z, _Bool ApplySwizzle) {
+  femeRTAccumulateResidency(Img, Level, /*Layer=*/0, X, Y,
+                            Z < 0 ? Z : Z + (int32_t)Img->FirstDepthSlice);
   FemeRTv4i32 Zero = femeRTImageOOBValueI32(Img);
   if (!Img->Data || Level >= Img->MipLayoutCount || Z < 0)
     return Zero;
@@ -6205,15 +6392,20 @@ femeRTSampleLinear2D(const FemeRTImageDescriptor *Img,
   FemeRTv4f32 T00 = femeRTFetchTexel2D(
       Img, Level, Layer, S.X0, S.Y0, /*Sample=*/0, S.BorderX0 || S.BorderY0,
       Samp->BorderColor, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wx));
   FemeRTv4f32 T10 = femeRTFetchTexel2D(
       Img, Level, Layer, S.X1, S.Y0, /*Sample=*/0, S.BorderX1 || S.BorderY0,
       Samp->BorderColor, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T01 = femeRTFetchTexel2D(
       Img, Level, Layer, S.X0, S.Y1, /*Sample=*/0, S.BorderX0 || S.BorderY1,
       Samp->BorderColor, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wx) &&
+                              femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T11 = femeRTFetchTexel2D(
       Img, Level, Layer, S.X1, S.Y1, /*Sample=*/0, S.BorderX1 || S.BorderY1,
       Samp->BorderColor, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, 1);
   if (Samp->ReductionMode == /*Min=*/1 || Samp->ReductionMode == /*Max=*/2) {
     FemeRTv4f32 Top = T00;
     if (S.Wx > 0.0f)
@@ -6252,6 +6444,7 @@ femeRTSampleFiltered2D(const FemeRTImageDescriptor *Img,
   FemeRTMipTrilinearPlan MipPlan = femeRTSelectMipLevels(Img, ClampedLod);
   _Bool Trilinear = Samp->MipFilter == 1 && MipPlan.Level0 != MipPlan.Level1;
   uint32_t Level0 = Trilinear ? MipPlan.Level0 : femeRTNearestMipLevel(MipPlan);
+  femeRTResidencyLevel(Img, Trilinear ? MipPlan.Frac : 0.0f, /*Upper=*/0);
   FemeRTv4f32 Lo =
       UseLinear ? femeRTSampleLinear2D(Img, Samp, U, V, Level0, Layer,
                                        OffsetX, OffsetY)
@@ -6259,11 +6452,13 @@ femeRTSampleFiltered2D(const FemeRTImageDescriptor *Img,
                                      OffsetY);
   if (!Trilinear || MipPlan.Frac == 0.0f)
     return Lo;
+  femeRTResidencyLevel(Img, MipPlan.Frac, /*Upper=*/1);
   FemeRTv4f32 Hi =
       UseLinear ? femeRTSampleLinear2D(Img, Samp, U, V, MipPlan.Level1, Layer,
                                        OffsetX, OffsetY)
                : femeRTSamplePoint2D(Img, Samp, U, V, MipPlan.Level1, Layer,
                                      OffsetX, OffsetY);
+  femeRTResidencyLevel(Img, 0.0f, /*Upper=*/0);
   // (Roadmap K6g) Same min/max-replaces-blend rule as `femeRTSampleLinear2D`
   // above, applied across the two mip levels' own already-reduced results
   // instead of across one level's four texels.
@@ -6364,6 +6559,7 @@ femeRTSampleFiltered1D(const FemeRTImageDescriptor *Img,
   FemeRTMipTrilinearPlan MipPlan = femeRTSelectMipLevels(Img, ClampedLod);
   _Bool Trilinear = Samp->MipFilter == 1 && MipPlan.Level0 != MipPlan.Level1;
   uint32_t Level0 = Trilinear ? MipPlan.Level0 : femeRTNearestMipLevel(MipPlan);
+  femeRTResidencyLevel(Img, Trilinear ? MipPlan.Frac : 0.0f, /*Upper=*/0);
   FemeRTv4f32 Lo = UseLinear
                        ? femeRTSampleLinear1D(Img, Samp, U, Level0, Layer,
                                               OffsetX)
@@ -6371,11 +6567,13 @@ femeRTSampleFiltered1D(const FemeRTImageDescriptor *Img,
                                             OffsetX);
   if (!Trilinear)
     return Lo;
+  femeRTResidencyLevel(Img, MipPlan.Frac, /*Upper=*/1);
   FemeRTv4f32 Hi = UseLinear
                        ? femeRTSampleLinear1D(Img, Samp, U, MipPlan.Level1,
                                               Layer, OffsetX)
                        : femeRTSamplePoint1D(Img, Samp, U, MipPlan.Level1,
                                             Layer, OffsetX);
+  femeRTResidencyLevel(Img, 0.0f, /*Upper=*/0);
   if (Samp->ReductionMode == /*Min=*/1)
     return femeRTv4f32Min(Lo, Hi);
   if (Samp->ReductionMode == /*Max=*/2)
@@ -6458,27 +6656,40 @@ femeRTSampleLinear3D(const FemeRTImageDescriptor *Img,
   FemeRTv4f32 T000 = femeRTFetchTexel3D(Img, Level, X0, Y0, Z0,
                                         BX0 || BY0 || BZ0, Samp->BorderColor,
                                         /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(Wx));
   FemeRTv4f32 T100 = femeRTFetchTexel3D(Img, Level, X1, Y0, Z0,
                                         BX1 || BY0 || BZ0, Samp->BorderColor,
                                         /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(Wy));
   FemeRTv4f32 T010 = femeRTFetchTexel3D(Img, Level, X0, Y1, Z0,
                                         BX0 || BY1 || BZ0, Samp->BorderColor,
                                         /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img,
+                     femeRTResidencyWeight(Wx) && femeRTResidencyWeight(Wy));
   FemeRTv4f32 T110 = femeRTFetchTexel3D(Img, Level, X1, Y1, Z0,
                                         BX1 || BY1 || BZ0, Samp->BorderColor,
                                         /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(Wz));
   FemeRTv4f32 T001 = femeRTFetchTexel3D(Img, Level, X0, Y0, Z1,
                                         BX0 || BY0 || BZ1, Samp->BorderColor,
                                         /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img,
+                     femeRTResidencyWeight(Wx) && femeRTResidencyWeight(Wz));
   FemeRTv4f32 T101 = femeRTFetchTexel3D(Img, Level, X1, Y0, Z1,
                                         BX1 || BY0 || BZ1, Samp->BorderColor,
                                         /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img,
+                     femeRTResidencyWeight(Wy) && femeRTResidencyWeight(Wz));
   FemeRTv4f32 T011 = femeRTFetchTexel3D(Img, Level, X0, Y1, Z1,
                                         BX0 || BY1 || BZ1, Samp->BorderColor,
                                         /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(Wx) &&
+                              femeRTResidencyWeight(Wy) &&
+                              femeRTResidencyWeight(Wz));
   FemeRTv4f32 T111 = femeRTFetchTexel3D(Img, Level, X1, Y1, Z1,
                                         BX1 || BY1 || BZ1, Samp->BorderColor,
                                         /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, 1);
   // (Roadmap K6g) Same min/max-replaces-blend rule as `femeRTSampleLinear2D`,
   // reduced across all eight corners rather than four.
   if (Samp->ReductionMode == /*Min=*/1)
@@ -6519,6 +6730,7 @@ femeRTSampleFiltered3D(const FemeRTImageDescriptor *Img,
   FemeRTMipTrilinearPlan MipPlan = femeRTSelectMipLevels(Img, ClampedLod);
   _Bool Trilinear = Samp->MipFilter == 1 && MipPlan.Level0 != MipPlan.Level1;
   uint32_t Level0 = Trilinear ? MipPlan.Level0 : femeRTNearestMipLevel(MipPlan);
+  femeRTResidencyLevel(Img, Trilinear ? MipPlan.Frac : 0.0f, /*Upper=*/0);
   FemeRTv4f32 Lo =
       UseLinear ? femeRTSampleLinear3D(Img, Samp, U, V, W, Level0, OffsetX,
                                        OffsetY, OffsetZ)
@@ -6526,11 +6738,13 @@ femeRTSampleFiltered3D(const FemeRTImageDescriptor *Img,
                                      OffsetY, OffsetZ);
   if (!Trilinear)
     return Lo;
+  femeRTResidencyLevel(Img, MipPlan.Frac, /*Upper=*/1);
   FemeRTv4f32 Hi =
       UseLinear ? femeRTSampleLinear3D(Img, Samp, U, V, W, MipPlan.Level1,
                                        OffsetX, OffsetY, OffsetZ)
                : femeRTSamplePoint3D(Img, Samp, U, V, W, MipPlan.Level1,
                                      OffsetX, OffsetY, OffsetZ);
+  femeRTResidencyLevel(Img, 0.0f, /*Upper=*/0);
   if (Samp->ReductionMode == /*Min=*/1)
     return femeRTv4f32Min(Lo, Hi);
   if (Samp->ReductionMode == /*Max=*/2)
@@ -6590,13 +6804,14 @@ FemeRTv4f32 femeCpuImageSample3DV4F32(
     int32_t OffsetY, int32_t OffsetZ, float MinLodClamp,
     _Bool Mask) asm("feme.cpu.image.sample.3d.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageSample3DV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float W,
-    float DUdX, float DUdY, float DVdX, float DVdY, float DWdX, float DWdY,
-    float Lod, _Bool UseExplicitLod, float Bias, int32_t OffsetX,
-    int32_t OffsetY, int32_t OffsetZ, float MinLodClamp, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32 femeCpuImageSample3DV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float W, float DUdX, float DUdY, float DVdX, float DVdY,
+    float DWdX, float DWdY, float Lod, _Bool UseExplicitLod, float Bias,
+    int32_t OffsetX, int32_t OffsetY, int32_t OffsetZ, float MinLodClamp,
+    _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -6619,6 +6834,43 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageSample3DV4F32(
                                             /*InstructionBias=*/Bias);
   return femeRTSampleFiltered3D(&Img, &Samp, U, V, W, ClampedLod, OffsetX,
                                 OffsetY, OffsetZ);
+}
+
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageSample3DV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float W,
+    float DUdX, float DUdY, float DVdX, float DVdY, float DWdX, float DWdY,
+    float Lod, _Bool UseExplicitLod, float Bias, int32_t OffsetX,
+    int32_t OffsetY, int32_t OffsetZ, float MinLodClamp, _Bool Mask) {
+  return femeCpuImageSample3DV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, W, DUdX, DUdY, DVdX, DVdY, DWdX, DWdY, Lod,
+      UseExplicitLod, Bias, OffsetX, OffsetY, OffsetZ, MinLodClamp, Mask);
+}
+
+uint32_t femeCpuImageSample3DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float W,
+    float DUdX, float DUdY, float DVdX, float DVdY, float DWdX, float DWdY,
+    float Lod, _Bool UseExplicitLod, float Bias, int32_t OffsetX,
+    int32_t OffsetY, int32_t OffsetZ, float MinLodClamp,
+    _Bool Mask) asm("feme.cpu.image.sample.3d.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageSample3DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float W,
+    float DUdX, float DUdY, float DVdX, float DVdY, float DWdX, float DWdY,
+    float Lod, _Bool UseExplicitLod, float Bias, int32_t OffsetX,
+    int32_t OffsetY, int32_t OffsetZ, float MinLodClamp, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageSample3DV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, W, DUdX, DUdY, DVdX, DVdY, DWdX, DWdY,
+      Lod, UseExplicitLod, Bias, OffsetX, OffsetY, OffsetZ, MinLodClamp, Mask);
+  return Ctx.Status;
 }
 
 // (Roadmap L55) Depth-comparison sampling against a normalized
@@ -6706,13 +6958,13 @@ FemeRTv4f32 femeCpuImageSample2DV4F32(
     float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
     _Bool Mask) asm("feme.cpu.image.sample.2d.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageSample2DV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float DUdX,
-    float DUdY, float DVdX, float DVdY, float Lod, _Bool UseExplicitLod,
-    float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
-    _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32 femeCpuImageSample2DV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float DUdX, float DUdY, float DVdX, float DVdY, float Lod,
+    _Bool UseExplicitLod, float Bias, int32_t OffsetX, int32_t OffsetY,
+    float MinLodClamp, _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -6751,6 +7003,42 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageSample2DV4F32(
                                    OffsetX, OffsetY);
 }
 
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageSample2DV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float DUdX,
+    float DUdY, float DVdX, float DVdY, float Lod, _Bool UseExplicitLod,
+    float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
+    _Bool Mask) {
+  return femeCpuImageSample2DV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, DUdX, DUdY, DVdX, DVdY, Lod, UseExplicitLod, Bias,
+      OffsetX, OffsetY, MinLodClamp, Mask);
+}
+
+uint32_t femeCpuImageSample2DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float DUdX,
+    float DUdY, float DVdX, float DVdY, float Lod, _Bool UseExplicitLod,
+    float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
+    _Bool Mask) asm("feme.cpu.image.sample.2d.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageSample2DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float DUdX,
+    float DUdY, float DVdX, float DVdY, float Lod, _Bool UseExplicitLod,
+    float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
+    _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageSample2DV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, DUdX, DUdY, DVdX, DVdY, Lod,
+      UseExplicitLod, Bias, OffsetX, OffsetY, MinLodClamp, Mask);
+  return Ctx.Status;
+}
+
 // Nearest-filtered sample of an integer-channel (`_UINT`/`_SINT`) image,
 // for `feme.cpu.image.sample.2d.v4i32` -- the integer counterpart of
 // `femeCpuImageSample2DV4F32` above. Unlike that function, this always
@@ -6781,13 +7069,13 @@ FemeRTv4i32 femeCpuImageSample2DV4I32(
     float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
     _Bool Mask) asm("feme.cpu.image.sample.2d.v4i32");
 
-__attribute__((always_inline)) FemeRTv4i32 femeCpuImageSample2DV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float DUdX,
-    float DUdY, float DVdX, float DVdY, float Lod, _Bool UseExplicitLod,
-    float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
-    _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4i32 femeCpuImageSample2DV4I32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float DUdX, float DUdY, float DVdX, float DVdY, float Lod,
+    _Bool UseExplicitLod, float Bias, int32_t OffsetX, int32_t OffsetY,
+    float MinLodClamp, _Bool Mask) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   if (!Mask)
     return Zero;
@@ -6846,6 +7134,42 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageSample2DV4I32(
   }
   return femeRTFetchTexel2DI32(&Img, Level, /*Layer=*/0, AddrX, AddrY,
                                /*Sample=*/0, /*ApplySwizzle=*/1);
+}
+
+__attribute__((always_inline)) FemeRTv4i32 femeCpuImageSample2DV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float DUdX,
+    float DUdY, float DVdX, float DVdY, float Lod, _Bool UseExplicitLod,
+    float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
+    _Bool Mask) {
+  return femeCpuImageSample2DV4I32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, DUdX, DUdY, DVdX, DVdY, Lod, UseExplicitLod, Bias,
+      OffsetX, OffsetY, MinLodClamp, Mask);
+}
+
+uint32_t femeCpuImageSample2DV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float DUdX,
+    float DUdY, float DVdX, float DVdY, float Lod, _Bool UseExplicitLod,
+    float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
+    _Bool Mask) asm("feme.cpu.image.sample.2d.v4i32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageSample2DV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float DUdX,
+    float DUdY, float DVdX, float DVdY, float Lod, _Bool UseExplicitLod,
+    float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
+    _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageSample2DV4I32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, DUdX, DUdY, DVdX, DVdY, Lod,
+      UseExplicitLod, Bias, OffsetX, OffsetY, MinLodClamp, Mask);
+  return Ctx.Status;
 }
 
 // (Roadmap L125(b)) The `Plain1D` counterpart of `femeCpuImageSample2DV4I32`
@@ -6933,13 +7257,14 @@ FemeRTv4i32 femeCpuImageSample3DV4I32(
     int32_t OffsetY, int32_t OffsetZ, float MinLodClamp,
     _Bool Mask) asm("feme.cpu.image.sample.3d.v4i32");
 
-__attribute__((always_inline)) FemeRTv4i32 femeCpuImageSample3DV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float W,
-    float DUdX, float DUdY, float DVdX, float DVdY, float DWdX, float DWdY,
-    float Lod, _Bool UseExplicitLod, float Bias, int32_t OffsetX,
-    int32_t OffsetY, int32_t OffsetZ, float MinLodClamp, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4i32 femeCpuImageSample3DV4I32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float W, float DUdX, float DUdY, float DVdX, float DVdY,
+    float DWdX, float DWdY, float Lod, _Bool UseExplicitLod, float Bias,
+    int32_t OffsetX, int32_t OffsetY, int32_t OffsetZ, float MinLodClamp,
+    _Bool Mask) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   if (!Mask)
     return Zero;
@@ -6984,6 +7309,43 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageSample3DV4I32(
   }
   return femeRTFetchTexel3DI32(&Img, Level, AddrX, AddrY, AddrZ,
                                /*ApplySwizzle=*/1);
+}
+
+__attribute__((always_inline)) FemeRTv4i32 femeCpuImageSample3DV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float W,
+    float DUdX, float DUdY, float DVdX, float DVdY, float DWdX, float DWdY,
+    float Lod, _Bool UseExplicitLod, float Bias, int32_t OffsetX,
+    int32_t OffsetY, int32_t OffsetZ, float MinLodClamp, _Bool Mask) {
+  return femeCpuImageSample3DV4I32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, W, DUdX, DUdY, DVdX, DVdY, DWdX, DWdY, Lod,
+      UseExplicitLod, Bias, OffsetX, OffsetY, OffsetZ, MinLodClamp, Mask);
+}
+
+uint32_t femeCpuImageSample3DV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float W,
+    float DUdX, float DUdY, float DVdX, float DVdY, float DWdX, float DWdY,
+    float Lod, _Bool UseExplicitLod, float Bias, int32_t OffsetX,
+    int32_t OffsetY, int32_t OffsetZ, float MinLodClamp,
+    _Bool Mask) asm("feme.cpu.image.sample.3d.v4i32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageSample3DV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float W,
+    float DUdX, float DUdY, float DVdX, float DVdY, float DWdX, float DWdY,
+    float Lod, _Bool UseExplicitLod, float Bias, int32_t OffsetX,
+    int32_t OffsetY, int32_t OffsetZ, float MinLodClamp, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageSample3DV4I32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, W, DUdX, DUdY, DVdX, DVdY, DWdX, DWdY,
+      Lod, UseExplicitLod, Bias, OffsetX, OffsetY, OffsetZ, MinLodClamp, Mask);
+  return Ctx.Status;
 }
 
 // (Roadmap L52e) The raw, unclamped LOD `OpImageQueryLod`'s own second
@@ -7890,18 +8252,23 @@ femeRTSampleCmp2DAtLevel(const FemeRTImageDescriptor *Img,
       femeRTFetchTexel2D(Img, Level, Layer, S.X0, S.Y0, /*Sample=*/0,
                          S.BorderX0 || S.BorderY0, Samp->BorderColor,
                          /*ApplySwizzle=*/0);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wx));
   FemeRTv4f32 T10 =
       femeRTFetchTexel2D(Img, Level, Layer, S.X1, S.Y0, /*Sample=*/0,
                          S.BorderX1 || S.BorderY0, Samp->BorderColor,
                          /*ApplySwizzle=*/0);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T01 =
       femeRTFetchTexel2D(Img, Level, Layer, S.X0, S.Y1, /*Sample=*/0,
                          S.BorderX0 || S.BorderY1, Samp->BorderColor,
                          /*ApplySwizzle=*/0);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wx) &&
+                              femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T11 =
       femeRTFetchTexel2D(Img, Level, Layer, S.X1, S.Y1, /*Sample=*/0,
                          S.BorderX1 || S.BorderY1, Samp->BorderColor,
                          /*ApplySwizzle=*/0);
+  femeRTResidencyTap(Img, 1);
   float C00 = femeRTApplyCompare(Samp->CompareFunc, Dref, T00[0], IsFixedPointDepth);
   float C10 = femeRTApplyCompare(Samp->CompareFunc, Dref, T10[0], IsFixedPointDepth);
   float C01 = femeRTApplyCompare(Samp->CompareFunc, Dref, T01[0], IsFixedPointDepth);
@@ -7941,13 +8308,13 @@ float femeCpuImageSampleCmp2DF32(
     float Dref, float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
     _Bool Mask) asm("feme.cpu.image.samplecmp.2d.f32");
 
-__attribute__((always_inline)) float femeCpuImageSampleCmp2DF32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float DUdX,
-    float DUdY, float DVdX, float DVdY, float Lod, _Bool UseExplicitLod,
-    float Dref, float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
-    _Bool Mask) {
+__attribute__((always_inline)) static float femeCpuImageSampleCmp2DF32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float DUdX, float DUdY, float DVdX, float DVdY, float Lod,
+    _Bool UseExplicitLod, float Dref, float Bias, int32_t OffsetX,
+    int32_t OffsetY, float MinLodClamp, _Bool Mask) {
   if (!Mask)
     return 0.0f;
   FemeRTImageDescriptor Img =
@@ -7972,15 +8339,54 @@ __attribute__((always_inline)) float femeCpuImageSampleCmp2DF32(
   FemeRTMipTrilinearPlan MipPlan = femeRTSelectMipLevels(&Img, ClampedLod);
   _Bool Trilinear = Samp.MipFilter == 1 && MipPlan.Level0 != MipPlan.Level1;
   uint32_t Level0 = Trilinear ? MipPlan.Level0 : femeRTNearestMipLevel(MipPlan);
+  femeRTResidencyLevel(&Img, Trilinear ? MipPlan.Frac : 0.0f, /*Upper=*/0);
   float Lo =
       femeRTSampleCmp2DAtLevel(&Img, &Samp, U, V, /*Layer=*/0, Level0, Dref,
                                UseLinear, OffsetX, OffsetY);
   if (!Trilinear)
     return Lo;
+  femeRTResidencyLevel(&Img, MipPlan.Frac, /*Upper=*/1);
   float Hi = femeRTSampleCmp2DAtLevel(&Img, &Samp, U, V, /*Layer=*/0,
                                       MipPlan.Level1, Dref, UseLinear, OffsetX,
                                       OffsetY);
+  femeRTResidencyLevel(&Img, 0.0f, /*Upper=*/0);
   return Lo + (Hi - Lo) * MipPlan.Frac;
+}
+
+__attribute__((always_inline)) float femeCpuImageSampleCmp2DF32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float DUdX,
+    float DUdY, float DVdX, float DVdY, float Lod, _Bool UseExplicitLod,
+    float Dref, float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
+    _Bool Mask) {
+  return femeCpuImageSampleCmp2DF32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, DUdX, DUdY, DVdX, DVdY, Lod, UseExplicitLod, Dref,
+      Bias, OffsetX, OffsetY, MinLodClamp, Mask);
+}
+
+uint32_t femeCpuImageSampleCmp2DF32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float DUdX,
+    float DUdY, float DVdX, float DVdY, float Lod, _Bool UseExplicitLod,
+    float Dref, float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
+    _Bool Mask) asm("feme.cpu.image.samplecmp.2d.f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageSampleCmp2DF32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float DUdX,
+    float DUdY, float DVdX, float DVdY, float Lod, _Bool UseExplicitLod,
+    float Dref, float Bias, int32_t OffsetX, int32_t OffsetY, float MinLodClamp,
+    _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageSampleCmp2DF32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, DUdX, DUdY, DVdX, DVdY, Lod,
+      UseExplicitLod, Dref, Bias, OffsetX, OffsetY, MinLodClamp, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.gathercmp.2d.v4f32` (roadmap L7d): `Plain2D`
@@ -8013,11 +8419,15 @@ FemeRTv4f32 femeCpuImageGatherCmp2DV4F32(
     int32_t OffsetX, int32_t OffsetY,
     _Bool Mask) asm("feme.cpu.image.gathercmp.2d.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmp2DV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float Dref,
-    int32_t OffsetX, int32_t OffsetY, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageGatherCmp2DV4F32Impl(FemeRTResidencyCtx *femeRTResidency,
+                                 const FemeRTImageDescriptor *ImageHeap,
+                                 uint32_t ImageHeapCount,
+                                 const FemeRTSamplerDescriptor *SamplerHeap,
+                                 uint32_t SamplerHeapCount, uint32_t ImageIndex,
+                                 uint32_t SamplerIndex, float U, float V,
+                                 float Dref, int32_t OffsetX, int32_t OffsetY,
+                                 _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -8034,24 +8444,58 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmp2DV4F32(
       femeRTFetchTexel2D(&Img, /*Level=*/0, /*Layer=*/0, S.X0, S.Y0,
                         /*Sample=*/0, S.BorderX0 || S.BorderY0,
                         Samp.BorderColor, /*ApplySwizzle=*/0);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wx));
   FemeRTv4f32 T10 =
       femeRTFetchTexel2D(&Img, /*Level=*/0, /*Layer=*/0, S.X1, S.Y0,
                         /*Sample=*/0, S.BorderX1 || S.BorderY0,
                         Samp.BorderColor, /*ApplySwizzle=*/0);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T01 =
       femeRTFetchTexel2D(&Img, /*Level=*/0, /*Layer=*/0, S.X0, S.Y1,
                         /*Sample=*/0, S.BorderX0 || S.BorderY1,
                         Samp.BorderColor, /*ApplySwizzle=*/0);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wx) &&
+                               femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T11 =
       femeRTFetchTexel2D(&Img, /*Level=*/0, /*Layer=*/0, S.X1, S.Y1,
                         /*Sample=*/0, S.BorderX1 || S.BorderY1,
                         Samp.BorderColor, /*ApplySwizzle=*/0);
+  femeRTResidencyTap(&Img, 1);
   FemeRTv4f32 Result;
   Result[0] = femeRTApplyCompare(Samp.CompareFunc, Dref, T01[0], IsFixedPointDepth);
   Result[1] = femeRTApplyCompare(Samp.CompareFunc, Dref, T11[0], IsFixedPointDepth);
   Result[2] = femeRTApplyCompare(Samp.CompareFunc, Dref, T10[0], IsFixedPointDepth);
   Result[3] = femeRTApplyCompare(Samp.CompareFunc, Dref, T00[0], IsFixedPointDepth);
   return Result;
+}
+
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmp2DV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float Dref,
+    int32_t OffsetX, int32_t OffsetY, _Bool Mask) {
+  return femeCpuImageGatherCmp2DV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, Dref, OffsetX, OffsetY, Mask);
+}
+
+uint32_t femeCpuImageGatherCmp2DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float Dref,
+    int32_t OffsetX, int32_t OffsetY,
+    _Bool Mask) asm("feme.cpu.image.gathercmp.2d.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageGatherCmp2DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float Dref,
+    int32_t OffsetX, int32_t OffsetY, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGatherCmp2DV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, Dref, OffsetX, OffsetY, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.gathercmp.2d.offsets.v4f32` (roadmap L202(a)): the
@@ -8070,14 +8514,14 @@ FemeRTv4f32 femeCpuImageGatherCmp2DOffsetsV4F32(
     int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3, int32_t OffsetY3,
     _Bool Mask) asm("feme.cpu.image.gathercmp.2d.offsets.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32
-femeCpuImageGatherCmp2DOffsetsV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float Dref,
-    int32_t OffsetX0, int32_t OffsetY0, int32_t OffsetX1, int32_t OffsetY1,
-    int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3, int32_t OffsetY3,
-    _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageGatherCmp2DOffsetsV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float Dref, int32_t OffsetX0, int32_t OffsetY0,
+    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
+    int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -8102,6 +8546,43 @@ femeCpuImageGatherCmp2DOffsetsV4F32(
   return Result;
 }
 
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmp2DOffsetsV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float Dref,
+    int32_t OffsetX0, int32_t OffsetY0, int32_t OffsetX1, int32_t OffsetY1,
+    int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3, int32_t OffsetY3,
+    _Bool Mask) {
+  return femeCpuImageGatherCmp2DOffsetsV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, Dref, OffsetX0, OffsetY0, OffsetX1, OffsetY1,
+      OffsetX2, OffsetY2, OffsetX3, OffsetY3, Mask);
+}
+
+uint32_t femeCpuImageGatherCmp2DOffsetsV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float Dref,
+    int32_t OffsetX0, int32_t OffsetY0, int32_t OffsetX1, int32_t OffsetY1,
+    int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3, int32_t OffsetY3,
+    _Bool Mask) asm("feme.cpu.image.gathercmp.2d.offsets.v4f32.status");
+
+__attribute__((always_inline)) uint32_t
+femeCpuImageGatherCmp2DOffsetsV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V, float Dref,
+    int32_t OffsetX0, int32_t OffsetY0, int32_t OffsetX1, int32_t OffsetY1,
+    int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3, int32_t OffsetY3,
+    _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGatherCmp2DOffsetsV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, Dref, OffsetX0, OffsetY0, OffsetX1,
+      OffsetY1, OffsetX2, OffsetY2, OffsetX3, OffsetY3, Mask);
+  return Ctx.Status;
+}
+
 // `feme.cpu.image.gather.2d.v4f32` (roadmap L7g): `Plain2D`
 // non-depth-comparison gather -- SPIR-V's `OpImageGather`, HLSL's
 // `Texture2D::Gather{,Red,Green,Blue,Alpha}()`. Structurally identical to
@@ -8121,11 +8602,12 @@ FemeRTv4f32 femeCpuImageGather2DV4F32(
     int32_t Component, int32_t OffsetX, int32_t OffsetY,
     _Bool Mask) asm("feme.cpu.image.gather.2d.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGather2DV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
-    int32_t Component, int32_t OffsetX, int32_t OffsetY, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32 femeCpuImageGather2DV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, int32_t Component, int32_t OffsetX, int32_t OffsetY,
+    _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -8149,24 +8631,58 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageGather2DV4F32(
       femeRTFetchTexel2D(&Img, /*Level=*/0, /*Layer=*/0, S.X0, S.Y0,
                         /*Sample=*/0, S.BorderX0 || S.BorderY0,
                         Samp.BorderColor, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wx));
   FemeRTv4f32 T10 =
       femeRTFetchTexel2D(&Img, /*Level=*/0, /*Layer=*/0, S.X1, S.Y0,
                         /*Sample=*/0, S.BorderX1 || S.BorderY0,
                         Samp.BorderColor, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T01 =
       femeRTFetchTexel2D(&Img, /*Level=*/0, /*Layer=*/0, S.X0, S.Y1,
                         /*Sample=*/0, S.BorderX0 || S.BorderY1,
                         Samp.BorderColor, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wx) &&
+                               femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T11 =
       femeRTFetchTexel2D(&Img, /*Level=*/0, /*Layer=*/0, S.X1, S.Y1,
                         /*Sample=*/0, S.BorderX1 || S.BorderY1,
                         Samp.BorderColor, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, 1);
   FemeRTv4f32 Result;
   Result[0] = T01[Chan];
   Result[1] = T11[Chan];
   Result[2] = T10[Chan];
   Result[3] = T00[Chan];
   return Result;
+}
+
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGather2DV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    int32_t Component, int32_t OffsetX, int32_t OffsetY, _Bool Mask) {
+  return femeCpuImageGather2DV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, Component, OffsetX, OffsetY, Mask);
+}
+
+uint32_t femeCpuImageGather2DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    int32_t Component, int32_t OffsetX, int32_t OffsetY,
+    _Bool Mask) asm("feme.cpu.image.gather.2d.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageGather2DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    int32_t Component, int32_t OffsetX, int32_t OffsetY, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGather2DV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, Component, OffsetX, OffsetY, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.gather.2d.offsets.v4f32` (roadmap L125(n)): the
@@ -8184,13 +8700,14 @@ FemeRTv4f32 femeCpuImageGather2DOffsetsV4F32(
     int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3,
     int32_t OffsetY3, _Bool Mask) asm("feme.cpu.image.gather.2d.offsets.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGather2DOffsetsV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
-    int32_t Component, int32_t OffsetX0, int32_t OffsetY0, int32_t OffsetX1,
-    int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3,
-    int32_t OffsetY3, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageGather2DOffsetsV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, int32_t Component, int32_t OffsetX0, int32_t OffsetY0,
+    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
+    int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -8215,6 +8732,43 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageGather2DOffsetsV4F32(
   return Result;
 }
 
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGather2DOffsetsV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    int32_t Component, int32_t OffsetX0, int32_t OffsetY0, int32_t OffsetX1,
+    int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3,
+    int32_t OffsetY3, _Bool Mask) {
+  return femeCpuImageGather2DOffsetsV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, Component, OffsetX0, OffsetY0, OffsetX1, OffsetY1,
+      OffsetX2, OffsetY2, OffsetX3, OffsetY3, Mask);
+}
+
+uint32_t femeCpuImageGather2DOffsetsV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    int32_t Component, int32_t OffsetX0, int32_t OffsetY0, int32_t OffsetX1,
+    int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3,
+    int32_t OffsetY3,
+    _Bool Mask) asm("feme.cpu.image.gather.2d.offsets.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageGather2DOffsetsV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    int32_t Component, int32_t OffsetX0, int32_t OffsetY0, int32_t OffsetX1,
+    int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3,
+    int32_t OffsetY3, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGather2DOffsetsV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, Component, OffsetX0, OffsetY0, OffsetX1,
+      OffsetY1, OffsetX2, OffsetY2, OffsetX3, OffsetY3, Mask);
+  return Ctx.Status;
+}
+
 // `feme.cpu.image.gather.2d.v4i32` (roadmap L125(k)): the integer-channel
 // (`usampler2D`/`isampler2D`) counterpart of `femeCpuImageGather2DV4F32`
 // above -- identical bilinear-footprint/result-ordering/mip-level-0-only
@@ -8231,11 +8785,12 @@ FemeRTv4i32 femeCpuImageGather2DV4I32(
     int32_t Component, int32_t OffsetX, int32_t OffsetY,
     _Bool Mask) asm("feme.cpu.image.gather.2d.v4i32");
 
-__attribute__((always_inline)) FemeRTv4i32 femeCpuImageGather2DV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
-    int32_t Component, int32_t OffsetX, int32_t OffsetY, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4i32 femeCpuImageGather2DV4I32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, int32_t Component, int32_t OffsetX, int32_t OffsetY,
+    _Bool Mask) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   if (!Mask)
     return Zero;
@@ -8260,32 +8815,74 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageGather2DV4I32(
   // literal -- see that helper's own comment for why.
   FemeRTv4i32 IntBorder = femeRTApplyImageSwizzleI32(
       femeRTSamplerBorderI32(&Samp, Img.Format), Img.Swizzle);
-  FemeRTv4i32 T00 = (S.BorderX0 || S.BorderY0)
-                        ? IntBorder
-                        : femeRTFetchTexel2DI32(&Img, /*Level=*/0, /*Layer=*/0,
-                                                S.X0, S.Y0, /*Sample=*/0,
-                                                /*ApplySwizzle=*/1);
-  FemeRTv4i32 T10 = (S.BorderX1 || S.BorderY0)
-                        ? IntBorder
-                        : femeRTFetchTexel2DI32(&Img, /*Level=*/0, /*Layer=*/0,
-                                                S.X1, S.Y0, /*Sample=*/0,
-                                                /*ApplySwizzle=*/1);
-  FemeRTv4i32 T01 = (S.BorderX0 || S.BorderY1)
-                        ? IntBorder
-                        : femeRTFetchTexel2DI32(&Img, /*Level=*/0, /*Layer=*/0,
-                                                S.X0, S.Y1, /*Sample=*/0,
-                                                /*ApplySwizzle=*/1);
-  FemeRTv4i32 T11 = (S.BorderX1 || S.BorderY1)
-                        ? IntBorder
-                        : femeRTFetchTexel2DI32(&Img, /*Level=*/0, /*Layer=*/0,
-                                                S.X1, S.Y1, /*Sample=*/0,
-                                                /*ApplySwizzle=*/1);
+  FemeRTv4i32 T00 =
+      (S.BorderX0 || S.BorderY0)
+          ? femeRTResidentBorderI32(&Img, /*Level=*/0, /*Layer=*/0, S.X0, S.Y0,
+                                    IntBorder)
+          : femeRTFetchTexel2DI32(&Img, /*Level=*/0, /*Layer=*/0, S.X0, S.Y0,
+                                  /*Sample=*/0,
+                                  /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wx));
+  FemeRTv4i32 T10 =
+      (S.BorderX1 || S.BorderY0)
+          ? femeRTResidentBorderI32(&Img, /*Level=*/0, /*Layer=*/0, S.X1, S.Y0,
+                                    IntBorder)
+          : femeRTFetchTexel2DI32(&Img, /*Level=*/0, /*Layer=*/0, S.X1, S.Y0,
+                                  /*Sample=*/0,
+                                  /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wy));
+  FemeRTv4i32 T01 =
+      (S.BorderX0 || S.BorderY1)
+          ? femeRTResidentBorderI32(&Img, /*Level=*/0, /*Layer=*/0, S.X0, S.Y1,
+                                    IntBorder)
+          : femeRTFetchTexel2DI32(&Img, /*Level=*/0, /*Layer=*/0, S.X0, S.Y1,
+                                  /*Sample=*/0,
+                                  /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wx) &&
+                               femeRTResidencyWeight(S.Wy));
+  FemeRTv4i32 T11 =
+      (S.BorderX1 || S.BorderY1)
+          ? femeRTResidentBorderI32(&Img, /*Level=*/0, /*Layer=*/0, S.X1, S.Y1,
+                                    IntBorder)
+          : femeRTFetchTexel2DI32(&Img, /*Level=*/0, /*Layer=*/0, S.X1, S.Y1,
+                                  /*Sample=*/0,
+                                  /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, 1);
   FemeRTv4i32 Result;
   Result[0] = T01[Chan];
   Result[1] = T11[Chan];
   Result[2] = T10[Chan];
   Result[3] = T00[Chan];
   return Result;
+}
+
+__attribute__((always_inline)) FemeRTv4i32 femeCpuImageGather2DV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    int32_t Component, int32_t OffsetX, int32_t OffsetY, _Bool Mask) {
+  return femeCpuImageGather2DV4I32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, Component, OffsetX, OffsetY, Mask);
+}
+
+uint32_t femeCpuImageGather2DV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    int32_t Component, int32_t OffsetX, int32_t OffsetY,
+    _Bool Mask) asm("feme.cpu.image.gather.2d.v4i32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageGather2DV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    int32_t Component, int32_t OffsetX, int32_t OffsetY, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGather2DV4I32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, Component, OffsetX, OffsetY, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.gather.2d.offsets.v4i32` (roadmap L125(n)): the
@@ -8302,13 +8899,14 @@ FemeRTv4i32 femeCpuImageGather2DOffsetsV4I32(
     int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3,
     int32_t OffsetY3, _Bool Mask) asm("feme.cpu.image.gather.2d.offsets.v4i32");
 
-__attribute__((always_inline)) FemeRTv4i32 femeCpuImageGather2DOffsetsV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
-    int32_t Component, int32_t OffsetX0, int32_t OffsetY0, int32_t OffsetX1,
-    int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3,
-    int32_t OffsetY3, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4i32
+femeCpuImageGather2DOffsetsV4I32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, int32_t Component, int32_t OffsetX0, int32_t OffsetY0,
+    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
+    int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   if (!Mask)
     return Zero;
@@ -8327,13 +8925,51 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageGather2DOffsetsV4I32(
   FemeRTv4i32 Result;
   for (int I = 0; I != 4; ++I) {
     FemeRTv4i32 T =
-        S.Border[I] ? IntBorder
+        S.Border[I] ? femeRTResidentBorderI32(&Img, /*Level=*/0, /*Layer=*/0,
+                                              S.X[I], S.Y[I], IntBorder)
                     : femeRTFetchTexel2DI32(&Img, /*Level=*/0, /*Layer=*/0,
                                             S.X[I], S.Y[I], /*Sample=*/0,
                                             /*ApplySwizzle=*/1);
     Result[I] = T[Chan];
   }
   return Result;
+}
+
+__attribute__((always_inline)) FemeRTv4i32 femeCpuImageGather2DOffsetsV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    int32_t Component, int32_t OffsetX0, int32_t OffsetY0, int32_t OffsetX1,
+    int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3,
+    int32_t OffsetY3, _Bool Mask) {
+  return femeCpuImageGather2DOffsetsV4I32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, Component, OffsetX0, OffsetY0, OffsetX1, OffsetY1,
+      OffsetX2, OffsetY2, OffsetX3, OffsetY3, Mask);
+}
+
+uint32_t femeCpuImageGather2DOffsetsV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    int32_t Component, int32_t OffsetX0, int32_t OffsetY0, int32_t OffsetX1,
+    int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3,
+    int32_t OffsetY3,
+    _Bool Mask) asm("feme.cpu.image.gather.2d.offsets.v4i32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageGather2DOffsetsV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    int32_t Component, int32_t OffsetX0, int32_t OffsetY0, int32_t OffsetX1,
+    int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2, int32_t OffsetX3,
+    int32_t OffsetY3, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGather2DOffsetsV4I32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, Component, OffsetX0, OffsetY0, OffsetX1,
+      OffsetY1, OffsetX2, OffsetY2, OffsetX3, OffsetY3, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.load.2d.v4f32`: reads one texel of a 2D image (sampled or
@@ -8357,16 +8993,18 @@ femeCpuImageLoad2DV4F32(const FemeRTImageDescriptor *ImageHeap,
                         int32_t Y, uint32_t Mip, uint32_t Sample,
                         _Bool Mask) asm("feme.cpu.image.load.2d.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageLoad2DV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    uint32_t ImageIndex, int32_t X, int32_t Y, uint32_t Mip, uint32_t Sample,
-    _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32 femeCpuImageLoad2DV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, uint32_t ImageIndex, int32_t X, int32_t Y,
+    uint32_t Mip, uint32_t Sample, _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
   FemeRTImageDescriptor Img =
       femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
   Zero = femeRTImageOOBValue(&Img);
+  // Stock checks an out-of-range load at index 0.
+  femeRTAccumulateResidency(&Img, Mip, 0, X, Y, 0);
   if (!Img.Data || Mip >= Img.MipLevels || Mip >= Img.MipLayoutCount ||
       Mip >= 32 || Sample >= Img.SampleCount)
     return Zero;
@@ -8377,6 +9015,29 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageLoad2DV4F32(
   return femeRTFetchTexel2D(&Img, Mip, /*Layer=*/0, X, Y, Sample,
                             /*UseBorder=*/0, NoBorder,
                             femeRTImageLoadUsesSwizzle(&Img));
+}
+
+__attribute__((always_inline)) FemeRTv4f32
+femeCpuImageLoad2DV4F32(const FemeRTImageDescriptor *ImageHeap,
+                        uint32_t ImageHeapCount, uint32_t ImageIndex, int32_t X,
+                        int32_t Y, uint32_t Mip, uint32_t Sample, _Bool Mask) {
+  return femeCpuImageLoad2DV4F32Impl(0, ImageHeap, ImageHeapCount, ImageIndex,
+                                     X, Y, Mip, Sample, Mask);
+}
+
+uint32_t femeCpuImageLoad2DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, uint32_t Mip, uint32_t Sample,
+    _Bool Mask) asm("feme.cpu.image.load.2d.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageLoad2DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, uint32_t Mip, uint32_t Sample,
+    _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageLoad2DV4F32Impl(&Ctx, ImageHeap, ImageHeapCount, ImageIndex,
+                                    X, Y, Mip, Sample, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.load.2d.v4i32` (roadmap E26): the integer-format
@@ -8391,16 +9052,18 @@ femeCpuImageLoad2DV4I32(const FemeRTImageDescriptor *ImageHeap,
                         int32_t Y, uint32_t Mip, uint32_t Sample,
                         _Bool Mask) asm("feme.cpu.image.load.2d.v4i32");
 
-__attribute__((always_inline)) FemeRTv4i32 femeCpuImageLoad2DV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    uint32_t ImageIndex, int32_t X, int32_t Y, uint32_t Mip, uint32_t Sample,
-    _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4i32 femeCpuImageLoad2DV4I32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, uint32_t ImageIndex, int32_t X, int32_t Y,
+    uint32_t Mip, uint32_t Sample, _Bool Mask) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   if (!Mask)
     return Zero;
   FemeRTImageDescriptor Img =
       femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
   Zero = femeRTImageOOBValueI32(&Img);
+  // Stock checks an out-of-range load at index 0.
+  femeRTAccumulateResidency(&Img, Mip, 0, X, Y, 0);
   if (!Img.Data || Mip >= Img.MipLevels || Mip >= Img.MipLayoutCount ||
       Mip >= 32 || Sample >= Img.SampleCount)
     return Zero;
@@ -8409,6 +9072,29 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageLoad2DV4I32(
     return Zero;
   return femeRTFetchTexel2DI32(&Img, Mip, /*Layer=*/0, X, Y, Sample,
                                femeRTImageLoadUsesSwizzle(&Img));
+}
+
+__attribute__((always_inline)) FemeRTv4i32
+femeCpuImageLoad2DV4I32(const FemeRTImageDescriptor *ImageHeap,
+                        uint32_t ImageHeapCount, uint32_t ImageIndex, int32_t X,
+                        int32_t Y, uint32_t Mip, uint32_t Sample, _Bool Mask) {
+  return femeCpuImageLoad2DV4I32Impl(0, ImageHeap, ImageHeapCount, ImageIndex,
+                                     X, Y, Mip, Sample, Mask);
+}
+
+uint32_t femeCpuImageLoad2DV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, uint32_t Mip, uint32_t Sample,
+    _Bool Mask) asm("feme.cpu.image.load.2d.v4i32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageLoad2DV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, uint32_t Mip, uint32_t Sample,
+    _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageLoad2DV4I32Impl(&Ctx, ImageHeap, ImageHeapCount, ImageIndex,
+                                    X, Y, Mip, Sample, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.store.2d.v4f32` (roadmap H19a): writes one texel of a 2D
@@ -10476,10 +11162,10 @@ femeCpuImageLoad3DV4F32(const FemeRTImageDescriptor *ImageHeap,
                         uint32_t Sample,
                         _Bool Mask) asm("feme.cpu.image.load.3d.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageLoad3DV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Z, uint32_t Mip,
-    uint32_t Sample, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32 femeCpuImageLoad3DV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, uint32_t ImageIndex, int32_t X, int32_t Y,
+    int32_t Z, uint32_t Mip, uint32_t Sample, _Bool Mask) {
   (void)Sample; // A real 3D image is never multisampled (Vulkan spec).
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
@@ -10487,6 +11173,9 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageLoad3DV4F32(
   FemeRTImageDescriptor Img =
       femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
   Zero = femeRTImageOOBValue(&Img);
+  // Stock checks an out-of-range load at index 0.
+  femeRTAccumulateResidency(&Img, Mip, 0, X, Y,
+                            Z < 0 ? Z : Z + (int32_t)Img.FirstDepthSlice);
   if (!Img.Data || Mip >= Img.MipLevels || Mip >= Img.MipLayoutCount ||
       Mip >= 32)
     return Zero;
@@ -10500,6 +11189,29 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageLoad3DV4F32(
                             femeRTImageLoadUsesSwizzle(&Img));
 }
 
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageLoad3DV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Z, uint32_t Mip,
+    uint32_t Sample, _Bool Mask) {
+  return femeCpuImageLoad3DV4F32Impl(0, ImageHeap, ImageHeapCount, ImageIndex,
+                                     X, Y, Z, Mip, Sample, Mask);
+}
+
+uint32_t femeCpuImageLoad3DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Z, uint32_t Mip,
+    uint32_t Sample, _Bool Mask) asm("feme.cpu.image.load.3d.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageLoad3DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Z, uint32_t Mip,
+    uint32_t Sample, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageLoad3DV4F32Impl(&Ctx, ImageHeap, ImageHeapCount, ImageIndex,
+                                    X, Y, Z, Mip, Sample, Mask);
+  return Ctx.Status;
+}
+
 // `feme.cpu.image.load.3d.v4i32` (roadmap H19c): the integer-format
 // counterpart of `feme.cpu.image.load.3d.v4f32` above.
 FemeRTv4i32
@@ -10508,16 +11220,19 @@ femeCpuImageLoad3DV4I32(const FemeRTImageDescriptor *ImageHeap,
                         int32_t X, int32_t Y, int32_t Z, uint32_t Mip,
                         _Bool Mask) asm("feme.cpu.image.load.3d.v4i32");
 
-__attribute__((always_inline)) FemeRTv4i32 femeCpuImageLoad3DV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Z, uint32_t Mip,
-    _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4i32 femeCpuImageLoad3DV4I32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, uint32_t ImageIndex, int32_t X, int32_t Y,
+    int32_t Z, uint32_t Mip, _Bool Mask) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   if (!Mask)
     return Zero;
   FemeRTImageDescriptor Img =
       femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
   Zero = femeRTImageOOBValueI32(&Img);
+  // Stock checks an out-of-range load at index 0.
+  femeRTAccumulateResidency(&Img, Mip, 0, X, Y,
+                            Z < 0 ? Z : Z + (int32_t)Img.FirstDepthSlice);
   if (!Img.Data || Mip >= Img.MipLevels || Mip >= Img.MipLayoutCount ||
       Mip >= 32)
     return Zero;
@@ -10528,6 +11243,29 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageLoad3DV4I32(
     return Zero;
   return femeRTFetchTexel3DI32(&Img, Mip, X, Y, Z,
                                femeRTImageLoadUsesSwizzle(&Img));
+}
+
+__attribute__((always_inline)) FemeRTv4i32
+femeCpuImageLoad3DV4I32(const FemeRTImageDescriptor *ImageHeap,
+                        uint32_t ImageHeapCount, uint32_t ImageIndex, int32_t X,
+                        int32_t Y, int32_t Z, uint32_t Mip, _Bool Mask) {
+  return femeCpuImageLoad3DV4I32Impl(0, ImageHeap, ImageHeapCount, ImageIndex,
+                                     X, Y, Z, Mip, Mask);
+}
+
+uint32_t femeCpuImageLoad3DV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Z, uint32_t Mip,
+    _Bool Mask) asm("feme.cpu.image.load.3d.v4i32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageLoad3DV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Z, uint32_t Mip,
+    _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageLoad3DV4I32Impl(&Ctx, ImageHeap, ImageHeapCount, ImageIndex,
+                                    X, Y, Z, Mip, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.store.3d.v4f32` (roadmap H19c): writes one texel of a 3D
@@ -10599,12 +11337,13 @@ FemeRTv4f32 femeCpuImageGatherCmpArray2DV4F32(
     float ArrayLayer, float Dref, int32_t OffsetX, int32_t OffsetY,
     _Bool Mask) asm("feme.cpu.image.gathercmp.array2d.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmpArray2DV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
-    float ArrayLayer, float Dref, int32_t OffsetX, int32_t OffsetY,
-    _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageGatherCmpArray2DV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float ArrayLayer, float Dref, int32_t OffsetX,
+    int32_t OffsetY, _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -10621,15 +11360,20 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmpArray2DV4F32(
   FemeRTv4f32 T00 = femeRTFetchTexel2D(&Img, /*Level=*/0, Layer, S.X0, S.Y0,
                                        /*Sample=*/0, S.BorderX0 || S.BorderY0,
                                        Samp.BorderColor, /*ApplySwizzle=*/0);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wx));
   FemeRTv4f32 T10 = femeRTFetchTexel2D(&Img, /*Level=*/0, Layer, S.X1, S.Y0,
                                        /*Sample=*/0, S.BorderX1 || S.BorderY0,
                                        Samp.BorderColor, /*ApplySwizzle=*/0);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T01 = femeRTFetchTexel2D(&Img, /*Level=*/0, Layer, S.X0, S.Y1,
                                        /*Sample=*/0, S.BorderX0 || S.BorderY1,
                                        Samp.BorderColor, /*ApplySwizzle=*/0);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wx) &&
+                               femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T11 = femeRTFetchTexel2D(&Img, /*Level=*/0, Layer, S.X1, S.Y1,
                                        /*Sample=*/0, S.BorderX1 || S.BorderY1,
                                        Samp.BorderColor, /*ApplySwizzle=*/0);
+  femeRTResidencyTap(&Img, 1);
   FemeRTv4f32 Result;
   Result[0] =
       femeRTApplyCompare(Samp.CompareFunc, Dref, T01[0], IsFixedPointDepth);
@@ -10640,6 +11384,37 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmpArray2DV4F32(
   Result[3] =
       femeRTApplyCompare(Samp.CompareFunc, Dref, T00[0], IsFixedPointDepth);
   return Result;
+}
+
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmpArray2DV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float Dref, int32_t OffsetX, int32_t OffsetY,
+    _Bool Mask) {
+  return femeCpuImageGatherCmpArray2DV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, ArrayLayer, Dref, OffsetX, OffsetY, Mask);
+}
+
+uint32_t femeCpuImageGatherCmpArray2DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float Dref, int32_t OffsetX, int32_t OffsetY,
+    _Bool Mask) asm("feme.cpu.image.gathercmp.array2d.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageGatherCmpArray2DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float Dref, int32_t OffsetX, int32_t OffsetY,
+    _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGatherCmpArray2DV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, ArrayLayer, Dref, OffsetX, OffsetY, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.gathercmp.array2d.offsets.v4f32` (roadmap L202(a)):
@@ -10656,14 +11431,14 @@ FemeRTv4f32 femeCpuImageGatherCmpArray2DOffsetsV4F32(
     int32_t OffsetX3, int32_t OffsetY3,
     _Bool Mask) asm("feme.cpu.image.gathercmp.array2d.offsets.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32
-femeCpuImageGatherCmpArray2DOffsetsV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
-    float ArrayLayer, float Dref, int32_t OffsetX0, int32_t OffsetY0,
-    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
-    int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageGatherCmpArray2DOffsetsV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float ArrayLayer, float Dref, int32_t OffsetX0,
+    int32_t OffsetY0, int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2,
+    int32_t OffsetY2, int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -10689,6 +11464,45 @@ femeCpuImageGatherCmpArray2DOffsetsV4F32(
   return Result;
 }
 
+__attribute__((always_inline)) FemeRTv4f32
+femeCpuImageGatherCmpArray2DOffsetsV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float Dref, int32_t OffsetX0, int32_t OffsetY0,
+    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
+    int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
+  return femeCpuImageGatherCmpArray2DOffsetsV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, ArrayLayer, Dref, OffsetX0, OffsetY0, OffsetX1,
+      OffsetY1, OffsetX2, OffsetY2, OffsetX3, OffsetY3, Mask);
+}
+
+uint32_t femeCpuImageGatherCmpArray2DOffsetsV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float Dref, int32_t OffsetX0, int32_t OffsetY0,
+    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
+    int32_t OffsetX3, int32_t OffsetY3,
+    _Bool Mask) asm("feme.cpu.image.gathercmp.array2d.offsets.v4f32.status");
+
+__attribute__((always_inline)) uint32_t
+femeCpuImageGatherCmpArray2DOffsetsV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float Dref, int32_t OffsetX0, int32_t OffsetY0,
+    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
+    int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGatherCmpArray2DOffsetsV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, ArrayLayer, Dref, OffsetX0, OffsetY0,
+      OffsetX1, OffsetY1, OffsetX2, OffsetY2, OffsetX3, OffsetY3, Mask);
+  return Ctx.Status;
+}
+
 // `feme.cpu.image.gather.array2d.v4f32` (roadmap H124q): the `Array2D`
 // counterpart of `femeCpuImageGather2DV4F32` above, adding `ArrayLayer`
 // the same way `femeCpuImageGatherCmpArray2DV4F32` does to
@@ -10700,12 +11514,13 @@ FemeRTv4f32 femeCpuImageGatherArray2DV4F32(
     float ArrayLayer, int32_t Component, int32_t OffsetX, int32_t OffsetY,
     _Bool Mask) asm("feme.cpu.image.gather.array2d.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherArray2DV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
-    float ArrayLayer, int32_t Component, int32_t OffsetX, int32_t OffsetY,
-    _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageGatherArray2DV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float ArrayLayer, int32_t Component, int32_t OffsetX,
+    int32_t OffsetY, _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -10724,21 +11539,58 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherArray2DV4F32(
   FemeRTv4f32 T00 = femeRTFetchTexel2D(&Img, /*Level=*/0, Layer, S.X0, S.Y0,
                                        /*Sample=*/0, S.BorderX0 || S.BorderY0,
                                        Samp.BorderColor, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wx));
   FemeRTv4f32 T10 = femeRTFetchTexel2D(&Img, /*Level=*/0, Layer, S.X1, S.Y0,
                                        /*Sample=*/0, S.BorderX1 || S.BorderY0,
                                        Samp.BorderColor, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T01 = femeRTFetchTexel2D(&Img, /*Level=*/0, Layer, S.X0, S.Y1,
                                        /*Sample=*/0, S.BorderX0 || S.BorderY1,
                                        Samp.BorderColor, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wx) &&
+                               femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T11 = femeRTFetchTexel2D(&Img, /*Level=*/0, Layer, S.X1, S.Y1,
                                        /*Sample=*/0, S.BorderX1 || S.BorderY1,
                                        Samp.BorderColor, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, 1);
   FemeRTv4f32 Result;
   Result[0] = T01[Chan];
   Result[1] = T11[Chan];
   Result[2] = T10[Chan];
   Result[3] = T00[Chan];
   return Result;
+}
+
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherArray2DV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, int32_t Component, int32_t OffsetX, int32_t OffsetY,
+    _Bool Mask) {
+  return femeCpuImageGatherArray2DV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, ArrayLayer, Component, OffsetX, OffsetY, Mask);
+}
+
+uint32_t femeCpuImageGatherArray2DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, int32_t Component, int32_t OffsetX, int32_t OffsetY,
+    _Bool Mask) asm("feme.cpu.image.gather.array2d.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageGatherArray2DV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, int32_t Component, int32_t OffsetX, int32_t OffsetY,
+    _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGatherArray2DV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, ArrayLayer, Component, OffsetX, OffsetY,
+      Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.gather.array2d.offsets.v4f32` (roadmap L125(n)): the
@@ -10754,14 +11606,14 @@ FemeRTv4f32 femeCpuImageGatherArray2DOffsetsV4F32(
     int32_t OffsetX3, int32_t OffsetY3,
     _Bool Mask) asm("feme.cpu.image.gather.array2d.offsets.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32
-femeCpuImageGatherArray2DOffsetsV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
-    float ArrayLayer, int32_t Component, int32_t OffsetX0, int32_t OffsetY0,
-    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
-    int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageGatherArray2DOffsetsV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float ArrayLayer, int32_t Component, int32_t OffsetX0,
+    int32_t OffsetY0, int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2,
+    int32_t OffsetY2, int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -10787,6 +11639,45 @@ femeCpuImageGatherArray2DOffsetsV4F32(
   return Result;
 }
 
+__attribute__((always_inline)) FemeRTv4f32
+femeCpuImageGatherArray2DOffsetsV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, int32_t Component, int32_t OffsetX0, int32_t OffsetY0,
+    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
+    int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
+  return femeCpuImageGatherArray2DOffsetsV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, ArrayLayer, Component, OffsetX0, OffsetY0, OffsetX1,
+      OffsetY1, OffsetX2, OffsetY2, OffsetX3, OffsetY3, Mask);
+}
+
+uint32_t femeCpuImageGatherArray2DOffsetsV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, int32_t Component, int32_t OffsetX0, int32_t OffsetY0,
+    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
+    int32_t OffsetX3, int32_t OffsetY3,
+    _Bool Mask) asm("feme.cpu.image.gather.array2d.offsets.v4f32.status");
+
+__attribute__((always_inline)) uint32_t
+femeCpuImageGatherArray2DOffsetsV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, int32_t Component, int32_t OffsetX0, int32_t OffsetY0,
+    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
+    int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGatherArray2DOffsetsV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, ArrayLayer, Component, OffsetX0, OffsetY0,
+      OffsetX1, OffsetY1, OffsetX2, OffsetY2, OffsetX3, OffsetY3, Mask);
+  return Ctx.Status;
+}
+
 // `feme.cpu.image.gather.array2d.v4i32` (roadmap L125(k)): the
 // integer-channel counterpart of `femeCpuImageGatherArray2DV4F32` above,
 // adding `ArrayLayer` the same way `femeCpuImageGather2DV4I32` mirrors
@@ -10798,12 +11689,13 @@ FemeRTv4i32 femeCpuImageGatherArray2DV4I32(
     float ArrayLayer, int32_t Component, int32_t OffsetX, int32_t OffsetY,
     _Bool Mask) asm("feme.cpu.image.gather.array2d.v4i32");
 
-__attribute__((always_inline)) FemeRTv4i32 femeCpuImageGatherArray2DV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
-    float ArrayLayer, int32_t Component, int32_t OffsetX, int32_t OffsetY,
-    _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4i32
+femeCpuImageGatherArray2DV4I32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float ArrayLayer, int32_t Component, int32_t OffsetX,
+    int32_t OffsetY, _Bool Mask) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   if (!Mask)
     return Zero;
@@ -10825,30 +11717,71 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageGatherArray2DV4I32(
       femeRTSamplerBorderI32(&Samp, Img.Format), Img.Swizzle);
   FemeRTv4i32 T00 =
       (S.BorderX0 || S.BorderY0)
-          ? IntBorder
+          ? femeRTResidentBorderI32(&Img, /*Level=*/0, Layer, S.X0, S.Y0,
+                                    IntBorder)
           : femeRTFetchTexel2DI32(&Img, /*Level=*/0, Layer, S.X0, S.Y0,
                                   /*Sample=*/0, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wx));
   FemeRTv4i32 T10 =
       (S.BorderX1 || S.BorderY0)
-          ? IntBorder
+          ? femeRTResidentBorderI32(&Img, /*Level=*/0, Layer, S.X1, S.Y0,
+                                    IntBorder)
           : femeRTFetchTexel2DI32(&Img, /*Level=*/0, Layer, S.X1, S.Y0,
                                   /*Sample=*/0, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wy));
   FemeRTv4i32 T01 =
       (S.BorderX0 || S.BorderY1)
-          ? IntBorder
+          ? femeRTResidentBorderI32(&Img, /*Level=*/0, Layer, S.X0, S.Y1,
+                                    IntBorder)
           : femeRTFetchTexel2DI32(&Img, /*Level=*/0, Layer, S.X0, S.Y1,
                                   /*Sample=*/0, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, femeRTResidencyWeight(S.Wx) &&
+                               femeRTResidencyWeight(S.Wy));
   FemeRTv4i32 T11 =
       (S.BorderX1 || S.BorderY1)
-          ? IntBorder
+          ? femeRTResidentBorderI32(&Img, /*Level=*/0, Layer, S.X1, S.Y1,
+                                    IntBorder)
           : femeRTFetchTexel2DI32(&Img, /*Level=*/0, Layer, S.X1, S.Y1,
                                   /*Sample=*/0, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(&Img, 1);
   FemeRTv4i32 Result;
   Result[0] = T01[Chan];
   Result[1] = T11[Chan];
   Result[2] = T10[Chan];
   Result[3] = T00[Chan];
   return Result;
+}
+
+__attribute__((always_inline)) FemeRTv4i32 femeCpuImageGatherArray2DV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, int32_t Component, int32_t OffsetX, int32_t OffsetY,
+    _Bool Mask) {
+  return femeCpuImageGatherArray2DV4I32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, ArrayLayer, Component, OffsetX, OffsetY, Mask);
+}
+
+uint32_t femeCpuImageGatherArray2DV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, int32_t Component, int32_t OffsetX, int32_t OffsetY,
+    _Bool Mask) asm("feme.cpu.image.gather.array2d.v4i32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageGatherArray2DV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, int32_t Component, int32_t OffsetX, int32_t OffsetY,
+    _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGatherArray2DV4I32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, ArrayLayer, Component, OffsetX, OffsetY,
+      Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.gather.array2d.offsets.v4i32` (roadmap L125(n)): the
@@ -10864,14 +11797,14 @@ FemeRTv4i32 femeCpuImageGatherArray2DOffsetsV4I32(
     int32_t OffsetX3, int32_t OffsetY3,
     _Bool Mask) asm("feme.cpu.image.gather.array2d.offsets.v4i32");
 
-__attribute__((always_inline)) FemeRTv4i32
-femeCpuImageGatherArray2DOffsetsV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
-    float ArrayLayer, int32_t Component, int32_t OffsetX0, int32_t OffsetY0,
-    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
-    int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4i32
+femeCpuImageGatherArray2DOffsetsV4I32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float ArrayLayer, int32_t Component, int32_t OffsetX0,
+    int32_t OffsetY0, int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2,
+    int32_t OffsetY2, int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   if (!Mask)
     return Zero;
@@ -10890,14 +11823,54 @@ femeCpuImageGatherArray2DOffsetsV4I32(
       femeRTSamplerBorderI32(&Samp, Img.Format), Img.Swizzle);
   FemeRTv4i32 Result;
   for (int I = 0; I != 4; ++I) {
-    FemeRTv4i32 T =
-        S.Border[I] ? IntBorder
-                    : femeRTFetchTexel2DI32(&Img, /*Level=*/0, Layer, S.X[I],
-                                            S.Y[I], /*Sample=*/0,
-                                            /*ApplySwizzle=*/1);
+    FemeRTv4i32 T = S.Border[I]
+                        ? femeRTResidentBorderI32(&Img, /*Level=*/0, Layer,
+                                                  S.X[I], S.Y[I], IntBorder)
+                        : femeRTFetchTexel2DI32(&Img, /*Level=*/0, Layer,
+                                                S.X[I], S.Y[I], /*Sample=*/0,
+                                                /*ApplySwizzle=*/1);
     Result[I] = T[Chan];
   }
   return Result;
+}
+
+__attribute__((always_inline)) FemeRTv4i32
+femeCpuImageGatherArray2DOffsetsV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, int32_t Component, int32_t OffsetX0, int32_t OffsetY0,
+    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
+    int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
+  return femeCpuImageGatherArray2DOffsetsV4I32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, ArrayLayer, Component, OffsetX0, OffsetY0, OffsetX1,
+      OffsetY1, OffsetX2, OffsetY2, OffsetX3, OffsetY3, Mask);
+}
+
+uint32_t femeCpuImageGatherArray2DOffsetsV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, int32_t Component, int32_t OffsetX0, int32_t OffsetY0,
+    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
+    int32_t OffsetX3, int32_t OffsetY3,
+    _Bool Mask) asm("feme.cpu.image.gather.array2d.offsets.v4i32.status");
+
+__attribute__((always_inline)) uint32_t
+femeCpuImageGatherArray2DOffsetsV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, int32_t Component, int32_t OffsetX0, int32_t OffsetY0,
+    int32_t OffsetX1, int32_t OffsetY1, int32_t OffsetX2, int32_t OffsetY2,
+    int32_t OffsetX3, int32_t OffsetY3, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGatherArray2DOffsetsV4I32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, ArrayLayer, Component, OffsetX0, OffsetY0,
+      OffsetX1, OffsetY1, OffsetX2, OffsetY2, OffsetX3, OffsetY3, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.sample.2darray.v4f32` (roadmap H7b-a): the
@@ -10922,13 +11895,14 @@ FemeRTv4f32 femeCpuImageSample2DArrayV4F32(
     _Bool UseExplicitLod, float Bias, int32_t OffsetX, int32_t OffsetY,
     float MinLodClamp, _Bool Mask) asm("feme.cpu.image.sample.2darray.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageSample2DArrayV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
-    float ArrayLayer, float DUdX, float DUdY, float DVdX, float DVdY, float Lod,
-    _Bool UseExplicitLod, float Bias, int32_t OffsetX, int32_t OffsetY,
-    float MinLodClamp, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageSample2DArrayV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float ArrayLayer, float DUdX, float DUdY, float DVdX,
+    float DVdY, float Lod, _Bool UseExplicitLod, float Bias, int32_t OffsetX,
+    int32_t OffsetY, float MinLodClamp, _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -10958,6 +11932,43 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageSample2DArrayV4F32(
 
   return femeRTSampleAnisotropic2D(&Img, &Samp, U, V, Layer, &Plan, OffsetX,
                                    OffsetY);
+}
+
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageSample2DArrayV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float DUdX, float DUdY, float DVdX, float DVdY, float Lod,
+    _Bool UseExplicitLod, float Bias, int32_t OffsetX, int32_t OffsetY,
+    float MinLodClamp, _Bool Mask) {
+  return femeCpuImageSample2DArrayV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, ArrayLayer, DUdX, DUdY, DVdX, DVdY, Lod,
+      UseExplicitLod, Bias, OffsetX, OffsetY, MinLodClamp, Mask);
+}
+
+uint32_t femeCpuImageSample2DArrayV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float DUdX, float DUdY, float DVdX, float DVdY, float Lod,
+    _Bool UseExplicitLod, float Bias, int32_t OffsetX, int32_t OffsetY,
+    float MinLodClamp,
+    _Bool Mask) asm("feme.cpu.image.sample.2darray.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageSample2DArrayV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float DUdX, float DUdY, float DVdX, float DVdY, float Lod,
+    _Bool UseExplicitLod, float Bias, int32_t OffsetX, int32_t OffsetY,
+    float MinLodClamp, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageSample2DArrayV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, ArrayLayer, DUdX, DUdY, DVdX, DVdY, Lod,
+      UseExplicitLod, Bias, OffsetX, OffsetY, MinLodClamp, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.sample.1d.v4f32` (roadmap L52a): the `Texture1D`
@@ -11165,12 +12176,13 @@ FemeRTv4i32 femeCpuImageSample2DArrayV4I32(
     int32_t OffsetY, float MinLodClamp,
     _Bool Mask) asm("feme.cpu.image.sample.2darray.v4i32");
 
-__attribute__((always_inline)) FemeRTv4i32 femeCpuImageSample2DArrayV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
-    float ArrayLayer, float DUdX, float DUdY, float DVdX, float DVdY,
-    float Lod, _Bool UseExplicitLod, float Bias, int32_t OffsetX,
+__attribute__((always_inline)) static FemeRTv4i32
+femeCpuImageSample2DArrayV4I32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float ArrayLayer, float DUdX, float DUdY, float DVdX,
+    float DVdY, float Lod, _Bool UseExplicitLod, float Bias, int32_t OffsetX,
     int32_t OffsetY, float MinLodClamp, _Bool Mask) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   if (!Mask)
@@ -11214,6 +12226,43 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageSample2DArrayV4I32(
   }
   return femeRTFetchTexel2DI32(&Img, Level, Layer, AddrX, AddrY,
                                /*Sample=*/0, /*ApplySwizzle=*/1);
+}
+
+__attribute__((always_inline)) FemeRTv4i32 femeCpuImageSample2DArrayV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float DUdX, float DUdY, float DVdX, float DVdY, float Lod,
+    _Bool UseExplicitLod, float Bias, int32_t OffsetX, int32_t OffsetY,
+    float MinLodClamp, _Bool Mask) {
+  return femeCpuImageSample2DArrayV4I32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, ArrayLayer, DUdX, DUdY, DVdX, DVdY, Lod,
+      UseExplicitLod, Bias, OffsetX, OffsetY, MinLodClamp, Mask);
+}
+
+uint32_t femeCpuImageSample2DArrayV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float DUdX, float DUdY, float DVdX, float DVdY, float Lod,
+    _Bool UseExplicitLod, float Bias, int32_t OffsetX, int32_t OffsetY,
+    float MinLodClamp,
+    _Bool Mask) asm("feme.cpu.image.sample.2darray.v4i32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageSample2DArrayV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float DUdX, float DUdY, float DVdX, float DVdY, float Lod,
+    _Bool UseExplicitLod, float Bias, int32_t OffsetX, int32_t OffsetY,
+    float MinLodClamp, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageSample2DArrayV4I32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, ArrayLayer, DUdX, DUdY, DVdX, DVdY, Lod,
+      UseExplicitLod, Bias, OffsetX, OffsetY, MinLodClamp, Mask);
+  return Ctx.Status;
 }
 
 // (Roadmap L54) The single-level body of `femeCpuImageSampleCmp1DF32`/
@@ -11322,12 +12371,15 @@ __attribute__((always_inline)) float femeCpuImageSampleCmp1DF32(
   FemeRTMipTrilinearPlan MipPlan = femeRTSelectMipLevels(&Img, ClampedLod);
   _Bool Trilinear = Samp.MipFilter == 1 && MipPlan.Level0 != MipPlan.Level1;
   uint32_t Level0 = Trilinear ? MipPlan.Level0 : femeRTNearestMipLevel(MipPlan);
+  femeRTResidencyLevel(&Img, Trilinear ? MipPlan.Frac : 0.0f, /*Upper=*/0);
   float Lo = femeRTSampleCmp1DAtLevel(&Img, &Samp, U, /*Layer=*/0, Level0, Dref,
                                       UseLinear, Offset);
   if (!Trilinear)
     return Lo;
+  femeRTResidencyLevel(&Img, MipPlan.Frac, /*Upper=*/1);
   float Hi = femeRTSampleCmp1DAtLevel(&Img, &Samp, U, /*Layer=*/0,
                                       MipPlan.Level1, Dref, UseLinear, Offset);
+  femeRTResidencyLevel(&Img, 0.0f, /*Upper=*/0);
   return Lo + (Hi - Lo) * MipPlan.Frac;
 }
 
@@ -11377,12 +12429,15 @@ __attribute__((always_inline)) float femeCpuImageSampleCmpArray1DF32(
   FemeRTMipTrilinearPlan MipPlan = femeRTSelectMipLevels(&Img, ClampedLod);
   _Bool Trilinear = Samp.MipFilter == 1 && MipPlan.Level0 != MipPlan.Level1;
   uint32_t Level0 = Trilinear ? MipPlan.Level0 : femeRTNearestMipLevel(MipPlan);
+  femeRTResidencyLevel(&Img, Trilinear ? MipPlan.Frac : 0.0f, /*Upper=*/0);
   float Lo = femeRTSampleCmp1DAtLevel(&Img, &Samp, U, Layer, Level0, Dref,
                                       UseLinear, Offset);
   if (!Trilinear)
     return Lo;
+  femeRTResidencyLevel(&Img, MipPlan.Frac, /*Upper=*/1);
   float Hi = femeRTSampleCmp1DAtLevel(&Img, &Samp, U, Layer, MipPlan.Level1,
                                       Dref, UseLinear, Offset);
+  femeRTResidencyLevel(&Img, 0.0f, /*Upper=*/0);
   return Lo + (Hi - Lo) * MipPlan.Frac;
 }
 
@@ -11410,13 +12465,13 @@ float femeCpuImageSampleCmpArray2DF32(
     int32_t OffsetY, float MinLodClamp,
     _Bool Mask) asm("feme.cpu.image.samplecmp.2darray.f32");
 
-__attribute__((always_inline)) float femeCpuImageSampleCmpArray2DF32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
-    float ArrayLayer, float DUdX, float DUdY, float DVdX, float DVdY, float Lod,
-    _Bool UseExplicitLod, float Dref, float Bias, int32_t OffsetX,
-    int32_t OffsetY, float MinLodClamp, _Bool Mask) {
+__attribute__((always_inline)) static float femeCpuImageSampleCmpArray2DF32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float U, float V, float ArrayLayer, float DUdX, float DUdY, float DVdX,
+    float DVdY, float Lod, _Bool UseExplicitLod, float Dref, float Bias,
+    int32_t OffsetX, int32_t OffsetY, float MinLodClamp, _Bool Mask) {
   if (!Mask)
     return 0.0f;
   FemeRTImageDescriptor Img =
@@ -11442,14 +12497,54 @@ __attribute__((always_inline)) float femeCpuImageSampleCmpArray2DF32(
   _Bool Trilinear = Samp.MipFilter == 1 && MipPlan.Level0 != MipPlan.Level1;
   uint32_t Level0 = Trilinear ? MipPlan.Level0 : femeRTNearestMipLevel(MipPlan);
   uint32_t Layer = femeRTRoundClampLayer(Img.ArrayLayers, ArrayLayer);
+  femeRTResidencyLevel(&Img, Trilinear ? MipPlan.Frac : 0.0f, /*Upper=*/0);
   float Lo = femeRTSampleCmp2DAtLevel(&Img, &Samp, U, V, Layer, Level0, Dref,
                                      UseLinear, OffsetX, OffsetY);
   if (!Trilinear)
     return Lo;
+  femeRTResidencyLevel(&Img, MipPlan.Frac, /*Upper=*/1);
   float Hi = femeRTSampleCmp2DAtLevel(&Img, &Samp, U, V, Layer,
                                       MipPlan.Level1, Dref, UseLinear, OffsetX,
                                       OffsetY);
+  femeRTResidencyLevel(&Img, 0.0f, /*Upper=*/0);
   return Lo + (Hi - Lo) * MipPlan.Frac;
+}
+
+__attribute__((always_inline)) float femeCpuImageSampleCmpArray2DF32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float DUdX, float DUdY, float DVdX, float DVdY, float Lod,
+    _Bool UseExplicitLod, float Dref, float Bias, int32_t OffsetX,
+    int32_t OffsetY, float MinLodClamp, _Bool Mask) {
+  return femeCpuImageSampleCmpArray2DF32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, U, V, ArrayLayer, DUdX, DUdY, DVdX, DVdY, Lod,
+      UseExplicitLod, Dref, Bias, OffsetX, OffsetY, MinLodClamp, Mask);
+}
+
+uint32_t femeCpuImageSampleCmpArray2DF32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float DUdX, float DUdY, float DVdX, float DVdY, float Lod,
+    _Bool UseExplicitLod, float Dref, float Bias, int32_t OffsetX,
+    int32_t OffsetY, float MinLodClamp,
+    _Bool Mask) asm("feme.cpu.image.samplecmp.2darray.f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageSampleCmpArray2DF32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float U, float V,
+    float ArrayLayer, float DUdX, float DUdY, float DVdX, float DVdY, float Lod,
+    _Bool UseExplicitLod, float Dref, float Bias, int32_t OffsetX,
+    int32_t OffsetY, float MinLodClamp, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageSampleCmpArray2DF32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, U, V, ArrayLayer, DUdX, DUdY, DVdX, DVdY, Lod,
+      UseExplicitLod, Dref, Bias, OffsetX, OffsetY, MinLodClamp, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.load.2darray.v4f32` (roadmap H7b-a): the
@@ -11462,16 +12557,20 @@ FemeRTv4f32 femeCpuImageLoad2DArrayV4F32(
     uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Layer, uint32_t Mip,
     uint32_t Sample, _Bool Mask) asm("feme.cpu.image.load.2darray.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageLoad2DArrayV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Layer, uint32_t Mip,
-    uint32_t Sample, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageLoad2DArrayV4F32Impl(FemeRTResidencyCtx *femeRTResidency,
+                                 const FemeRTImageDescriptor *ImageHeap,
+                                 uint32_t ImageHeapCount, uint32_t ImageIndex,
+                                 int32_t X, int32_t Y, int32_t Layer,
+                                 uint32_t Mip, uint32_t Sample, _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
   FemeRTImageDescriptor Img =
       femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
   Zero = femeRTImageOOBValue(&Img);
+  // Stock checks an out-of-range load at index 0.
+  femeRTAccumulateResidency(&Img, Mip, (uint32_t)Layer, X, Y, 0);
   if (!Img.Data || Mip >= Img.MipLevels || Mip >= Img.MipLayoutCount ||
       Mip >= 32 || Sample >= Img.SampleCount)
     return Zero;
@@ -11486,6 +12585,31 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageLoad2DArrayV4F32(
                             femeRTImageLoadUsesSwizzle(&Img));
 }
 
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageLoad2DArrayV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Layer, uint32_t Mip,
+    uint32_t Sample, _Bool Mask) {
+  return femeCpuImageLoad2DArrayV4F32Impl(
+      0, ImageHeap, ImageHeapCount, ImageIndex, X, Y, Layer, Mip, Sample, Mask);
+}
+
+uint32_t femeCpuImageLoad2DArrayV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Layer, uint32_t Mip,
+    uint32_t Sample,
+    _Bool Mask) asm("feme.cpu.image.load.2darray.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageLoad2DArrayV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Layer, uint32_t Mip,
+    uint32_t Sample, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageLoad2DArrayV4F32Impl(&Ctx, ImageHeap, ImageHeapCount,
+                                         ImageIndex, X, Y, Layer, Mip, Sample,
+                                         Mask);
+  return Ctx.Status;
+}
+
 // `feme.cpu.image.load.2darray.v4i32` (roadmap H7b-a): the integer-format
 // counterpart of `feme.cpu.image.load.2darray.v4f32` above, mirroring how
 // `feme.cpu.image.load.2d.v4i32` relates to `feme.cpu.image.load.2d.v4f32`.
@@ -11498,16 +12622,20 @@ FemeRTv4i32 femeCpuImageLoad2DArrayV4I32(
     uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Layer, uint32_t Mip,
     uint32_t Sample, _Bool Mask) asm("feme.cpu.image.load.2darray.v4i32");
 
-__attribute__((always_inline)) FemeRTv4i32 femeCpuImageLoad2DArrayV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Layer, uint32_t Mip,
-    uint32_t Sample, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4i32
+femeCpuImageLoad2DArrayV4I32Impl(FemeRTResidencyCtx *femeRTResidency,
+                                 const FemeRTImageDescriptor *ImageHeap,
+                                 uint32_t ImageHeapCount, uint32_t ImageIndex,
+                                 int32_t X, int32_t Y, int32_t Layer,
+                                 uint32_t Mip, uint32_t Sample, _Bool Mask) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   if (!Mask)
     return Zero;
   FemeRTImageDescriptor Img =
       femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
   Zero = femeRTImageOOBValueI32(&Img);
+  // Stock checks an out-of-range load at index 0.
+  femeRTAccumulateResidency(&Img, Mip, (uint32_t)Layer, X, Y, 0);
   if (!Img.Data || Mip >= Img.MipLevels || Mip >= Img.MipLayoutCount ||
       Mip >= 32 || Sample >= Img.SampleCount)
     return Zero;
@@ -11518,6 +12646,31 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageLoad2DArrayV4I32(
     return Zero;
   return femeRTFetchTexel2DI32(&Img, Mip, (uint32_t)Layer, X, Y, Sample,
                                femeRTImageLoadUsesSwizzle(&Img));
+}
+
+__attribute__((always_inline)) FemeRTv4i32 femeCpuImageLoad2DArrayV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Layer, uint32_t Mip,
+    uint32_t Sample, _Bool Mask) {
+  return femeCpuImageLoad2DArrayV4I32Impl(
+      0, ImageHeap, ImageHeapCount, ImageIndex, X, Y, Layer, Mip, Sample, Mask);
+}
+
+uint32_t femeCpuImageLoad2DArrayV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Layer, uint32_t Mip,
+    uint32_t Sample,
+    _Bool Mask) asm("feme.cpu.image.load.2darray.v4i32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageLoad2DArrayV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Layer, uint32_t Mip,
+    uint32_t Sample, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageLoad2DArrayV4I32Impl(&Ctx, ImageHeap, ImageHeapCount,
+                                         ImageIndex, X, Y, Layer, Mip, Sample,
+                                         Mask);
+  return Ctx.Status;
 }
 
 // The classic "major axis" cube-face-selection algorithm (Vulkan spec
@@ -11929,15 +13082,20 @@ femeRTSampleCubeLinearAtLevel(const FemeRTImageDescriptor *Img, uint32_t Level,
   FemeRTv4f32 T00 = femeRTFetchCubeSeamlessTexel(Img, Level, LayerBase,
                                                 BaseFace, S.X0, S.Y0, Size,
                                                 &Amb00, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wx));
   FemeRTv4f32 T10 = femeRTFetchCubeSeamlessTexel(Img, Level, LayerBase,
                                                 BaseFace, S.X1, S.Y0, Size,
                                                 &Amb10, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T01 = femeRTFetchCubeSeamlessTexel(Img, Level, LayerBase,
                                                 BaseFace, S.X0, S.Y1, Size,
                                                 &Amb01, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wx) &&
+                              femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T11 = femeRTFetchCubeSeamlessTexel(Img, Level, LayerBase,
                                                 BaseFace, S.X1, S.Y1, Size,
                                                 &Amb11, /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, 1);
   if ((Amb00 || Amb10 || Amb01 || Amb11) && ReductionMode != 1 &&
       ReductionMode != 2) {
     // Distribute the corner weight before blending to preserve HDR
@@ -12007,6 +13165,7 @@ femeRTSampleFilteredCube(const FemeRTImageDescriptor *Img,
   FemeRTMipTrilinearPlan MipPlan = femeRTSelectMipLevels(Img, ClampedLod);
   _Bool Trilinear = Samp->MipFilter == 1 && MipPlan.Level0 != MipPlan.Level1;
   uint32_t Level0 = Trilinear ? MipPlan.Level0 : femeRTNearestMipLevel(MipPlan);
+  femeRTResidencyLevel(Img, Trilinear ? MipPlan.Frac : 0.0f, /*Upper=*/0);
   FemeRTv4f32 Lo =
       UseLinear
           ? femeRTSampleCubeLinearAtLevel(Img, Level0, LayerBase, BaseFace, U,
@@ -12015,6 +13174,7 @@ femeRTSampleFilteredCube(const FemeRTImageDescriptor *Img,
                                 /*OffsetX=*/0, /*OffsetY=*/0);
   if (!Trilinear)
     return Lo;
+  femeRTResidencyLevel(Img, MipPlan.Frac, /*Upper=*/1);
   FemeRTv4f32 Hi =
       UseLinear ? femeRTSampleCubeLinearAtLevel(Img, MipPlan.Level1, LayerBase,
                                               BaseFace, U, V,
@@ -12022,6 +13182,7 @@ femeRTSampleFilteredCube(const FemeRTImageDescriptor *Img,
                : femeRTSamplePoint2D(Img, Samp, U, V, MipPlan.Level1,
                                      LayerBase + BaseFace, /*OffsetX=*/0,
                                      /*OffsetY=*/0);
+  femeRTResidencyLevel(Img, 0.0f, /*Upper=*/0);
   if (Samp->ReductionMode == /*Min=*/1)
     return femeRTv4f32Min(Lo, Hi);
   if (Samp->ReductionMode == /*Max=*/2)
@@ -12068,15 +13229,20 @@ femeRTSampleCmpCubeAtLevel(const FemeRTImageDescriptor *Img,
   FemeRTv4f32 T00 = femeRTFetchCubeSeamlessTexel(Img, Level, LayerBase,
                                                 BaseFace, S.X0, S.Y0, Size,
                                                 &Amb00, /*ApplySwizzle=*/0);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wx));
   FemeRTv4f32 T10 = femeRTFetchCubeSeamlessTexel(Img, Level, LayerBase,
                                                 BaseFace, S.X1, S.Y0, Size,
                                                 &Amb10, /*ApplySwizzle=*/0);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T01 = femeRTFetchCubeSeamlessTexel(Img, Level, LayerBase,
                                                 BaseFace, S.X0, S.Y1, Size,
                                                 &Amb01, /*ApplySwizzle=*/0);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wx) &&
+                              femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T11 = femeRTFetchCubeSeamlessTexel(Img, Level, LayerBase,
                                                 BaseFace, S.X1, S.Y1, Size,
                                                 &Amb11, /*ApplySwizzle=*/0);
+  femeRTResidencyTap(Img, 1);
   float C00 = femeRTApplyCompare(Samp->CompareFunc, Dref, T00[0], IsFixedPointDepth);
   float C10 = femeRTApplyCompare(Samp->CompareFunc, Dref, T10[0], IsFixedPointDepth);
   float C01 = femeRTApplyCompare(Samp->CompareFunc, Dref, T01[0], IsFixedPointDepth);
@@ -12218,13 +13384,14 @@ FemeRTv4f32 femeCpuImageSampleCubeV4F32(
     float DDirZdX, float DDirZdY, float Lod, _Bool UseExplicitLod, float Bias,
     float MinLodClamp, _Bool Mask) asm("feme.cpu.image.sample.cube.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageSampleCubeV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
-    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
-    float DDirZdX, float DDirZdY, float Lod, _Bool UseExplicitLod, float Bias,
-    float MinLodClamp, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageSampleCubeV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float DirX, float DirY, float DirZ, float DDirXdX, float DDirXdY,
+    float DDirYdX, float DDirYdY, float DDirZdX, float DDirZdY, float Lod,
+    _Bool UseExplicitLod, float Bias, float MinLodClamp, _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -12242,6 +13409,43 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageSampleCubeV4F32(
       DDirYdY, DDirZdX, DDirZdY, MinLodClamp, Bias);
   return femeRTSampleFilteredCube(&Img, &Samp, CF.U, CF.V, /*LayerBase=*/0,
                                 CF.Face, ClampedLod);
+}
+
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageSampleCubeV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float Lod, _Bool UseExplicitLod, float Bias,
+    float MinLodClamp, _Bool Mask) {
+  return femeCpuImageSampleCubeV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, DirX, DirY, DirZ, DDirXdX, DDirXdY, DDirYdX, DDirYdY,
+      DDirZdX, DDirZdY, Lod, UseExplicitLod, Bias, MinLodClamp, Mask);
+}
+
+uint32_t femeCpuImageSampleCubeV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float Lod, _Bool UseExplicitLod, float Bias,
+    float MinLodClamp,
+    _Bool Mask) asm("feme.cpu.image.sample.cube.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageSampleCubeV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float Lod, _Bool UseExplicitLod, float Bias,
+    float MinLodClamp, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageSampleCubeV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, DirX, DirY, DirZ, DDirXdX, DDirXdY, DDirYdX,
+      DDirYdY, DDirZdX, DDirZdY, Lod, UseExplicitLod, Bias, MinLodClamp, Mask);
+  return Ctx.Status;
 }
 
 // (Roadmap L125(b), widened by L264) The `Cube` counterpart of
@@ -12270,13 +13474,14 @@ FemeRTv4i32 femeCpuImageSampleCubeV4I32(
     float MinLodClamp,
     _Bool Mask) asm("feme.cpu.image.sample.cube.v4i32");
 
-__attribute__((always_inline)) FemeRTv4i32 femeCpuImageSampleCubeV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
-    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
-    float DDirZdX, float DDirZdY, float Lod, _Bool UseExplicitLod, float Bias,
-    float MinLodClamp, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4i32
+femeCpuImageSampleCubeV4I32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float DirX, float DirY, float DirZ, float DDirXdX, float DDirXdY,
+    float DDirYdX, float DDirYdY, float DDirZdX, float DDirZdY, float Lod,
+    _Bool UseExplicitLod, float Bias, float MinLodClamp, _Bool Mask) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   if (!Mask)
     return Zero;
@@ -12312,6 +13517,43 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageSampleCubeV4I32(
                                          Samp.AddressV, &BorderY);
   return femeRTFetchTexel2DI32(&Img, Level, /*Layer=*/CF.Face, AddrX, AddrY,
                                /*Sample=*/0, /*ApplySwizzle=*/1);
+}
+
+__attribute__((always_inline)) FemeRTv4i32 femeCpuImageSampleCubeV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float Lod, _Bool UseExplicitLod, float Bias,
+    float MinLodClamp, _Bool Mask) {
+  return femeCpuImageSampleCubeV4I32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, DirX, DirY, DirZ, DDirXdX, DDirXdY, DDirYdX, DDirYdY,
+      DDirZdX, DDirZdY, Lod, UseExplicitLod, Bias, MinLodClamp, Mask);
+}
+
+uint32_t femeCpuImageSampleCubeV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float Lod, _Bool UseExplicitLod, float Bias,
+    float MinLodClamp,
+    _Bool Mask) asm("feme.cpu.image.sample.cube.v4i32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageSampleCubeV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float Lod, _Bool UseExplicitLod, float Bias,
+    float MinLodClamp, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageSampleCubeV4I32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, DirX, DirY, DirZ, DDirXdX, DDirXdY, DDirYdX,
+      DDirYdY, DDirZdX, DDirZdY, Lod, UseExplicitLod, Bias, MinLodClamp, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.gathercmp.cube.v4f32` (roadmap H124r): `TextureCube`
@@ -12365,15 +13607,20 @@ femeRTGatherCmpCubeAt(const FemeRTImageDescriptor *Img,
   FemeRTv4f32 T00 = femeRTFetchCubeSeamlessTexel(
       Img, /*Level=*/0, LayerBase, CF.Face, S.X0, S.Y0, Size, &Amb00,
       /*ApplySwizzle=*/0);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wx));
   FemeRTv4f32 T10 = femeRTFetchCubeSeamlessTexel(
       Img, /*Level=*/0, LayerBase, CF.Face, S.X1, S.Y0, Size, &Amb10,
       /*ApplySwizzle=*/0);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T01 = femeRTFetchCubeSeamlessTexel(
       Img, /*Level=*/0, LayerBase, CF.Face, S.X0, S.Y1, Size, &Amb01,
       /*ApplySwizzle=*/0);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wx) &&
+                              femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T11 = femeRTFetchCubeSeamlessTexel(
       Img, /*Level=*/0, LayerBase, CF.Face, S.X1, S.Y1, Size, &Amb11,
       /*ApplySwizzle=*/0);
+  femeRTResidencyTap(Img, 1);
   // At most one of the four taps can ever be the doubly-out-of-bounds
   // corner -- see femeRTSampleCubeLinearAtLevel's own identical comment.
   if (Amb00)
@@ -12396,11 +13643,14 @@ femeRTGatherCmpCubeAt(const FemeRTImageDescriptor *Img,
   return Result;
 }
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmpCubeV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
-    float DirZ, float Dref, _Bool Mask) {
+// The shared body of the `TextureCube`/`TextureCubeArray` depth-comparison
+// gathers: \p LayerBase is the first of the six faces of the selected cube.
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageGatherCmpCubeV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float DirX, float DirY, float DirZ, float Dref, _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -12415,6 +13665,35 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmpCubeV4F32(
                                Dref);
 }
 
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmpCubeV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float Dref, _Bool Mask) {
+  return femeCpuImageGatherCmpCubeV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, DirX, DirY, DirZ, Dref, Mask);
+}
+
+uint32_t femeCpuImageGatherCmpCubeV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float Dref,
+    _Bool Mask) asm("feme.cpu.image.gathercmp.cube.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageGatherCmpCubeV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float Dref, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGatherCmpCubeV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, DirX, DirY, DirZ, Dref, Mask);
+  return Ctx.Status;
+}
+
 // `feme.cpu.image.gathercmp.cubearray.v4f32`: the `TextureCubeArray`
 // counterpart of `femeCpuImageGatherCmpCubeV4F32` above. `ArrayLayer`
 // selects a cube element (rounded to nearest and clamped, as
@@ -12427,11 +13706,13 @@ FemeRTv4f32 femeCpuImageGatherCmpCubeArrayV4F32(
     float DirZ, float ArrayLayer, float Dref,
     _Bool Mask) asm("feme.cpu.image.gathercmp.cubearray.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmpCubeArrayV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
-    float DirZ, float ArrayLayer, float Dref, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageGatherCmpCubeArrayV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float DirX, float DirY, float DirZ, float ArrayLayer, float Dref,
+    _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -12445,6 +13726,36 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmpCubeArrayV4F32(
   uint32_t CubeIndex = femeRTRoundClampLayer(Img.ArrayLayers / 6, ArrayLayer);
   return femeRTGatherCmpCubeAt(&Img, &Samp, /*LayerBase=*/CubeIndex * 6, DirX,
                                DirY, DirZ, Dref);
+}
+
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmpCubeArrayV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, float Dref, _Bool Mask) {
+  return femeCpuImageGatherCmpCubeArrayV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, DirX, DirY, DirZ, ArrayLayer, Dref, Mask);
+}
+
+uint32_t femeCpuImageGatherCmpCubeArrayV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, float Dref,
+    _Bool Mask) asm("feme.cpu.image.gathercmp.cubearray.v4f32.status");
+
+__attribute__((always_inline)) uint32_t
+femeCpuImageGatherCmpCubeArrayV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, float Dref, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGatherCmpCubeArrayV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, DirX, DirY, DirZ, ArrayLayer, Dref, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.gather.cube.v4f32` (roadmap H124r): `TextureCube`
@@ -12487,15 +13798,20 @@ femeRTGatherCubeV4F32At(const FemeRTImageDescriptor *Img, uint32_t LayerBase,
   FemeRTv4f32 T00 = femeRTFetchCubeSeamlessTexel(
       Img, /*Level=*/0, LayerBase, CF.Face, S.X0, S.Y0, Size, &Amb00,
       /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wx));
   FemeRTv4f32 T10 = femeRTFetchCubeSeamlessTexel(
       Img, /*Level=*/0, LayerBase, CF.Face, S.X1, S.Y0, Size, &Amb10,
       /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T01 = femeRTFetchCubeSeamlessTexel(
       Img, /*Level=*/0, LayerBase, CF.Face, S.X0, S.Y1, Size, &Amb01,
       /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wx) &&
+                              femeRTResidencyWeight(S.Wy));
   FemeRTv4f32 T11 = femeRTFetchCubeSeamlessTexel(
       Img, /*Level=*/0, LayerBase, CF.Face, S.X1, S.Y1, Size, &Amb11,
       /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, 1);
   // At most one of the four taps can ever be the doubly-out-of-bounds
   // corner -- see femeRTSampleCubeLinearAtLevel's own identical comment.
   if (Amb00)
@@ -12514,11 +13830,17 @@ femeRTGatherCubeV4F32At(const FemeRTImageDescriptor *Img, uint32_t LayerBase,
   return Result;
 }
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCubeV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
-    float DirZ, int32_t Component, _Bool Mask) {
+// The shared body of the `TextureCube`/`TextureCubeArray` floating-point
+// gathers:
+// \p LayerBase is the first of the six faces of the selected cube.
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageGatherCubeV4F32Impl(FemeRTResidencyCtx *femeRTResidency,
+                                const FemeRTImageDescriptor *ImageHeap,
+                                uint32_t ImageHeapCount,
+                                const FemeRTSamplerDescriptor *SamplerHeap,
+                                uint32_t SamplerHeapCount, uint32_t ImageIndex,
+                                uint32_t SamplerIndex, float DirX, float DirY,
+                                float DirZ, int32_t Component, _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -12534,6 +13856,35 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCubeV4F32(
                                  Component);
 }
 
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCubeV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, int32_t Component, _Bool Mask) {
+  return femeCpuImageGatherCubeV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, DirX, DirY, DirZ, Component, Mask);
+}
+
+uint32_t femeCpuImageGatherCubeV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, int32_t Component,
+    _Bool Mask) asm("feme.cpu.image.gather.cube.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageGatherCubeV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, int32_t Component, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGatherCubeV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, DirX, DirY, DirZ, Component, Mask);
+  return Ctx.Status;
+}
+
 // `feme.cpu.image.gather.cubearray.v4f32`: the `TextureCubeArray` counterpart
 // of `femeCpuImageGatherCubeV4F32` above. `ArrayLayer` selects a cube element
 // (rounded to nearest and clamped) whose six faces the footprint then remaps
@@ -12545,11 +13896,13 @@ FemeRTv4f32 femeCpuImageGatherCubeArrayV4F32(
     float DirZ, float ArrayLayer, int32_t Component,
     _Bool Mask) asm("feme.cpu.image.gather.cubearray.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCubeArrayV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
-    float DirZ, float ArrayLayer, int32_t Component, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageGatherCubeArrayV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float DirX, float DirY, float DirZ, float ArrayLayer, int32_t Component,
+    _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -12564,6 +13917,35 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCubeArrayV4F32(
   uint32_t CubeIndex = femeRTRoundClampLayer(Img.ArrayLayers / 6, ArrayLayer);
   return femeRTGatherCubeV4F32At(&Img, /*LayerBase=*/CubeIndex * 6, DirX, DirY,
                                  DirZ, Component);
+}
+
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCubeArrayV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, int32_t Component, _Bool Mask) {
+  return femeCpuImageGatherCubeArrayV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, DirX, DirY, DirZ, ArrayLayer, Component, Mask);
+}
+
+uint32_t femeCpuImageGatherCubeArrayV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, int32_t Component,
+    _Bool Mask) asm("feme.cpu.image.gather.cubearray.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageGatherCubeArrayV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, int32_t Component, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGatherCubeArrayV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, DirX, DirY, DirZ, ArrayLayer, Component, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.gather.cube.v4i32` (roadmap L125(k)): the
@@ -12595,15 +13977,20 @@ femeRTGatherCubeV4I32At(const FemeRTImageDescriptor *Img, uint32_t LayerBase,
   FemeRTv4i32 T00 = femeRTFetchCubeSeamlessTexelI32(
       Img, /*Level=*/0, LayerBase, CF.Face, S.X0, S.Y0, Size, &Amb00,
       /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wx));
   FemeRTv4i32 T10 = femeRTFetchCubeSeamlessTexelI32(
       Img, /*Level=*/0, LayerBase, CF.Face, S.X1, S.Y0, Size, &Amb10,
       /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wy));
   FemeRTv4i32 T01 = femeRTFetchCubeSeamlessTexelI32(
       Img, /*Level=*/0, LayerBase, CF.Face, S.X0, S.Y1, Size, &Amb01,
       /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, femeRTResidencyWeight(S.Wx) &&
+                              femeRTResidencyWeight(S.Wy));
   FemeRTv4i32 T11 = femeRTFetchCubeSeamlessTexelI32(
       Img, /*Level=*/0, LayerBase, CF.Face, S.X1, S.Y1, Size, &Amb11,
       /*ApplySwizzle=*/1);
+  femeRTResidencyTap(Img, 1);
   // At most one of the four taps can ever be the doubly-out-of-bounds
   // corner -- see femeRTSampleCubeLinearAtLevel's own identical comment.
   if (Amb00)
@@ -12622,11 +14009,16 @@ femeRTGatherCubeV4I32At(const FemeRTImageDescriptor *Img, uint32_t LayerBase,
   return Result;
 }
 
-__attribute__((always_inline)) FemeRTv4i32 femeCpuImageGatherCubeV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
-    float DirZ, int32_t Component, _Bool Mask) {
+// The shared body of the `TextureCube`/`TextureCubeArray` integer gathers:
+// \p LayerBase is the first of the six faces of the selected cube.
+__attribute__((always_inline)) static FemeRTv4i32
+femeCpuImageGatherCubeV4I32Impl(FemeRTResidencyCtx *femeRTResidency,
+                                const FemeRTImageDescriptor *ImageHeap,
+                                uint32_t ImageHeapCount,
+                                const FemeRTSamplerDescriptor *SamplerHeap,
+                                uint32_t SamplerHeapCount, uint32_t ImageIndex,
+                                uint32_t SamplerIndex, float DirX, float DirY,
+                                float DirZ, int32_t Component, _Bool Mask) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   if (!Mask)
     return Zero;
@@ -12642,6 +14034,35 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageGatherCubeV4I32(
                                  Component);
 }
 
+__attribute__((always_inline)) FemeRTv4i32 femeCpuImageGatherCubeV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, int32_t Component, _Bool Mask) {
+  return femeCpuImageGatherCubeV4I32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, DirX, DirY, DirZ, Component, Mask);
+}
+
+uint32_t femeCpuImageGatherCubeV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, int32_t Component,
+    _Bool Mask) asm("feme.cpu.image.gather.cube.v4i32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageGatherCubeV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, int32_t Component, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGatherCubeV4I32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, DirX, DirY, DirZ, Component, Mask);
+  return Ctx.Status;
+}
+
 // `feme.cpu.image.gather.cubearray.v4i32`: the `TextureCubeArray` counterpart
 // of `femeCpuImageGatherCubeV4I32` above. `ArrayLayer` selects a cube element
 // (rounded to nearest and clamped) whose six faces the footprint then remaps
@@ -12653,11 +14074,13 @@ FemeRTv4i32 femeCpuImageGatherCubeArrayV4I32(
     float DirZ, float ArrayLayer, int32_t Component,
     _Bool Mask) asm("feme.cpu.image.gather.cubearray.v4i32");
 
-__attribute__((always_inline)) FemeRTv4i32 femeCpuImageGatherCubeArrayV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
-    float DirZ, float ArrayLayer, int32_t Component, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4i32
+femeCpuImageGatherCubeArrayV4I32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float DirX, float DirY, float DirZ, float ArrayLayer, int32_t Component,
+    _Bool Mask) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   if (!Mask)
     return Zero;
@@ -12672,6 +14095,35 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageGatherCubeArrayV4I32(
   uint32_t CubeIndex = femeRTRoundClampLayer(Img.ArrayLayers / 6, ArrayLayer);
   return femeRTGatherCubeV4I32At(&Img, /*LayerBase=*/CubeIndex * 6, DirX, DirY,
                                  DirZ, Component);
+}
+
+__attribute__((always_inline)) FemeRTv4i32 femeCpuImageGatherCubeArrayV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, int32_t Component, _Bool Mask) {
+  return femeCpuImageGatherCubeArrayV4I32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, DirX, DirY, DirZ, ArrayLayer, Component, Mask);
+}
+
+uint32_t femeCpuImageGatherCubeArrayV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, int32_t Component,
+    _Bool Mask) asm("feme.cpu.image.gather.cubearray.v4i32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageGatherCubeArrayV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, int32_t Component, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageGatherCubeArrayV4I32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, DirX, DirY, DirZ, ArrayLayer, Component, Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.sample.cubearray.v4f32` (roadmap H7b-a): the
@@ -12697,13 +14149,15 @@ FemeRTv4f32 femeCpuImageSampleCubeArrayV4F32(
     _Bool UseExplicitLod, float Bias, float MinLodClamp,
     _Bool Mask) asm("feme.cpu.image.sample.cubearray.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageSampleCubeArrayV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
-    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
-    float DDirZdX, float DDirZdY, float ArrayLayer, float Lod,
-    _Bool UseExplicitLod, float Bias, float MinLodClamp, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4f32
+femeCpuImageSampleCubeArrayV4F32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float DirX, float DirY, float DirZ, float DDirXdX, float DDirXdY,
+    float DDirYdX, float DDirYdY, float DDirZdX, float DDirZdY,
+    float ArrayLayer, float Lod, _Bool UseExplicitLod, float Bias,
+    float MinLodClamp, _Bool Mask) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   if (!Mask)
     return Zero;
@@ -12724,6 +14178,45 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageSampleCubeArrayV4F32(
   return femeRTSampleFilteredCube(&Img, &Samp, CF.U, CF.V,
                                 /*LayerBase=*/CubeIndex * 6, CF.Face,
                                 ClampedLod);
+}
+
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageSampleCubeArrayV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float ArrayLayer, float Lod,
+    _Bool UseExplicitLod, float Bias, float MinLodClamp, _Bool Mask) {
+  return femeCpuImageSampleCubeArrayV4F32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, DirX, DirY, DirZ, DDirXdX, DDirXdY, DDirYdX, DDirYdY,
+      DDirZdX, DDirZdY, ArrayLayer, Lod, UseExplicitLod, Bias, MinLodClamp,
+      Mask);
+}
+
+uint32_t femeCpuImageSampleCubeArrayV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float ArrayLayer, float Lod,
+    _Bool UseExplicitLod, float Bias, float MinLodClamp,
+    _Bool Mask) asm("feme.cpu.image.sample.cubearray.v4f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageSampleCubeArrayV4F32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float ArrayLayer, float Lod,
+    _Bool UseExplicitLod, float Bias, float MinLodClamp, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageSampleCubeArrayV4F32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, DirX, DirY, DirZ, DDirXdX, DDirXdY, DDirYdX,
+      DDirYdY, DDirZdX, DDirZdY, ArrayLayer, Lod, UseExplicitLod, Bias,
+      MinLodClamp, Mask);
+  return Ctx.Status;
 }
 
 // (Roadmap L125(b), widened by L264) The `CubeArray` counterpart of
@@ -12748,13 +14241,15 @@ FemeRTv4i32 femeCpuImageSampleCubeArrayV4I32(
     _Bool UseExplicitLod, float Bias, float MinLodClamp,
     _Bool Mask) asm("feme.cpu.image.sample.cubearray.v4i32");
 
-__attribute__((always_inline)) FemeRTv4i32 femeCpuImageSampleCubeArrayV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
-    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
-    float DDirZdX, float DDirZdY, float ArrayLayer, float Lod,
-    _Bool UseExplicitLod, float Bias, float MinLodClamp, _Bool Mask) {
+__attribute__((always_inline)) static FemeRTv4i32
+femeCpuImageSampleCubeArrayV4I32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float DirX, float DirY, float DirZ, float DDirXdX, float DDirXdY,
+    float DDirYdX, float DDirYdY, float DDirZdX, float DDirZdY,
+    float ArrayLayer, float Lod, _Bool UseExplicitLod, float Bias,
+    float MinLodClamp, _Bool Mask) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   if (!Mask)
     return Zero;
@@ -12792,6 +14287,45 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageSampleCubeArrayV4I32(
                                /*ApplySwizzle=*/1);
 }
 
+__attribute__((always_inline)) FemeRTv4i32 femeCpuImageSampleCubeArrayV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float ArrayLayer, float Lod,
+    _Bool UseExplicitLod, float Bias, float MinLodClamp, _Bool Mask) {
+  return femeCpuImageSampleCubeArrayV4I32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, DirX, DirY, DirZ, DDirXdX, DDirXdY, DDirYdX, DDirYdY,
+      DDirZdX, DDirZdY, ArrayLayer, Lod, UseExplicitLod, Bias, MinLodClamp,
+      Mask);
+}
+
+uint32_t femeCpuImageSampleCubeArrayV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float ArrayLayer, float Lod,
+    _Bool UseExplicitLod, float Bias, float MinLodClamp,
+    _Bool Mask) asm("feme.cpu.image.sample.cubearray.v4i32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageSampleCubeArrayV4I32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float ArrayLayer, float Lod,
+    _Bool UseExplicitLod, float Bias, float MinLodClamp, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageSampleCubeArrayV4I32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, DirX, DirY, DirZ, DDirXdX, DDirXdY, DDirYdX,
+      DDirYdY, DDirZdX, DDirZdY, ArrayLayer, Lod, UseExplicitLod, Bias,
+      MinLodClamp, Mask);
+  return Ctx.Status;
+}
+
 // `feme.cpu.image.samplecmp.cube.f32` (roadmap L48): the `TextureCube`
 // counterpart of `feme.cpu.image.samplecmp.2d.f32` above, converting the
 // direction vector `(DirX, DirY, DirZ)` to a face index and 2D UV via
@@ -12825,13 +14359,14 @@ float femeCpuImageSampleCmpCubeF32(
     float Bias, float MinLodClamp,
     _Bool Mask) asm("feme.cpu.image.samplecmp.cube.f32");
 
-__attribute__((always_inline)) float femeCpuImageSampleCmpCubeF32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
-    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
-    float DDirZdX, float DDirZdY, float Lod, _Bool UseExplicitLod, float Dref,
-    float Bias, float MinLodClamp, _Bool Mask) {
+__attribute__((always_inline)) static float femeCpuImageSampleCmpCubeF32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float DirX, float DirY, float DirZ, float DDirXdX, float DDirXdY,
+    float DDirYdX, float DDirYdY, float DDirZdX, float DDirZdY, float Lod,
+    _Bool UseExplicitLod, float Dref, float Bias, float MinLodClamp,
+    _Bool Mask) {
   if (!Mask)
     return 0.0f;
   FemeRTImageDescriptor Img =
@@ -12850,15 +14385,56 @@ __attribute__((always_inline)) float femeCpuImageSampleCmpCubeF32(
   FemeRTMipTrilinearPlan MipPlan = femeRTSelectMipLevels(&Img, ClampedLod);
   _Bool Trilinear = Samp.MipFilter == 1 && MipPlan.Level0 != MipPlan.Level1;
   uint32_t Level0 = Trilinear ? MipPlan.Level0 : femeRTNearestMipLevel(MipPlan);
+  femeRTResidencyLevel(&Img, Trilinear ? MipPlan.Frac : 0.0f, /*Upper=*/0);
   float Lo = femeRTSampleCmpCubeAtLevel(&Img, &Samp, CF.U, CF.V,
                                        /*LayerBase=*/0, CF.Face, Level0, Dref,
                                        UseLinear);
   if (!Trilinear)
     return Lo;
+  femeRTResidencyLevel(&Img, MipPlan.Frac, /*Upper=*/1);
   float Hi = femeRTSampleCmpCubeAtLevel(&Img, &Samp, CF.U, CF.V,
                                        /*LayerBase=*/0, CF.Face,
                                        MipPlan.Level1, Dref, UseLinear);
+  femeRTResidencyLevel(&Img, 0.0f, /*Upper=*/0);
   return Lo + (Hi - Lo) * MipPlan.Frac;
+}
+
+__attribute__((always_inline)) float femeCpuImageSampleCmpCubeF32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float Lod, _Bool UseExplicitLod, float Dref,
+    float Bias, float MinLodClamp, _Bool Mask) {
+  return femeCpuImageSampleCmpCubeF32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, DirX, DirY, DirZ, DDirXdX, DDirXdY, DDirYdX, DDirYdY,
+      DDirZdX, DDirZdY, Lod, UseExplicitLod, Dref, Bias, MinLodClamp, Mask);
+}
+
+uint32_t femeCpuImageSampleCmpCubeF32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float Lod, _Bool UseExplicitLod, float Dref,
+    float Bias, float MinLodClamp,
+    _Bool Mask) asm("feme.cpu.image.samplecmp.cube.f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageSampleCmpCubeF32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float Lod, _Bool UseExplicitLod, float Dref,
+    float Bias, float MinLodClamp, _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageSampleCmpCubeF32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, DirX, DirY, DirZ, DDirXdX, DDirXdY, DDirYdX,
+      DDirYdY, DDirZdX, DDirZdY, Lod, UseExplicitLod, Dref, Bias, MinLodClamp,
+      Mask);
+  return Ctx.Status;
 }
 
 // `feme.cpu.image.samplecmp.cubearray.f32` (roadmap L48): the
@@ -12888,14 +14464,15 @@ float femeCpuImageSampleCmpCubeArrayF32(
     _Bool UseExplicitLod, float Dref, float Bias, float MinLodClamp,
     _Bool Mask) asm("feme.cpu.image.samplecmp.cubearray.f32");
 
-__attribute__((always_inline)) float femeCpuImageSampleCmpCubeArrayF32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
-    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
-    float DDirZdX, float DDirZdY, float ArrayLayer, float Lod,
-    _Bool UseExplicitLod, float Dref, float Bias, float MinLodClamp,
-    _Bool Mask) {
+__attribute__((always_inline)) static float
+femeCpuImageSampleCmpCubeArrayF32Impl(
+    FemeRTResidencyCtx *femeRTResidency, const FemeRTImageDescriptor *ImageHeap,
+    uint32_t ImageHeapCount, const FemeRTSamplerDescriptor *SamplerHeap,
+    uint32_t SamplerHeapCount, uint32_t ImageIndex, uint32_t SamplerIndex,
+    float DirX, float DirY, float DirZ, float DDirXdX, float DDirXdY,
+    float DDirYdX, float DDirYdY, float DDirZdX, float DDirZdY,
+    float ArrayLayer, float Lod, _Bool UseExplicitLod, float Dref, float Bias,
+    float MinLodClamp, _Bool Mask) {
   if (!Mask)
     return 0.0f;
   FemeRTImageDescriptor Img =
@@ -12916,13 +14493,57 @@ __attribute__((always_inline)) float femeCpuImageSampleCmpCubeArrayF32(
   uint32_t Level0 = Trilinear ? MipPlan.Level0 : femeRTNearestMipLevel(MipPlan);
   uint32_t NumCubes = Img.ArrayLayers / 6;
   uint32_t CubeIndex = femeRTRoundClampLayer(NumCubes, ArrayLayer);
+  femeRTResidencyLevel(&Img, Trilinear ? MipPlan.Frac : 0.0f, /*Upper=*/0);
   float Lo = femeRTSampleCmpCubeAtLevel(&Img, &Samp, CF.U, CF.V,
                                        /*LayerBase=*/CubeIndex * 6, CF.Face,
                                        Level0, Dref, UseLinear);
   if (!Trilinear)
     return Lo;
+  femeRTResidencyLevel(&Img, MipPlan.Frac, /*Upper=*/1);
   float Hi = femeRTSampleCmpCubeAtLevel(&Img, &Samp, CF.U, CF.V,
                                        /*LayerBase=*/CubeIndex * 6, CF.Face,
                                        MipPlan.Level1, Dref, UseLinear);
+  femeRTResidencyLevel(&Img, 0.0f, /*Upper=*/0);
   return Lo + (Hi - Lo) * MipPlan.Frac;
+}
+
+__attribute__((always_inline)) float femeCpuImageSampleCmpCubeArrayF32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float ArrayLayer, float Lod,
+    _Bool UseExplicitLod, float Dref, float Bias, float MinLodClamp,
+    _Bool Mask) {
+  return femeCpuImageSampleCmpCubeArrayF32Impl(
+      0, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount, ImageIndex,
+      SamplerIndex, DirX, DirY, DirZ, DDirXdX, DDirXdY, DDirYdX, DDirYdY,
+      DDirZdX, DDirZdY, ArrayLayer, Lod, UseExplicitLod, Dref, Bias,
+      MinLodClamp, Mask);
+}
+
+uint32_t femeCpuImageSampleCmpCubeArrayF32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float ArrayLayer, float Lod,
+    _Bool UseExplicitLod, float Dref, float Bias, float MinLodClamp,
+    _Bool Mask) asm("feme.cpu.image.samplecmp.cubearray.f32.status");
+
+__attribute__((always_inline)) uint32_t femeCpuImageSampleCmpCubeArrayF32Status(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float DDirXdX, float DDirXdY, float DDirYdX, float DDirYdY,
+    float DDirZdX, float DDirZdY, float ArrayLayer, float Lod,
+    _Bool UseExplicitLod, float Dref, float Bias, float MinLodClamp,
+    _Bool Mask) {
+  FemeRTResidencyCtx Ctx = {0, ~0u, 0, 0};
+  (void)femeCpuImageSampleCmpCubeArrayF32Impl(
+      &Ctx, ImageHeap, ImageHeapCount, SamplerHeap, SamplerHeapCount,
+      ImageIndex, SamplerIndex, DirX, DirY, DirZ, DDirXdX, DDirXdY, DDirYdX,
+      DDirYdY, DDirZdX, DDirZdY, ArrayLayer, Lod, UseExplicitLod, Dref, Bias,
+      MinLodClamp, Mask);
+  return Ctx.Status;
 }

@@ -62,9 +62,22 @@ llvm::Intrinsic::ID getCBufferRowIntrinsic(const llvm::StructType &RetTy);
 /// `DXILOpLowering`, for the subset of opcodes this pass currently covers.
 class OpRaisingPass : public llvm::OptionalPassInfoMixin<OpRaisingPass> {
 public:
+  /// With \p ResidencyStatus, every `ResRet` status read becomes a
+  /// `feme.residency.status` marker on the raised access's result, which
+  /// `feme::cpu::ResourceLoweringPass` resolves to real tile residency.
+  /// Otherwise a status read is a constant fully-mapped status.
+  explicit OpRaisingPass(bool ResidencyStatus = false)
+      : ResidencyStatus(ResidencyStatus) {}
+
   llvm::PreservedAnalyses run(llvm::Module &M, llvm::ModuleAnalysisManager &AM);
 
   static llvm::StringRef name() { return "feme-dxil-raise-ops"; }
+  static llvm::StringRef residencyName() {
+    return "feme-dxil-raise-ops-residency";
+  }
+
+private:
+  bool ResidencyStatus;
 };
 
 } // namespace dxil

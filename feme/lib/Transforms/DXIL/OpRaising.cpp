@@ -1354,6 +1354,51 @@ bool raiseTypedBufferStore(CallInst &CI) {
   return true;
 }
 
+constexpr StringLiteral ResRetStatusMarker = "feme.dx.resret.status";
+constexpr StringLiteral ResidencyStatusMarker = "feme.residency.status";
+
+/// Returns whether \p U is a `feme.dx.resret.status` marker reading the
+/// status field of a `ResRet` (see `raiseResidencyFeedback`).
+bool isResRetStatusMarker(const User *U) {
+  auto *CI = dyn_cast<CallInst>(U);
+  return CI && CI->getCalledFunction() &&
+         CI->getCalledFunction()->getName() == ResRetStatusMarker;
+}
+
+/// Returns a `call i32 (...) @Name(Args)` marker declaration that the
+/// optimizer may freely move or delete.
+FunctionCallee getStatusMarker(Module &M, StringRef Name) {
+  LLVMContext &Ctx = M.getContext();
+  FunctionCallee Callee = M.getOrInsertFunction(
+      Name, FunctionType::get(Type::getInt32Ty(Ctx), /*isVarArg=*/true));
+  if (auto *F = dyn_cast<Function>(Callee.getCallee())) {
+    F->setDoesNotAccessMemory();
+    F->setDoesNotThrow();
+    F->setWillReturn();
+  }
+  return Callee;
+}
+
+/// Rewrites the status markers of the raised `ResRet` \p CI into
+/// `feme.residency.status` markers on the raised access's result \p Loaded,
+/// which CPU resource lowering resolves to the access's tile residency.
+void replaceResRetStatus(CallInst &CI, Value *Loaded) {
+  for (User *U : llvm::make_early_inc_range(CI.users())) {
+    if (!isResRetStatusMarker(U))
+      continue;
+    auto *Marker = cast<CallInst>(U);
+    IRBuilder<> Builder(Marker);
+    Value *Status = Builder.CreateCall(
+        getStatusMarker(*CI.getModule(), ResidencyStatusMarker), {Loaded});
+    Marker->replaceAllUsesWith(Status);
+    Marker->eraseFromParent();
+  }
+}
+
+bool hasResRetStatusMarker(CallInst &CI) {
+  return llvm::any_of(CI.users(), isResRetStatusMarker);
+}
+
 /// Raises a `dx.op.bufferLoad` (opcode 68) call on an already-raised typed
 /// buffer handle into `llvm.dx.resource.load.typedbuffer`, rewriting the
 /// `extractvalue`s of DXIL's `%dx.types.ResRet` return struct into
@@ -1376,6 +1421,8 @@ bool raiseTypedBufferLoad(CallInst &CI) {
 
   SmallVector<ExtractValueInst *, 4> Extracts;
   for (User *U : CI.users()) {
+    if (isResRetStatusMarker(U))
+      continue;
     auto *EV = dyn_cast<ExtractValueInst>(U);
     if (!EV || EV->getNumIndices() != 1 || EV->getIndices()[0] >= Width)
       return false;
@@ -1397,6 +1444,7 @@ bool raiseTypedBufferLoad(CallInst &CI) {
     EV->replaceAllUsesWith(Component);
     EV->eraseFromParent();
   }
+  replaceResRetStatus(CI, Value0);
   CI.eraseFromParent();
   return true;
 }
@@ -1505,6 +1553,8 @@ std::optional<SmallVector<ExtractValueInst *, 4>>
 getResRetExtracts(CallInst &CI, unsigned Width) {
   SmallVector<ExtractValueInst *, 4> Extracts;
   for (User *U : CI.users()) {
+    if (isResRetStatusMarker(U))
+      continue;
     auto *EV = dyn_cast<ExtractValueInst>(U);
     if (!EV || EV->getNumIndices() != 1 || EV->getIndices()[0] >= Width)
       return std::nullopt;
@@ -1527,6 +1577,7 @@ bool replaceResRetExtracts(CallInst &CI, unsigned Width, Value *Loaded,
     EV->replaceAllUsesWith(Component);
     EV->eraseFromParent();
   }
+  replaceResRetStatus(CI, Loaded);
   return true;
 }
 
@@ -2638,7 +2689,8 @@ bool raiseRawBufferLoad(CallInst &CI, bool Legacy) {
     return false;
 
   auto Extracts = getResRetExtracts(CI, 4);
-  if (!Extracts || Extracts->empty())
+  bool StatusOnly = Extracts && Extracts->empty() && hasResRetStatusMarker(CI);
+  if (!Extracts || (Extracts->empty() && !StatusOnly))
     return false;
 
   unsigned Width;
@@ -2648,6 +2700,8 @@ bool raiseRawBufferLoad(CallInst &CI, bool Legacy) {
     unsigned Seen = 0;
     for (ExtractValueInst *EV : *Extracts)
       Seen |= 1u << EV->getIndices()[0];
+    if (StatusOnly)
+      Seen = 1;
     Width = getContiguousMaskWidth(Seen);
     if (!Width) {
       auto Offset = getConstInt(CI.getArgOperand(3));
@@ -2721,9 +2775,20 @@ bool raiseRawBufferLoad(CallInst &CI, bool Legacy) {
                      Builder.getInt32(ByteOffset + 4 * Component)});
         Components[Component] = Builder.CreateExtractValue(Loaded, 0);
       }
-      EV->replaceAllUsesWith(Components[Component]);
+    }
+    // Stock reports the residency of the access's first address.
+    Value *StatusSource = nullptr;
+    if (hasResRetStatusMarker(CI)) {
+      Value *Loaded = Builder.CreateCall(
+          LoadFn, {Handle, CI.getArgOperand(2), Builder.getInt32(ByteOffset)});
+      StatusSource = Builder.CreateExtractValue(Loaded, 0);
+    }
+    for (ExtractValueInst *EV : *Extracts) {
+      EV->replaceAllUsesWith(Components[EV->getIndices()[0]]);
       EV->eraseFromParent();
     }
+    if (StatusSource)
+      replaceResRetStatus(CI, StatusSource);
     CI.eraseFromParent();
     return true;
   }
@@ -2740,7 +2805,8 @@ bool raiseRawBufferLoad(CallInst &CI, bool Legacy) {
   return true;
 }
 
-/// The status a raised access reports; any nonzero value is fully mapped.
+/// The status a raised access reports without residency tracking; any
+/// nonzero value is fully mapped.
 constexpr uint32_t FullyMappedStatus = 1;
 
 /// Raises tiled-resource residency feedback: every read of a `ResRet`
@@ -2749,7 +2815,11 @@ constexpr uint32_t FullyMappedStatus = 1;
 /// accesses always read storage that is present -- unmapped tiles read as zero
 /// -- so the status reports every access as fully mapped (see "W4 tiled
 /// resources" in feme/docs/WARPRoadmap.md).
-bool raiseResidencyFeedback(Module &M) {
+///
+/// With \p ResidencyStatus, a status read instead becomes a
+/// `feme.dx.resret.status` marker on the `ResRet` call, which the access's
+/// raiser rewrites into a `feme.residency.status` marker on its result.
+bool raiseResidencyFeedback(Module &M, bool ResidencyStatus) {
   bool Changed = false;
   for (Function &F : M.functions()) {
     if (!F.isDeclaration() || !F.getName().starts_with("dx.op."))
@@ -2779,8 +2849,14 @@ bool raiseResidencyFeedback(Module &M) {
         auto *EV = dyn_cast<ExtractValueInst>(R);
         if (!EV || EV->getNumIndices() != 1 || EV->getIndices()[0] != 4)
           continue;
-        EV->replaceAllUsesWith(
-            ConstantInt::get(EV->getType(), FullyMappedStatus));
+        if (ResidencyStatus) {
+          IRBuilder<> Builder(EV);
+          EV->replaceAllUsesWith(Builder.CreateCall(
+              getStatusMarker(M, ResRetStatusMarker), {CI}, EV->getName()));
+        } else {
+          EV->replaceAllUsesWith(
+              ConstantInt::get(EV->getType(), FullyMappedStatus));
+        }
         EV->eraseFromParent();
         Changed = true;
       }
@@ -2794,7 +2870,7 @@ bool raiseResidencyFeedback(Module &M) {
 /// to consume), then the buffer accesses that consume those handles, then
 /// cleanup of the `llvm.dx.resource.casthandle` bridges left unused once
 /// every consumer of a handle has been raised.
-bool raiseResourceOps(Module &M) {
+bool raiseResourceOps(Module &M, bool ResidencyStatus) {
   bool Changed = false;
   ResourceMetadata MD = ResourceMetadata::read(M);
 
@@ -2815,7 +2891,7 @@ bool raiseResourceOps(Module &M) {
     return Changed;
   };
 
-  Changed |= raiseResidencyFeedback(M);
+  Changed |= raiseResidencyFeedback(M, ResidencyStatus);
   Changed |= forEachDXOpCall(216, [](CallInst &CI) { // AnnotateHandle
     // A handle bridged from either CreateHandleFromBinding (register-bound)
     // or CreateHandleFromHeap (bindless); each raiser recognizes its own
@@ -2897,6 +2973,17 @@ bool raiseResourceOps(Module &M) {
     Changed |= forEachDXOpCall(Opcode, [Opcode](CallInst &CI) {
       return raiseWriteSamplerFeedback(CI, Opcode);
     });
+
+  // A status read of an access no raiser handled reports fully mapped.
+  if (Function *Marker = M.getFunction(ResRetStatusMarker)) {
+    for (User *U : llvm::make_early_inc_range(Marker->users())) {
+      auto *CI = cast<CallInst>(U);
+      CI->replaceAllUsesWith(ConstantInt::getAllOnesValue(CI->getType()));
+      CI->eraseFromParent();
+    }
+    Marker->eraseFromParent();
+    Changed = true;
+  }
 
   for (Function &F : llvm::make_early_inc_range(M.functions())) {
     if (F.getIntrinsicID() != Intrinsic::dx_resource_casthandle)
@@ -3129,7 +3216,7 @@ Intrinsic::ID feme::dxil::getCBufferRowIntrinsic(const StructType &RetTy) {
 }
 
 PreservedAnalyses OpRaisingPass::run(Module &M, ModuleAnalysisManager &AM) {
-  bool Changed = raiseResourceOps(M);
+  bool Changed = raiseResourceOps(M, ResidencyStatus);
 
   // Snapshot the function list: raising erases `dx.op.*` declarations once
   // they have no more callers, and inserts new intrinsic declarations, both

@@ -623,6 +623,30 @@ struct FemeImageReadAccessGuard {
   int32_t (*Read)(void *Context, uint64_t Offset, uint64_t Size, void *Output);
 };
 
+/// Live tile residency of a reserved (tiled) resource view, consulted only by
+/// accesses whose shader reads the residency status. A tile is mapped when
+/// the pointer-sized value at `Tiles + Tile * TileStride` is non-null.
+/// Images index `Subresources` by `(FirstLayer + Layer) * MipStride +
+/// FirstMip + Level`; each entry holds a uint64 first tile at offset 0 and
+/// uint32 tile counts across X and Y at offsets 8 and 12. Tile extents are
+/// in view texels. Buffers use tile `(FirstByte >> 16) + (Offset >> 16)`.
+/// The owner keeps both arrays alive and current for every dispatch.
+struct FemeTileResidency {
+  const void *Tiles;
+  const void *Subresources;
+  uint64_t TileCount;
+  uint64_t FirstByte;
+  uint32_t TileStride;
+  uint32_t SubresourceStride;
+  uint32_t SubresourceCount;
+  uint32_t MipStride;
+  uint32_t FirstMip;
+  uint32_t FirstLayer;
+  uint32_t TileWidth;
+  uint32_t TileHeight;
+  uint32_t TileDepth;
+};
+
 /// One descriptor: the unit the resource and sampler heaps are arrays of.
 /// Layout is part of the CPU target ABI -- see "Descriptor heaps" in
 /// feme/docs/FeMeCPUDesign.md. A descriptor the host has not written is
@@ -655,6 +679,8 @@ struct FemeDescriptor {
   /// Null preserves ordinary buffer access. Non-null guards must have both
   /// callbacks, with failure reporting owned by the invoking frontend.
   const FemeResourceAccessGuard *AccessGuard = nullptr;
+  /// Null reports every access fully mapped.
+  const FemeTileResidency *Residency = nullptr;
 };
 
 /// The dimensionality of a `FemeImageDescriptor`, mirroring the DXIL/SPIR-V
@@ -834,6 +860,8 @@ struct FemeImageDescriptor {
   /// Optional executed texel-access validation; metadata queries ignore it.
   /// FEME_IMAGE_READ_CALLBACK selects the FemeImageReadAccessGuard extension.
   const FemeResourceAccessGuard *AccessGuard = nullptr;
+  /// Null reports every access fully mapped.
+  const FemeTileResidency *Residency = nullptr;
 };
 
 /// The minification/magnification/mip filter a `FemeSamplerDescriptor`

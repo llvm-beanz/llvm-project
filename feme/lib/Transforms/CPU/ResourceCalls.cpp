@@ -33,6 +33,8 @@ StringRef getNamePrefix(ResourceCallKind Kind) {
     return "feme.cpu.resource.load.raw.";
   case ResourceCallKind::StoreRaw:
     return "feme.cpu.resource.store.raw.";
+  case ResourceCallKind::ResidencyTyped:
+    return "feme.cpu.resource.residency.typed.";
   case ResourceCallKind::AtomicAddTyped:
     return "feme.cpu.resource.atomic.add.typed.";
   case ResourceCallKind::AtomicSubTyped:
@@ -111,6 +113,7 @@ void appendScalarMangling(raw_ostream &OS, Type *Ty) {
 bool feme::cpu::isLoad(ResourceCallKind Kind) {
   return Kind == ResourceCallKind::LoadTyped ||
          Kind == ResourceCallKind::LoadRaw ||
+         Kind == ResourceCallKind::ResidencyTyped ||
          Kind == ResourceCallKind::GetDimensionsTyped ||
          Kind == ResourceCallKind::GetDimensionsRaw;
 }
@@ -145,6 +148,7 @@ bool feme::cpu::isAtomic(ResourceCallKind Kind) {
   case ResourceCallKind::StoreTyped:
   case ResourceCallKind::LoadRaw:
   case ResourceCallKind::StoreRaw:
+  case ResourceCallKind::ResidencyTyped:
   case ResourceCallKind::GetDimensionsTyped:
   case ResourceCallKind::GetDimensionsRaw:
     return false;
@@ -313,6 +317,19 @@ CallInst *feme::cpu::createRawLoad(IRBuilderBase &Builder,
                     ByteOffset, /*PrefixOffset=*/nullptr,
                     /*Comparator=*/nullptr,
                     /*StoredValue=*/nullptr, Mask, ElementType, Name);
+}
+
+CallInst *feme::cpu::createResidencyStatus(IRBuilderBase &Builder,
+                                           const CallInst &Load,
+                                           const Twine &Name) {
+  std::optional<MatchedResourceCall> Matched = matchResourceCall(Load);
+  assert(Matched && Matched->Kind == ResourceCallKind::LoadTyped &&
+         "residency status of a non-typed-load");
+  return createCall(Builder, ResourceCallKind::ResidencyTyped, Matched->Env,
+                    Matched->DescriptorIndex, Matched->Offset,
+                    /*PrefixOffset=*/nullptr,
+                    /*Comparator=*/nullptr, /*StoredValue=*/nullptr,
+                    Matched->Mask, Builder.getInt32Ty(), Name);
 }
 
 CallInst *feme::cpu::createRawStore(IRBuilderBase &Builder,
@@ -570,6 +587,7 @@ feme::cpu::matchResourceCall(const CallInst &CI) {
       ResourceCallKind::StoreTyped,
       ResourceCallKind::LoadRaw,
       ResourceCallKind::StoreRaw,
+      ResourceCallKind::ResidencyTyped,
       ResourceCallKind::AtomicAddTyped,
       ResourceCallKind::AtomicSubTyped,
       ResourceCallKind::AtomicAndTyped,

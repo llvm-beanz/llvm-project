@@ -120,6 +120,10 @@ void registerFeMePasses(PassBuilder &PB) {
   PB.registerPipelineParsingCallback(
       [](StringRef Name, ModulePassManager &MPM,
          ArrayRef<PassBuilder::PipelineElement>) {
+        if (Name == feme::dxil::OpRaisingPass::residencyName()) {
+          MPM.addPass(feme::dxil::OpRaisingPass(/*ResidencyStatus=*/true));
+          return true;
+        }
         if (Name != feme::dxil::OpRaisingPass::name())
           return false;
         MPM.addPass(feme::dxil::OpRaisingPass());

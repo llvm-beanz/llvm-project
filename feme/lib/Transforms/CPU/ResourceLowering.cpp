@@ -2340,6 +2340,93 @@ static bool stripNonUniformIndexMarkers(Module &M) {
   return true;
 }
 
+/// Finds the lowered access a `feme.residency.status` marker's operand was
+/// derived from, looking through the extracts, shuffles, inserts and casts
+/// that reshape an access's result. An insert's base operand is searched
+/// before its inserted element, so a multi-call load resolves to the call for
+/// its first component, the access's first address.
+static CallInst *findResidencySource(Value *V,
+                                     SmallPtrSetImpl<Value *> &Visited) {
+  if (!Visited.insert(V).second)
+    return nullptr;
+  auto *I = dyn_cast<Instruction>(V);
+  if (!I)
+    return nullptr;
+  if (auto *CI = dyn_cast<CallInst>(I)) {
+    if (std::optional<MatchedImageCall> Image = matchImageCall(*CI))
+      return Image->ReturnsStatus ? nullptr : CI;
+    if (std::optional<MatchedResourceCall> Resource = matchResourceCall(*CI))
+      return Resource->Kind == ResourceCallKind::LoadTyped ? CI : nullptr;
+    return nullptr;
+  }
+  if (!isa<ExtractElementInst, ShuffleVectorInst, InsertElementInst,
+           ExtractValueInst, InsertValueInst, CastInst>(I))
+    return nullptr;
+  for (Value *Op : I->operands())
+    if (CallInst *Source = findResidencySource(Op, Visited))
+      return Source;
+  return nullptr;
+}
+
+/// Whether the runtime implements a `.status` variant of image call \p CI:
+/// every sample, gather and load except the never-tiled 1D kinds.
+static bool hasImageStatusVariant(const CallInst &CI) {
+  StringRef Name = CI.getCalledFunction()->getName();
+  return (Name.starts_with("feme.cpu.image.sample.") ||
+          Name.starts_with("feme.cpu.image.samplecmp.") ||
+          Name.starts_with("feme.cpu.image.gather.") ||
+          Name.starts_with("feme.cpu.image.gathercmp.") ||
+          Name.starts_with("feme.cpu.image.load.")) &&
+         !Name.contains(".1d");
+}
+
+/// Resolves each `feme.residency.status` marker `feme::dxil::OpRaisingPass`
+/// left on a raised access's result into a call computing that access's
+/// tile-residency status: the image call's `.status` variant, or a typed
+/// buffer load's `feme.cpu.resource.residency.typed.*` call, with the same
+/// operands. An access with no residency tracking -- a 1D texture, a raw or
+/// structured buffer load (as in stock WARP), or anything else that is never
+/// tiled -- is always fully mapped.
+static bool resolveResidencyStatusMarkers(Module &M) {
+  Function *Marker = M.getFunction("feme.residency.status");
+  if (!Marker)
+    return false;
+  for (User *U : llvm::make_early_inc_range(Marker->users())) {
+    auto *MarkerCall = cast<CallInst>(U);
+    SmallPtrSet<Value *, 8> Visited;
+    CallInst *Source =
+        MarkerCall->arg_size() == 1
+            ? findResidencySource(MarkerCall->getArgOperand(0), Visited)
+            : nullptr;
+    Value *Status = nullptr;
+    if (Source) {
+      IRBuilder<> Builder(Source->getNextNode());
+      if (matchImageCall(*Source)) {
+        if (hasImageStatusVariant(*Source)) {
+          Function *Callee = Source->getCalledFunction();
+          SmallVector<Type *, 24> Params(Callee->getFunctionType()->params());
+          FunctionCallee StatusFn = M.getOrInsertFunction(
+              (Callee->getName() + ".status").str(),
+              FunctionType::get(Builder.getInt32Ty(), Params,
+                                /*isVarArg=*/false),
+              Callee->getAttributes().removeAttributesAtIndex(
+                  M.getContext(), AttributeList::ReturnIndex));
+          SmallVector<Value *, 24> Args(Source->args());
+          Status = Builder.CreateCall(StatusFn, Args, "residency");
+        }
+      } else {
+        Status = createResidencyStatus(Builder, *Source, "residency");
+      }
+    }
+    if (!Status)
+      Status = ConstantInt::getAllOnesValue(MarkerCall->getType());
+    MarkerCall->replaceAllUsesWith(Status);
+    MarkerCall->eraseFromParent();
+  }
+  Marker->eraseFromParent();
+  return true;
+}
+
 PreservedAnalyses ResourceLoweringPass::run(Module &M,
                                             ModuleAnalysisManager &) {
   bool Changed = stripNonUniformIndexMarkers(M);
@@ -2355,6 +2442,8 @@ PreservedAnalyses ResourceLoweringPass::run(Module &M,
     attachResourceMetadata(*NewF, StaticHeapIndices, RootConstant,
                            UsesSamplerHeap);
   }
+
+  Changed |= resolveResidencyStatusMarkers(M);
 
   // An unused `handlefromheap`/`handlefrombinding` declaration is left
   // behind once its last caller is rewritten away (the latter only if this

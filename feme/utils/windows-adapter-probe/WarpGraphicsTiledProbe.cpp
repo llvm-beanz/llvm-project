@@ -17,6 +17,7 @@
 #include <windows.h>
 
 #include <d3d12.h>
+#include <d3dcompiler.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -97,6 +98,9 @@ struct Context {
   ID3D12Device *Device = nullptr;
   ID3D12CommandQueue *Queue = nullptr;
   std::wstring Prefix;
+  // PREFIX is the HLSL source, compiled to DXBC with the shader model 5
+  // profiles.
+  bool Legacy = false;
   std::string Report;
   std::deque<std::vector<unsigned char>> Blobs;
 
@@ -1575,6 +1579,8 @@ struct Shaders {
   explicit Shaders(Context &Ctx) : Ctx(Ctx) {}
 
   HRESULT shader(const wchar_t *Entry, D3D12_SHADER_BYTECODE &Code) {
+    if (Ctx.Legacy)
+      return compile(Entry, Code);
     std::wstring Path = Ctx.Prefix + L"-" + Entry + L".dxil";
     FILE *Input = nullptr;
     if (_wfopen_s(&Input, Path.c_str(), L"rb") || !Input) {
@@ -1590,6 +1596,27 @@ struct Shaders {
     Ctx.Blobs.push_back(std::move(Bytes));
     Code = {Ctx.Blobs.back().data(), Ctx.Blobs.back().size()};
     return Code.BytecodeLength ? S_OK : check("Read shader", E_FAIL);
+  }
+
+  // Compiles compute entry Entry of the PREFIX source to DXBC.
+  HRESULT compile(const wchar_t *Entry, D3D12_SHADER_BYTECODE &Code) {
+    std::string Narrow;
+    for (const wchar_t *C = Entry; *C; ++C)
+      Narrow.push_back(char(*C));
+    ComPtr<ID3DBlob> Blob, Errors;
+    HRESULT Result =
+        D3DCompileFromFile(Ctx.Prefix.c_str(), nullptr, nullptr, Narrow.c_str(),
+                           "cs_5_0", 0, 0, &Blob, &Errors);
+    if (FAILED(Result)) {
+      if (Errors)
+        std::fprintf(stderr, "%s\n",
+                     static_cast<const char *>(Errors->GetBufferPointer()));
+      return check("D3DCompileFromFile", Result);
+    }
+    auto *Bytes = static_cast<const unsigned char *>(Blob->GetBufferPointer());
+    Ctx.Blobs.emplace_back(Bytes, Bytes + Blob->GetBufferSize());
+    Code = {Ctx.Blobs.back().data(), Ctx.Blobs.back().size()};
+    return S_OK;
   }
 
   HRESULT init() {
@@ -1658,13 +1685,27 @@ struct Shaders {
     return Handle;
   }
 
-  void rawSRV(ID3D12Resource *Resource, UINT Slot, UINT64 Bytes) {
+  void rawSRV(ID3D12Resource *Resource, UINT Slot, UINT64 Bytes,
+              UINT64 FirstByte = 0) {
     D3D12_SHADER_RESOURCE_VIEW_DESC Desc{};
     Desc.Format = DXGI_FORMAT_R32_TYPELESS;
     Desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
     Desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    Desc.Buffer.FirstElement = FirstByte / 4;
     Desc.Buffer.NumElements = UINT(Bytes / 4);
     Desc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+    Ctx.Device->CreateShaderResourceView(Resource, &Desc, slot(Slot));
+  }
+
+  // A typed R32_UINT view when Stride is 0, else a structured one.
+  void bufferSRV(ID3D12Resource *Resource, UINT Slot, UINT Elements,
+                 UINT Stride) {
+    D3D12_SHADER_RESOURCE_VIEW_DESC Desc{};
+    Desc.Format = Stride ? DXGI_FORMAT_UNKNOWN : DXGI_FORMAT_R32_UINT;
+    Desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+    Desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    Desc.Buffer.NumElements = Elements;
+    Desc.Buffer.StructureByteStride = Stride;
     Ctx.Device->CreateShaderResourceView(Resource, &Desc, slot(Slot));
   }
 
@@ -1705,13 +1746,14 @@ struct Shaders {
     Ctx.Device->CreateUnorderedAccessView(Resource, nullptr, &Desc, slot(Slot));
   }
 
-  void sampler(D3D12_FILTER Filter) {
+  void sampler(D3D12_FILTER Filter, UINT Anisotropy = 1,
+               D3D12_COMPARISON_FUNC Compare = D3D12_COMPARISON_FUNC_NEVER) {
     D3D12_SAMPLER_DESC Desc{};
     Desc.Filter = Filter;
     Desc.AddressU = Desc.AddressV = Desc.AddressW =
         D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-    Desc.MaxAnisotropy = 1;
-    Desc.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+    Desc.MaxAnisotropy = Anisotropy;
+    Desc.ComparisonFunc = Compare;
     Desc.MaxLOD = D3D12_FLOAT32_MAX;
     Ctx.Device->CreateSampler(&Desc,
                               Samplers->GetCPUDescriptorHandleForHeapStart());
@@ -2394,6 +2436,582 @@ HRESULT exerciseShader(Context &Ctx) {
   return finish("shader", Ctx.Report, ShaderReport);
 }
 
+//===----------------------------------------------------------------------===//
+// tiled-residency: D5 per-texel residency status of sample, gather, load and
+// buffer loads touching mapped and null tiles.
+//===----------------------------------------------------------------------===//
+
+const char *ResidencyReport =
+    R"(r32f 256 mips: tiles=12 standard=9 packed=0/0 shape=128x128
+sample level point:
+  inside: status=00000001 mapped=1
+  null tile: status=00000000 mapped=0
+  texel 127 center: status=00000001 mapped=1
+  texel 127/128 edge: status=00000000 mapped=0
+  texels 126/127: status=00000001 mapped=1
+  vertical edge: status=00000001 mapped=1
+  corner: status=00000001 mapped=1
+  clamp high: status=00000000 mapped=0
+  clamp low: status=00000001 mapped=1
+  lod -2 null: status=00000000 mapped=0
+  lod 0.5: status=00000001 mapped=1
+  lod 1: status=00000001 mapped=1
+  lod 1.25: status=00000001 mapped=1
+  lod 1.5: status=00000000 mapped=0
+  lod 2: status=00000000 mapped=0
+  lod 2.75: status=00000001 mapped=1
+  lod 3: status=00000001 mapped=1
+  lod 20: status=00000001 mapped=1
+  lod 0.5 null tile: status=00000001 mapped=1
+sample level linear:
+  inside: status=00000001 mapped=1
+  null tile: status=00000000 mapped=0
+  texel 127 center: status=00000001 mapped=1
+  texel 127/128 edge: status=00000000 mapped=0
+  texels 126/127: status=00000001 mapped=1
+  vertical edge: status=00000001 mapped=1
+  corner: status=00000000 mapped=0
+  clamp high: status=00000000 mapped=0
+  clamp low: status=00000001 mapped=1
+  lod -2 null: status=00000000 mapped=0
+  lod 0.5: status=00000001 mapped=1
+  lod 1: status=00000001 mapped=1
+  lod 1.25: status=00000000 mapped=0
+  lod 1.5: status=00000000 mapped=0
+  lod 2: status=00000000 mapped=0
+  lod 2.75: status=00000000 mapped=0
+  lod 3: status=00000001 mapped=1
+  lod 20: status=00000001 mapped=1
+  lod 0.5 null tile: status=00000000 mapped=0
+sample level bilinear mip point:
+  inside: status=00000001 mapped=1
+  null tile: status=00000000 mapped=0
+  texel 127 center: status=00000001 mapped=1
+  texel 127/128 edge: status=00000000 mapped=0
+  texels 126/127: status=00000001 mapped=1
+  vertical edge: status=00000001 mapped=1
+  corner: status=00000000 mapped=0
+  clamp high: status=00000000 mapped=0
+  clamp low: status=00000001 mapped=1
+  lod -2 null: status=00000000 mapped=0
+  lod 0.5: status=00000001 mapped=1
+  lod 1: status=00000001 mapped=1
+  lod 1.25: status=00000001 mapped=1
+  lod 1.5: status=00000000 mapped=0
+  lod 2: status=00000000 mapped=0
+  lod 2.75: status=00000001 mapped=1
+  lod 3: status=00000001 mapped=1
+  lod 20: status=00000001 mapped=1
+  lod 0.5 null tile: status=00000001 mapped=1
+linear subtexel fractions:
+  1/4096: status=00000001 mapped=1
+  1/2048: status=00000001 mapped=1
+  1/1024: status=00000001 mapped=1
+  1/512: status=00000001 mapped=1
+  3/1024: status=00000001 mapped=1
+  1/256: status=00000000 mapped=0
+  1/128: status=00000000 mapped=0
+  1/64: status=00000000 mapped=0
+  1/16: status=00000000 mapped=0
+  255/256: status=00000000 mapped=0
+  1023/1024: status=00000000 mapped=0
+  511/512: status=00000000 mapped=0
+  4095/4096: status=00000000 mapped=0
+gather subtexel fractions:
+  1/4096: status=00000001 mapped=1
+  1/2048: status=00000001 mapped=1
+  1/1024: status=00000001 mapped=1
+  1/512: status=00000001 mapped=1
+  3/1024: status=00000001 mapped=1
+  1/256: status=00000000 mapped=0
+  1/128: status=00000000 mapped=0
+  1/64: status=00000000 mapped=0
+  1/16: status=00000000 mapped=0
+  255/256: status=00000000 mapped=0
+  1023/1024: status=00000000 mapped=0
+  511/512: status=00000000 mapped=0
+  4095/4096: status=00000000 mapped=0
+trilinear level fractions:
+  1/4096: status=00000001 mapped=1
+  1/2048: status=00000001 mapped=1
+  1/1024: status=00000001 mapped=1
+  1/512: status=00000001 mapped=1
+  3/1024: status=00000000 mapped=0
+  1/256: status=00000000 mapped=0
+  1/128: status=00000000 mapped=0
+  1/64: status=00000000 mapped=0
+  1/16: status=00000000 mapped=0
+  255/256: status=00000000 mapped=0
+  1023/1024: status=00000000 mapped=0
+  511/512: status=00000000 mapped=0
+  4095/4096: status=00000000 mapped=0
+trilinear level fractions past mip 2:
+  1/4096: status=00000000 mapped=0
+  1/2048: status=00000000 mapped=0
+  1/1024: status=00000000 mapped=0
+  1/512: status=00000000 mapped=0
+  3/1024: status=00000000 mapped=0
+  1/256: status=00000000 mapped=0
+  1/128: status=00000000 mapped=0
+  1/64: status=00000000 mapped=0
+  1/16: status=00000000 mapped=0
+  255/256: status=00000000 mapped=0
+  1023/1024: status=00000001 mapped=1
+  511/512: status=00000001 mapped=1
+  4095/4096: status=00000001 mapped=1
+sample level offset (-1, 2) linear:
+  texels 127/128: status=00000001 mapped=1
+  texels 128/129: status=00000000 mapped=0
+  texels 128/129 at x 129.6: status=00000000 mapped=0
+sample grad anisotropic:
+  inside x8: status=00000001 mapped=1
+  u 0.47 x8: status=00000001 mapped=1
+  u 0.48 x8: status=00000001 mapped=1
+  u 0.49 x8: status=00000000 mapped=0
+  u 0.49 x16: status=00000000 mapped=0
+  u 0.495 isotropic: status=00000001 mapped=1
+  texel 127 center isotropic: status=00000001 mapped=1
+  inside lod 1: status=00000001 mapped=1
+  inside lod 1.5: status=00000000 mapped=0
+  inside x4 lod 1.5: status=00000000 mapped=0
+  magnified: status=00000001 mapped=1
+gather:
+  inside: status=00000001 mapped=1
+  texels 127/128: status=00000000 mapped=0
+  texels 126/127: status=00000001 mapped=1
+  texel 127 center: status=00000001 mapped=1
+  corner: status=00000000 mapped=0
+  clamp high: status=00000000 mapped=0
+  null tile: status=00000000 mapped=0
+load:
+  (10, 10) mip 0: status=00000001 mapped=1
+  (200, 10) mip 0: status=00000000 mapped=0
+  (10, 200) mip 0: status=00000001 mapped=1
+  (200, 200) mip 0: status=00000001 mapped=1
+  (10, 10) mip 1: status=00000001 mapped=1
+  (100, 100) mip 1: status=00000001 mapped=1
+  (10, 10) mip 2: status=00000000 mapped=0
+  (10, 10) mip 3: status=00000001 mapped=1
+  (0, 0) mip 8: status=00000001 mapped=1
+  x 300 mip 0: status=00000001 mapped=1
+  y 300 mip 0: status=00000001 mapped=1
+  x 300 y 200 mip 0: status=00000001 mapped=1
+  x -1 mip 0: status=00000001 mapped=1
+  x 300 mip 2: status=00000000 mapped=0
+  x 70 mip 2: status=00000000 mapped=0
+  (10, 10) mip 9: status=00000001 mapped=1
+  (200, 10) mip 9: status=00000000 mapped=0
+  (200, 10) mip 30: status=00000000 mapped=0
+load offset (1, 0):
+  x 126: status=00000001 mapped=1
+  x 127: status=00000000 mapped=0
+  x 255: status=00000001 mapped=1
+  x 254: status=00000000 mapped=0
+sample cmp level zero linear:
+  inside: status=00000001 mapped=1
+  texels 127/128: status=00000000 mapped=0
+  texels 126/127: status=00000001 mapped=1
+  texel 127 center: status=00000001 mapped=1
+  null tile: status=00000000 mapped=0
+gather cmp:
+  inside: status=00000001 mapped=1
+  texels 127/128: status=00000000 mapped=0
+  texels 126/127: status=00000001 mapped=1
+  texel 127 center: status=00000001 mapped=1
+  null tile: status=00000000 mapped=0
+raw load:
+  0: status=00000001 mapped=1
+  65532: status=00000001 mapped=1
+  65536: status=00000001 mapped=1
+  131068: status=00000001 mapped=1
+  131072: status=00000001 mapped=1
+  196608: status=00000001 mapped=1
+  262140: status=00000001 mapped=1
+  262144 oob: status=00000001 mapped=1
+  300000 oob: status=00000001 mapped=1
+  0xfffffff0 oob: status=00000001 mapped=1
+raw load4:
+  0: status=00000001 mapped=1
+  65528 spans 0/1: status=00000001 mapped=1
+  131064 spans 1/2: status=00000001 mapped=1
+  131072: status=00000001 mapped=1
+  262136 spans end: status=00000001 mapped=1
+  300000 oob: status=00000001 mapped=1
+typed load:
+  0: status=00000001 mapped=1
+  16383: status=00000001 mapped=1
+  16384: status=00000000 mapped=0
+  32768: status=00000001 mapped=1
+  49152: status=00000000 mapped=0
+  65536 oob: status=00000001 mapped=1
+  70000 oob: status=00000001 mapped=1
+structured load:
+  0: status=00000001 mapped=1
+  8191: status=00000001 mapped=1
+  8192: status=00000001 mapped=1
+  16384: status=00000001 mapped=1
+  24576: status=00000001 mapped=1
+  40000 oob: status=00000001 mapped=1
+raw load view at tile 1:
+  0: status=00000001 mapped=1
+  65536: status=00000001 mapped=1
+  131072 oob: status=00000001 mapped=1
+  200000 oob: status=00000001 mapped=1
+committed sample:
+  u 0.75: status=00000001 mapped=1
+  lod 2: status=00000001 mapped=1
+committed load:
+  x 300: status=00000001 mapped=1
+  mip 2: status=00000001 mapped=1
+committed raw load:
+  65536: status=00000001 mapped=1
+  300000 oob: status=00000001 mapped=1
+)";
+
+// One residency case: a label and the four dwords GraphicsResidency.hlsl
+// reads for it.
+struct ResidencyCase {
+  const char *Name;
+  std::array<std::uint32_t, 4> Words;
+};
+
+std::uint32_t bits(float Value) {
+  std::uint32_t Bits;
+  std::memcpy(&Bits, &Value, 4);
+  return Bits;
+}
+
+ResidencyCase sampleCase(const char *Name, float U, float V, float A,
+                         float B = 0) {
+  return {Name, {bits(U), bits(V), bits(A), bits(B)}};
+}
+
+ResidencyCase intCase(const char *Name, std::uint32_t X, std::uint32_t Y = 0,
+                      std::uint32_t Z = 0) {
+  return {Name, {X, Y, Z, 0}};
+}
+
+HRESULT exerciseResidency(Context &Ctx) {
+  Shaders S(Ctx);
+  HRESULT Result = S.init();
+  if (FAILED(Result))
+    return Result;
+  constexpr auto SRVState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
+                            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+  constexpr auto UAVState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+
+  // The cases live in u0.
+  constexpr UINT64 CaseBytes = 64 * 16;
+  ComPtr<ID3D12Resource> CaseBuffer;
+  {
+    auto Desc = bufferDesc(CaseBytes);
+    Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    Result = Ctx.committed(D3D12_HEAP_TYPE_DEFAULT, Desc, UAVState, CaseBuffer);
+    if (FAILED(Result))
+      return Result;
+    S.rawUAV(CaseBuffer.Get(), 4, CaseBytes);
+  }
+  // Runs every case through Op of Entry and reports status and fully mapped.
+  auto Run = [&](const char *Title, const wchar_t *Entry, std::uint32_t Op,
+                 const std::vector<ResidencyCase> &Cases) -> HRESULT {
+    std::vector<std::uint32_t> Words;
+    for (const ResidencyCase &Case : Cases)
+      Words.insert(Words.end(), Case.Words.begin(), Case.Words.end());
+    ComPtr<ID3D12Resource> Upload;
+    HRESULT Result = Ctx.upload(Words.data(), Words.size() * 4, Upload);
+    if (SUCCEEDED(Result))
+      Result = Ctx.run([&](ID3D12GraphicsCommandList *List) {
+        transition(List, CaseBuffer.Get(), UAVState,
+                   D3D12_RESOURCE_STATE_COPY_DEST);
+        List->CopyBufferRegion(CaseBuffer.Get(), 0, Upload.Get(), 0,
+                               Words.size() * 4);
+        transition(List, CaseBuffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                   UAVState);
+      });
+    std::vector<unsigned char> Got;
+    UINT Count = UINT(Cases.size());
+    if (SUCCEEDED(Result))
+      Result = S.dispatch(Entry, {(Count + 63) / 64, 1, 1},
+                          {Op, Count, 0, 0, 0, 0, 0, 0}, Count * 8ull, Got);
+    if (FAILED(Result))
+      return Result;
+    Ctx.line("%s:", Title);
+    for (UINT I = 0; I < Count; ++I) {
+      std::uint32_t Pair[2];
+      std::memcpy(Pair, Got.data() + I * 8, 8);
+      Ctx.line("  %s: status=%08x mapped=%u", Cases[I].Name, Pair[0], Pair[1]);
+    }
+    return S_OK;
+  };
+
+  // A 256x256 R32_FLOAT texture with 9 mips: 2x2 128x128 tiles at mip 0
+  // with tile (1, 0) null, mip 2 null, every other tile mapped.
+  auto TexDesc =
+      textureDesc(T2, DXGI_FORMAT_R32_FLOAT, 256, 256, 1, 9, Undefined);
+  ComPtr<ID3D12Resource> Texture;
+  ComPtr<ID3D12Heap> TexHeap;
+  Result = Ctx.reserved(TexDesc, SRVState, Texture);
+  if (FAILED(Result))
+    return Result;
+  {
+    UINT Total = 0;
+    D3D12_PACKED_MIP_INFO Packed{};
+    D3D12_TILE_SHAPE Shape{};
+    D3D12_SUBRESOURCE_TILING Tilings[9]{};
+    UINT Count = 9;
+    Ctx.Device->GetResourceTiling(Texture.Get(), &Total, &Packed, &Shape,
+                                  &Count, 0, Tilings);
+    Ctx.line("r32f 256 mips: tiles=%u standard=%u packed=%u/%u shape=%ux%u",
+             Total, Packed.NumStandardMips, Packed.NumPackedMips,
+             Packed.NumTilesForPackedMips, Shape.WidthInTexels,
+             Shape.HeightInTexels);
+    Result = Ctx.heap(UINT64(Total) * Tile, TexHeap);
+    if (FAILED(Result))
+      return Result;
+    UINT Next = 0;
+    for (UINT Mip = 0; Mip < Packed.NumStandardMips; ++Mip)
+      for (UINT Y = 0; Y < Tilings[Mip].HeightInTiles; ++Y)
+        for (UINT X = 0; X < Tilings[Mip].WidthInTiles; ++X)
+          if (Mip != 2 && (Mip || X != 1 || Y != 0))
+            mapTile(Ctx, Texture.Get(), Mip, X, Y, 0, TexHeap.Get(), Next++);
+    for (UINT T = 0; T < Packed.NumTilesForPackedMips; ++T)
+      mapTile(Ctx, Texture.Get(), Packed.NumStandardMips, T, 0, 0,
+              TexHeap.Get(), Next++);
+  }
+
+  // A 4-tile buffer with tiles 0 and 2 mapped.
+  ComPtr<ID3D12Resource> Buffer;
+  ComPtr<ID3D12Heap> BufHeap;
+  Result = Ctx.reserved(bufferDesc(4 * Tile), SRVState, Buffer);
+  if (SUCCEEDED(Result))
+    Result = Ctx.heap(2 * Tile, BufHeap);
+  if (FAILED(Result))
+    return Result;
+  Ctx.map(Buffer.Get(), 0, 1, BufHeap.Get(), 0);
+  Ctx.map(Buffer.Get(), 2, 1, BufHeap.Get(), 1);
+  // Mapping updates complete before later work on the queue.
+  Result = Ctx.run([](ID3D12GraphicsCommandList *) {});
+  if (FAILED(Result))
+    return Result;
+
+  auto BindReserved = [&] {
+    S.rawSRV(Buffer.Get(), 0, 4 * Tile);
+    S.bufferSRV(Buffer.Get(), 1, UINT(Tile), 0);
+    S.textureSRV(Texture.Get(), 2, DXGI_FORMAT_R32_FLOAT);
+    S.bufferSRV(Buffer.Get(), 3, UINT(Tile / 2), 8);
+  };
+  BindReserved();
+
+  constexpr float T = 1.0f / 256;
+  const std::vector<ResidencyCase> SampleCases = {
+      sampleCase("inside", 0.25f, 0.25f, 0),
+      sampleCase("null tile", 0.75f, 0.25f, 0),
+      sampleCase("texel 127 center", 127.5f * T, 0.25f, 0),
+      sampleCase("texel 127/128 edge", 128 * T, 0.25f, 0),
+      sampleCase("texels 126/127", 127.1f * T, 0.25f, 0),
+      sampleCase("vertical edge", 0.25f, 128 * T, 0),
+      sampleCase("corner", 128 * T, 128 * T, 0),
+      sampleCase("clamp high", 1.25f, 0.25f, 0),
+      sampleCase("clamp low", -0.25f, 0.75f, 0),
+      sampleCase("lod -2 null", 0.75f, 0.25f, -2),
+      sampleCase("lod 0.5", 0.25f, 0.25f, 0.5f),
+      sampleCase("lod 1", 0.25f, 0.25f, 1),
+      sampleCase("lod 1.25", 0.25f, 0.25f, 1.25f),
+      sampleCase("lod 1.5", 0.25f, 0.25f, 1.5f),
+      sampleCase("lod 2", 0.25f, 0.25f, 2),
+      sampleCase("lod 2.75", 0.25f, 0.25f, 2.75f),
+      sampleCase("lod 3", 0.25f, 0.25f, 3),
+      sampleCase("lod 20", 0.75f, 0.25f, 20),
+      sampleCase("lod 0.5 null tile", 0.75f, 0.25f, 0.5f),
+  };
+  const std::pair<const char *, D3D12_FILTER> Filters[] = {
+      {"point", D3D12_FILTER_MIN_MAG_MIP_POINT},
+      {"linear", D3D12_FILTER_MIN_MAG_MIP_LINEAR},
+      {"bilinear mip point", D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT}};
+  for (const auto &[Name, Filter] : Filters) {
+    S.sampler(Filter);
+    std::string Title = std::string("sample level ") + Name;
+    Result = Run(Title.c_str(), L"ResidencyCS", 0, SampleCases);
+    if (FAILED(Result))
+      return Result;
+  }
+  // Fractions past texel 127's center, toward the null tile's texel 128.
+  std::vector<ResidencyCase> Fractions;
+  struct Fraction {
+    const char *Name;
+    float Value;
+  };
+  const Fraction Parts[] = {
+      {"1/4096", 1.0f / 4096},       {"1/2048", 1.0f / 2048},
+      {"1/1024", 1.0f / 1024},       {"1/512", 1.0f / 512},
+      {"3/1024", 3.0f / 1024},       {"1/256", 1.0f / 256},
+      {"1/128", 1.0f / 128},         {"1/64", 1.0f / 64},
+      {"1/16", 1.0f / 16},           {"255/256", 255.0f / 256},
+      {"1023/1024", 1023.0f / 1024}, {"511/512", 511.0f / 512},
+      {"4095/4096", 4095.0f / 4096}};
+  for (const Fraction &Part : Parts)
+    Fractions.push_back(
+        sampleCase(Part.Name, (127.5f + Part.Value) * T, 0.25f, 0));
+  S.sampler(D3D12_FILTER_MIN_MAG_MIP_LINEAR);
+  Result = Run("linear subtexel fractions", L"ResidencyCS", 0, Fractions);
+  if (SUCCEEDED(Result))
+    Result = Run("gather subtexel fractions", L"ResidencyCS", 2, Fractions);
+  // Level fractions past mip 1, toward the null mip 2.
+  std::vector<ResidencyCase> Levels;
+  for (const Fraction &Part : Parts)
+    Levels.push_back(sampleCase(Part.Name, 0.25f, 0.25f, 1 + Part.Value));
+  if (SUCCEEDED(Result))
+    Result = Run("trilinear level fractions", L"ResidencyCS", 0, Levels);
+  // Level fractions past the null mip 2, toward mip 3.
+  Levels.clear();
+  for (const Fraction &Part : Parts)
+    Levels.push_back(sampleCase(Part.Name, 0.25f, 0.25f, 2 + Part.Value));
+  if (SUCCEEDED(Result))
+    Result =
+        Run("trilinear level fractions past mip 2", L"ResidencyCS", 0, Levels);
+  if (FAILED(Result))
+    return Result;
+  Result = Run("sample level offset (-1, 2) linear", L"ResidencyCS", 5,
+               {sampleCase("texels 127/128", 128.5f * T, 0.25f, 0),
+                sampleCase("texels 128/129", 129.5f * T, 0.25f, 0),
+                sampleCase("texels 128/129 at x 129.6", 129.6f * T, 0.25f, 0)});
+  if (FAILED(Result))
+    return Result;
+  S.sampler(D3D12_FILTER_ANISOTROPIC, 16);
+  Result =
+      Run("sample grad anisotropic", L"ResidencyCS", 1,
+          {sampleCase("inside x8", 0.25f, 0.25f, 8 * T, T),
+           sampleCase("u 0.47 x8", 0.47f, 0.25f, 8 * T, T),
+           sampleCase("u 0.48 x8", 0.48f, 0.25f, 8 * T, T),
+           sampleCase("u 0.49 x8", 0.49f, 0.25f, 8 * T, T),
+           sampleCase("u 0.49 x16", 0.49f, 0.25f, 16 * T, T),
+           sampleCase("u 0.495 isotropic", 0.495f, 0.25f, T, T),
+           sampleCase("texel 127 center isotropic", 127.5f * T, 0.25f, T, T),
+           sampleCase("inside lod 1", 0.25f, 0.25f, 2 * T, 2 * T),
+           sampleCase("inside lod 1.5", 0.25f, 0.25f, 2.83f * T, 2.83f * T),
+           sampleCase("inside x4 lod 1.5", 0.25f, 0.25f, 11.3f * T, 2.83f * T),
+           sampleCase("magnified", 0.25f, 0.25f, 0.5f * T, 0.5f * T)});
+  if (FAILED(Result))
+    return Result;
+  S.sampler(D3D12_FILTER_MIN_MAG_MIP_POINT);
+  Result = Run("gather", L"ResidencyCS", 2,
+               {sampleCase("inside", 0.25f, 0.25f, 0),
+                sampleCase("texels 127/128", 128 * T, 0.25f, 0),
+                sampleCase("texels 126/127", 127 * T, 0.25f, 0),
+                sampleCase("texel 127 center", 127.5f * T, 0.25f, 0),
+                sampleCase("corner", 128 * T, 128 * T, 0),
+                sampleCase("clamp high", 1.1f, 0.25f, 0),
+                sampleCase("null tile", 0.75f, 0.25f, 0)});
+  if (FAILED(Result))
+    return Result;
+  Result = Run(
+      "load", L"ResidencyCS", 3,
+      {intCase("(10, 10) mip 0", 10, 10, 0),
+       intCase("(200, 10) mip 0", 200, 10, 0),
+       intCase("(10, 200) mip 0", 10, 200, 0),
+       intCase("(200, 200) mip 0", 200, 200, 0),
+       intCase("(10, 10) mip 1", 10, 10, 1),
+       intCase("(100, 100) mip 1", 100, 100, 1),
+       intCase("(10, 10) mip 2", 10, 10, 2),
+       intCase("(10, 10) mip 3", 10, 10, 3), intCase("(0, 0) mip 8", 0, 0, 8),
+       intCase("x 300 mip 0", 300, 10, 0), intCase("y 300 mip 0", 10, 300, 0),
+       intCase("x 300 y 200 mip 0", 300, 200, 0),
+       intCase("x -1 mip 0", 0xffffffffu, 10, 0),
+       intCase("x 300 mip 2", 300, 10, 2), intCase("x 70 mip 2", 70, 10, 2),
+       intCase("(10, 10) mip 9", 10, 10, 9),
+       intCase("(200, 10) mip 9", 200, 10, 9),
+       intCase("(200, 10) mip 30", 200, 10, 30)});
+  if (FAILED(Result))
+    return Result;
+  Result = Run("load offset (1, 0)", L"ResidencyCS", 4,
+               {intCase("x 126", 126, 10, 0), intCase("x 127", 127, 10, 0),
+                intCase("x 255", 255, 10, 0), intCase("x 254", 254, 10, 0)});
+  if (FAILED(Result))
+    return Result;
+  S.sampler(D3D12_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR, 1,
+            D3D12_COMPARISON_FUNC_LESS);
+  const std::vector<ResidencyCase> CmpCases = {
+      sampleCase("inside", 0.25f, 0.25f, 0),
+      sampleCase("texels 127/128", 128 * T, 0.25f, 0),
+      sampleCase("texels 126/127", 127.1f * T, 0.25f, 0),
+      sampleCase("texel 127 center", 127.5f * T, 0.25f, 0),
+      sampleCase("null tile", 0.75f, 0.25f, 0)};
+  Result = Run("sample cmp level zero linear", L"ResidencyCmpCS", 0, CmpCases);
+  if (SUCCEEDED(Result))
+    Result = Run("gather cmp", L"ResidencyCmpCS", 1, CmpCases);
+  if (FAILED(Result))
+    return Result;
+
+  Result =
+      Run("raw load", L"ResidencyCS", 6,
+          {intCase("0", 0), intCase("65532", 65532), intCase("65536", 65536),
+           intCase("131068", 131068), intCase("131072", 131072),
+           intCase("196608", 196608), intCase("262140", 262140),
+           intCase("262144 oob", 262144), intCase("300000 oob", 300000),
+           intCase("0xfffffff0 oob", 0xfffffff0u)});
+  if (SUCCEEDED(Result))
+    Result = Run(
+        "raw load4", L"ResidencyCS", 7,
+        {intCase("0", 0), intCase("65528 spans 0/1", 65528),
+         intCase("131064 spans 1/2", 131064), intCase("131072", 131072),
+         intCase("262136 spans end", 262136), intCase("300000 oob", 300000)});
+  if (SUCCEEDED(Result))
+    Result =
+        Run("typed load", L"ResidencyCS", 8,
+            {intCase("0", 0), intCase("16383", 16383), intCase("16384", 16384),
+             intCase("32768", 32768), intCase("49152", 49152),
+             intCase("65536 oob", 65536), intCase("70000 oob", 70000)});
+  if (SUCCEEDED(Result))
+    Result = Run("structured load", L"ResidencyCS", 9,
+                 {intCase("0", 0), intCase("8191", 8191), intCase("8192", 8192),
+                  intCase("16384", 16384), intCase("24576", 24576),
+                  intCase("40000 oob", 40000)});
+  if (FAILED(Result))
+    return Result;
+  // A raw view starting at the null tile 1 and covering tiles 1 and 2.
+  S.rawSRV(Buffer.Get(), 0, 2 * Tile, Tile);
+  Result = Run("raw load view at tile 1", L"ResidencyCS", 6,
+               {intCase("0", 0), intCase("65536", 65536),
+                intCase("131072 oob", 131072), intCase("200000 oob", 200000)});
+  if (FAILED(Result))
+    return Result;
+
+  // Committed resources are always fully mapped.
+  ComPtr<ID3D12Resource> Plain, PlainBuffer;
+  Result = Ctx.committed(D3D12_HEAP_TYPE_DEFAULT,
+                         textureDesc(T2, DXGI_FORMAT_R32_FLOAT, 256, 256, 1, 9,
+                                     D3D12_TEXTURE_LAYOUT_UNKNOWN),
+                         SRVState, Plain);
+  if (SUCCEEDED(Result))
+    Result = Ctx.committed(D3D12_HEAP_TYPE_DEFAULT, bufferDesc(4 * Tile),
+                           SRVState, PlainBuffer);
+  if (FAILED(Result))
+    return Result;
+  S.rawSRV(PlainBuffer.Get(), 0, 4 * Tile);
+  S.bufferSRV(PlainBuffer.Get(), 1, UINT(Tile), 0);
+  S.textureSRV(Plain.Get(), 2, DXGI_FORMAT_R32_FLOAT);
+  S.bufferSRV(PlainBuffer.Get(), 3, UINT(Tile / 2), 8);
+  S.sampler(D3D12_FILTER_MIN_MAG_MIP_LINEAR);
+  Result = Run("committed sample", L"ResidencyCS", 0,
+               {sampleCase("u 0.75", 0.75f, 0.25f, 0),
+                sampleCase("lod 2", 0.25f, 0.25f, 2)});
+  if (SUCCEEDED(Result))
+    Result = Run("committed load", L"ResidencyCS", 3,
+                 {intCase("x 300", 300, 10, 0), intCase("mip 2", 10, 10, 2)});
+  if (SUCCEEDED(Result))
+    Result = Run("committed raw load", L"ResidencyCS", 6,
+                 {intCase("65536", 65536), intCase("300000 oob", 300000)});
+  if (FAILED(Result))
+    return Result;
+  // DXBC reports a fully mapped status as all ones, DXIL as one.
+  std::string Want = ResidencyReport;
+  if (Ctx.Legacy)
+    for (size_t At = 0;
+         (At = Want.find("status=00000001", At)) != std::string::npos; At += 15)
+      Want.replace(At, 15, "status=ffffffff");
+  return finish("residency", Ctx.Report, Want.c_str());
+}
+
 using Exercise = HRESULT (*)(Context &);
 struct ModeEntry {
   const wchar_t *Name;
@@ -2408,26 +3026,42 @@ constexpr ModeEntry Modes[] = {
     {L"tiled-swizzle", exerciseSwizzle},
     {L"tiled-msaa", exerciseMsaa},
     {L"tiled-shader", exerciseShader},
+    {L"tiled-residency", exerciseResidency},
 };
 } // namespace
 
+namespace {
+// MODE without the -dxbc suffix, which only tiled-residency accepts.
+std::wstring baseMode(const wchar_t *Mode, bool &Legacy) {
+  std::wstring Name = Mode;
+  Legacy = Name == L"tiled-residency-dxbc";
+  if (Legacy)
+    Name.resize(Name.size() - 5);
+  return Name;
+}
+} // namespace
+
 bool isGraphicsTiledMode(const wchar_t *Mode) {
+  bool Legacy;
+  std::wstring Name = baseMode(Mode, Legacy);
   for (const ModeEntry &M : Modes)
-    if (std::wcscmp(Mode, M.Name) == 0)
+    if (Name == M.Name)
       return true;
   return false;
 }
 
 // --[reference-]graphics-pipeline MODE PREFIX, where PREFIX-<Entry>.dxil
-// holds each GraphicsTiled.hlsl entry.
+// holds each GraphicsTiled.hlsl or GraphicsResidency.hlsl entry, or, for
+// tiled-residency-dxbc, PREFIX is GraphicsResidency.hlsl itself.
 HRESULT exerciseGraphicsTiled(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                               const wchar_t *Mode, const wchar_t *Prefix) {
   Context Ctx;
   Ctx.Device = Device;
   Ctx.Queue = Queue;
   Ctx.Prefix = Prefix;
+  std::wstring Name = baseMode(Mode, Ctx.Legacy);
   for (const ModeEntry &M : Modes)
-    if (std::wcscmp(Mode, M.Name) == 0)
+    if (Name == M.Name)
       return M.Run(Ctx);
   return E_INVALIDARG;
 }

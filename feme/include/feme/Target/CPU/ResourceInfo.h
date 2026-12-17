@@ -307,7 +307,9 @@ struct ResourceInfoView {
 /// Version 17 extends executed-access guards to image descriptors.
 /// Version 18 adds optional cooperative compute execution.
 /// Version 19 adds opt-in runtime bound-range lookup to compute arguments.
-constexpr uint32_t ArtifactAbiVersion = 20;
+/// Version 21 adds tile residency to buffer and image descriptors, read by
+/// residency-status accesses.
+constexpr uint32_t ArtifactAbiVersion = 21;
 
 /// Bits of `StageArtifactInfo::Flags`, mirrored in the serialized byte
 /// layout.

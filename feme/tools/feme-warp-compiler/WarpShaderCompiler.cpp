@@ -207,7 +207,8 @@ compileStage(feme::Context &Context, feme::Module Module,
   }
   bool EmitUnwindTables = bool(CreateMemoryManager);
   llvm::ModuleAnalysisManager Analyses;
-  feme::dxil::OpRaisingPass().run(Module.getLLVMModule(), Analyses);
+  feme::dxil::OpRaisingPass(/*ResidencyStatus=*/true)
+      .run(Module.getLLVMModule(), Analyses);
   feme::dxil::MetadataRaisingPass().run(Module.getLLVMModule(), Analyses);
   feme::dxil::ShaderBindingRequirements Bindings;
   bool HasBindings = feme::warp::stageHasBindings(Stage);

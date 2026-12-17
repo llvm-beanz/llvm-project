@@ -48,6 +48,11 @@ enum class ResourceCallKind : uint8_t {
   StoreTyped,
   LoadRaw,
   StoreRaw,
+  /// `feme.cpu.resource.residency.typed.i32`: the tile-residency status (all
+  /// ones fully mapped, zero otherwise) of the `LoadTyped` with the same
+  /// operands. Shaped and matched like a load returning `i32`. Raw and
+  /// structured loads have none: stock WARP always reports them fully mapped.
+  ResidencyTyped,
   /// `feme.cpu.resource.atomic.add.typed.i32` (roadmap H8w): a storage
   /// texel buffer RMW atomic (`OpAtomicIAdd` against an
   /// `OpImageTexelPointer` whose own image operand has `Dim == Buffer`,
@@ -325,6 +330,12 @@ llvm::CallInst *createRawLoad(llvm::IRBuilderBase &Builder,
                               llvm::Value *ByteOffset, llvm::Value *Mask,
                               llvm::Type *ElementType,
                               const llvm::Twine &Name = "");
+
+/// Builds the residency-status call of the typed load \p Load, a
+/// `feme.cpu.resource.load.typed.*` call.
+llvm::CallInst *createResidencyStatus(llvm::IRBuilderBase &Builder,
+                                      const llvm::CallInst &Load,
+                                      const llvm::Twine &Name = "");
 
 /// Builds a `feme.cpu.resource.store.raw.*` call writing \p StoredValue at
 /// \p ByteOffset through descriptor \p DescriptorIndex.

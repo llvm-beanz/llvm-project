@@ -1359,6 +1359,10 @@ struct MatchedImageCall {
   /// for every read-only kind.
   llvm::Value *Texel = nullptr;
   llvm::Value *Mask = nullptr;
+  /// Whether this is the `.status` variant of a sample, gather or load
+  /// (e.g. `feme.cpu.image.sample.2d.v4f32.status`): same operands, but
+  /// returning the access's `i32` tile-residency status instead of its value.
+  bool ReturnsStatus = false;
   /// `AtomicAdd2D`/`AtomicSub2D`/`AtomicAnd2D`/`AtomicOr2D`/`AtomicXor2D`/
   /// `AtomicSMax2D`/`AtomicSMin2D`/`AtomicUMax2D`/`AtomicUMin2D`/
   /// `AtomicExchange2D`/`AtomicCompareExchange2D` (roadmap H8v) only: the

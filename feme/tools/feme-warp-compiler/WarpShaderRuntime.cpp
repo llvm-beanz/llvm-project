@@ -853,7 +853,9 @@ struct CompilerDispatchWorkspace {
   FeMeWarpBindingStorage<feme::cpu::BoundResourceBinding> Bindings;
   FeMeWarpBindingStorage<BufferAccessContext> AccessContexts;
   FeMeWarpBindingStorage<feme::cpu::FemeResourceAccessGuard> AccessGuards;
+  FeMeWarpBindingStorage<feme::cpu::FemeTileResidency> BufferResidency;
   FeMeWarpBindingStorage<feme::cpu::FemeImageDescriptor> InputImages, Images;
+  FeMeWarpBindingStorage<feme::cpu::FemeTileResidency> ImageResidency;
   FeMeWarpBindingStorage<std::array<feme::cpu::FemeImageSubresourceLayout,
                                     FeMeWarpMaxImageMipLevels>>
       ImageLayouts;
@@ -884,6 +886,7 @@ struct CompilerDispatchWorkspace {
     return InputDescriptors.allocate(InputCounts[0]) &&
            Descriptors.allocate(DescriptorCounts[0]) &&
            Bindings.allocate(RangeCount) &&
+           BufferResidency.allocate(InputCounts[0]) &&
            (!ValidateBuffers || (AccessContexts.allocate(InputCounts[0]) &&
                                  AccessGuards.allocate(InputCounts[0])));
   }
@@ -892,6 +895,7 @@ struct CompilerDispatchWorkspace {
     return InputImages.allocate(InputCounts[1]) &&
            Images.allocate(DescriptorCounts[1]) &&
            ImageLayouts.allocate(InputCounts[1]) &&
+           ImageResidency.allocate(InputCounts[1]) &&
            (ValidateImages || DecodedImages.allocate(InputCounts[1])) &&
            ImageContexts.allocate(InputCounts[1]) &&
            (!ValidateImages || ImageGuards.allocate(InputCounts[1])) &&
@@ -911,9 +915,11 @@ struct CompilerDispatchWorkspace {
     Clear(Bindings);
     Clear(AccessContexts);
     Clear(AccessGuards);
+    Clear(BufferResidency);
     Clear(InputImages);
     Clear(Images);
     Clear(ImageLayouts);
+    Clear(ImageResidency);
     Clear(ImageContexts);
     Clear(ImageGuards);
     Clear(ImageBindings);
@@ -1017,9 +1023,11 @@ createCompilerDispatchWorkspace(CompiledShader *Pipeline,
       !AddStorage(Pending->Bindings, Ranges) ||
       !AddStorage(Pending->AccessContexts, Inputs[0]) ||
       !AddStorage(Pending->AccessGuards, Inputs[0]) ||
+      !AddStorage(Pending->BufferResidency, Inputs[0]) ||
       !AddStorage(Pending->InputImages, Inputs[1]) ||
       !AddStorage(Pending->Images, Totals[1]) ||
       !AddStorage(Pending->ImageLayouts, Inputs[1]) ||
+      !AddStorage(Pending->ImageResidency, Inputs[1]) ||
       !AddStorage(Pending->ImageContexts, Inputs[1]) ||
       !AddStorage(Pending->ImageGuards, Inputs[1]) ||
       !AddStorage(Pending->ImageBindings, Ranges) ||
@@ -3462,6 +3470,29 @@ static bool validDispatchInputs(const FeMeWarpDispatchDesc *Desc) {
 
 // Bind one stage's descriptors to its declared ranges. Workspace, when set,
 // is Storage with preallocated arrays; otherwise Storage allocates them.
+/// Copies a binding's tile residency into dispatch storage, returning the
+/// descriptor's residency pointer: null when the view is not reserved.
+static const feme::cpu::FemeTileResidency *
+prepareResidency(const FeMeWarpTileResidency &Source,
+                 feme::cpu::FemeTileResidency &Residency) {
+  if (!Source.Tiles)
+    return nullptr;
+  Residency = {Source.Tiles,
+               Source.Subresources,
+               Source.TileCount,
+               Source.FirstByte,
+               Source.TileStride,
+               Source.SubresourceStride,
+               Source.SubresourceCount,
+               Source.MipStride,
+               Source.FirstMip,
+               Source.FirstLayer,
+               Source.TileWidth,
+               Source.TileHeight,
+               Source.TileDepth};
+  return &Residency;
+}
+
 static std::int32_t prepareStageBindings(
     const feme::cpu::ResourceInfoView &Info, const FeMeWarpDispatchDesc *Desc,
     CompilerDispatchWorkspace *Workspace, CompilerDispatchWorkspace &Storage,
@@ -3568,6 +3599,8 @@ static std::int32_t prepareStageBindings(
     Descriptor.Counter = Buffer.CounterData;
     if (Descriptor.Counter)
       Descriptor.Flags |= feme::cpu::FEME_DESCRIPTOR_HAS_COUNTER;
+    Descriptor.Residency =
+        prepareResidency(Buffer.Residency, Storage.BufferResidency[I]);
     if (Desc->ValidateBufferAccess) {
       AccessContexts[I] = {Desc, I, &AccessFailure};
       AccessGuards[I] = {validateBufferAccess, recordBufferAccessFailure,
@@ -3597,6 +3630,8 @@ static std::int32_t prepareStageBindings(
       return InvalidArgument;
     }
     auto &Image = InputImages[I];
+    Image.Residency =
+        prepareResidency(Desc->Images[I].Residency, Storage.ImageResidency[I]);
     auto &Access = ImageContexts[I];
     Access.Dispatch = Desc;
     Access.Index = I;

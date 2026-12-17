@@ -3698,10 +3698,14 @@ std::optional<MatchedImageCall> feme::cpu::matchImageCall(const CallInst &CI) {
       ImageCallKind::GatherCmpCubeArray, ImageCallKind::QuerySamplePattern,
       ImageCallKind::WriteFeedback};
 
+  StringRef Name = Callee->getName();
+  bool ReturnsStatus = Name.consume_back(".status");
+  if (ReturnsStatus && !CI.getType()->isIntegerTy(32))
+    return std::nullopt;
   ImageCallKind Kind;
   bool Found = false;
   for (ImageCallKind K : AllKinds) {
-    if (Callee->getName() == getImageCallName(K)) {
+    if (Name == getImageCallName(K)) {
       Kind = K;
       Found = true;
       break;
@@ -3713,6 +3717,7 @@ std::optional<MatchedImageCall> feme::cpu::matchImageCall(const CallInst &CI) {
   MatchedImageCall Result;
   Result.Kind = Kind;
   Result.Call = const_cast<CallInst *>(&CI);
+  Result.ReturnsStatus = ReturnsStatus;
 
   switch (Kind) {
   case ImageCallKind::Sample2D:

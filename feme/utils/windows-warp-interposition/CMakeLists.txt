@@ -1756,13 +1756,29 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       BlockWriteCS BlockReadCS)
     # The tiled modes check group D of the W4 acceptance list.
     set(graphics_tiled_modes tiled-caps tiled-resources tiled-layout
-      tiled-mappings tiled-copy-tiles tiled-swizzle tiled-msaa tiled-shader)
+      tiled-mappings tiled-copy-tiles tiled-swizzle tiled-msaa tiled-shader
+      tiled-residency)
     set(graphics_pipeline_tiled-shader_entries FillCS ReadCS TexLoadCS VolLoadCS
       TexWriteCS SampleCS QuadVS ClampPS PlainPS)
     set(graphics_pipeline_tiled-msaa_entries MsLoadCS)
     foreach(tiled_mode IN LISTS graphics_tiled_modes)
       set(graphics_pipeline_${tiled_mode}_source GraphicsTiled.hlsl)
       set(graphics_pipeline_${tiled_mode}_model 6_5)
+    endforeach()
+    set(graphics_pipeline_tiled-residency_source GraphicsResidency.hlsl)
+    set(graphics_pipeline_tiled-residency_entries ResidencyCS ResidencyCmpCS)
+    # tiled-residency-dxbc compiles GraphicsResidency.hlsl with cs_5_0 at run
+    # time, so PREFIX is the source itself.
+    foreach(owner IN ITEMS owned reference)
+      set(mode "")
+      if(owner STREQUAL "reference")
+        set(mode "reference-")
+      endif()
+      feme_add_probe_test(
+        NAME os-routed-warp-compiler-${owner}-graphics-tiled-residency-dxbc
+        COMMAND warp-compiler-harness "--${mode}graphics-pipeline"
+          tiled-residency-dxbc
+          "${CMAKE_CURRENT_SOURCE_DIR}/GraphicsResidency.hlsl")
     endforeach()
     # The mesh modes check group E of the W4 acceptance list.
     set(graphics_mesh_modes mesh-basic mesh-amplification mesh-attributes
