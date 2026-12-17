@@ -4928,6 +4928,23 @@ femeRTExpandBorderColorForFormatI32(const float BorderColor[4],
   return Result;
 }
 
+// The integer border of \p Samp for an integer-sampled image of \p Format:
+// the raw bits of an integer border color
+// (`FEME_SAMPLER_INTEGER_BORDER_COLOR`), else the truncated float color.
+__attribute__((always_inline)) static FemeRTv4i32
+femeRTSamplerBorderI32(const FemeRTSamplerDescriptor *Samp, uint32_t Format) {
+  if (!(Samp->Flags & 8u))
+    return femeRTExpandBorderColorForFormatI32(Samp->BorderColor, Format);
+  uint32_t Mask = femeRTImageFormatComponentMaskI32(Format);
+  FemeRTv4i32 Result;
+  for (int I = 0; I != 4; ++I) {
+    int32_t Bits;
+    __builtin_memcpy(&Bits, &Samp->BorderColor[I], sizeof(Bits));
+    Result[I] = (Mask & (1u << I)) ? Bits : (I == 3 ? 1 : 0);
+  }
+  return Result;
+}
+
 __attribute__((always_inline)) static FemeRTv4f32
 femeRTImageOOBValue(const FemeRTImageDescriptor *Img) {
   FemeRTv4f32 Zero = {0, 0, 0, 0};
@@ -6824,8 +6841,7 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageSample2DV4I32(
     // `sampler.border_swizzle.r16_sint.barg.transparent_black.no_gather.*`,
     // that this row's own former "no real CTS case is known" claim no
     // longer holds.
-    FemeRTv4i32 Border =
-        femeRTExpandBorderColorForFormatI32(Samp.BorderColor, Img.Format);
+    FemeRTv4i32 Border = femeRTSamplerBorderI32(&Samp, Img.Format);
     return femeRTApplyImageSwizzleI32(Border, Img.Swizzle);
   }
   return femeRTFetchTexel2DI32(&Img, Level, /*Layer=*/0, AddrX, AddrY,
@@ -6889,8 +6905,7 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageSample1DV4I32(
   if (BorderX) {
     // Roadmap L125(v): same femeRTExpandBorderColorForFormatI32 fix as
     // `femeCpuImageSample2DV4I32`'s own identical fallback above.
-    FemeRTv4i32 Border =
-        femeRTExpandBorderColorForFormatI32(Samp.BorderColor, Img.Format);
+    FemeRTv4i32 Border = femeRTSamplerBorderI32(&Samp, Img.Format);
     return femeRTApplyImageSwizzleI32(Border, Img.Swizzle);
   }
   return femeRTFetchTexel1DI32(&Img, Level, AddrX, /*ApplySwizzle=*/1);
@@ -6964,8 +6979,7 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageSample3DV4I32(
   if (BorderX || BorderY || BorderZ) {
     // Roadmap L125(v): same femeRTExpandBorderColorForFormatI32 fix as
     // `femeCpuImageSample2DV4I32`'s own identical fallback above.
-    FemeRTv4i32 Border =
-        femeRTExpandBorderColorForFormatI32(Samp.BorderColor, Img.Format);
+    FemeRTv4i32 Border = femeRTSamplerBorderI32(&Samp, Img.Format);
     return femeRTApplyImageSwizzleI32(Border, Img.Swizzle);
   }
   return femeRTFetchTexel3DI32(&Img, Level, AddrX, AddrY, AddrZ,
@@ -8245,8 +8259,7 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageGather2DV4I32(
   // `femeRTExpandBorderColorForFormatI32`), not a fixed `{0, 0, 0, 1}`
   // literal -- see that helper's own comment for why.
   FemeRTv4i32 IntBorder = femeRTApplyImageSwizzleI32(
-      femeRTExpandBorderColorForFormatI32(Samp.BorderColor, Img.Format),
-      Img.Swizzle);
+      femeRTSamplerBorderI32(&Samp, Img.Format), Img.Swizzle);
   FemeRTv4i32 T00 = (S.BorderX0 || S.BorderY0)
                         ? IntBorder
                         : femeRTFetchTexel2DI32(&Img, /*Level=*/0, /*Layer=*/0,
@@ -8310,8 +8323,7 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageGather2DOffsetsV4I32(
       &Img, U, V, &Samp, /*Level=*/0, OffsetX0, OffsetY0, OffsetX1, OffsetY1,
       OffsetX2, OffsetY2, OffsetX3, OffsetY3);
   FemeRTv4i32 IntBorder = femeRTApplyImageSwizzleI32(
-      femeRTExpandBorderColorForFormatI32(Samp.BorderColor, Img.Format),
-      Img.Swizzle);
+      femeRTSamplerBorderI32(&Samp, Img.Format), Img.Swizzle);
   FemeRTv4i32 Result;
   for (int I = 0; I != 4; ++I) {
     FemeRTv4i32 T =
@@ -10810,8 +10822,7 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageGatherArray2DV4I32(
   // and now comes from `Samp`'s own real border color, not a fixed
   // `{0, 0, 0, 1}` literal.
   FemeRTv4i32 IntBorder = femeRTApplyImageSwizzleI32(
-      femeRTExpandBorderColorForFormatI32(Samp.BorderColor, Img.Format),
-      Img.Swizzle);
+      femeRTSamplerBorderI32(&Samp, Img.Format), Img.Swizzle);
   FemeRTv4i32 T00 =
       (S.BorderX0 || S.BorderY0)
           ? IntBorder
@@ -10876,8 +10887,7 @@ femeCpuImageGatherArray2DOffsetsV4I32(
       &Img, U, V, &Samp, /*Level=*/0, OffsetX0, OffsetY0, OffsetX1, OffsetY1,
       OffsetX2, OffsetY2, OffsetX3, OffsetY3);
   FemeRTv4i32 IntBorder = femeRTApplyImageSwizzleI32(
-      femeRTExpandBorderColorForFormatI32(Samp.BorderColor, Img.Format),
-      Img.Swizzle);
+      femeRTSamplerBorderI32(&Samp, Img.Format), Img.Swizzle);
   FemeRTv4i32 Result;
   for (int I = 0; I != 4; ++I) {
     FemeRTv4i32 T =
@@ -11125,8 +11135,7 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageSample1DArrayV4I32(
   if (BorderX) {
     // Roadmap L125(v): same femeRTExpandBorderColorForFormatI32 fix as
     // `femeCpuImageSample2DV4I32`'s own identical fallback above.
-    FemeRTv4i32 Border =
-        femeRTExpandBorderColorForFormatI32(Samp.BorderColor, Img.Format);
+    FemeRTv4i32 Border = femeRTSamplerBorderI32(&Samp, Img.Format);
     return femeRTApplyImageSwizzleI32(Border, Img.Swizzle);
   }
   return femeRTFetchTexel1DArrayI32(&Img, Level, AddrX, Layer,
@@ -11200,8 +11209,7 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageSample2DArrayV4I32(
   if (BorderX || BorderY) {
     // Roadmap L125(v): same femeRTExpandBorderColorForFormatI32 fix as
     // `femeCpuImageSample2DV4I32`'s own identical fallback above.
-    FemeRTv4i32 Border =
-        femeRTExpandBorderColorForFormatI32(Samp.BorderColor, Img.Format);
+    FemeRTv4i32 Border = femeRTSamplerBorderI32(&Samp, Img.Format);
     return femeRTApplyImageSwizzleI32(Border, Img.Swizzle);
   }
   return femeRTFetchTexel2DI32(&Img, Level, Layer, AddrX, AddrY,

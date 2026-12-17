@@ -3673,6 +3673,36 @@ HRESULT exerciseSamplerFlags(Context &Ctx) {
                                             &Options, sizeof(Options)));
   if (SUCCEEDED(Status) && !Options.NonNormalizedCoordinateSamplersSupported)
     Status = check("NonNormalizedCoordinateSamplersSupported", E_FAIL);
+  // The runtime refuses sampler flags below shader model 6.7 though it
+  // reports the cap; check that refusal leaves the device usable.
+  D3D12_FEATURE_DATA_SHADER_MODEL Model{D3D_SHADER_MODEL_6_7};
+  if (FAILED(Ctx.Device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &Model,
+                                             sizeof(Model))))
+    Model.HighestShaderModel = D3D_SHADER_MODEL_5_1;
+  if (Model.HighestShaderModel < D3D_SHADER_MODEL_6_7) {
+    D3D12_VERSIONED_ROOT_SIGNATURE_DESC Desc{D3D_ROOT_SIGNATURE_VERSION_1_2};
+    auto Sampler = staticSampler(0, D3D12_FILTER_MIN_MAG_MIP_POINT,
+                                 D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+                                 D3D12_SAMPLER_FLAG_NON_NORMALIZED_COORDINATES);
+    Desc.Desc_1_2.NumStaticSamplers = 1;
+    Desc.Desc_1_2.pStaticSamplers = &Sampler;
+    ComPtr<ID3DBlob> Blob, Error;
+    ComPtr<ID3D12RootSignature> Root;
+    HRESULT Result = D3D12SerializeVersionedRootSignature(&Desc, &Blob, &Error);
+    HRESULT Created = SUCCEEDED(Result)
+                          ? Ctx.Device->CreateRootSignature(
+                                0, Blob->GetBufferPointer(),
+                                Blob->GetBufferSize(), IID_PPV_ARGS(&Root))
+                          : Result;
+    bool Refused = SUCCEEDED(Result) && FAILED(Created) &&
+                   Ctx.Device->GetDeviceRemovedReason() == S_OK;
+    std::printf("Sampler flags below shader model 6.7 serialize=0x%08lx "
+                "create=0x%08lx refused=%u: %s\n",
+                static_cast<unsigned long>(Result),
+                static_cast<unsigned long>(Created), Refused,
+                Refused ? "PASS" : "FAIL");
+    return Refused ? Status : E_FAIL;
+  }
   for (bool Descriptors : {false, true})
     if (FAILED(samplerFlagsCase(Ctx, Descriptors)))
       Status = E_FAIL;

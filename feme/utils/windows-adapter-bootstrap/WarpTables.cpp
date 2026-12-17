@@ -52,7 +52,9 @@ struct feme::probe::WarpStaticSamplerBudget {
     return std::tie(S.Filter, S.AddressU, S.AddressV, S.AddressW, S.MipLODBias,
                     S.MaxAnisotropy, S.ComparisonFunc, S.BorderColor[0],
                     S.BorderColor[1], S.BorderColor[2], S.BorderColor[3],
-                    S.MinLOD, S.MaxLOD);
+                    S.MinLOD, S.MaxLOD, S.Flags, S.UintBorderColor[0],
+                    S.UintBorderColor[1], S.UintBorderColor[2],
+                    S.UintBorderColor[3]);
   }
 
   HRESULT retain(const FeMeWarpSamplerBinding &Sampler) {
@@ -458,21 +460,32 @@ struct StaticSamplerState {
 
 HRESULT staticSamplerState(const D3D12DDI_STATIC_SAMPLER_0100 &Desc,
                            StaticSamplerState &State) {
-  if (Desc.Flags ||
+  if ((Desc.Flags & ~(D3D12DDI_SAMPLER_FLAG_UINT_BORDER_COLOR |
+                      D3D12DDI_SAMPLER_FLAG_NON_NORMALIZED_COORDINATES)) ||
       static_cast<UINT>(Desc.ShaderVisibility) >
           D3D12DDI_SHADER_VISIBILITY_PIXEL ||
       static_cast<UINT>(Desc.BorderColor) >
-          D3D12DDI_STATIC_BORDER_COLOR_OPAQUE_WHITE)
+          D3D12DDI_STATIC_BORDER_COLOR_OPAQUE_WHITE_UINT)
     return E_NOTIMPL;
   State.Sampler = nativeSamplerState(Desc);
   State.Sampler.Space = Desc.RegisterSpace;
   State.Sampler.Register = Desc.ShaderRegister;
   State.Visibility = Desc.ShaderVisibility;
-  if (Desc.BorderColor == D3D12DDI_STATIC_BORDER_COLOR_OPAQUE_WHITE)
-    std::fill(std::begin(State.Sampler.BorderColor),
-              std::end(State.Sampler.BorderColor), 1.0f);
-  else if (Desc.BorderColor == D3D12DDI_STATIC_BORDER_COLOR_OPAQUE_BLACK)
-    State.Sampler.BorderColor[3] = 1;
+  State.Sampler.Flags = Desc.Flags;
+  // Each static color has a float and a UINT form; the flag picks one.
+  bool UintColor =
+      Desc.BorderColor == D3D12DDI_STATIC_BORDER_COLOR_OPAQUE_BLACK_UINT ||
+      Desc.BorderColor == D3D12DDI_STATIC_BORDER_COLOR_OPAQUE_WHITE_UINT;
+  if (UintColor)
+    State.Sampler.Flags |= FeMeWarpSamplerUintBorderColor;
+  bool White =
+      Desc.BorderColor == D3D12DDI_STATIC_BORDER_COLOR_OPAQUE_WHITE ||
+      Desc.BorderColor == D3D12DDI_STATIC_BORDER_COLOR_OPAQUE_WHITE_UINT;
+  if (Desc.BorderColor != D3D12DDI_STATIC_BORDER_COLOR_TRANSPARENT_BLACK)
+    for (UINT C = White ? 0 : 3; C < 4; ++C) {
+      State.Sampler.BorderColor[C] = 1;
+      State.Sampler.UintBorderColor[C] = 1;
+    }
   return FeMeWarpValidSampler(State.Sampler) ? S_OK : E_INVALIDARG;
 }
 
@@ -2471,10 +2484,8 @@ void APIENTRY createSampler(D3D12DDI_HDEVICE Device,
     return;
   }
   const auto &Desc = *Args->pSamplerDesc;
-  // Integer border colors and non-normalized coordinates are not
-  // implemented, though the runtime reports non-normalized samplers for
-  // every DDI 0110 driver (W4 row A12).
-  if (Desc.Flags) {
+  if (Desc.Flags & ~(D3D12DDI_SAMPLER_FLAG_UINT_BORDER_COLOR |
+                     D3D12DDI_SAMPLER_FLAG_NON_NORMALIZED_COORDINATES)) {
     reportError(Device, E_NOTIMPL);
     return;
   }
@@ -2482,8 +2493,13 @@ void APIENTRY createSampler(D3D12DDI_HDEVICE Device,
   Value.Namespace = 4;
   auto &Sampler = Value.Sampler;
   Sampler = nativeSamplerState(Desc);
-  std::copy(std::begin(Desc.FloatBorderColor), std::end(Desc.FloatBorderColor),
-            std::begin(Sampler.BorderColor));
+  Sampler.Flags = Desc.Flags;
+  if (Desc.Flags & D3D12DDI_SAMPLER_FLAG_UINT_BORDER_COLOR)
+    std::copy(std::begin(Desc.UintBorderColor), std::end(Desc.UintBorderColor),
+              std::begin(Sampler.UintBorderColor));
+  else
+    std::copy(std::begin(Desc.FloatBorderColor),
+              std::end(Desc.FloatBorderColor), std::begin(Sampler.BorderColor));
   if (!FeMeWarpValidSampler(Sampler)) {
     std::fprintf(stderr,
                  "FeMe sampler rejected: filter=%u address=%u/%u/%u "

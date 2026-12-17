@@ -935,6 +935,9 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
     Samplers[0].BorderColor[0] = std::numeric_limits<float>::quiet_NaN();
     Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
     Samplers[0] = SavedSampler;
+    Samplers[0].Flags = 4;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
+    Samplers[0] = SavedSampler;
   }
   Good &= testDeniedImageAccess(Pipeline, Desc);
   ImageAccessPolicy Policy;
@@ -988,6 +991,19 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
       float Value;
       std::memcpy(&Value, &Output[I], sizeof(Value));
       Good &= Value == (I % 2 ? 30 : 20);
+    }
+    // A UINT border color reaches a float image as its raw bits.
+    for (unsigned I = 0; I < 2; ++I) {
+      Samplers[I].Flags = FeMeWarpSamplerUintBorderColor;
+      Samplers[I].BorderColor[0] = std::numeric_limits<float>::quiet_NaN();
+      float Border = I ? 31.0f : 21.0f;
+      std::memcpy(&Samplers[I].UintBorderColor[0], &Border, sizeof(Border));
+    }
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == 0;
+    for (unsigned I = 4; I < 8; ++I) {
+      float Value;
+      std::memcpy(&Value, &Output[I], sizeof(Value));
+      Good &= Value == (I % 2 ? 31 : 21);
     }
   }
   Images[0] = {};

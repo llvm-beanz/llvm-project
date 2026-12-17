@@ -526,6 +526,17 @@ struct FeMeWarpSamplerBinding {
   float BorderColor[4] = {};
   float MinLOD = 0;
   float MaxLOD = 3.402823466e38f;
+  /// FeMeWarpSamplerFlags.
+  std::uint32_t Flags = 0;
+  /// The border color when Flags has FeMeWarpSamplerUintBorderColor;
+  /// BorderColor is then unused.
+  std::uint32_t UintBorderColor[4] = {};
+};
+
+/// The D3D12_SAMPLER_FLAGS encodings.
+enum FeMeWarpSamplerFlags : std::uint32_t {
+  FeMeWarpSamplerUintBorderColor = 1,
+  FeMeWarpSamplerNonNormalizedCoordinates = 2,
 };
 
 /// Validate canonical sampler state shared by the native DDI and private
@@ -539,8 +550,11 @@ inline bool FeMeWarpValidSampler(const FeMeWarpSamplerBinding &Sampler) {
       !Sampler.MaxAnisotropy || Sampler.MaxAnisotropy > 16 ||
       !std::isfinite(Sampler.MipLODBias) || Sampler.MipLODBias < -16 ||
       Sampler.MipLODBias > 15.99f || !std::isfinite(Sampler.MinLOD) ||
-      !std::isfinite(Sampler.MaxLOD) || Sampler.MinLOD > Sampler.MaxLOD)
+      !std::isfinite(Sampler.MaxLOD) || Sampler.MinLOD > Sampler.MaxLOD ||
+      (Sampler.Flags & ~3u))
     return false;
+  if (Sampler.Flags & FeMeWarpSamplerUintBorderColor)
+    return true;
   for (float Channel : Sampler.BorderColor)
     if (!std::isfinite(Channel))
       return false;

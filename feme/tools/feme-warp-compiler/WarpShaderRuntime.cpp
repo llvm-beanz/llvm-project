@@ -579,14 +579,24 @@ bool prepareSampler(const FeMeWarpSamplerBinding &Sampler,
   Descriptor.MinLod = Sampler.MinLOD;
   Descriptor.MaxLod = Sampler.MaxLOD;
   Descriptor.CompareFunc = Sampler.ComparisonFunc - 1;
-  std::copy(std::begin(Sampler.BorderColor), std::end(Sampler.BorderColor),
-            Descriptor.BorderColor);
+  if (Sampler.Flags & FeMeWarpSamplerUintBorderColor)
+    std::memcpy(Descriptor.BorderColor, Sampler.UintBorderColor,
+                sizeof(Descriptor.BorderColor));
+  else
+    std::copy(std::begin(Sampler.BorderColor), std::end(Sampler.BorderColor),
+              Descriptor.BorderColor);
   Descriptor.MaxAnisotropy = Sampler.MaxAnisotropy;
   auto Reduction = (Sampler.Filter >> 7) & 3;
   Descriptor.ReductionMode = Reduction > 1 ? Reduction - 1 : 0;
   Descriptor.Flags =
       (Reduction == 1 ? feme::cpu::FEME_SAMPLER_COMPARE_ENABLE : 0) |
-      (Sampler.Filter & 0x40 ? feme::cpu::FEME_SAMPLER_ANISOTROPY_ENABLE : 0);
+      (Sampler.Filter & 0x40 ? feme::cpu::FEME_SAMPLER_ANISOTROPY_ENABLE : 0) |
+      (Sampler.Flags & FeMeWarpSamplerNonNormalizedCoordinates
+           ? feme::cpu::FEME_SAMPLER_UNNORMALIZED_COORDINATES
+           : 0) |
+      (Sampler.Flags & FeMeWarpSamplerUintBorderColor
+           ? feme::cpu::FEME_SAMPLER_INTEGER_BORDER_COLOR
+           : 0);
   return true;
 }
 

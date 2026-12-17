@@ -888,6 +888,25 @@ bool testSamplerDescriptors(D3D12DDI_HDEVICE Device,
             std::memcmp(Before.data(), reinterpret_cast<void *>(CPU.ptr),
                         Stride) == 0;
   }
+  auto Flagged = Desc;
+  Flagged.Flags = static_cast<D3D12DDI_SAMPLER_FLAGS_0096>(4);
+  Args.pSamplerDesc = &Flagged;
+  LastError = S_OK;
+  Core.pfnCreateSampler(Device, &Args, CPU);
+  Good &= LastError == E_NOTIMPL;
+  Flagged.Flags = D3D12DDI_SAMPLER_FLAG_UINT_BORDER_COLOR |
+                  D3D12DDI_SAMPLER_FLAG_NON_NORMALIZED_COORDINATES;
+  Flagged.UintBorderColor[0] = 0xffffffffu;
+  LastError = S_OK;
+  Core.pfnCreateSampler(Device, &Args, CPU);
+  Good &= LastError == S_OK &&
+          std::memcmp(Before.data(), reinterpret_cast<void *>(CPU.ptr),
+                      Stride) != 0;
+  Args.pSamplerDesc = &Desc;
+  Core.pfnCreateSampler(Device, &Args, CPU);
+  Good &= LastError == S_OK &&
+          std::memcmp(Before.data(), reinterpret_cast<void *>(CPU.ptr),
+                      Stride) == 0;
   Args.pSamplerDesc = &Desc;
   LastError = S_OK;
   Core.pfnCreateSampler(OtherDevice, &Args, CPU);
@@ -1042,7 +1061,8 @@ bool testStaticSamplers(D3D12DDI_HDEVICE Device,
           LastError == E_INVALIDARG;
   Desc.NumParameters = 0;
   Desc.NumStaticSamplers = 1;
-  Samplers[0].BorderColor = D3D12DDI_STATIC_BORDER_COLOR_OPAQUE_BLACK_UINT;
+  Samplers[0].BorderColor = static_cast<D3D12DDI_STATIC_BORDER_COLOR>(
+      D3D12DDI_STATIC_BORDER_COLOR_OPAQUE_WHITE_UINT + 1);
   LastError = S_OK;
   Good &= !Core.pfnCalcPrivateRootSignatureSize(Device, &Args) &&
           LastError == E_NOTIMPL;

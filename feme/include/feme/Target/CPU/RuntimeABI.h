@@ -893,6 +893,10 @@ enum FemeSamplerDescriptorFlagBits : uint32_t {
   /// by the level-0 extent before any addressing-mode/filtering math that
   /// assumes a normalized input (roadmap L125(w)).
   FEME_SAMPLER_UNNORMALIZED_COORDINATES = 1u << 2,
+  /// Set if `BorderColor` holds the raw bits of an integer border color
+  /// (D3D12_SAMPLER_FLAG_UINT_BORDER_COLOR): integer-sampled images use the
+  /// bits unconverted, and float-sampled images reinterpret them as floats.
+  FEME_SAMPLER_INTEGER_BORDER_COLOR = 1u << 3,
 };
 
 /// One sampler descriptor: the unit the sampler heap is an array of. Unlike
