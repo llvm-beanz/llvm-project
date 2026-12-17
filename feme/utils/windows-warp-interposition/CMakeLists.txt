@@ -471,6 +471,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsGeometryProbe.cpp
   ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
   ../windows-adapter-probe/WarpGraphicsRasterFeaturesProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsTiledProbe.cpp
   ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
   ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
   ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
@@ -569,6 +570,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsGeometryProbe.cpp
     ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
     ../windows-adapter-probe/WarpGraphicsRasterFeaturesProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsTiledProbe.cpp
     ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
     ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
     ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
@@ -1008,6 +1010,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   endforeach()
   # Stock cross-adapter row-major exports.
   list(APPEND WARP_OUTPUT_SHARED_SHAPES rgba8-xadapter)
+  # 64KB-tiled exports, which both drivers create and import.
+  set(WARP_TILED_SHARED_SHAPES rgba8-64kb-undefined rgba8-64kb-standard)
   foreach(ownership IN ITEMS owned reference)
     set(shared_texture_flag "--shared-texture")
     if(ownership STREQUAL "reference")
@@ -1050,7 +1054,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     endif()
     set(process_shapes mips array volume 1d-array uint rgba8 bc1
         uint-1d rgba8-1d nv12 nv12-array p010 p010-array p016 p016-array
-        ${WARP_TYPED_SHARED_SHAPES})
+        ${WARP_TYPED_SHARED_SHAPES} ${WARP_TILED_SHARED_SHAPES})
     if(ownership STREQUAL "reference")
       list(APPEND process_shapes ${WARP_OUTPUT_SHARED_SHAPES})
     endif()
@@ -1072,7 +1076,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     endif()
     set(route_shapes uint rgba8 bc1 uint-1d rgba8-1d
         mips array 1d-array volume nv12 nv12-array p010 p010-array p016 p016-array
-        ${WARP_TYPED_SHARED_SHAPES})
+        ${WARP_TYPED_SHARED_SHAPES} ${WARP_TILED_SHARED_SHAPES})
     if(route STREQUAL "reference-to-owned")
       list(APPEND route_shapes ${WARP_OUTPUT_SHARED_SHAPES})
     endif()
@@ -1736,6 +1740,15 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_pipeline_view-instancing_entries ViewVS ViewPS ViewIndexVS
       ViewIndexPS ViewGS ViewHS ViewDS)
     set(graphics_pipeline_vrs_entries DepthVS VrsPS VrsDepthPS)
+    # The tiled modes check group D of the W4 acceptance list.
+    set(graphics_tiled_modes tiled-caps tiled-resources tiled-layout
+      tiled-mappings tiled-copy-tiles tiled-swizzle tiled-msaa tiled-shader)
+    set(graphics_pipeline_tiled-shader_entries FillCS ReadCS TexLoadCS VolLoadCS
+      TexWriteCS SampleCS QuadVS ClampPS PlainPS)
+    foreach(tiled_mode IN LISTS graphics_tiled_modes)
+      set(graphics_pipeline_${tiled_mode}_source GraphicsTiled.hlsl)
+      set(graphics_pipeline_${tiled_mode}_model 6_5)
+    endforeach()
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)
@@ -1753,7 +1766,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         ${graphics_query_modes} ${graphics_indirect_modes}
         ${graphics_cache_modes} ${graphics_input_modes} caps ddi-caps corpus
         ${graphics_shader_model_modes} ${graphics_sm65_modes}
-        ${graphics_raster_feature_modes})
+        ${graphics_raster_feature_modes} ${graphics_tiled_modes})
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")

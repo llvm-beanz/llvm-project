@@ -79,6 +79,10 @@ struct WarpDeviceState {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   SRWLOCK StaticSamplerBudgetLock = SRWLOCK_INIT;
   WarpStaticSamplerBudget *StaticSamplerBudget = nullptr;
+  // Tiled resources execute through linear shadows. Execution batches hold
+  // this lock while any exist; it precedes ResourceLock.
+  SRWLOCK TiledLock = SRWLOCK_INIT;
+  std::atomic<SIZE_T> LiveTiled{0};
 #endif
   std::atomic<SIZE_T> LiveNullShaders{0};
   std::atomic<SIZE_T> LiveCompiledShaders{0};

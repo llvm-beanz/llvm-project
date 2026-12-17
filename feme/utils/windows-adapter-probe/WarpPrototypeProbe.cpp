@@ -2972,21 +2972,23 @@ HRESULT exerciseReservedResourceRejection(ID3D12Device *Device, bool Texture) {
                                          sizeof(Options)));
   if (FAILED(Result))
     return Result;
-  if (Options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED)
-    return report("Unexpected tiled resource support", E_FAIL);
+  if (Options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_3)
+    return report("Unexpected tiled resource tier", E_FAIL);
+  // Invalid reserved descriptions: a texture whose format lacks TILED
+  // support, and a buffer with a swizzled layout.
   D3D12_RESOURCE_DESC Desc{};
   Desc.Dimension = Texture ? D3D12_RESOURCE_DIMENSION_TEXTURE2D
                            : D3D12_RESOURCE_DIMENSION_BUFFER;
   Desc.Width = Texture ? 128 : D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
   Desc.Height = Texture ? 128 : 1;
   Desc.DepthOrArraySize = Desc.MipLevels = 1;
-  Desc.Format = Texture ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_UNKNOWN;
+  Desc.Format = Texture ? DXGI_FORMAT_R32G32B32_FLOAT : DXGI_FORMAT_UNKNOWN;
   Desc.SampleDesc.Count = 1;
-  Desc.Layout = Texture ? D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE
-                        : D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  Desc.Layout = D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE;
   ComPtr<ID3D12Resource> Resource;
   Result =
-      report(Texture ? "Reject reserved texture" : "Reject reserved buffer",
+      report(Texture ? "Reject invalid reserved texture"
+                     : "Reject invalid reserved buffer",
              Device->CreateReservedResource(&Desc, D3D12_RESOURCE_STATE_COMMON,
                                             nullptr, IID_PPV_ARGS(&Resource)));
   if (Result != E_INVALIDARG || Resource)
@@ -20590,9 +20592,17 @@ int wmain(int Argc, wchar_t **Argv) {
       ValidRejection &= Open == 1 && Size == 1 && Versions == 2 && Caps == 22 &&
                         Optional == 1 && Fill == 5 && Create == 1 &&
                         Close == 1 && Destroy == 1;
-      ValidOwned &= Open == 1 && Size == 1 && Versions == 2 && Caps == 24 &&
-                    Optional == 1 && Fill == 5 && Create == 1 && Close == 1 &&
-                    Destroy == 1;
+      // A process importing a 64KB undefined swizzle sees the runtime name it
+      // through two pairs of layout and swizzle cap queries.
+      const long ImportCaps =
+          TextureProcess.Child &&
+                  sharedLayoutVariant(TextureProcess.Shape) ==
+                      D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE
+              ? 4
+              : 0;
+      ValidOwned &= Open == 1 && Size == 1 && Versions == 2 &&
+                    Caps == 24 + ImportCaps && Optional == 1 && Fill == 5 &&
+                    Create == 1 && Close == 1 && Destroy == 1;
     } else {
       Result = report("Missing owned lifecycle counters", E_FAIL);
       ValidRejection = false;

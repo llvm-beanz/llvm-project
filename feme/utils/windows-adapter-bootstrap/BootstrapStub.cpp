@@ -1326,12 +1326,69 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     return RecordResult(S_OK);
   }
   if (Args->Type == D3D12DDICAPS_TYPE_0022_TEXTURE_LAYOUT) {
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    // Like stock: five device-dependent 64KB layouts (one per element size,
+    // DEVICE_DEPENDENT_SWIZZLE_0 + log2 bytes) that use three row-major
+    // swizzle patterns, plus the standard swizzle.
+    if (!Args->pInfo) {
+      if (!Args->pData ||
+          Args->DataSize != sizeof(D3D12DDI_TEXTURE_LAYOUT_CAPS_0026))
+        return RecordResult(E_UNEXPECTED);
+      auto *Caps =
+          static_cast<D3D12DDI_TEXTURE_LAYOUT_CAPS_0026 *>(Args->pData);
+      *Caps = {};
+      Caps->DeviceDependentLayoutCount = 5;
+      Caps->DeviceDependentSwizzleCount = 3;
+      Caps->Supports64KStandardSwizzle = TRUE;
+      Caps->SupportsRowMajorTexture = TRUE;
+      return RecordResult(S_OK);
+    }
+    constexpr UINT LayoutPatterns[] = {0, 1, 1, 2, 2};
+    UINT Layout = *static_cast<const UINT *>(Args->pInfo);
+    if (!Args->pData || Layout >= std::size(LayoutPatterns) ||
+        Args->DataSize != 18 * sizeof(UINT))
+      return RecordResult(E_UNEXPECTED);
+    auto *Patterns = static_cast<UINT *>(Args->pData);
+    for (UINT I = 0; I < 18; ++I)
+      Patterns[I] =
+          D3D12DDI_TL_DEVICE_DEPENDENT_SWIZZLE_0 + LayoutPatterns[Layout];
+    return RecordResult(S_OK);
+#else
     if (!Args->pData ||
         Args->DataSize != sizeof(D3D12DDI_TEXTURE_LAYOUT_CAPS_0026))
       return RecordResult(E_INVALIDARG);
     *static_cast<D3D12DDI_TEXTURE_LAYOUT_CAPS_0026 *>(Args->pData) = {};
     return RecordResult(S_OK);
+#endif
   }
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (Args->Type == D3D12DDICAPS_TYPE_0022_SWIZZLE_PATTERN ||
+      Args->Type == D3D12DDICAPS_TYPE_SWIZZLE_PATTERN) {
+    // Each pattern is a row-major 64KB tile: 16 - Y byte-address bits of X
+    // then Y bits of Y, with no XOR terms.
+    constexpr UINT YBits[] = {8, 7, 6};
+    UINT Pattern = Args->pInfo ? *static_cast<const UINT *>(Args->pInfo) : ~0u;
+    bool Current = Args->Type == D3D12DDICAPS_TYPE_0022_SWIZZLE_PATTERN;
+    if (!Args->pData || Pattern >= std::size(YBits) ||
+        (Current &&
+         Args->DataSize != sizeof(D3D12DDI_SWIZZLE_PATTERN_DESC_0022)) ||
+        (!Current &&
+         Args->DataSize != sizeof(D3D12DDI_SWIZZLE_PATTERN_DESC_0003) &&
+         Args->DataSize != sizeof(D3D12DDI_SWIZZLE_PATTERN_DESC_0004)))
+      return RecordResult(E_UNEXPECTED);
+    std::memset(Args->pData, 0, Args->DataSize);
+    // Every version begins with InterleavePatternSourceBits.
+    auto *Bits = static_cast<D3D12DDI_SWIZZLE_BIT_ENTRY *>(Args->pData);
+    UINT XBits = 16 - YBits[Pattern];
+    for (UINT I = 0; I < 16; ++I) {
+      bool Y = I >= XBits;
+      Bits[I].Valid = 1;
+      Bits[I].ChannelIndex = Y ? 1 : 0;
+      Bits[I].SourceBitIndex = Y ? I - XBits : I;
+    }
+    return RecordResult(S_OK);
+  }
+#endif
   if (Args->Type == D3D12DDICAPS_TYPE_TEXTURE_LAYOUT_SETS) {
     if (!Args->pInfo || !Args->pData ||
         Args->DataSize != sizeof(D3D12DDI_ROW_MAJOR_LAYOUT_CAPS))
@@ -1371,6 +1428,7 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     // Match stock WARP: placement does not depend on heap attribution.
     Options->ResourceHeapTier = D3D12DDI_RESOURCE_HEAP_TIER_2;
+    Options->TiledResourcesTier = D3D12DDI_TILED_RESOURCES_TIER_3;
     Options->ResourceBindingTier = D3D12DDI_RESOURCE_BINDING_TIER_3;
     Options->OutputMergerLogicOp = TRUE;
     // The vertex shader writes SV_ViewportArrayIndex and
@@ -1400,6 +1458,15 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
           static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0033 *>(Args->pData);
       Options33->BarycentricsSupported = TRUE;
       Options33->ViewInstancingTier = D3D12DDI_VIEW_INSTANCING_TIER_1;
+    }
+    // 64KB-aligned multisample textures, the deterministic 64KB undefined
+    // swizzle and tier 3 tiled SRVs, as stock WARP reports.
+    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0052)) {
+      auto *Options52 =
+          static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0052 *>(Args->pData);
+      Options52->ReservedBufferPlacementSupported = TRUE;
+      Options52->Deterministic64KBUndefinedSwizzle = TRUE;
+      Options52->SRVOnlyTiledResourceTier3 = TRUE;
     }
     // Per-draw coarse shading at every rate, as stock WARP does.
     if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0062)) {

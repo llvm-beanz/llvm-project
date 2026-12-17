@@ -3778,7 +3778,9 @@ struct RecordedCommandData {
     TargetClear,
     DepthClear,
     Resolve,
-    ViewInstanceMask
+    ViewInstanceMask,
+    TileMapping,
+    CopyTiles
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
   void *Pipeline = nullptr;
@@ -3835,6 +3837,12 @@ struct RecordedCommandData {
   UINT32 ImmediateValue = 0;
   D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 ImmediateMode =
       D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_DEFAULT;
+  // CopyTiles: the tiled resource, its region and the copy direction; the
+  // linear buffer is Destination.
+  D3D12DDI_HRESOURCE TiledResource{};
+  D3D12DDI_TILED_RESOURCE_COORDINATE TileStart{};
+  D3D12DDI_TILE_REGION_SIZE TileSize{};
+  UINT TileFlags = 0;
 };
 
 struct RecordedCommand : RecordedCommandData {
@@ -3848,6 +3856,7 @@ struct RecordedCommand : RecordedCommandData {
   FeMeWarpBindingStorage<FeMeWarpSamplerBinding> StaticSamplers{};
   std::unique_ptr<UAVClear> Clear;
   std::unique_ptr<GraphicsCommand> Graphics;
+  std::unique_ptr<feme::probe::WarpTileMappingOp> Mapping;
   // Draws snapshot root bindings per graphics stage.
   // Vertex, pixel, geometry, then for patch-list draws the hull
   // control-point phase, hull patch-constant function and domain stage.
@@ -5689,6 +5698,38 @@ void APIENTRY atomicCopyBuffer(D3D12DDI_HCOMMANDLIST List,
                                UINT64 Bytes) {
   if (auto *State = recordingList(List))
     recordBufferCopy(List, *State, Destination, Source, Bytes, true);
+}
+
+void APIENTRY copyTiles(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HRESOURCE Resource,
+                        const D3D12DDI_TILED_RESOURCE_COORDINATE *Start,
+                        const D3D12DDI_TILE_REGION_SIZE *Size,
+                        D3D12DDI_HRESOURCE Buffer, UINT64 Offset,
+                        D3D12DDI_TILE_COPY_FLAGS Flags) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  HRESULT Result = Start && Size ? feme::probe::validateWarpTileCopy(
+                                       State->Owner, Resource, *Start, *Size,
+                                       Buffer, Offset, static_cast<UINT>(Flags))
+                                 : E_INVALIDARG;
+  if (FAILED(Result)) {
+    reportObjectError(List, Result);
+    return;
+  }
+  std::unique_ptr<RecordedCommand> Command;
+  Result = allocateRecordedCommand(Command);
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
+    return;
+  }
+  Command->Type = RecordedCommand::Kind::CopyTiles;
+  Command->TiledResource = Resource;
+  Command->TileStart = *Start;
+  Command->TileSize = *Size;
+  Command->Destination.BaseAddress.UMD.hResource = Buffer;
+  Command->Destination.BaseAddress.UMD.Offset = Offset;
+  Command->TileFlags = static_cast<UINT>(Flags);
+  State->append(Command.release());
 }
 
 HRESULT validateImmediateWrites(
@@ -8019,6 +8060,12 @@ HRESULT executeRecording(CommandQueue *State,
     Result = State->Owner->QueueRemovalResult.load();
     if (FAILED(Result))
       break;
+    // Mapping updates take the pageable lock before any resource access.
+    if (Command->Type == RecordedCommand::Kind::TileMapping) {
+      Result = feme::probe::applyWarpTileMapping(State->Owner, Batch,
+                                                 *Command->Mapping);
+      continue;
+    }
     feme::probe::WarpBufferAccess Access(State->Owner, &Batch);
     if (Command->Type == RecordedCommand::Kind::ViewInstanceMask) {
       State->ViewInstanceMask = Command->ImmediateValue;
@@ -8168,12 +8215,22 @@ HRESULT executeRecording(CommandQueue *State,
         Result = Access.validateBarrierRange(
             Command->BarrierResource, Command->Barrier.Ranged.Subresource,
             Command->Barrier.Ranged.Range);
-      if (SUCCEEDED(Result))
+      if (SUCCEEDED(Result)) {
+        // Aliased tiles become visible through other resources here.
+        Access.synchronizeTiled();
         std::atomic_thread_fence(std::memory_order_seq_cst);
+      }
       continue;
     }
     if (Predicated)
       continue;
+    if (Command->Type == RecordedCommand::Kind::CopyTiles) {
+      Result = Access.copyTiles(
+          Command->TiledResource, Command->TileStart, Command->TileSize,
+          Command->Destination.BaseAddress.UMD.hResource,
+          Command->Destination.BaseAddress.UMD.Offset, Command->TileFlags);
+      continue;
+    }
     if (Command->Type == RecordedCommand::Kind::UAVClear) {
       Result = executeUAVClear(Access, *Command->Clear);
       continue;
@@ -8580,6 +8637,138 @@ void APIENTRY executeLists(D3D12DDI_HCOMMANDQUEUE Queue, UINT Count,
     failQueue(State, Result);
 }
 
+// Queue one admitted tile-mapping operation as its own execution batch, in
+// submission order with the queue's lists. Admission or validation failures
+// use the device error channel, like stock, and leave the queue usable.
+void submitTileMapping(CommandQueue *State,
+                       std::unique_ptr<feme::probe::WarpTileMappingOp> Op) {
+  std::unique_ptr<RecordedCommand> Command;
+  HRESULT Result = allocateRecordedCommand(Command);
+  feme::probe::WarpMemoryReservation Charge;
+  if (SUCCEEDED(Result))
+    Result = Charge.reserve(sizeof(ImmutableRecording));
+  ImmutableRecording *Recording = nullptr;
+  if (SUCCEEDED(Result)) {
+    Recording = new (std::nothrow) ImmutableRecording;
+    if (!Recording)
+      Result = E_OUTOFMEMORY;
+  }
+  if (FAILED(Result)) {
+    reportError({State->Owner}, Result);
+    return;
+  }
+  Recording->Charge.swap(Charge);
+  Command->Type = RecordedCommand::Kind::TileMapping;
+  Command->Mapping = std::move(Op);
+  Recording->Commands.First = Recording->Commands.Last = Command.release();
+  {
+    CommandObjectAccess Access;
+    AcquireSRWLockExclusive(&State->Lock);
+    Result = createSubmissionCell(State, Recording);
+    if (FAILED(Result)) {
+      ReleaseSRWLockExclusive(&State->Lock);
+      releaseRecording(Recording);
+      Access.unlock();
+      reportError({State->Owner}, Result);
+      return;
+    }
+    auto *Cell = findSubmissionCell(State, Recording);
+    if (Cell->Identity * 2 + 2 >=
+        std::numeric_limits<UINT64>::max() - State->Submitted)
+      Result = E_UNEXPECTED;
+    if (SUCCEEDED(Result))
+      Result = State->Owner->QueueRemovalResult.load();
+    if (SUCCEEDED(Result))
+      Result = State->Failure.load();
+    if (SUCCEEDED(Result) && State->Stopping)
+      Result = E_UNEXPECTED;
+    if (FAILED(Result)) {
+      ReleaseSRWLockExclusive(&State->Lock);
+      releaseRecording(Recording);
+      Access.unlock();
+      reportError({State->Owner}, Result);
+      return;
+    }
+    auto *Owner = State->Owner;
+    Cell->Pending = 1;
+    ++Recording->References;
+    State->Submitted += Cell->Identity * 2 + 2;
+    UINT64 Value = State->Submitted;
+    D3DDDICB_SIGNALSYNCHRONIZATIONOBJECTFROMGPU Signal{};
+    Signal.hContext = State->Context;
+    Signal.ObjectCount = 1;
+    Signal.ObjectHandleArray = &State->ReadyFence;
+    Signal.MonitoredFenceValueArray = &Value;
+    Result = checkedCallbackResult(
+        Owner, Owner->KTCallbacks->pfnSignalSynchronizationObjectFromGpuCb(
+                   Owner->RTDevice, &Signal));
+    if (SUCCEEDED(Result)) {
+      D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMGPU Wait{};
+      Wait.hContext = State->Context;
+      Wait.ObjectCount = 1;
+      Wait.ObjectHandleArray = &State->DoneFence;
+      Wait.MonitoredFenceValueArray = &Value;
+      Result = checkedCallbackResult(
+          Owner, Owner->KTCallbacks->pfnWaitForSynchronizationObjectFromGpuCb(
+                     Owner->RTDevice, &Wait));
+    }
+    WakeConditionVariable(&State->WorkAvailable);
+    ReleaseSRWLockExclusive(&State->Lock);
+    releaseRecording(Recording);
+  }
+  if (FAILED(Result))
+    failQueue(State, Result);
+}
+
+void APIENTRY updateTileMappings(
+    D3D12DDI_HCOMMANDQUEUE Queue, D3D12DDI_HRESOURCE Resource, UINT RegionCount,
+    const D3D12DDI_TILED_RESOURCE_COORDINATE *Coordinates,
+    const D3D12DDI_TILE_REGION_SIZE *Sizes, D3D12DDI_HHEAP Heap,
+    UINT RangeCount, const D3D12DDI_TILE_RANGE_FLAGS *RangeFlags,
+    const UINT *HeapOffsets, const UINT *RangeCounts,
+    D3D12DDI_TILE_MAPPING_FLAGS) {
+  auto *State = lookupCommandQueue(Queue);
+  if (!State) {
+    reportError({nullptr}, E_INVALIDARG);
+    return;
+  }
+  std::unique_ptr<feme::probe::WarpTileMappingOp> Op;
+  HRESULT Result = feme::probe::createWarpTileMappingUpdate(
+      State->Owner, Resource, RegionCount, Coordinates, Sizes, Heap, RangeCount,
+      RangeFlags, HeapOffsets, RangeCounts, Op);
+  if (FAILED(Result)) {
+    reportError({State->Owner}, Result);
+    return;
+  }
+  if (Op)
+    submitTileMapping(State, std::move(Op));
+}
+
+void APIENTRY copyTileMappings(
+    D3D12DDI_HCOMMANDQUEUE Queue, D3D12DDI_HRESOURCE Destination,
+    const D3D12DDI_TILED_RESOURCE_COORDINATE *DestinationStart,
+    D3D12DDI_HRESOURCE Source,
+    const D3D12DDI_TILED_RESOURCE_COORDINATE *SourceStart,
+    const D3D12DDI_TILE_REGION_SIZE *Size, D3D12DDI_TILE_MAPPING_FLAGS) {
+  auto *State = lookupCommandQueue(Queue);
+  if (!State) {
+    reportError({nullptr}, E_INVALIDARG);
+    return;
+  }
+  std::unique_ptr<feme::probe::WarpTileMappingOp> Op;
+  HRESULT Result = DestinationStart && SourceStart && Size
+                       ? feme::probe::createWarpTileMappingCopy(
+                             State->Owner, Destination, *DestinationStart,
+                             Source, *SourceStart, *Size, Op)
+                       : E_INVALIDARG;
+  if (FAILED(Result)) {
+    reportError({State->Owner}, Result);
+    return;
+  }
+  if (Op)
+    submitTileMapping(State, std::move(Op));
+}
+
 struct BundleWriter {
   std::uint64_t *Words = nullptr;
   std::size_t Offset = 0;
@@ -8925,6 +9114,8 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
                                            pfnWaitForFenceQueueEntry>::call;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     Table.pfnExecuteCommandLists = executeLists;
+    Table.pfnUpdateTileMappings = updateTileMappings;
+    Table.pfnCopyTileMappings = copyTileMappings;
 #endif
     return publish(Destination, Size, Table, 1);
   }
@@ -8967,6 +9158,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnCopyBufferRegion = copyBuffer;
     Table.pfnResourceCopy = copyResource;
     Table.pfnAtomicCopyBufferRegion = atomicCopyBuffer;
+    Table.pfnCopyTiles = copyTiles;
     Table.pfnCopyTextureRegion = copyTextureRegion;
     Table.pfnResourceResolveSubresource = resolveSubresource;
     Table.pfnResourceResolveSubresourceRegion = resolveSubresourceRegion;

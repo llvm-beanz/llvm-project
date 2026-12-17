@@ -16,6 +16,8 @@
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 #include "WarpShaderCompilerABI.h"
 #include <array>
+#include <memory>
+#include <utility>
 #endif
 
 namespace feme {
@@ -54,6 +56,46 @@ inline constexpr UINT WarpCenterSamplePattern = 0xfffffffeu;
 bool warpTextureCopyFormatsCompatible(DXGI_FORMAT Source,
                                       DXGI_FORMAT Destination);
 
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+/// Stock's D3D12_FORMAT_SUPPORT2_TILED formats: 64KB-tiled and reserved
+/// textures accept exactly these.
+bool warpTiledFormat(DXGI_FORMAT Format);
+
+/// One queue UpdateTileMappings or CopyTileMappings call, copied at the DDI
+/// and applied in queue order. Copies retain the source region's mappings in
+/// Scratch so overlapping regions read their prior state.
+struct WarpTileMappingOp {
+  WarpMemoryReservation Charge{};
+  bool Copy = false;
+  D3D12DDI_HRESOURCE Resource{};
+  D3D12DDI_HRESOURCE Source{};
+  D3D12DDI_HHEAP Heap{};
+  UINT RegionCount = 0;
+  UINT RangeCount = 0;
+  UINT64 TileCount = 0;
+  bool HasSizes = false;
+  std::unique_ptr<D3D12DDI_TILED_RESOURCE_COORDINATE[]> Coordinates;
+  std::unique_ptr<D3D12DDI_TILE_REGION_SIZE[]> Sizes;
+  std::unique_ptr<UINT[]> Ranges;
+  std::unique_ptr<std::pair<void *, UINT64>[]> Scratch;
+};
+
+HRESULT createWarpTileMappingUpdate(
+    WarpDeviceState *Owner, D3D12DDI_HRESOURCE Resource, UINT RegionCount,
+    const D3D12DDI_TILED_RESOURCE_COORDINATE *Coordinates,
+    const D3D12DDI_TILE_REGION_SIZE *Sizes, D3D12DDI_HHEAP Heap,
+    UINT RangeCount, const D3D12DDI_TILE_RANGE_FLAGS *RangeFlags,
+    const UINT *HeapOffsets, const UINT *RangeCounts,
+    std::unique_ptr<WarpTileMappingOp> &Op);
+HRESULT createWarpTileMappingCopy(
+    WarpDeviceState *Owner, D3D12DDI_HRESOURCE Destination,
+    const D3D12DDI_TILED_RESOURCE_COORDINATE &DestinationStart,
+    D3D12DDI_HRESOURCE Source,
+    const D3D12DDI_TILED_RESOURCE_COORDINATE &SourceStart,
+    const D3D12DDI_TILE_REGION_SIZE &Size,
+    std::unique_ptr<WarpTileMappingOp> &Op);
+#endif
+
 /// Populate committed and placed resource entries, not a complete device table.
 /// These callbacks use the existing WARP KMD allocation ABI. Shared buffers and
 /// textures retain the runtime-opened allocation. FeMe mip/array/volume/plane
@@ -71,8 +113,15 @@ class WarpExecutionBatch {
   WarpDeviceState *Owner;
   UINT64 Serial = 0;
   bool CopyQueue;
+  // Whether this batch holds the device's tiled-resource lock.
+  bool TiledHeld = false;
   HRESULT Result = S_OK;
   friend class WarpBufferAccess;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  friend HRESULT applyWarpTileMapping(WarpDeviceState *Owner,
+                                      WarpExecutionBatch &Batch,
+                                      WarpTileMappingOp &Op);
+#endif
 
 public:
   WarpExecutionBatch(WarpDeviceState *Owner, bool CopyQueue);
@@ -149,6 +198,14 @@ public:
       const D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 &View,
       FeMeWarpImageBinding &Image,
       std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels> &Layouts);
+  /// Write tiled shadows back to their mapped tiles, then reload every
+  /// shadow, so commands after a barrier observe aliased tile memory.
+  void synchronizeTiled();
+  /// CopyTiles between a tiled resource's tile memory and a buffer.
+  HRESULT copyTiles(D3D12DDI_HRESOURCE Resource,
+                    const D3D12DDI_TILED_RESOURCE_COORDINATE &Start,
+                    const D3D12DDI_TILE_REGION_SIZE &Size,
+                    D3D12DDI_HRESOURCE Buffer, UINT64 Offset, UINT Flags);
 #endif
   HRESULT
   address(UINT64 Address, void *&Data, UINT64 &Size,
@@ -163,6 +220,18 @@ HRESULT getWarpBufferRange(WarpDeviceState *Owner, D3D12DDI_HRESOURCE Resource,
 HRESULT getWarpBufferAddress(WarpDeviceState *Owner, UINT64 Address,
                              void *&Data, UINT64 &Size,
                              bool UnorderedAccess = false);
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+/// Validate a CopyTiles command when it is recorded.
+HRESULT validateWarpTileCopy(WarpDeviceState *Owner,
+                             D3D12DDI_HRESOURCE Resource,
+                             const D3D12DDI_TILED_RESOURCE_COORDINATE &Start,
+                             const D3D12DDI_TILE_REGION_SIZE &Size,
+                             D3D12DDI_HRESOURCE Buffer, UINT64 Offset,
+                             UINT Flags);
+/// Apply a queue tile-mapping operation inside its execution batch.
+HRESULT applyWarpTileMapping(WarpDeviceState *Owner, WarpExecutionBatch &Batch,
+                             WarpTileMappingOp &Op);
+#endif
 
 } // namespace probe
 } // namespace feme

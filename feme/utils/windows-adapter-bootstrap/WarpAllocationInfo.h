@@ -60,6 +60,13 @@ constexpr UINT32 WarpAllocationFlagTilePool = 1u << 10;
 constexpr UINT32 WarpAllocationFlagWriteCombine = 1u << 11;
 constexpr UINT32 WarpAllocationFlagShared = 1u << 19;
 constexpr UINT32 WarpAllocationFlagCpuVisible = 1u << 21;
+/// Stock records a texture's storage layout in flag bits 12-15: 0 is linear,
+/// 3 is 64KB tiles that are row-major inside (FeMe's undefined swizzle) and 6
+/// is the standard 64KB swizzle.
+constexpr UINT32 WarpAllocationLayoutShift = 12;
+constexpr UINT32 WarpAllocationLayoutMask = 0xfu << WarpAllocationLayoutShift;
+constexpr UINT32 WarpAllocationLayout64KBTiles = 3;
+constexpr UINT32 WarpAllocationLayout64KBStandardSwizzle = 6;
 
 /// FeMe-owned storage, outside the public heap, not WARP KMD private data.
 struct WarpSharedTextureLayout {

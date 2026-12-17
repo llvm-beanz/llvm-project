@@ -4595,12 +4595,12 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
           Invalid.TexCube.MipLevels = FeMeWarpMaxImageMipLevels;
           break;
         case 7:
-          Invalid.TexCube.ResourceMinLODClamp = 0.5f;
+          Invalid.TexCube.ResourceMinLODClamp = -0.5f;
           break;
         }
         LastError = S_OK;
         Core.pfnCreateShaderResourceView(Device, &Invalid, Third);
-        Good &= LastError == (Case == 7 ? E_NOTIMPL : E_INVALIDARG) &&
+        Good &= LastError == E_INVALIDARG &&
                 std::memcmp(Before.data(), reinterpret_cast<void *>(Third.ptr),
                             Stride) == 0;
       }
@@ -4628,15 +4628,22 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
         Invalid.Tex2D.PlaneSlice = 1;
         break;
       case 5:
-        Invalid.Tex2D.ResourceMinLODClamp = 0.5f;
+        Invalid.Tex2D.ResourceMinLODClamp =
+            std::numeric_limits<float>::quiet_NaN();
         break;
       }
       LastError = S_OK;
       Core.pfnCreateShaderResourceView(Device, &Invalid, Third);
-      Good &= LastError == (Case >= 4 ? E_NOTIMPL : E_INVALIDARG) &&
+      Good &= LastError == (Case == 4 ? E_NOTIMPL : E_INVALIDARG) &&
               std::memcmp(Before.data(), reinterpret_cast<void *>(Third.ptr),
                           Stride) == 0;
     }
+    // Tiled resources tier 2 admits a finite nonnegative view clamp.
+    auto Clamped = TextureView;
+    Clamped.Tex2D.ResourceMinLODClamp = 0.5f;
+    LastError = S_OK;
+    Core.pfnCreateShaderResourceView(Device, &Clamped, Third);
+    Good &= LastError == S_OK;
     D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 TextureUAV{};
     TextureUAV.ResourceDimension = D3D12DDI_RD_TEXTURE2D;
     TextureUAV.Format = DXGI_FORMAT_R32G32B32A32_UINT;

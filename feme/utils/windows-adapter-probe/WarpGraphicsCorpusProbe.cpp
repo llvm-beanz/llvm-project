@@ -94,6 +94,7 @@ std::vector<CapValue> optionCaps(ID3D12Device *Device) {
     CAP(OPTIONS, ROVsSupported);
     CAP(OPTIONS, ConservativeRasterizationTier);
     CAP(OPTIONS, StandardSwizzle64KBSupported);
+    CAP(OPTIONS, TiledResourcesTier);
     CAP(OPTIONS,
         VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation);
   }
@@ -128,6 +129,7 @@ std::vector<CapValue> optionCaps(ID3D12Device *Device) {
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 D;
     bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS5, D);
     CAP(OPTIONS5, RenderPassesTier);
+    CAP(OPTIONS5, SRVOnlyTiledResourceTier3);
   }
   {
     D3D12_FEATURE_DATA_D3D12_OPTIONS6 D;
@@ -273,9 +275,6 @@ struct OwnedOption {
   std::uint64_t Value;
 };
 const OwnedOption OwnedOptions[] = {
-    // Features not implemented yet (W4).
-    {"OPTIONS.StandardSwizzle64KBSupported", 0},
-    {"OPTIONS4.MSAA64KBAlignedTextureSupported", 0},
     // Mesh shaders and sampler feedback (W4 rows E1-E6 and F1-F5).
     {"OPTIONS7.MeshShaderTier", 0},
     {"OPTIONS7.SamplerFeedbackTier", 0},

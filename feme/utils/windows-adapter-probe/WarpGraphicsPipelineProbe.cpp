@@ -73,6 +73,9 @@ HRESULT exerciseGraphicsCorpus(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                                const wchar_t *Mode, const wchar_t *Prefix);
 bool isGraphicsShaderModelMode(const wchar_t *Mode);
 bool isGraphicsRasterFeaturesMode(const wchar_t *Mode);
+bool isGraphicsTiledMode(const wchar_t *Mode);
+HRESULT exerciseGraphicsTiled(ID3D12Device *Device, ID3D12CommandQueue *Queue,
+                              const wchar_t *Mode, const wchar_t *Prefix);
 HRESULT exerciseGraphicsRasterFeatures(ID3D12Device *Device,
                                        ID3D12CommandQueue *Queue,
                                        const wchar_t *Mode,
@@ -1487,6 +1490,8 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
   else if (isGraphicsRasterFeaturesMode(Mode))
     Result =
         exerciseGraphicsRasterFeatures(Device, Ctx.Queue.Get(), Mode, Prefix);
+  else if (isGraphicsTiledMode(Mode))
+    Result = exerciseGraphicsTiled(Device, Ctx.Queue.Get(), Mode, Prefix);
   else
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))

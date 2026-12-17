@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -517,6 +518,29 @@ UINT warpFormatComponentType(DXGI_FORMAT Format) {
   }
 }
 
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+bool warpTiledFormat(DXGI_FORMAT Format) {
+  // The formats the runtime reports D3D12_FORMAT_SUPPORT2_TILED for at
+  // tier 3 (it derives the bit itself; stock WARP's DDI never sets it):
+  // power-of-two element texture formats except the depth-stencil families
+  // and 4:2:2 pairs.
+  UINT Value = static_cast<UINT>(Format);
+  return (Value >= DXGI_FORMAT_R32G32B32A32_TYPELESS &&
+          Value <= DXGI_FORMAT_R32G32B32A32_SINT) ||
+         (Value >= DXGI_FORMAT_R16G16B16A16_TYPELESS &&
+          Value <= DXGI_FORMAT_R32G32_SINT) ||
+         (Value >= DXGI_FORMAT_R10G10B10A2_TYPELESS &&
+          Value <= DXGI_FORMAT_R32_SINT) ||
+         (Value >= DXGI_FORMAT_R8G8_TYPELESS &&
+          Value <= DXGI_FORMAT_A8_UNORM) ||
+         Value == DXGI_FORMAT_R9G9B9E5_SHAREDEXP ||
+         (Value >= DXGI_FORMAT_BC1_TYPELESS &&
+          Value <= DXGI_FORMAT_BC7_UNORM_SRGB) ||
+         Value == DXGI_FORMAT_B4G4R4A4_UNORM ||
+         Value == DXGI_FORMAT_A4B4G4R4_UNORM;
+}
+#endif
+
 namespace {
 constexpr UINT32 BufferAlignment = 64 * 1024;
 std::atomic<UINT> AppCreated{0}, AppDestroyed{0}, AppMaps{0}, AppUnmaps{0};
@@ -588,6 +612,230 @@ struct ResourceHistory {
   HRESULT allocate(const D3D12DDIARG_CREATERESOURCE_0003 &Desc);
 };
 
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+constexpr UINT64 TileBytes = 64 * 1024;
+
+/// A resource tile's backing: a heap and byte offset, or null when unmapped.
+struct TileRef {
+  HeapState *Heap = nullptr;
+  UINT64 Offset = 0;
+};
+
+struct TiledSubresource {
+  UINT64 FirstTile = 0;
+  UINT TilesX = 0, TilesY = 0, TilesZ = 0;
+  UINT BlocksX = 0, BlocksY = 0, BlocksZ = 0;
+};
+
+/// 64KB-tiled storage. Shaders and copies address a linear shadow in FeMe's
+/// usual geometry; execution batches and barriers gather it from the mapped
+/// tiles and write changed runs back, so tile memory always holds stock's
+/// in-tile layout for CPU access, aliasing and CopyTiles.
+struct TiledState {
+  HeapState Shadow;
+  unsigned char *Snapshot = nullptr;
+  UINT64 ShadowBytes = 0;
+  // Committed or placed storage; reserved resources have none.
+  HeapState *Backing = nullptr;
+  bool Reserved = false;
+  bool Buffer = false;
+  bool Is3D = false;
+  UINT Element = 0;
+  UINT Samples = 1;
+  UINT TileWidth = 0, TileHeight = 0, TileDepth = 0;
+  UINT MipLevels = 1;
+  // In-tile element offsets, or-ed per coordinate.
+  std::array<UINT, 256> XOffsets{}, YOffsets{};
+  std::array<UINT, 64> ZOffsets{};
+  std::array<UINT, 16> SampleOffsets{};
+  bool RowRuns = false;
+  UINT64 TileCount = 0;
+  std::unique_ptr<TileRef[]> Tiles;
+  UINT SubresourceCount = 0;
+  std::unique_ptr<TiledSubresource[]> Subresources;
+  WarpMemoryReservation Charge{};
+
+  explicit TiledState(WarpDeviceState *Owner)
+      : Shadow{Owner, nullptr, 0, D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE} {}
+  ~TiledState() {
+    if (Shadow.Memory)
+      VirtualFree(Shadow.Memory, 0, MEM_RELEASE);
+    if (Snapshot)
+      VirtualFree(Snapshot, 0, MEM_RELEASE);
+  }
+  TiledState(const TiledState &) = delete;
+  TiledState &operator=(const TiledState &) = delete;
+};
+
+bool isTiledLayout(D3D12DDI_TEXTURE_LAYOUT Layout) {
+  return Layout == D3D12DDI_TL_64KB_TILE_UNDEFINED_SWIZZLE ||
+         Layout == D3D12DDI_TL_64KB_TILE_STANDARD_SWIZZLE;
+}
+
+/// The runtime creates resources with the layout allocation info reported:
+/// the undefined swizzle comes back as a device-dependent layout, and
+/// reserved multisample textures come back as UNDEFINED. Restore the 64KB
+/// undefined swizzle the application asked for.
+const D3D12DDIARG_CREATERESOURCE_0003 *
+normalizeTiledLayout(const D3D12DDIARG_CREATERESOURCE_0003 *Args, bool Reserved,
+                     D3D12DDIARG_CREATERESOURCE_0003 &Storage) {
+  if (!Args || Args->ResourceType == D3D12DDI_RT_BUFFER)
+    return Args;
+  UINT Layout = Args->Layout;
+  bool DeviceDependent = Layout >= D3D12DDI_TL_DEVICE_DEPENDENT_SWIZZLE_0 &&
+                         Layout < D3D12DDI_TL_DEVICE_DEPENDENT_SWIZZLE_0 + 5;
+  if (!DeviceDependent && !(Reserved && Layout == D3D12DDI_TL_UNDEFINED))
+    return Args;
+  Storage = *Args;
+  Storage.Layout = D3D12DDI_TL_64KB_TILE_UNDEFINED_SWIZZLE;
+  return &Storage;
+}
+
+UINT log2Exact(UINT Value) {
+  UINT Bits = 0;
+  while ((1u << Bits) < Value)
+    ++Bits;
+  return Bits;
+}
+
+// The standard 64KB swizzle's element-address bits, low to high, by
+// log2(element bytes): each character consumes that coordinate's next bit.
+constexpr const char *StandardSwizzle2D[] = {
+    "xxxxyyyyyxyxyxyx", "xxxyyyxyxyxyxyx", "xxyyyxyxyxyxyx", "xyyxxyxyxyxyx",
+    "yyxxyxyxyxyx"};
+constexpr const char *StandardSwizzle3D[] = {
+    "xxxxyyzzzyzyxzyx", "xxxyyzzzyzyxzyx", "xxyyzzyxzyxzyx", "xyyzzxxzyxzyx",
+    "yyzzxxzyxzyx"};
+
+/// Fill a tiled texture's tile shape and in-tile offsets.
+void describeTileShape(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                       TiledState &T) {
+  T.Buffer = Desc.ResourceType == D3D12DDI_RT_BUFFER;
+  if (T.Buffer) {
+    T.Element = 1;
+    T.TileWidth = static_cast<UINT>(TileBytes);
+    T.TileHeight = T.TileDepth = 1;
+    return;
+  }
+  T.Is3D = Desc.ResourceType == D3D12DDI_RT_TEXTURE3D;
+  T.Element = warpTextureElementSize(Desc.Format);
+  T.Samples = Desc.SampleDesc.Count;
+  T.MipLevels = Desc.MipLevels;
+  UINT Bytes = log2Exact(T.Element);
+  constexpr UINT Width2D[] = {256, 256, 128, 128, 64};
+  constexpr UINT Height2D[] = {256, 128, 128, 64, 64};
+  constexpr UINT Width3D[] = {64, 32, 32, 32, 16};
+  constexpr UINT Height3D[] = {32, 32, 32, 16, 16};
+  constexpr UINT Depth3D[] = {32, 32, 16, 16, 16};
+  T.TileWidth = T.Is3D ? Width3D[Bytes] : Width2D[Bytes];
+  T.TileHeight = T.Is3D ? Height3D[Bytes] : Height2D[Bytes];
+  T.TileDepth = T.Is3D ? Depth3D[Bytes] : 1;
+  UINT SampleBits = log2Exact(T.Samples);
+  T.TileWidth >>= (SampleBits + 1) / 2;
+  T.TileHeight >>= SampleBits / 2;
+  UINT WidthBits = log2Exact(T.TileWidth);
+  UINT HeightBits = log2Exact(T.TileHeight);
+  if (T.Samples > 1) {
+    // Pixel quads hold each sample's 2x2 block together.
+    for (UINT X = 0; X < T.TileWidth; ++X)
+      T.XOffsets[X] = ((X >> 1) << (SampleBits + 2)) | (X & 1);
+    for (UINT Y = 0; Y < T.TileHeight; ++Y)
+      T.YOffsets[Y] =
+          ((Y & 1) << 1) | ((Y >> 1) << (SampleBits + WidthBits + 1));
+    for (UINT S = 0; S < T.Samples; ++S)
+      T.SampleOffsets[S] = S << 2;
+    return;
+  }
+  if (Desc.Layout == D3D12DDI_TL_64KB_TILE_STANDARD_SWIZZLE) {
+    const char *Pattern =
+        T.Is3D ? StandardSwizzle3D[Bytes] : StandardSwizzle2D[Bytes];
+    UINT Next[3] = {};
+    for (UINT Bit = 0; Pattern[Bit]; ++Bit) {
+      UINT Axis = Pattern[Bit] - 'x';
+      UINT Source = Next[Axis]++;
+      auto Deposit = [&](auto &Table, UINT Extent) {
+        for (UINT V = 0; V < Extent; ++V)
+          if (V & (1u << Source))
+            Table[V] |= 1u << Bit;
+      };
+      if (Axis == 0)
+        Deposit(T.XOffsets, T.TileWidth);
+      else if (Axis == 1)
+        Deposit(T.YOffsets, T.TileHeight);
+      else
+        Deposit(T.ZOffsets, T.TileDepth);
+    }
+    return;
+  }
+  // The deterministic undefined swizzle is row-major within each tile.
+  T.RowRuns = true;
+  for (UINT X = 0; X < T.TileWidth; ++X)
+    T.XOffsets[X] = X;
+  for (UINT Y = 0; Y < T.TileHeight; ++Y)
+    T.YOffsets[Y] = Y << WidthBits;
+  for (UINT Z = 0; Z < T.TileDepth; ++Z)
+    T.ZOffsets[Z] = Z << (WidthBits + HeightBits);
+}
+
+/// Count tiles in subresource order (mip fastest); every mip has whole tiles.
+UINT64 countTiles(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                  const TiledState &T, TiledSubresource *Out) {
+  if (T.Buffer) {
+    UINT64 Count = (Desc.Width + TileBytes - 1) / TileBytes;
+    if (Out)
+      *Out = {0,
+              static_cast<UINT>(Count),
+              1,
+              1,
+              static_cast<UINT>(std::min<UINT64>(Desc.Width, UINT_MAX)),
+              1,
+              1};
+    return Count;
+  }
+  UINT Block = warpTextureBlockExtent(Desc.Format);
+  UINT BlockWidth = warpTextureBlockWidth(Desc.Format);
+  UINT Layers = T.Is3D ? 1 : Desc.DepthOrArraySize;
+  UINT64 Count = 0;
+  for (UINT Layer = 0; Layer < Layers; ++Layer)
+    for (UINT Mip = 0; Mip < Desc.MipLevels; ++Mip) {
+      UINT Width = std::max(1u, static_cast<UINT>(Desc.Width) >> Mip);
+      UINT Height = std::max(1u, Desc.Height >> Mip);
+      TiledSubresource S;
+      S.FirstTile = Count;
+      S.BlocksX = (Width + BlockWidth - 1) / BlockWidth;
+      S.BlocksY = (Height + Block - 1) / Block;
+      S.BlocksZ = T.Is3D ? std::max(1u, UINT(Desc.DepthOrArraySize) >> Mip) : 1;
+      S.TilesX = (S.BlocksX + T.TileWidth - 1) / T.TileWidth;
+      S.TilesY = (S.BlocksY + T.TileHeight - 1) / T.TileHeight;
+      S.TilesZ = (S.BlocksZ + T.TileDepth - 1) / T.TileDepth;
+      Count += UINT64(S.TilesX) * S.TilesY * S.TilesZ;
+      if (Out)
+        Out[Layer * Desc.MipLevels + Mip] = S;
+    }
+  return Count;
+}
+
+/// Refuse tiled textures stock refuses: tiled resources need a stock TILED
+/// format, the standard swizzle is single-sample, and reserved textures use
+/// the undefined swizzle with at most one array-or-mip dimension.
+HRESULT validateTiledDesc(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                          bool Reserved) {
+  if (Desc.ResourceType == D3D12DDI_RT_TEXTURE1D ||
+      !warpTiledFormat(Desc.Format) || Desc.pRowMajorLayout ||
+      (Desc.Layout == D3D12DDI_TL_64KB_TILE_STANDARD_SWIZZLE &&
+       Desc.SampleDesc.Count > 1))
+    return E_INVALIDARG;
+  if (Reserved && (Desc.Layout != D3D12DDI_TL_64KB_TILE_UNDEFINED_SWIZZLE ||
+                   (Desc.SampleDesc.Count > 1 && Desc.SampleDesc.Count != 4) ||
+                   (Desc.ResourceType == D3D12DDI_RT_TEXTURE2D &&
+                    Desc.DepthOrArraySize > 1 && Desc.MipLevels > 1)))
+    return E_INVALIDARG;
+  return S_OK;
+}
+#else
+struct TiledState {};
+#endif
+
 struct ResourceState {
   WarpDeviceState *Owner;
   HeapState *Heap;
@@ -601,7 +849,233 @@ struct ResourceState {
   bool HasSplitHistory = false;
   bool HasExecutionHistory = false;
   SRWLOCK TransitionLock = SRWLOCK_INIT;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  // Tiled resources point Heap at Tiled->Shadow with a zero Offset.
+  std::unique_ptr<TiledState> Tiled;
+#endif
 };
+
+// The heap that owns a resource's storage: null for reserved resources.
+HeapState *ownerHeap(const ResourceState &Resource) {
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (Resource.Tiled)
+    return Resource.Tiled->Backing;
+#endif
+  return Resource.Heap;
+}
+
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+bool isTiledTexture(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
+  return Desc.ResourceType != D3D12DDI_RT_BUFFER && isTiledLayout(Desc.Layout);
+}
+
+/// The layout allocation info reports: stock names each 64KB undefined swizzle
+/// by its element size, through the layout and swizzle caps.
+D3D12DDI_TEXTURE_LAYOUT
+reportedLayout(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
+  if (!isTiledTexture(Desc))
+    return D3D12DDI_TL_ROW_MAJOR;
+  if (Desc.Layout == D3D12DDI_TL_64KB_TILE_STANDARD_SWIZZLE)
+    return D3D12DDI_TL_64KB_TILE_STANDARD_SWIZZLE;
+  if (Desc.SampleDesc.Count > 1)
+    return D3D12DDI_TL_UNDEFINED;
+  return static_cast<D3D12DDI_TEXTURE_LAYOUT>(
+      0x100 + log2Exact(warpTextureElementSize(Desc.Format)));
+}
+
+/// Allocate tiled storage: a zeroed shadow and snapshot in FeMe's usual
+/// geometry and a tile table that maps consecutive tiles of Backing from Base,
+/// or null tiles for reserved resources.
+HRESULT makeTiledState(WarpDeviceState *Owner,
+                       const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                       const ResourceGeometry &Geometry, bool Reserved,
+                       HeapState *Backing, UINT64 Base,
+                       std::unique_ptr<TiledState> &Out) {
+  TiledState Shape(nullptr);
+  describeTileShape(Desc, Shape);
+  UINT64 Tiles = countTiles(Desc, Shape, nullptr);
+  UINT Subresources =
+      Shape.Buffer ? 1
+                   : (Shape.Is3D ? 1 : Desc.DepthOrArraySize) * Desc.MipLevels;
+  UINT64 ShadowBytes =
+      (std::max<UINT64>(Geometry.ByteSize, 1) + 4095) & ~UINT64(4095);
+  WarpMemoryReservation Charge;
+  HRESULT Result = Charge.reserve(
+      sizeof(TiledState) + 2 * ShadowBytes + Tiles * sizeof(TileRef) +
+      UINT64(Subresources) * sizeof(TiledSubresource));
+  if (FAILED(Result))
+    return Result;
+  std::unique_ptr<TiledState> T(new (std::nothrow) TiledState(Owner));
+  if (!T)
+    return E_OUTOFMEMORY;
+  describeTileShape(Desc, *T);
+  T->Tiles.reset(new (std::nothrow) TileRef[Tiles]);
+  T->Subresources.reset(new (std::nothrow) TiledSubresource[Subresources]);
+  T->Shadow.Memory = VirtualAlloc(nullptr, ShadowBytes,
+                                  MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+  T->Snapshot = static_cast<unsigned char *>(VirtualAlloc(
+      nullptr, ShadowBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+  if (!T->Tiles || !T->Subresources || !T->Shadow.Memory || !T->Snapshot)
+    return E_OUTOFMEMORY;
+  T->TileCount = countTiles(Desc, *T, T->Subresources.get());
+  T->SubresourceCount = Subresources;
+  T->ShadowBytes = ShadowBytes;
+  T->Shadow.ByteSize = static_cast<SIZE_T>(ShadowBytes);
+  T->Shadow.Locked = true;
+  T->Reserved = Reserved;
+  T->Backing = Backing;
+  if (!Reserved)
+    for (UINT64 I = 0; I < Tiles; ++I)
+      T->Tiles[I] = {Backing, Base + I * TileBytes};
+  T->Charge.swap(Charge);
+  Out = std::move(T);
+  return S_OK;
+}
+
+/// Visit a tile region's tile indices in D3D order, or fail without visiting
+/// when any tile lies outside the resource.
+template <typename Fn>
+HRESULT walkRegion(const TiledState &T,
+                   const D3D12DDI_TILED_RESOURCE_COORDINATE &Start,
+                   const D3D12DDI_TILE_REGION_SIZE *Size, Fn Visit) {
+  if (Start.Subresource >= T.SubresourceCount)
+    return E_INVALIDARG;
+  const auto &S = T.Subresources[Start.Subresource];
+  if (!Size || !Size->UseBox) {
+    // Like stock WARP, a linear region starts at the coordinate's linear
+    // tile index, whose components may exceed the subresource's tile grid.
+    UINT64 Count = Size ? Size->NumTiles : 1;
+    UINT64 Y = T.Buffer ? 0 : Start.Y, Z = T.Is3D ? Start.Z : 0;
+    UINT64 First =
+        S.FirstTile + Start.X + Y * S.TilesX + Z * S.TilesX * S.TilesY;
+    if (First > T.TileCount || Count > T.TileCount - First)
+      return E_INVALIDARG;
+    for (UINT64 I = 0; I < Count; ++I)
+      Visit(First + I);
+    return S_OK;
+  }
+  if (Start.X >= S.TilesX || Start.Y >= S.TilesY || Start.Z >= S.TilesZ)
+    return E_INVALIDARG;
+  UINT Width = Size->Width, Height = Size->Height, Depth = Size->Depth;
+  bool Slices = !T.Is3D && !T.Buffer;
+  UINT Layers = T.SubresourceCount / T.MipLevels;
+  if (UINT64(Width) * Height * Depth != Size->NumTiles ||
+      Width > S.TilesX - Start.X || Height > S.TilesY - Start.Y ||
+      (Slices ? Depth > Layers - Start.Subresource / T.MipLevels
+              : Depth > S.TilesZ - Start.Z))
+    return E_INVALIDARG;
+  for (UINT Z = 0; Z < Depth; ++Z) {
+    const auto &Sub =
+        T.Subresources[Start.Subresource + (Slices ? Z * T.MipLevels : 0)];
+    UINT TileZ = Slices ? Start.Z : Start.Z + Z;
+    for (UINT Y = 0; Y < Height; ++Y)
+      for (UINT X = 0; X < Width; ++X)
+        Visit(Sub.FirstTile + (Start.X + X) + UINT64(Start.Y + Y) * Sub.TilesX +
+              UINT64(TileZ) * Sub.TilesX * Sub.TilesY);
+  }
+  return S_OK;
+}
+
+unsigned char *tileMemory(const TileRef &Tile) {
+  if (!Tile.Heap || !Tile.Heap->Locked || !Tile.Heap->Memory ||
+      Tile.Offset + TileBytes > Tile.Heap->ByteSize)
+    return nullptr;
+  return static_cast<unsigned char *>(Tile.Heap->Memory) + Tile.Offset;
+}
+
+/// Visit each contiguous run shared by a tile and the shadow as
+/// (tile memory or null, byte offset in tile, byte offset in shadow, bytes).
+template <typename Fn> void forEachTiledRun(const ResourceState &R, Fn Visit) {
+  const TiledState &T = *R.Tiled;
+  if (T.Buffer) {
+    for (UINT64 I = 0; I < T.TileCount; ++I) {
+      UINT64 Start = I * TileBytes;
+      Visit(tileMemory(T.Tiles[I]), UINT64(0), Start,
+            std::min(TileBytes, R.Geometry.ByteSize - Start));
+    }
+    return;
+  }
+  const UINT Element = T.Element;
+  for (UINT Index = 0; Index < T.SubresourceCount; ++Index) {
+    UINT Mip = Index % T.MipLevels, Layer = Index / T.MipLevels;
+    const auto &L = R.Geometry.Mips[Mip];
+    const auto &S = T.Subresources[Index];
+    UINT64 Base = L.Offset + (T.Is3D ? 0 : UINT64(Layer) * L.SlicePitch);
+    for (UINT TZ = 0; TZ < S.TilesZ; ++TZ)
+      for (UINT TY = 0; TY < S.TilesY; ++TY)
+        for (UINT TX = 0; TX < S.TilesX; ++TX) {
+          unsigned char *Tile =
+              tileMemory(T.Tiles[S.FirstTile + TX + UINT64(TY) * S.TilesX +
+                                 UINT64(TZ) * S.TilesX * S.TilesY]);
+          UINT X0 = TX * T.TileWidth, Y0 = TY * T.TileHeight,
+               Z0 = TZ * T.TileDepth;
+          UINT Wide = std::min(T.TileWidth, S.BlocksX - X0);
+          UINT High = std::min(T.TileHeight, S.BlocksY - Y0);
+          UINT Deep = std::min(T.TileDepth, S.BlocksZ - Z0);
+          for (UINT Z = 0; Z < Deep; ++Z)
+            for (UINT Y = 0; Y < High; ++Y) {
+              UINT64 Row = Base + UINT64(Z0 + Z) * L.SlicePitch +
+                           UINT64(Y0 + Y) * L.RowPitch;
+              UINT Inner = T.ZOffsets[Z] | T.YOffsets[Y];
+              if (T.RowRuns) {
+                Visit(Tile, UINT64(Inner) * Element, Row + UINT64(X0) * Element,
+                      UINT64(Wide) * Element);
+                continue;
+              }
+              for (UINT X = 0; X < Wide; ++X)
+                for (UINT Sample = 0; Sample < T.Samples; ++Sample)
+                  Visit(
+                      Tile,
+                      UINT64(Inner | T.XOffsets[X] | T.SampleOffsets[Sample]) *
+                          Element,
+                      Row + (UINT64(X0 + X) * T.Samples + Sample) * Element,
+                      UINT64(Element));
+            }
+        }
+  }
+}
+
+/// Load a tiled shadow and its snapshot from the mapped tiles.
+void refreshTiled(const ResourceState &R) {
+  auto *Shadow = static_cast<unsigned char *>(R.Tiled->Shadow.Memory);
+  auto *Snapshot = R.Tiled->Snapshot;
+  forEachTiledRun(R, [&](unsigned char *Tile, UINT64 TileOffset,
+                         UINT64 ShadowOffset, UINT64 Bytes) {
+    if (Tile)
+      std::memcpy(Shadow + ShadowOffset, Tile + TileOffset, Bytes);
+    else
+      std::memset(Shadow + ShadowOffset, 0, Bytes);
+    std::memcpy(Snapshot + ShadowOffset, Shadow + ShadowOffset, Bytes);
+  });
+}
+
+/// Write the runs a shadow changed since its snapshot to the mapped tiles;
+/// writes to null tiles are discarded. Whole runs are written so a changed
+/// alias replaces the tile contents rather than merging bytes with another.
+void flushTiled(const ResourceState &R) {
+  auto *Shadow = static_cast<unsigned char *>(R.Tiled->Shadow.Memory);
+  auto *Snapshot = R.Tiled->Snapshot;
+  forEachTiledRun(R, [&](unsigned char *Tile, UINT64 TileOffset,
+                         UINT64 ShadowOffset, UINT64 Bytes) {
+    if (!Tile ||
+        !std::memcmp(Shadow + ShadowOffset, Snapshot + ShadowOffset, Bytes))
+      return;
+    std::memcpy(Tile + TileOffset, Shadow + ShadowOffset, Bytes);
+  });
+}
+
+/// Callers hold the tiled lock and the resource lock.
+void synchronizeAllTiled(WarpDeviceState &Owner, bool Flush, bool Refresh) {
+  for (auto *R = static_cast<ResourceState *>(Owner.ResourceList); R;
+       R = R->Next)
+    if (R->Tiled && Flush)
+      flushTiled(*R);
+  for (auto *R = static_cast<ResourceState *>(Owner.ResourceList); R;
+       R = R->Next)
+    if (R->Tiled && Refresh)
+      refreshTiled(*R);
+}
+#endif
 
 UINT layerCount(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
   return Desc.ResourceType == D3D12DDI_RT_TEXTURE3D ? 1 : Desc.DepthOrArraySize;
@@ -931,7 +1405,8 @@ HRESULT validateDataAccess(
 }
 
 HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
-                         UINT64 &Size, ResourceGeometry *Geometry = nullptr) {
+                         UINT64 &Size, ResourceGeometry *Geometry = nullptr,
+                         [[maybe_unused]] bool Reserved = false) {
   if (!Args)
     return E_INVALIDARG;
   if (!Args->ReuseBufferGPUVA.BaseAddress.UMD.hResource.pDrvPrivate &&
@@ -989,8 +1464,14 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     if (Args->ResourceType != D3D12DDI_RT_TEXTURE1D &&
         Args->ResourceType != D3D12DDI_RT_TEXTURE2D && !Is3D)
       return E_NOTIMPL;
-    if (Args->Layout != D3D12DDI_TL_UNDEFINED &&
-        Args->Layout != D3D12DDI_TL_ROW_MAJOR)
+    if (isTiledLayout(Args->Layout)) {
+      HRESULT Tiled = validateTiledDesc(*Args, Reserved);
+      if (FAILED(Tiled))
+        return Tiled;
+    } else if (Reserved)
+      return E_INVALIDARG;
+    else if (Args->Layout != D3D12DDI_TL_UNDEFINED &&
+             Args->Layout != D3D12DDI_TL_ROW_MAJOR)
       return E_NOTIMPL;
     auto LumaFormat = planeStorageFormat(Args->Format, 0);
     bool Planar = LumaFormat != DXGI_FORMAT_UNKNOWN;
@@ -1110,6 +1591,17 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
       std::numeric_limits<UINT32>::max() - BufferAlignment + 1)
     return E_NOTIMPL;
   Size = (Result.ByteSize + BufferAlignment - 1) & ~UINT64(BufferAlignment - 1);
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  // Tiled storage is whole 64KB tiles, which every mip owns separately.
+  if (Args->ResourceType != D3D12DDI_RT_BUFFER && isTiledLayout(Args->Layout)) {
+    TiledState Shape(nullptr);
+    describeTileShape(*Args, Shape);
+    UINT64 Tiles = countTiles(*Args, Shape, nullptr);
+    if (Tiles > (std::numeric_limits<UINT32>::max() + UINT64(1)) / TileBytes)
+      return E_NOTIMPL;
+    Size = Tiles * TileBytes;
+  }
+#endif
   if (Geometry)
     *Geometry = std::move(Result);
   return S_OK;
@@ -1149,6 +1641,7 @@ UINT64 smallTextureSize(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
                         const ResourceGeometry &Geometry) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   if (Desc.ResourceType == D3D12DDI_RT_TEXTURE2D && !Desc.pRowMajorLayout &&
+      !isTiledLayout(Desc.Layout) &&
       planeStorageFormat(Desc.Format, 0) == DXGI_FORMAT_UNKNOWN &&
       Geometry.Mips.front().SlicePitch <= BufferAlignment)
     return (Geometry.ByteSize + SmallTextureAlignment - 1) &
@@ -1166,10 +1659,17 @@ HRESULT validateCreation(const D3D12DDIARG_CREATEHEAP_0001 *Heap,
   if (Protected.pDrvPrivate)
     return E_NOTIMPL;
   if (!Heap) {
-    if (!Resource ||
-        !Resource->ReuseBufferGPUVA.BaseAddress.UMD.hResource.pDrvPrivate)
+    if (!Resource)
       return E_NOTIMPL;
     UINT64 Size = 0;
+    // Without a heap or placement, the runtime creates a reserved resource.
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    if (!Resource->ReuseBufferGPUVA.BaseAddress.UMD.hResource.pDrvPrivate)
+      return validateResource(Resource, Size, nullptr, true);
+#else
+    if (!Resource->ReuseBufferGPUVA.BaseAddress.UMD.hResource.pDrvPrivate)
+      return E_NOTIMPL;
+#endif
     return validateResource(Resource, Size);
   }
   if (Resource &&
@@ -1219,6 +1719,9 @@ HRESULT validatePlacement(WarpDeviceState *Owner,
     Size = SmallSize;
   }
   if (!Backing || Backing->Desc.ResourceType != D3D12DDI_RT_BUFFER ||
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+      Backing->Tiled ||
+#endif
       !Backing->Heap->Locked || !Backing->Heap->Memory ||
       Placement.Offset > Backing->Desc.Width ||
       Size > Backing->Desc.Width - Placement.Offset ||
@@ -1232,8 +1735,17 @@ D3D12DDI_HEAP_AND_RESOURCE_SIZES APIENTRY calcPrivateSizes(
     D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATEHEAP_0001 *Heap,
     const D3D12DDIARG_CREATERESOURCE_0003 *Resource,
     D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected) {
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  D3D12DDIARG_CREATERESOURCE_0003 Normalized;
+  Resource = normalizeTiledLayout(
+      Resource,
+      !Heap && Resource &&
+          !Resource->ReuseBufferGPUVA.BaseAddress.UMD.hResource.pDrvPrivate,
+      Normalized);
+#endif
   HRESULT Result = validateCreation(Heap, Resource, Protected);
-  if (SUCCEEDED(Result) && !Heap) {
+  if (SUCCEEDED(Result) && !Heap &&
+      Resource->ReuseBufferGPUVA.BaseAddress.UMD.hResource.pDrvPrivate) {
     auto *Owner = deviceState(Device);
     if (!Owner)
       Result = E_INVALIDARG;
@@ -1370,6 +1882,19 @@ HRESULT allocateHeap(HeapState *State,
                                 : Resource->DepthOrArraySize;
     PrivateInfo.MipLevels = Resource->MipLevels;
     PrivateInfo.Pitch = static_cast<UINT32>(Geometry.Mips[0].RowPitch);
+    // Like stock, 64KB-tiled exports record their layout and the row pitch
+    // inside a tile.
+    if (isTiledTexture(*Resource)) {
+      TiledState Shape(nullptr);
+      describeTileShape(*Resource, Shape);
+      PrivateInfo.Pitch =
+          Shape.TileWidth * warpTextureElementSize(Resource->Format);
+      PrivateInfo.Flags =
+          (Resource->Layout == D3D12DDI_TL_64KB_TILE_STANDARD_SWIZZLE
+               ? WarpAllocationLayout64KBStandardSwizzle
+               : WarpAllocationLayout64KBTiles)
+          << WarpAllocationLayoutShift;
+    }
     // Importers of FeMe exports recover the sample count from here.
     PrivateInfo.SampleDesc = Resource->SampleDesc;
   }
@@ -1384,7 +1909,12 @@ HRESULT allocateHeap(HeapState *State,
         ((Resource->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)
              ? D3D11_DDI_BIND_UNORDERED_ACCESS
              : 0);
-  const bool LayoutStorage = Resource && needsSharedTextureLayout(*Resource);
+  // Tiled storage is fully described by the resource and its layout bits.
+  const bool LayoutStorage = Resource && needsSharedTextureLayout(*Resource)
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+                             && !isTiledTexture(*Resource)
+#endif
+      ;
   if (LayoutStorage) {
     if (PrivateInfo.TotalSize > UINT32_MAX - BufferAlignment)
       return E_OUTOFMEMORY;
@@ -1401,7 +1931,7 @@ HRESULT allocateHeap(HeapState *State,
       return Result;
   }
   // This DDI does not expose the application's sharing choice.
-  PrivateInfo.Flags = WarpAllocationFlagInAperture | WarpAllocationFlagShared;
+  PrivateInfo.Flags |= WarpAllocationFlagInAperture | WarpAllocationFlagShared;
   if (!Resource)
     PrivateInfo.Flags |= WarpAllocationFlagTilePool;
   if (State->CPUPageProperty != D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE)
@@ -1471,7 +2001,8 @@ HRESULT allocateHeap(HeapState *State,
 void publishHeap(HeapState &State, D3D12DDI_HHEAP Heap,
                  const D3D12DDIARG_CREATERESOURCE_0003 *ResourceArgs,
                  ResourceGeometry Geometry, ResourceHistory History,
-                 D3D12DDI_HRESOURCE Resource) {
+                 D3D12DDI_HRESOURCE Resource,
+                 [[maybe_unused]] std::unique_ptr<TiledState> Tiled) {
   auto *Owner = State.Owner;
   ++Owner->LiveHeaps;
   if (State.RTResource)
@@ -1485,6 +2016,13 @@ void publishHeap(HeapState &State, D3D12DDI_HHEAP Heap,
                                                    std::move(Geometry),
                                                    std::move(History)};
     Buffer->Desc.pRowMajorLayout = nullptr;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    if (Tiled) {
+      Buffer->Heap = &Tiled->Shadow;
+      Buffer->Tiled = std::move(Tiled);
+      ++Owner->LiveTiled;
+    }
+#endif
     AcquireSRWLockExclusive(&Owner->ResourceLock);
     Buffer->Next = static_cast<ResourceState *>(Owner->ResourceList);
     Owner->ResourceList = Buffer;
@@ -1530,16 +2068,61 @@ HRESULT APIENTRY createHeapAndResource(
   HRESULT Result = Owner->QueueRemovalResult.load();
   if (FAILED(Result))
     return Result;
+  const bool Reserved =
+      !HeapArgs && ResourceArgs &&
+      !ResourceArgs->ReuseBufferGPUVA.BaseAddress.UMD.hResource.pDrvPrivate;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  D3D12DDIARG_CREATERESOURCE_0003 Normalized;
+  ResourceArgs = normalizeTiledLayout(ResourceArgs, Reserved, Normalized);
+#endif
   Result = validateCreation(HeapArgs, ResourceArgs, Protected);
   if (FAILED(Result))
     return Result;
   ResourceGeometry Geometry;
   if (ResourceArgs) {
     UINT64 Size = 0;
-    Result = validateResource(ResourceArgs, Size, &Geometry);
+    Result = validateResource(ResourceArgs, Size, &Geometry, Reserved);
     if (FAILED(Result))
       return Result;
   }
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (Reserved) {
+    PageableAccess Access(Owner);
+    if (Access.contains(Resource.pDrvPrivate, D3D12DDI_HT_HEAP))
+      return E_INVALIDARG;
+    std::unique_ptr<TiledState> Tiled;
+    WarpMemoryReservation Charge;
+    ResourceHistory History;
+    Result =
+        makeTiledState(Owner, *ResourceArgs, Geometry, true, nullptr, 0, Tiled);
+    if (SUCCEEDED(Result))
+      Result = Charge.reserve(resourceMetadataBytes(*ResourceArgs));
+    if (SUCCEEDED(Result))
+      Result = History.allocate(*ResourceArgs);
+    if (FAILED(Result))
+      return Result;
+    AcquireSRWLockExclusive(&Owner->ResourceLock);
+    if (findResource(*Owner, Resource.pDrvPrivate))
+      Result = E_INVALIDARG;
+    else {
+      auto *Buffer =
+          ::new (Resource.pDrvPrivate) ResourceState{Owner,
+                                                     &Tiled->Shadow,
+                                                     *ResourceArgs,
+                                                     std::move(Charge),
+                                                     std::move(Geometry),
+                                                     std::move(History)};
+      Buffer->Desc.pRowMajorLayout = nullptr;
+      Buffer->Tiled = std::move(Tiled);
+      Buffer->Next = static_cast<ResourceState *>(Owner->ResourceList);
+      Owner->ResourceList = Buffer;
+      ++Owner->LiveResources;
+      ++Owner->LiveTiled;
+    }
+    ReleaseSRWLockExclusive(&Owner->ResourceLock);
+    return Result;
+  }
+#endif
   if (!HeapArgs) {
     PageableAccess Access(Owner);
     if (Access.contains(Resource.pDrvPrivate, D3D12DDI_HT_HEAP))
@@ -1557,6 +2140,12 @@ HRESULT APIENTRY createHeapAndResource(
       Result = E_INVALIDARG;
     WarpMemoryReservation Charge;
     ResourceHistory History;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    std::unique_ptr<TiledState> Tiled;
+    if (SUCCEEDED(Result) && isTiledTexture(*ResourceArgs))
+      Result = makeTiledState(Owner, *ResourceArgs, Geometry, false,
+                              Backing->Heap, Offset, Tiled);
+#endif
     if (SUCCEEDED(Result))
       Result = Charge.reserve(resourceMetadataBytes(*ResourceArgs));
     if (SUCCEEDED(Result))
@@ -1571,10 +2160,18 @@ HRESULT APIENTRY createHeapAndResource(
                                                      std::move(History)};
       Buffer->Desc.pRowMajorLayout = nullptr;
       Buffer->Offset = Offset;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+      if (Tiled) {
+        Buffer->Heap = &Tiled->Shadow;
+        Buffer->Offset = 0;
+        Buffer->Tiled = std::move(Tiled);
+        ++Owner->LiveTiled;
+      }
+#endif
       Buffer->Next = static_cast<ResourceState *>(Owner->ResourceList);
       Owner->ResourceList = Buffer;
       Backing->PlacementBacking = true;
-      ++Buffer->Heap->ResourceCount;
+      ++Backing->Heap->ResourceCount;
       ++Owner->LiveResources;
     }
     ReleaseSRWLockExclusive(&Owner->ResourceLock);
@@ -1592,6 +2189,12 @@ HRESULT APIENTRY createHeapAndResource(
       HeapArgs->CPUPageProperty};
   ResourceHistory History;
   Result = allocateHeap(State, ResourceArgs, Geometry, History);
+  std::unique_ptr<TiledState> Tiled;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (SUCCEEDED(Result) && ResourceArgs && isTiledTexture(*ResourceArgs))
+    Result =
+        makeTiledState(Owner, *ResourceArgs, Geometry, false, State, 0, Tiled);
+#endif
   if (FAILED(Result)) {
     HRESULT Cleanup = releaseAllocation(State);
     Owner->HeapCleanupResult = Cleanup;
@@ -1604,7 +2207,7 @@ HRESULT APIENTRY createHeapAndResource(
     return Result;
   }
   publishHeap(*State, Heap, ResourceArgs, std::move(Geometry),
-              std::move(History), Resource);
+              std::move(History), Resource, std::move(Tiled));
   return S_OK;
 }
 
@@ -1759,14 +2362,21 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
                                        WarpAllocationFlagWriteCombine |
                                        WarpAllocationFlagCpuVisible;
   const bool CrossAdapter = Info.Flags == CrossAdapterFlags;
+  // Stock and FeMe 64KB-tiled exports carry the layout in the flags.
+  const UINT32 StorageLayout =
+      (Info.Flags & WarpAllocationLayoutMask) >> WarpAllocationLayoutShift;
+  const bool Tiled =
+      (Info.Flags & ~WarpAllocationLayoutMask) == RequiredFlags &&
+      (StorageLayout == WarpAllocationLayout64KBTiles ||
+       StorageLayout == WarpAllocationLayout64KBStandardSwizzle);
   // Stock D3D12 exports record only render-target/depth-stencil permission.
   // FeMe has no output-merger views, so those bits grant nothing here.
   constexpr UINT32 AllowedBindings =
       D3D10_DDI_BIND_SHADER_RESOURCE | D3D11_DDI_BIND_UNORDERED_ACCESS |
       D3D10_DDI_BIND_RENDER_TARGET | D3D10_DDI_BIND_DEPTH_STENCIL;
-  if ((Info.Flags != RequiredFlags && !CrossAdapter) || !Info.TotalSize ||
-      Info.TotalSize % BufferAlignment || Info.Usage || Info.Depth > 2048 ||
-      Info.ArraySize > 2048 ||
+  if ((Info.Flags != RequiredFlags && !CrossAdapter && !Tiled) ||
+      !Info.TotalSize || Info.TotalSize % BufferAlignment || Info.Usage ||
+      Info.Depth > 2048 || Info.ArraySize > 2048 ||
       Info.MipLevels > WarpSharedTextureLayout::MaxMips ||
       !Info.SampleDesc.Count ||
       (Info.SampleDesc.Count == 1 && Info.SampleDesc.Quality) ||
@@ -1789,6 +2399,20 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   Desc.Format = Info.Format;
   Desc.SampleDesc = Info.SampleDesc;
   Desc.Layout = D3D12DDI_TL_ROW_MAJOR;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  // FeMe's multisample 64KB storage differs from stock's, so tiled imports
+  // are single-sample.
+  if (Tiled &&
+      (Info.SampleDesc.Count != 1 || Desc.ResourceType == D3D12DDI_RT_BUFFER))
+    return E_INVALIDARG;
+  if (Tiled)
+    Desc.Layout = StorageLayout == WarpAllocationLayout64KBStandardSwizzle
+                      ? D3D12DDI_TL_64KB_TILE_STANDARD_SWIZZLE
+                      : D3D12DDI_TL_64KB_TILE_UNDEFINED_SWIZZLE;
+#else
+  if (Tiled)
+    return E_NOTIMPL;
+#endif
   Desc.InitialResourceState = Args->InitialResourceState;
   Desc.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(
       ((Info.BindFlags & D3D10_DDI_BIND_SHADER_RESOURCE)
@@ -1844,6 +2468,9 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   HRESULT Result = validateResource(&Desc, Size, &Geometry);
   if (FAILED(Result))
     return Result;
+  // The tiles start at the allocation and follow the resource's tile order.
+  if (Tiled)
+    return Size <= Info.TotalSize ? S_OK : E_INVALIDARG;
   if (Info.BindFlags &
       (D3D10_DDI_BIND_RENDER_TARGET | D3D10_DDI_BIND_DEPTH_STENCIL))
     padOutputGeometry(Desc, Geometry);
@@ -1902,6 +2529,8 @@ HRESULT readSharedTextureLayout(HeapState &State,
     return E_INVALIDARG;
   Desc.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(Layout.Flags);
   Desc.Layout = static_cast<D3D12DDI_TEXTURE_LAYOUT>(Layout.Layout);
+  if (isTiledLayout(Desc.Layout))
+    return E_NOTIMPL;
   UINT64 Required = 0;
   HRESULT Result = validateResource(&Desc, Required, &Geometry);
   if (FAILED(Result))
@@ -2021,7 +2650,13 @@ HRESULT APIENTRY openHeapAndResource(
   Result = lockAllocation(State);
   if (SUCCEEDED(Result))
     Result = validateHeapMapping(*State);
-  if (SUCCEEDED(Result) && needsSharedTextureLayout(Desc))
+  std::unique_ptr<TiledState> Tiled;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (SUCCEEDED(Result) && isTiledTexture(Desc))
+    Result = makeTiledState(Owner, Desc, Geometry, false, State, 0, Tiled);
+  else
+#endif
+      if (SUCCEEDED(Result) && needsSharedTextureLayout(Desc))
     Result = readSharedTextureLayout(*State, Info, Desc, Geometry);
   if (FAILED(Result)) {
     // The runtime still owns the open allocation until this DDI succeeds.
@@ -2034,7 +2669,7 @@ HRESULT APIENTRY openHeapAndResource(
     return Result;
   }
   publishHeap(*State, Heap, &Desc, std::move(Geometry), std::move(History),
-              Resource);
+              Resource, std::move(Tiled));
   return S_OK;
 }
 
@@ -2046,6 +2681,19 @@ void APIENTRY destroyHeapAndResource(D3D12DDI_HDEVICE Device,
     reportError(Owner, E_INVALIDARG);
     return;
   }
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  // Batches gather and scatter tiled storage under this lock, so neither a
+  // tiled resource nor a heap backing tiles can retire beneath them.
+  struct TiledScope {
+    SRWLOCK *Lock;
+    ~TiledScope() {
+      if (Lock)
+        ReleaseSRWLockExclusive(Lock);
+    }
+  } Tiled{Owner->LiveTiled.load() ? &Owner->TiledLock : nullptr};
+  if (Tiled.Lock)
+    AcquireSRWLockExclusive(Tiled.Lock);
+#endif
 
   HeapState *State = nullptr;
   WarpCpuPageableRegistration **HeapEntry = nullptr;
@@ -2071,7 +2719,7 @@ void APIENTRY destroyHeapAndResource(D3D12DDI_HDEVICE Device,
       ResourceEntry = &(*ResourceEntry)->Next;
   auto *Buffer = Resource.pDrvPrivate ? *ResourceEntry : nullptr;
   if ((Resource.pDrvPrivate && !Buffer) ||
-      (State && ((Buffer && Buffer->Heap != State) ||
+      (State && ((Buffer && ownerHeap(*Buffer) != State) ||
                  State->ResourceCount != (Buffer ? 1u : 0u)))) {
     ReleaseSRWLockExclusive(&Owner->ResourceLock);
     if (State)
@@ -2082,10 +2730,24 @@ void APIENTRY destroyHeapAndResource(D3D12DDI_HDEVICE Device,
   if (Buffer) {
     *ResourceEntry = Buffer->Next;
     Owner->ResourceList = First;
-    --Buffer->Heap->ResourceCount;
+    if (auto *Storage = ownerHeap(*Buffer))
+      --Storage->ResourceCount;
     --Owner->LiveResources;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    if (Buffer->Tiled)
+      --Owner->LiveTiled;
+#endif
     Buffer->~ResourceState();
   }
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  // Tiles mapped to a destroyed heap become null tiles.
+  if (State && Tiled.Lock)
+    for (auto *Entry = First; Entry; Entry = Entry->Next)
+      if (Entry->Tiled)
+        for (UINT64 I = 0; I < Entry->Tiled->TileCount; ++I)
+          if (Entry->Tiled->Tiles[I].Heap == State)
+            Entry->Tiled->Tiles[I] = {};
+#endif
   ReleaseSRWLockExclusive(&Owner->ResourceLock);
 
   if (State) {
@@ -2168,6 +2830,10 @@ void APIENTRY checkAllocationInfo(
         Storage.Flags & ~(D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET |
                           D3D12DDI_RESOURCE_FLAG_0003_DEPTH_STENCIL |
                           D3D12DDI_RESOURCE_FLAG_0003_CROSS_ADAPTER));
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    D3D12DDIARG_CREATERESOURCE_0003 Normalized;
+    Storage = *normalizeTiledLayout(&Storage, false, Normalized);
+#endif
   }
   HRESULT Result = validateResource(
       Args ? &Storage : nullptr, Size,
@@ -2210,10 +2876,17 @@ void APIENTRY checkAllocationInfo(
   }
   *Info = {};
   Info->ResourceDataSize = Size;
+  // Stock sizes multisample textures placed at the default 4MB alignment in
+  // whole 4MB units.
+  if (MultisampleAlignment)
+    Info->ResourceDataSize = (Size + Alignment - 1) & ~UINT64(Alignment - 1);
   Info->ResourceDataAlignment = Alignment ? Alignment : BufferAlignment;
   Info->AdditionalDataHeaderAlignment = 1;
   Info->AdditionalDataAlignment = 1;
   Info->Layout = D3D12DDI_TL_ROW_MAJOR;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  Info->Layout = reportedLayout(*Args);
+#endif
 }
 
 template <typename Callback>
@@ -2241,6 +2914,11 @@ void APIENTRY checkExistingAllocationInfo(
     Info->AdditionalDataHeaderAlignment = 1;
     Info->AdditionalDataAlignment = 1;
     Info->Layout = D3D12DDI_TL_ROW_MAJOR;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    if (State.Tiled && !State.Tiled->Buffer)
+      Info->ResourceDataSize = State.Tiled->TileCount * TileBytes;
+    Info->Layout = reportedLayout(State.Desc);
+#endif
   };
   if (!Info || !queryResource(Owner, Resource.pDrvPrivate, Fill))
     reportError(Owner, E_INVALIDARG);
@@ -2264,9 +2942,11 @@ D3DKMT_HANDLE APIENTRY checkAllocationHandle(D3D12DDI_HDEVICE Device,
                                              D3D10DDI_HRESOURCE Resource) {
   auto *Owner = deviceState(Device);
   D3DKMT_HANDLE Handle = 0;
-  if (!queryResource(
-          Owner, Resource.pDrvPrivate,
-          [&](const ResourceState &State) { Handle = State.Heap->Allocation; }))
+  if (!queryResource(Owner, Resource.pDrvPrivate,
+                     [&](const ResourceState &State) {
+                       if (auto *Heap = ownerHeap(State))
+                         Handle = Heap->Allocation;
+                     }))
     reportError(Owner, E_INVALIDARG);
   return Handle;
 }
@@ -2283,6 +2963,19 @@ void APIENTRY checkSubresourceInfo(D3D12DDI_HDEVICE Device,
   HRESULT Result = Access.subresource(Resource, Subresource, *Info);
   if (FAILED(Result))
     reportError(deviceState(Device), Result);
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  // CPU access to a 64KB texture addresses its tiles: each subresource
+  // starts on a tile, and the strides step over rows and slices of tiles.
+  else if (auto *Owner = deviceState(Device)) {
+    const auto *Entry = findResource(*Owner, Resource.pDrvPrivate);
+    if (Entry && Entry->Tiled && !Entry->Tiled->Buffer) {
+      const auto &S = Entry->Tiled->Subresources[Subresource];
+      Info->Offset = S.FirstTile * TileBytes;
+      Info->RowStride = UINT64(S.TilesX) * TileBytes;
+      Info->DepthStride = UINT64(S.TilesY) * Info->RowStride;
+    }
+  }
+#endif
 }
 
 void APIENTRY getDebugAllocationInfo(
@@ -2479,15 +3172,30 @@ WarpExecutionBatch::WarpExecutionBatch(WarpDeviceState *Owner, bool CopyQueue)
     if (Owner->ResourceExecutionSerial.compare_exchange_weak(Previous,
                                                              Previous + 1)) {
       Serial = Previous + 1;
-      return;
+      break;
     }
   }
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  // Batches gather tiled storage on entry and scatter it on exit, serialized
+  // across queues while any tiled resource lives.
+  if (Owner->LiveTiled.load()) {
+    AcquireSRWLockExclusive(&Owner->TiledLock);
+    TiledHeld = true;
+    AcquireSRWLockShared(&Owner->ResourceLock);
+    synchronizeAllTiled(*Owner, false, true);
+    ReleaseSRWLockShared(&Owner->ResourceLock);
+  }
+#endif
 }
 
 WarpExecutionBatch::~WarpExecutionBatch() {
   if (!Serial)
     return;
   AcquireSRWLockShared(&Owner->ResourceLock);
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (TiledHeld)
+    synchronizeAllTiled(*Owner, true, false);
+#endif
   for (auto *Resource = static_cast<ResourceState *>(Owner->ResourceList);
        Resource; Resource = Resource->Next) {
     AcquireSRWLockExclusive(&Resource->TransitionLock);
@@ -2510,6 +3218,10 @@ WarpExecutionBatch::~WarpExecutionBatch() {
     ReleaseSRWLockExclusive(&Resource->TransitionLock);
   }
   ReleaseSRWLockShared(&Owner->ResourceLock);
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (TiledHeld)
+    ReleaseSRWLockExclusive(&Owner->TiledLock);
+#endif
 }
 
 WarpBufferAccess::WarpBufferAccess(WarpDeviceState *Owner,
@@ -2859,8 +3571,10 @@ HRESULT WarpBufferAccess::imageView(
        MipCount > FeMeWarpMaxImageMipLevels - FirstMip) ||
       !LayerCount || FirstLayer > 2048 || LayerCount > 2048 - FirstLayer)
     return E_INVALIDARG;
-  if (Clamp != 0)
-    return E_NOTIMPL;
+  if (!std::isfinite(Clamp) || Clamp < 0)
+    return E_INVALIDARG;
+  // ResourceMinLODClamp counts resource mips; sampling counts view mips.
+  Image.MinLODClamp = std::max(0.0f, Clamp - float(FirstMip));
   Image.Format = View.Format;
   Image.Shader4ComponentMapping = View.Shader4ComponentMapping;
   if (!View.hDrvResource.pDrvPrivate)
@@ -3056,6 +3770,306 @@ HRESULT WarpBufferAccess::address(UINT64 Address, void *&Data, UINT64 &Size,
   return E_INVALIDARG;
 }
 
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+void WarpBufferAccess::synchronizeTiled() {
+  if (Owner && Batch && Batch->TiledHeld)
+    synchronizeAllTiled(*Owner, true, true);
+}
+
+HRESULT
+WarpBufferAccess::copyTiles(D3D12DDI_HRESOURCE Resource,
+                            const D3D12DDI_TILED_RESOURCE_COORDINATE &Start,
+                            const D3D12DDI_TILE_REGION_SIZE &Size,
+                            D3D12DDI_HRESOURCE Buffer, UINT64 Offset,
+                            UINT Flags) {
+  if (!Owner || !Batch || !Batch->TiledHeld)
+    return E_INVALIDARG;
+  const auto *Tiled = findResource(*Owner, Resource.pDrvPrivate);
+  if (!Tiled || !Tiled->Tiled)
+    return E_INVALIDARG;
+  const bool ToTiles =
+      Flags & D3D12DDI_TILE_COPY_FLAG_LINEAR_BUFFER_TO_SWIZZLED_TILED_RESOURCE;
+  const bool ToBuffer =
+      Flags & D3D12DDI_TILE_COPY_FLAG_SWIZZLED_TILED_RESOURCE_TO_LINEAR_BUFFER;
+  if (ToTiles == ToBuffer)
+    return E_INVALIDARG;
+  UINT64 Count = 0;
+  HRESULT Result =
+      walkRegion(*Tiled->Tiled, Start, &Size, [&](UINT64) { ++Count; });
+  if (FAILED(Result))
+    return Result;
+  if (Count > std::numeric_limits<UINT64>::max() / TileBytes)
+    return E_INVALIDARG;
+  void *Data = nullptr;
+  Result = range(Buffer, Offset, Count * TileBytes, Data);
+  if (FAILED(Result) || !Count)
+    return Result;
+  // Tile memory and the buffer exchange whole tiles in their stored layout.
+  synchronizeTiled();
+  auto *Linear = static_cast<unsigned char *>(Data);
+  walkRegion(*Tiled->Tiled, Start, &Size, [&](UINT64 Index) {
+    unsigned char *Tile = tileMemory(Tiled->Tiled->Tiles[Index]);
+    if (ToBuffer) {
+      if (Tile)
+        std::memmove(Linear, Tile, TileBytes);
+      else
+        std::memset(Linear, 0, TileBytes);
+    } else if (Tile)
+      std::memmove(Tile, Linear, TileBytes);
+    Linear += TileBytes;
+  });
+  // Reload every shadow; a tiled destination buffer's shadow flushes first.
+  synchronizeTiled();
+  return S_OK;
+}
+
+HRESULT validateWarpTileCopy(WarpDeviceState *Owner,
+                             D3D12DDI_HRESOURCE Resource,
+                             const D3D12DDI_TILED_RESOURCE_COORDINATE &Start,
+                             const D3D12DDI_TILE_REGION_SIZE &Size,
+                             D3D12DDI_HRESOURCE Buffer, UINT64 Offset,
+                             UINT Flags) {
+  if (!Owner)
+    return E_INVALIDARG;
+  const bool ToTiles =
+      Flags & D3D12DDI_TILE_COPY_FLAG_LINEAR_BUFFER_TO_SWIZZLED_TILED_RESOURCE;
+  const bool ToBuffer =
+      Flags & D3D12DDI_TILE_COPY_FLAG_SWIZZLED_TILED_RESOURCE_TO_LINEAR_BUFFER;
+  if (ToTiles == ToBuffer)
+    return E_INVALIDARG;
+  UINT64 Count = 0;
+  HRESULT Result = E_INVALIDARG;
+  AcquireSRWLockShared(&Owner->ResourceLock);
+  if (const auto *Tiled = findResource(*Owner, Resource.pDrvPrivate);
+      Tiled && Tiled->Tiled)
+    Result = walkRegion(*Tiled->Tiled, Start, &Size, [&](UINT64) { ++Count; });
+  ReleaseSRWLockShared(&Owner->ResourceLock);
+  if (FAILED(Result) || !Count)
+    return Result;
+  if (Count > std::numeric_limits<UINT64>::max() / TileBytes)
+    return E_INVALIDARG;
+  void *Data = nullptr;
+  return getWarpBufferRange(Owner, Buffer, Offset, Count * TileBytes, Data);
+}
+namespace {
+/// The reserved resource a queue tile-mapping operation names.
+TiledState *reservedTiles(WarpDeviceState &Owner, D3D12DDI_HRESOURCE Resource) {
+  auto *State = findResource(Owner, Resource.pDrvPrivate);
+  return State && State->Tiled && State->Tiled->Reserved ? State->Tiled.get()
+                                                         : nullptr;
+}
+
+HeapState *tileHeap(const PageableAccess &Access, D3D12DDI_HHEAP Heap) {
+  if (!Heap.pDrvPrivate || !Access.contains(Heap.pDrvPrivate, D3D12DDI_HT_HEAP))
+    return nullptr;
+  auto *State = static_cast<HeapState *>(Heap.pDrvPrivate);
+  return State->Locked && State->Memory ? State : nullptr;
+}
+} // namespace
+
+HRESULT createWarpTileMappingUpdate(
+    WarpDeviceState *Owner, D3D12DDI_HRESOURCE Resource, UINT RegionCount,
+    const D3D12DDI_TILED_RESOURCE_COORDINATE *Coordinates,
+    const D3D12DDI_TILE_REGION_SIZE *Sizes, D3D12DDI_HHEAP Heap,
+    UINT RangeCount, const D3D12DDI_TILE_RANGE_FLAGS *RangeFlags,
+    const UINT *HeapOffsets, const UINT *RangeCounts,
+    std::unique_ptr<WarpTileMappingOp> &Op) {
+  if (!Owner || (RegionCount && !Coordinates))
+    return E_INVALIDARG;
+  PageableAccess Access(Owner);
+  AcquireSRWLockShared(&Owner->ResourceLock);
+  struct Unlock {
+    SRWLOCK *Lock;
+    ~Unlock() { ReleaseSRWLockShared(Lock); }
+  } Guard{&Owner->ResourceLock};
+  auto *Tiled = reservedTiles(*Owner, Resource);
+  if (!Tiled)
+    return E_INVALIDARG;
+  UINT64 Tiles = 0;
+  for (UINT I = 0; I < RegionCount; ++I) {
+    HRESULT Result =
+        walkRegion(*Tiled, Coordinates[I], Sizes ? &Sizes[I] : nullptr,
+                   [&](UINT64) { ++Tiles; });
+    if (FAILED(Result))
+      return Result;
+  }
+  if (!RangeCounts && RangeCount > 1)
+    return E_INVALIDARG;
+  HeapState *Storage = tileHeap(Access, Heap);
+  for (UINT I = 0; I < RangeCount; ++I) {
+    UINT Flags = RangeFlags ? RangeFlags[I] : D3D12DDI_TILE_RANGE_FLAG_NONE;
+    UINT64 Count = RangeCounts ? RangeCounts[I] : Tiles;
+    UINT64 First = HeapOffsets ? HeapOffsets[I] : 0;
+    if (Flags &
+        ~UINT(D3D12DDI_TILE_RANGE_FLAG_NULL | D3D12DDI_TILE_RANGE_FLAG_SKIP |
+              D3D12DDI_TILE_RANGE_FLAG_REUSE_SINGLE_TILE))
+      return E_INVALIDARG;
+    if (Flags & (D3D12DDI_TILE_RANGE_FLAG_NULL | D3D12DDI_TILE_RANGE_FLAG_SKIP))
+      continue;
+    UINT64 Span = (Flags & D3D12DDI_TILE_RANGE_FLAG_REUSE_SINGLE_TILE)
+                      ? (Count ? 1 : 0)
+                      : Count;
+    if (Span && (!Storage || First + Span > Storage->ByteSize / TileBytes))
+      return E_INVALIDARG;
+  }
+  UINT64 Bytes = sizeof(WarpTileMappingOp) +
+                 UINT64(RegionCount) * (sizeof(*Coordinates) + sizeof(*Sizes)) +
+                 UINT64(RangeCount) * 3 * sizeof(UINT);
+  auto Next =
+      std::unique_ptr<WarpTileMappingOp>(new (std::nothrow) WarpTileMappingOp);
+  if (!Next)
+    return E_OUTOFMEMORY;
+  HRESULT Result = Next->Charge.reserve(Bytes);
+  if (FAILED(Result))
+    return Result;
+  Next->Coordinates.reset(new (std::nothrow)
+                              D3D12DDI_TILED_RESOURCE_COORDINATE[RegionCount]);
+  if (Sizes)
+    Next->Sizes.reset(new (std::nothrow)
+                          D3D12DDI_TILE_REGION_SIZE[RegionCount]);
+  Next->Ranges.reset(new (std::nothrow) UINT[UINT64(RangeCount) * 3]);
+  if (!Next->Coordinates || (Sizes && !Next->Sizes) || !Next->Ranges)
+    return E_OUTOFMEMORY;
+  std::copy_n(Coordinates, RegionCount, Next->Coordinates.get());
+  if (Sizes)
+    std::copy_n(Sizes, RegionCount, Next->Sizes.get());
+  for (UINT I = 0; I < RangeCount; ++I) {
+    Next->Ranges[I * 3] = RangeFlags ? RangeFlags[I] : 0;
+    Next->Ranges[I * 3 + 1] = HeapOffsets ? HeapOffsets[I] : 0;
+    Next->Ranges[I * 3 + 2] =
+        RangeCounts ? RangeCounts[I]
+                    : static_cast<UINT>(std::min<UINT64>(
+                          Tiles, std::numeric_limits<UINT>::max()));
+  }
+  Next->Resource = Resource;
+  Next->Heap = Heap;
+  Next->RegionCount = RegionCount;
+  Next->RangeCount = RangeCount;
+  Next->TileCount = Tiles;
+  Next->HasSizes = Sizes != nullptr;
+  Op = std::move(Next);
+  return S_OK;
+}
+
+HRESULT createWarpTileMappingCopy(
+    WarpDeviceState *Owner, D3D12DDI_HRESOURCE Destination,
+    const D3D12DDI_TILED_RESOURCE_COORDINATE &DestinationStart,
+    D3D12DDI_HRESOURCE Source,
+    const D3D12DDI_TILED_RESOURCE_COORDINATE &SourceStart,
+    const D3D12DDI_TILE_REGION_SIZE &Size,
+    std::unique_ptr<WarpTileMappingOp> &Op) {
+  if (!Owner)
+    return E_INVALIDARG;
+  AcquireSRWLockShared(&Owner->ResourceLock);
+  struct Unlock {
+    SRWLOCK *Lock;
+    ~Unlock() { ReleaseSRWLockShared(Lock); }
+  } Guard{&Owner->ResourceLock};
+  auto *To = reservedTiles(*Owner, Destination);
+  auto *From = reservedTiles(*Owner, Source);
+  if (!To || !From)
+    return E_INVALIDARG;
+  UINT64 Tiles = 0, SourceTiles = 0;
+  HRESULT Result =
+      walkRegion(*To, DestinationStart, &Size, [&](UINT64) { ++Tiles; });
+  if (SUCCEEDED(Result))
+    Result =
+        walkRegion(*From, SourceStart, &Size, [&](UINT64) { ++SourceTiles; });
+  if (FAILED(Result))
+    return Result;
+  if (Tiles != SourceTiles)
+    return E_INVALIDARG;
+  auto Next =
+      std::unique_ptr<WarpTileMappingOp>(new (std::nothrow) WarpTileMappingOp);
+  if (!Next)
+    return E_OUTOFMEMORY;
+  Result = Next->Charge.reserve(sizeof(WarpTileMappingOp) +
+                                2 * sizeof(DestinationStart) + sizeof(Size) +
+                                Tiles * sizeof(std::pair<void *, UINT64>));
+  if (FAILED(Result))
+    return Result;
+  Next->Coordinates.reset(new (std::nothrow)
+                              D3D12DDI_TILED_RESOURCE_COORDINATE[2]);
+  Next->Sizes.reset(new (std::nothrow) D3D12DDI_TILE_REGION_SIZE[1]);
+  if (Tiles)
+    Next->Scratch.reset(new (std::nothrow) std::pair<void *, UINT64>[Tiles]);
+  if (!Next->Coordinates || !Next->Sizes || (Tiles && !Next->Scratch))
+    return E_OUTOFMEMORY;
+  Next->Coordinates[0] = DestinationStart;
+  Next->Coordinates[1] = SourceStart;
+  Next->Sizes[0] = Size;
+  Next->Copy = true;
+  Next->Resource = Destination;
+  Next->Source = Source;
+  Next->RegionCount = 1;
+  Next->TileCount = Tiles;
+  Next->HasSizes = true;
+  Op = std::move(Next);
+  return S_OK;
+}
+
+HRESULT applyWarpTileMapping(WarpDeviceState *Owner, WarpExecutionBatch &Batch,
+                             WarpTileMappingOp &Op) {
+  if (!Owner || Batch.Owner != Owner)
+    return E_INVALIDARG;
+  if (FAILED(Batch.status()))
+    return Batch.status();
+  PageableAccess Access(Owner);
+  WarpBufferAccess Resources(Owner, &Batch);
+  // Without the tiled lock no tiled resource remains to update.
+  TiledState *To =
+      Batch.TiledHeld ? reservedTiles(*Owner, Op.Resource) : nullptr;
+  if (!To)
+    return S_OK;
+  if (Op.Copy) {
+    TiledState *From = reservedTiles(*Owner, Op.Source);
+    if (!From)
+      return S_OK;
+    UINT64 I = 0;
+    walkRegion(*From, Op.Coordinates[1], &Op.Sizes[0], [&](UINT64 Index) {
+      if (I < Op.TileCount)
+        Op.Scratch[I++] = {From->Tiles[Index].Heap, From->Tiles[Index].Offset};
+    });
+    I = 0;
+    walkRegion(*To, Op.Coordinates[0], &Op.Sizes[0], [&](UINT64 Index) {
+      if (I < Op.TileCount) {
+        To->Tiles[Index] = {static_cast<HeapState *>(Op.Scratch[I].first),
+                            Op.Scratch[I].second};
+        ++I;
+      }
+    });
+    return S_OK;
+  }
+  HeapState *Storage = tileHeap(Access, Op.Heap);
+  UINT Range = 0;
+  UINT64 Within = 0;
+  for (UINT Region = 0; Region < Op.RegionCount; ++Region)
+    walkRegion(
+        *To, Op.Coordinates[Region], Op.HasSizes ? &Op.Sizes[Region] : nullptr,
+        [&](UINT64 Index) {
+          while (Range < Op.RangeCount && Within >= Op.Ranges[Range * 3 + 2]) {
+            ++Range;
+            Within = 0;
+          }
+          if (Range >= Op.RangeCount)
+            return;
+          UINT Flags = Op.Ranges[Range * 3];
+          UINT64 First = Op.Ranges[Range * 3 + 1];
+          if (Flags & D3D12DDI_TILE_RANGE_FLAG_NULL)
+            To->Tiles[Index] = {};
+          else if (!(Flags & D3D12DDI_TILE_RANGE_FLAG_SKIP)) {
+            UINT64 Tile = (Flags & D3D12DDI_TILE_RANGE_FLAG_REUSE_SINGLE_TILE)
+                              ? First
+                              : First + Within;
+            To->Tiles[Index] =
+                Storage ? TileRef{Storage, Tile * TileBytes} : TileRef{};
+          }
+          ++Within;
+        });
+  return S_OK;
+}
+#endif
+
 HRESULT getWarpBufferRange(WarpDeviceState *Owner, D3D12DDI_HRESOURCE Resource,
                            UINT64 Offset, UINT64 Size, void *&Data,
                            bool UnorderedAccess) {
@@ -3234,8 +4248,28 @@ void APIENTRY checkAllocationInfo0003(
   checkAllocationInfo(Device, Args, Flags, Alignment, VisibleNodeMask, Info);
 }
 
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+// Like stock, every mip owns whole tiles, so no mips are packed.
+static void APIENTRY getMipPacking(D3D12DDI_HDEVICE Device,
+                                   D3D12DDI_HRESOURCE Resource,
+                                   UINT *PackedMips, UINT *PackedTiles) {
+  auto *Owner = deviceState(Device);
+  if (!PackedMips || !PackedTiles ||
+      !queryResource(Owner, Resource.pDrvPrivate,
+                     [](const ResourceState &) {})) {
+    reportError(Owner, E_INVALIDARG);
+    return;
+  }
+  *PackedMips = 0;
+  *PackedTiles = 0;
+}
+#endif
+
 template <typename Funcs> void populateCommonHeapDDIs(Funcs &Table) {
   Table.pfnDestroyHeapAndResource = destroyHeapAndResource;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  Table.pfnGetMipPacking = getMipPacking;
+#endif
   Table.pfnCalcPrivateOpenedHeapAndResourceSizes = calcPrivateOpenedSizes;
   Table.pfnOpenHeapAndResource = openHeapAndResource;
   Table.pfnMapHeap = mapHeap;
