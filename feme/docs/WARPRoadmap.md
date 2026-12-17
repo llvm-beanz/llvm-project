@@ -5256,7 +5256,7 @@ Scoping rules applied:
 | Id | Item (stock WARP evidence) | FeMe status |
 |---|---|---|
 | a1 | Root signature 1.0 and 1.1 creation, all parameter types (tables, 32-bit constants, root CBV/SRV/UAV), register spaces, compute `ALL` visibility (DeviceFunctions.cpp:6394-6413; misc.cpp:1360-1488) | Covered (W2(a) boundary row) |
-| a2 | Root signature 1.2: static-sampler `NON_NORMALIZED_COORDINATES` flag and `OPAQUE_BLACK_UINT`/`OPAQUE_WHITE_UINT` border colors (misc.cpp:1162-1218) | **Deferred: W4 (row A12).** Root signature 1.2 is reachable since the W4 DDI migration ([W4 DDI migration](#w4-ddi-migration)): `os-routed-warp-compiler-{owned,reference}-graphics-ddi-caps` serializes and creates a 1.2 root signature with a `STATIC_SAMPLER_DESC1` on both drivers. The `NON_NORMALIZED_COORDINATES` flag and the UINT border colors are still refused with E_NOTIMPL at creation, without device removal, until W4 row A12 implements them |
+| a2 | Root signature 1.2: static-sampler `NON_NORMALIZED_COORDINATES` flag and `OPAQUE_BLACK_UINT`/`OPAQUE_WHITE_UINT` border colors (misc.cpp:1162-1218) | **Covered by W4 row A12 (slice 7).** Originally deferred: Root signature 1.2 is reachable since the W4 DDI migration ([W4 DDI migration](#w4-ddi-migration)): `os-routed-warp-compiler-{owned,reference}-graphics-ddi-caps` serializes and creates a 1.2 root signature with a `STATIC_SAMPLER_DESC1` on both drivers. The `NON_NORMALIZED_COORDINATES` flag and the UINT border colors are still refused with E_NOTIMPL at creation, without device removal, until W4 row A12 implements them |
 | a3 | Range flags `DESCRIPTORS_VOLATILE`, `DATA_VOLATILE`, `DATA_STATIC`, `DATA_STATIC_WHILE_SET_AT_EXECUTE`, `DESCRIPTORS_STATIC_KEEPING_BUFFER_BOUNDS_CHECKS` and root-descriptor data flags, 1.0 volatile defaults (misc.cpp:1224-1249, 1401-1480) | Covered: `os-routed-warp-compiler-{owned,reference}-range-flags` run 78 cases: 1.0 defaults, NONE, DESCRIPTORS_VOLATILE, each DATA_* flag, DESCRIPTORS_VOLATILE with DATA_VOLATILE or DATA_STATIC_WHILE_SET_AT_EXECUTE, and KEEPING_BUFFER_BOUNDS_CHECKS alone or with each DATA_* flag, against CBV, buffer SRV, texture SRV, buffer UAV and texture UAV tables; NONE/DESCRIPTORS_VOLATILE/1.0 sampler tables; and 1.0/NONE/each data flag on root CBV/SRV/UAV. Volatile descriptors and non-static data are written after Close and read at execution; DATA_STATIC data is written before recording; out-of-bounds buffer and texture reads return 0 and OOB UAV writes drop for every flag set, as stock WARP never specializes on the flags. 26 illegal sets (sampler DATA_* or bounds flags, DESCRIPTORS_VOLATILE with DATA_STATIC or bounds, two data flags) are rejected without device removal |
 | a4 | Unbounded ranges pass `NumDescriptors` through unchanged (misc.cpp:1401-1417) | Covered (public tier3 unbounded tables) |
 | a5 | Static samplers: filter, comparison, address U/V/W, LOD bias/min/max, max anisotropy, transparent/opaque border colors (misc.cpp:1158-1207) | Covered (`sampler_scope`, `native_comparison_sampler_scope`, `native_anisotropic_sampler_scope`, mirrored scopes, profile242); the option-2 filter-mode exception remains |
@@ -6173,7 +6173,8 @@ It was then either matched exactly by an owned test with a
   - Cross-driver MS sharing goes to W4. W2 row c11 measured only
     single-sample stock export layouts, so FeMe keeps refusing stock MS
     exports without device removal. Stock importing FeMe MS exports is
-    unmeasured.
+    unmeasured. (W4 slice 7 implements it in both directions; see
+    [W4 binding and misc caps](#w4-binding-and-misc-caps).)
   - InnerCoverage (op 92) belongs to conservative rasterization and goes
     to W4 with C10.
   - `ForcedSampleCount` 16 needs feature level 11_1 and goes to W7.
@@ -6730,8 +6731,9 @@ source only guided where to look.
   the private allocation flags, with 3 for its 64KB tiles and 6 for the
   standard swizzle. FeMe exports single-sample 64KB textures the same
   way. It opens such allocations, from either driver, as committed tiled
-  textures over the opened heap. Multisample 64KB shares are refused, as
-  for other stock multisample exports. `rgba8-64kb-undefined` and
+  textures over the opened heap. Multisample 64KB shares were refused
+  here; slice 7 implements them with stock's multisample layout (see
+  [W4 binding and misc caps](#w4-binding-and-misc-caps)). `rgba8-64kb-undefined` and
   `rgba8-64kb-standard` run in all four process routes. A process that
   imports the undefined swizzle sees the runtime make four extra layout
   cap queries, and the probe expects them. Reserved resources may map
@@ -6753,7 +6755,7 @@ source only guided where to look.
   skips them.
 - Placed multisample textures with an UNKNOWN layout keep FeMe's own
   byte layout, which differs from stock's. Only reserved MSAA layouts
-  are visible through aliasing and compared.
+  are visible through aliasing and compared. (Fixed in slice 7.)
 - Zero-element null buffer views are still rejected (pre-existing).
 
 **Deliberate breaks** (each failed as expected and was reverted):
@@ -7040,6 +7042,143 @@ against stock). The probe does not check MinMip decodes to buffers, float
 clears, wrap in a grid that is not a power of two, or array views with a
 nonzero `FirstArraySlice`.
 
+### W4 binding and misc caps
+
+W4 slice 7 closes rows A8 to A13 and the remaining group-G rows (G7 and
+G9) of the
+[W4 finite acceptance list](#w4-finite-acceptance-list-from-stock-warp),
+and the leftovers of [W4 tiled resources](#w4-tiled-resources). Each item
+has an owned and a reference probe twin with an analytic oracle, and the
+reference twin passes against the installed stock WARP.
+
+**Runtime-reported features (A8 to A13).** The runtime reports these
+options for every DDI 0110 driver, so FeMe must implement them:
+
+- **A8.** The WARP compiler bridge ABI moves to v40. Pipelines carry
+  separate back-face stencil read and write masks, and draws carry the
+  back-face reference from `OMSetFrontAndBackStencilRef`
+  (`-graphics-stencil-faces`).
+- **A9.** The UMD accepts `TRIANGLEFAN`, and the executor's fan
+  topology restarts at cut indices with v[i+1] as the provoking vertex.
+  Input-assembler statistics count each fan triangle of a cut-free run.
+  Stock draws stray geometry for an indexed fan restarted by a cut index,
+  so that case is left out (`-graphics-triangle-fan`).
+- **A10.** `RSSetDepthBias` and `IASetIndexBufferStripCutValue` work in
+  direct lists and bundles. Measured on stock: the PSO and the dynamic
+  setter are last-writer-wins, even for a PSO without the dynamic flags,
+  and D24 bias scales by 2^-24 even for a bias of +-1
+  (`-graphics-dynamic-state`).
+- **A11.** `QUADRILATERAL_NARROW` lines are 1-pixel-wide quads that do
+  not extend past their endpoints, and DepthBias is a float
+  (`-graphics-narrow-lines`).
+- **A12.** Static samplers and sampler descriptors accept
+  `NON_NORMALIZED_COORDINATES` and `UINT_BORDER_COLOR`, and the
+  `OPAQUE_BLACK_UINT` and `OPAQUE_WHITE_UINT` static borders (white is
+  1,1,1,1 on stock). The CPU runtime gains
+  `FEME_SAMPLER_INTEGER_BORDER_COLOR`. The runtime refuses sampler flags
+  below shader model 6.7 even though it reports the option, so at FeMe's
+  6.5 the owned twin checks that clean refusal and the native executor
+  tests cover the sampling (`-graphics-sampler-flags`).
+- **A13.** With mismatched output dimensions FeMe draws only within the
+  extent every bound render and depth target shares. Point sampling
+  selects floor(float(u * W)), and anisotropic min/mag with a point mip
+  filter (0x54) is accepted and rounds to the nearest mip
+  (`-graphics-guarantees`).
+
+**Group G.** G1 to G6, G8 and G10 were already settled (GPU VA bits,
+binding tier, typed UAV loads, casting of fully typed formats and so
+on). The two gaps close:
+
+- **G7.** FeMe reports `RelaxedFormatCastingSupported` 1, as stock does,
+  and keeps the 0109 castable-format list. Views, render targets and
+  depth targets may use any castable format, and block-compressed
+  resources accept uncompressed UAV and RTV views with block-scaled
+  extents. The runtime only reports relaxed casting together with
+  enhanced barriers (W6), so the owned twin of
+  `-graphics-castable-formats` checks the clean refusal. The reference
+  twin covers stock's BC1 block writes and castable render targets for
+  when W6 lands.
+- **G9 and multisample 64KB shares.** Stock stores multisample textures
+  in 2x2 quads: element (x, y, layer, s) is at
+  `layer*Slice + (((y>>1)*QW + (x>>1))*4S + 4s + 2(y&1) + (x&1))*E`,
+  where QW and QH are the quad counts and Slice is
+  align16(QW*QH*4*S*E). Its shared multisample exports record storage
+  layout 2 in bits 12-15 of the private flags, with the quad row pitch
+  and SR|UAV|RT/DS bind flags. This holds for both the UNKNOWN and the
+  64KB_UNDEFINED layouts.
+  - Committed and placed multisample textures now keep this layout in
+    their backing store. FeMe's linear shadow is gathered and scattered
+    through the tiled-state machinery.
+  - The DDI does not tell the driver that a committed resource will be
+    shared, so every committed multisample texture pays that shadow
+    synchronization.
+  - FeMe exports stock's private info and opens layout-2 shares from
+    either driver, including 64KB_UNDEFINED and arrays.
+  - Heap backing buffers now accept the 4MB multisample placement
+    alignment, which previously removed the device.
+  - `-graphics-msaa-share-to-owned` and `-to-reference` cover all four
+    process routes: rgba32f at 2x to 16x, rgba8, r32f, r8, 64KB and a
+    two-slice array, each against a sample-count oracle.
+  - As on stock, an import failure other than out-of-memory removes the
+    device.
+
+**Tiled leftovers.**
+
+- Stock decodes the MinMip and MipRegionUsed feedback maps into reserved
+  R8_UINT textures. FeMe now writes the decode into the reserved
+  texture's shadow (`-graphics-feedback-tiled`).
+- Placed multisample textures use stock's quad layout, and
+  `-graphics-tiled-msaa` reads it through an aliased buffer for every
+  format, sample count and layout.
+- **Decision: per-texel residency stays remaining work.**
+  `CheckAccessFullyMapped` and the status out-parameters still report
+  fully mapped. Matching stock needs:
+  - the image and buffer descriptors to carry a live tile-residency map
+    that follows `UpdateTileMappings` and `CopyTileMappings` on every
+    queue;
+  - every inlined sample, gather and load helper in the CPU runtime to
+    accumulate a status over its exact footprint (bilinear and
+    anisotropic taps and both mips), with stock's footprint rules;
+  - DXIL raising to replace the constant status with value-plus-status
+    intrinsics.
+
+  That spans the runtime ABI, the compiler and the UMD, and is larger
+  than this slice. The tiled-shader probe still records status only for
+  fully mapped accesses.
+
+**Deliberate breaks** (each failed as expected and was reverted):
+
+- using the front reference for back faces, ignoring the dynamic bias,
+  and drawing narrow lines 1.4 pixels wide each failed their owned
+  twins;
+- ignoring the UINT-border flag in `prepareSampler` failed the native
+  sampler test;
+- the first target's extent failed `-graphics-guarantees`, and the old
+  filter mask failed `--dxil-samplers`;
+- treating reserved buffers as quad-only (an accidental break found
+  during development, not a planned one) failed `tiled-shader`,
+  `tiled-mappings` and `tiled-copy-tiles`;
+- leaving committed multisample textures without the quad shadow failed
+  `-graphics-msaa-share-to-reference` on the owned driver.
+
+Results: `check-feme` 4643 passed, 0 failed; the native warp-compiler
+lit suite 25/25; the package filter
+`admission|quota|dispatch|graphics|caps|reserved|64kb|mesh|feedback`
+235/235 (217 plus the 18 new twins), and the wider filter that adds
+`msaa|multisample|resolve|tiled|share|sample|video` passes with no
+failures; `feme-warp-table-tests` and all six `feme-warp-heap-tests`
+modes pass. The full package lit passes 11289 of 11294 tests. The only
+failures are the three known shim-link failures (private-ordinal,
+public-exports and reference forwarding) and the two known stride-2048
+record-counter timeouts.
+
+Remaining work:
+
+- per-texel residency feedback (above);
+- zero-element null buffer views;
+- executing A12 sampler flags once FeMe reports shader model 6.7;
+- G7 relaxed casting once enhanced barriers land (W6).
+
 ### W4 finite acceptance list (from stock WARP)
 
 **W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. Slice 2 ([W4 shader model 6.5](#w4-shader-model-65)) closes group B except the deferred B4, B9 and B10. Slice 3 ([W4 raster features](#w4-raster-features)) closes group C. Slice 4 ([W4 tiled resources](#w4-tiled-resources)) closes group D and A4. Slice 5 ([W4 mesh and amplification shaders](#w4-mesh-and-amplification-shaders)) closes group E except E7, which stock does not support. Slice 6 ([W4 sampler feedback](#w4-sampler-feedback)) closes group F. This
@@ -7231,12 +7370,12 @@ the runtime and stock.
 | A5 | 0096 extended-features table, type 27 (32 bytes) | Covered (slice 1). `FillDDITable` returns the 32-byte type-27 `D3D12DDI_EXTENDED_FEATURES_FUNCS_0096` table and refuses the 0020 type-8 request with E_NOTIMPL (`feme-warp-table-tests`) |
 | A6 | Every cap the runtime queries at 0110 (listed under the DDI findings): the 0089-sized `D3D12_OPTIONS` (Adapter.cpp:3702-3800), SHADER at 0084 (3268-3358), OPTIONS_0090 to _0110 (3377-3469), OPTIONS1_0103 (4130-4146), SM6_8_OPTIONS_0110 (4375) | Covered (slice 1). `getCaps` answers OPTIONS_0090, _0091, _0093, _0102, _0109, _0110, OPTIONS1_0103 and SM6_8_OPTIONS_0110 with FeMe's real values: zero for unimplemented features; 4000 sampler, 4000 static-sampler and 1,000,000 view descriptors (W2 a7); `SupportedSampleCountsWithNoOutputs` 1; `ExecuteIndirectTier` 1.0 (E4). Like stock, OPTIONS_0098, OPTIONS_0101, mis-sized options and a mis-sized 3DPIPELINESUPPORT1 return E_UNEXPECTED. `os-routed-warp-compiler-{owned,reference}-graphics-ddi-caps` checks 32 public answers against each driver's expected value, requires for the owned driver that the runtime queried each option and FeMe answered it, creates the largest reported sampler heap and checks that one more is refused, and creates a root signature 1.2. `-graphics-caps` stays green (42 options, 118 formats). The runtime queries SM6_8_OPTIONS_0110 only from SM 6.8 drivers, so no public probe reaches it. The runtime reports nine OPTIONS14 to 19 fields for every 0110 driver, whatever the driver says; they become rows A8 to A13. Matching stock on the rest stays with E, F and G10 |
 | A7 | W1 to W3 behaviour unchanged at 0110 | Covered (slice 1). At 0110: `check-feme` 4641 passed, 0 failed; the native warp-compiler lit suite 24/24; the package filter `admission\|quota\|dispatch\|graphics` 126/126 with the new twins; the full package lit with only the three known shim-link failures; the W0 filter 11/11. The W0 probes' 0072 expectations changed deliberately ([W0 note](W0WindowsIntegrationProbe.md)) |
-| A8 | Independent front and back stencil reference and masks: IndependentFrontAndBackStencilRefMaskSupported (OPTIONS14) and OmSetFrontAndBackStencilRef | Gap. The runtime reports the option for every DDI 0110 driver, so both drivers answer 1. FeMe's executor keeps one reference and one mask pair: unequal references record E_NOTIMPL, and unequal back-face masks fail PSO creation with E_NOTIMPL, without device removal |
-| A9 | Triangle fans: TriangleFanSupported (OPTIONS15) | Gap. Reported by the runtime for every 0110 driver. Fan draws record E_NOTIMPL and fail Close; the executor has no fan topology |
-| A10 | Dynamic depth bias and index-buffer strip cut: DynamicDepthBiasSupported (OPTIONS16) and DynamicIndexBufferStripCutSupported (OPTIONS15) | Gap. Reported by the runtime for every 0110 driver. Pipeline creation refuses the dynamic flags with E_NOTIMPL, so RSSetDepthBias and IASetIndexBufferStripCutValue are correct no-ops (A3) |
-| A11 | Narrow quadrilateral lines and non-integral depth bias: NarrowQuadrilateralLinesSupported (OPTIONS19) | Gap. Reported by the runtime for every 0110 driver. PSO creation refuses the narrow line mode and a non-integral DepthBias with E_NOTIMPL |
-| A12 | Non-normalized-coordinate samplers and UINT border colors: NonNormalizedCoordinateSamplersSupported (OPTIONS17), sampler and static-sampler flags (W2 a2) | Gap. Reported by the runtime for every 0110 driver. Root signature 1.2 creation works; the sampler and static-sampler flags return E_NOTIMPL |
-| A13 | MismatchingOutputDimensionsSupported, PointSamplingAddressesNeverRoundUp and AnisoFilterWithPointMipSupported (OPTIONS19) | Gap. Reported by the runtime for every 0110 driver. FeMe has not yet verified these behavioural guarantees against stock |
+| A8 | Independent front and back stencil reference and masks: IndependentFrontAndBackStencilRefMaskSupported (OPTIONS14) and OmSetFrontAndBackStencilRef | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): separate front and back stencil references through `OMSetFrontAndBackStencilRef`, and separate back-face read and write masks from `DEPTH_STENCIL_DESC2`, match stock on D24S8 and D32S8X24 (`os-routed-warp-compiler-{owned,reference}-graphics-stencil-faces`) |
+| A9 | Triangle fans: TriangleFanSupported (OPTIONS15) | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): list and indexed triangle fans draw like stock, with v[i+1] as the provoking vertex and stock's input-assembler statistics (`-graphics-triangle-fan`). Stock draws stray geometry for an indexed fan restarted by a cut index, so the fixture has no cut |
+| A10 | Dynamic depth bias and index-buffer strip cut: DynamicDepthBiasSupported (OPTIONS16) and DynamicIndexBufferStripCutSupported (OPTIONS15) | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): `RSSetDepthBias` and `IASetIndexBufferStripCutValue`, including in bundles. As on stock, the PSO and the dynamic setter are last-writer-wins, even for a PSO without the dynamic flags (`-graphics-dynamic-state`) |
+| A11 | Narrow quadrilateral lines and non-integral depth bias: NarrowQuadrilateralLinesSupported (OPTIONS19) | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): `QUADRILATERAL_NARROW` lines rasterize a 1-pixel-wide quad with no extension past the endpoints, and DepthBias is a float, as on stock (`-graphics-narrow-lines`) |
+| A12 | Non-normalized-coordinate samplers and UINT border colors: NonNormalizedCoordinateSamplersSupported (OPTIONS17), sampler and static-sampler flags (W2 a2) | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): static samplers and sampler descriptors accept `NON_NORMALIZED_COORDINATES` and `UINT_BORDER_COLOR`, including the `OPAQUE_BLACK_UINT` and `OPAQUE_WHITE_UINT` static borders. The runtime refuses sampler flags below shader model 6.7, so the owned twin of `-graphics-sampler-flags` checks that clean refusal at FeMe's 6.5; the reference twin executes the cases, and the executor path is covered natively |
+| A13 | MismatchingOutputDimensionsSupported, PointSamplingAddressesNeverRoundUp and AnisoFilterWithPointMipSupported (OPTIONS19) | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): mismatched output dimensions draw only within the extent every bound output shares, point sampling selects floor(float(u * W)), and anisotropic min/mag with a point mip filter (0x54) is accepted and rounds to the nearest mip, all as on stock (`-graphics-guarantees`) |
 | B1 | `SHADER_MODELS` lists 6.1 to 6.5 (Adapter.cpp:4239-4267). The public `HighestShaderModel` is 6.8 | Covered (slice 2, [W4 shader model 6.5](#w4-shader-model-65)). FeMe lists 5.1 and 6.0 to 6.5 (`6_5_RELEASE_0071`); `-graphics-ddi-caps` expects public `HighestShaderModel` 6.5 against stock's 6.8. The SM 6.5 corpus aliases (`-graphics-pipeline-{corpus,bindings,topologies,cached-pso}-sm65`) pass on both drivers. 6.6 and later is W5/W6 |
 | B2 | SM 6.1: `ViewID` (op 138, warp10\JIT\ShaderInstructions.cpp:5529) and barycentrics, `AttributeAtVertex` (op 137, :5528) with SV_Barycentrics, `BarycentricsSupported` (Adapter.cpp:3746) | Covered (slice 2). `-graphics-pipeline-sm61-view-id` (view 0, with view instancing disabled; full view instancing is C4) and `-sm61-barycentrics` (list and strip, perspective and `noperspective`, `GetAttributeAtVertex` in stock's assembly order). FeMe reports `BarycentricsSupported` = 1 like stock |
 | B3 | SM 6.2: native 16-bit ops, `Native16BitOps` (Adapter.cpp:3280, 3311), and minimum precision 10 and 16 bit (3270) | Covered (slice 2). `-graphics-pipeline-sm62-native16`, `-sm62-min-precision` and `-sm62-denorm`. FeMe reports `Native16BitShaderOpsSupported` 1 and `MinPrecisionSupport` 3 like stock, computing minimum precision at 32 bits |
@@ -7256,7 +7395,7 @@ the runtime and stock.
 | D2 | Reserved resources: `CreateHeapAndResource` with no heap, tile pools as heaps, and the standard tile shapes from the texture-layout caps (Adapter.cpp:3018, 3085-3129) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): reserved buffers, 1D, 2D, arrays, mips, volumes and MSAA, with tiling, packed-mip info and allocation info equal to stock's (`tiled-resources`) |
 | D3 | `UpdateTileMappings` and `CopyTileMappings` on every queue type (CommandQueue.cpp:156-205) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): NULL, SKIP and REUSE_SINGLE_TILE ranges, box regions, aliasing, `CopyTileMappings` and heap lifetime (`tiled-mappings`) |
 | D4 | `CopyTiles` in both directions between a tiled resource and a linear buffer (CommandList.cpp:981-1000) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): both directions, boxes and null tiles; tiles copy verbatim like stock (`tiled-copy-tiles`) |
-| D5 | Null and unmapped tiles read as zero through a shared zero page (warp10\HW\shaderunit.cpp:1761; Libraries\PixelJIT10\be\ProcessorGPFunctions.cpp:1311, 1500); `CheckAccessFullyMapped` (warp10\JIT\ShaderInstructions.cpp:4836); writes to null tiles are discarded | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): null tiles read zero and discard writes in copies and shaders. Deviation: `CheckAccessFullyMapped` always reports fully mapped (`tiled-shader`) |
+| D5 | Null and unmapped tiles read as zero through a shared zero page (warp10\HW\shaderunit.cpp:1761; Libraries\PixelJIT10\be\ProcessorGPFunctions.cpp:1311, 1500); `CheckAccessFullyMapped` (warp10\JIT\ShaderInstructions.cpp:4836); writes to null tiles are discarded | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): null tiles read zero and discard writes in copies and shaders. Deviation: `CheckAccessFullyMapped` always reports fully mapped (`tiled-shader`); slice 7 records why per-texel residency stays remaining work ([W4 binding and misc caps](#w4-binding-and-misc-caps)) |
 | D6 | Standard 64KB swizzle (`StandardSwizzle64KBSupported` 1, Device.cpp:8772-9051), `Deterministic64KBUndefinedSwizzle` (Adapter.cpp:3748), and the TILED support bit on 86 formats | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): the standard swizzle for 1D, 2D and 3D at every element size, stock's deterministic undefined swizzle, `WriteToSubresource`/`ReadFromSubresource`, the TILED bit on stock's 86 formats, and 64KB shares in both directions (`tiled-layout`, `tiled-swizzle`) |
 | D7 | 64KB-aligned MSAA (`ReservedBufferPlacementSupported`, which is the public `MSAA64KBAlignedTextureSupported`, Adapter.cpp:3747) and MSAA reserved textures | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): `MSAA64KBAlignedTextureSupported` 1, 64KB-aligned MSAA allocation info, and reserved MSAA textures storing stock's layout (`tiled-msaa`) |
 | D8 | Volume tiled resources (tier 3) and `SRVOnlyTiledResourceTier3` (Adapter.cpp:3749) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): volume tiles and `SRVOnlyTiledResourceTier3` 1 (`tiled-resources`, `tiled-shader`) |
@@ -7279,9 +7418,9 @@ the runtime and stock.
 | G4 | Copy-queue timestamps (Adapter.cpp:3741) | Covered (W2 d4). Both drivers report 1 |
 | G5 | GPU virtual-address bits: the installed binary reports 32 per resource and 47 per process (Adapter.cpp:4226) | Covered for 32 per resource, which FeMe also reports. Stock does not support; FeMe matches for FL 12_2's 40 per resource. The newer source uses 40 on 64-bit builds (Libraries\PixelJIT10\public\PixelJit.h:2219) |
 | G6 | `TypedUAVLoadAdditionalFormats`, `CastingFullyTypedFormatSupported` and `UnalignedBlockTexturesSupported`, which FL 12_2 requires | Covered. Both drivers report 1 |
-| G7 | Relaxed format casting (`RelaxedFormatCastingSupported`, OPTIONS_0090, Adapter.cpp:3377-3388): castable-format lists through the 0109 resource descriptor | Gap. Reachable since slice 1: FeMe reports `RelaxedFormatCastingSupported` 0 (stock 1) and refuses castable-format lists with E_NOTIMPL |
+| G7 | Relaxed format casting (`RelaxedFormatCastingSupported`, OPTIONS_0090, Adapter.cpp:3377-3388): castable-format lists through the 0109 resource descriptor | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): FeMe reports `RelaxedFormatCastingSupported` 1, as stock does, and keeps the 0109 castable-format list. Views, render targets and depth targets may take any castable format, and block-compressed resources accept uncompressed UAV and RTV views with block-scaled extents. The runtime reports relaxed casting only alongside enhanced barriers (W6), so the owned twin of `-graphics-castable-formats` checks the clean refusal; the reference twin covers stock's BC1 block writes and castable render targets for when W6 lands |
 | G8 | `OutputMergerLogicOp` and `VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, which FL 12_2 requires | Covered (W3 A4, C9) |
-| G9 | Cross-driver MS sharing: stock MS exports open in FeMe and FeMe's open in stock | Gap (W3 C5). FeMe refuses stock MS exports today |
+| G9 | Cross-driver MS sharing: stock MS exports open in FeMe and FeMe's open in stock | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): committed and shared multisample textures use stock's 2x2-quad layout and stock's private export info (storage layout 2), and shares open in both directions, including 64KB_UNDEFINED and arrays (`-graphics-msaa-share-to-owned` and `-to-reference`, four process routes) |
 | G10 | Options reachable at 0110 that are not W4 features: enhanced barriers and the 0102 heap sizes, the other OPTIONS12 to 21 fields, `AlphaBlendFactorSupported`, R9G9B9E5 and A4B4G4R4, work graphs, `RecreateAtTier` | Deferred: W6/W7. Slice 1 (A6) answers each with FeMe's real value (`-graphics-ddi-caps`). `AlphaBlendFactorSupported` and A4B4G4R4 already pass (W3 A3, W2 b5). The 0102 heap sizes stay at 4000/4000/1,000,000 against stock's 2,097,152 (W2 a7, W7). R9G9B9E5 stays withheld by the runtime (W7). `RecreateAtTier` is 0 on both drivers. Matching stock on the rest is W6 (enhanced barriers, work graphs, SM 6.6+) or W7 (W4-D1) |
 | H1 | Feature-level reporting: the installed binary reports 12_1 through `3DPIPELINESUPPORT` (Adapter.cpp:4163-4183) and fails `3DPIPELINESUPPORT1` | Deferred: W7 (W4-D3). Stock does not support; FeMe matches for 12_2. The newer source reports 12_2 (Adapter.cpp:4190-4220) |
 | H2 | DXR 1.1 (`RaytracingTier` 1.1 in the installed binary; the source says 1.2, Adapter.cpp:3756) and `RayQuery` | Deferred: W5 |
