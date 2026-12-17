@@ -617,7 +617,9 @@ bool lowerMeshStageOps(Function &F, const WaveBodyEnv &WEnv) {
                 "unknown signature element");
         return false;
       }
-      if (Elt->SystemValue != SignatureSystemValue::DrawID) {
+      // D3D has no mesh DrawID, so the WARP runtime passes SV_ViewID there.
+      if (Elt->SystemValue != SignatureSystemValue::DrawID &&
+          Elt->SystemValue != SignatureSystemValue::ViewIndex) {
         F.getContext().emitError(
             CI, "feme-cpu-wrap-mesh-output: unsupported mesh stage input "
                 "system value");

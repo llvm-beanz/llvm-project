@@ -472,6 +472,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
   ../windows-adapter-probe/WarpGraphicsRasterFeaturesProbe.cpp
   ../windows-adapter-probe/WarpGraphicsTiledProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsMeshProbe.cpp
   ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
   ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
   ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
@@ -571,6 +572,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp
     ../windows-adapter-probe/WarpGraphicsRasterFeaturesProbe.cpp
     ../windows-adapter-probe/WarpGraphicsTiledProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsMeshProbe.cpp
     ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
     ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
     ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
@@ -1719,8 +1721,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_pipeline_sm60-int64-double_entries WideCS)
     set(graphics_pipeline_sm64-dot_entries HalfDotCS)
     set(graphics_pipeline_sm65-wave-match_entries WaveCS)
-    set(graphics_pipeline_sm65-refusals_entries MeshMS PayloadMS AmpAS RayQueryCS
-      BaryVS FeedbackPS RayLIB)
+    set(graphics_pipeline_sm65-refusals_entries RayQueryCS BaryVS FeedbackPS
+      RayLIB)
     foreach(sm_mode IN LISTS graphics_shader_model_modes)
       set(graphics_pipeline_${sm_mode}_source GraphicsShaderModel.hlsl)
       set(graphics_pipeline_${sm_mode}_model 6_5)
@@ -1749,6 +1751,27 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${tiled_mode}_source GraphicsTiled.hlsl)
       set(graphics_pipeline_${tiled_mode}_model 6_5)
     endforeach()
+    # The mesh modes check group E of the W4 acceptance list.
+    set(graphics_mesh_modes mesh-basic mesh-amplification mesh-attributes
+      mesh-indirect mesh-statistics mesh-limits mesh-library mesh-admission)
+    # Stock WARP has no memory budget to deny the mesh storage reservation.
+    list(APPEND graphics_owned_only_modes mesh-admission)
+    set(graphics_pipeline_mesh-basic_entries RectMS OrderMS GridMS LineMS
+      ColorPS)
+    set(graphics_pipeline_mesh-amplification_entries CellAS CellMS BigAS BigMS
+      ColorPS)
+    set(graphics_pipeline_mesh-attributes_entries AttrMS AttrPS ViewMS ColorPS)
+    set(graphics_pipeline_mesh-indirect_entries RectMS ColorPS)
+    set(graphics_pipeline_mesh-statistics_entries RectMS CellAS CellMS CullMS
+      EmptyMS ColorPS)
+    set(graphics_pipeline_mesh-limits_entries CullMS EmptyMS RangeMS CountMS
+      ColorPS)
+    set(graphics_pipeline_mesh-library_entries RectMS CellAS CellMS ColorPS)
+    set(graphics_pipeline_mesh-admission_entries BigAS BigMS ColorPS)
+    foreach(mesh_mode IN LISTS graphics_mesh_modes)
+      set(graphics_pipeline_${mesh_mode}_source GraphicsMesh.hlsl)
+      set(graphics_pipeline_${mesh_mode}_model 6_5)
+    endforeach()
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)
@@ -1766,7 +1789,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         ${graphics_query_modes} ${graphics_indirect_modes}
         ${graphics_cache_modes} ${graphics_input_modes} caps ddi-caps corpus
         ${graphics_shader_model_modes} ${graphics_sm65_modes}
-        ${graphics_raster_feature_modes} ${graphics_tiled_modes})
+        ${graphics_raster_feature_modes} ${graphics_tiled_modes}
+        ${graphics_mesh_modes})
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")
@@ -1830,6 +1854,25 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
             NAME os-routed-warp-compiler-${owner}-graphics-${pipeline_mode}
             COMMAND warp-compiler-harness "--${mode}graphics-corpus"
               "${prefix}")
+          continue()
+        endif()
+        if(pipeline_mode STREQUAL "mesh-admission")
+          # As for compute groupshared, the worker route's 64 KiB parent
+          # reflection reservations exceed the mesh storage, so only the
+          # in-process route can deny inside it.
+          set(mesh_admission_site)
+          if(NOT FEME_WARP_COMPILER_SERVICE)
+            set(mesh_admission_site --required
+              "FeMe WARP graphics pipeline: mesh storage admission failed")
+          endif()
+          feme_add_probe_test(
+            NAME os-routed-warp-compiler-owned-graphics-mesh-admission
+            COMMAND "${Python3_EXECUTABLE}"
+              "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
+              ${mesh_admission_site}
+              --required "Graphics pipeline mesh-admission PASS"
+              "$<TARGET_FILE:warp-compiler-harness>" --graphics-pipeline
+              mesh-admission "${prefix}")
           continue()
         endif()
         feme_add_probe_test(

@@ -18131,9 +18131,13 @@ int wmain(int Argc, wchar_t **Argv) {
 #endif
   bool RejectMemoryBudget =
       Argc == 3 && std::wcscmp(Argv[1], L"--reject-memory-budget") == 0;
+  // The owned mesh-admission graphics mode runs under the 4 MiB budget.
+  bool MeshAdmission = Argc == 4 &&
+                       std::wcscmp(Argv[1], L"--graphics-pipeline") == 0 &&
+                       std::wcscmp(Argv[2], L"mesh-admission") == 0;
   if (MemoryAdmission || SubmissionAdmission || RejectMemoryBudget ||
       SharedQuotaAdmission || ServiceCompilerAdmission ||
-      ServiceDispatchAdmission) {
+      ServiceDispatchAdmission || MeshAdmission) {
     const wchar_t *Budget = RejectMemoryBudget ? Argv[2] : L"4194304";
     if (SharedQuotaAdmission || ServiceCompilerAdmission ||
         ServiceDispatchAdmission) {

@@ -12,8 +12,8 @@
 // denorm modes, 64-bit integers and doubles, dot4add and dot2add, WaveMatch
 // and WaveMultiPrefix. The shaders in GraphicsShaderModel.hlsl write their
 // results to a raw buffer and the expected values come from an analytic
-// model. The refusal mode checks that FeMe refuses mesh, amplification, DXR,
-// inline ray tracing and sampler feedback cleanly, which stock accepts.
+// model. The refusal mode checks that FeMe refuses DXR, inline ray tracing and
+// sampler feedback cleanly, which stock accepts.
 //
 //===----------------------------------------------------------------------===//
 
@@ -819,12 +819,6 @@ HRESULT exerciseWaveMatch(Context &Ctx) {
 // sm65-refusals
 //===----------------------------------------------------------------------===//
 
-template <D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Kind, typename T>
-struct alignas(void *) Subobject {
-  D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type = Kind;
-  T Value{};
-};
-
 /// Stock WARP accepts the feature; FeMe refuses it with a failure HRESULT and
 /// leaves the device healthy.
 HRESULT refusal(Context &Ctx, const char *What, HRESULT Created) {
@@ -841,33 +835,6 @@ HRESULT refusal(Context &Ctx, const char *What, HRESULT Created) {
     return pass(Name, E_FAIL);
   }
   return pass(Name, S_OK);
-}
-
-HRESULT meshRefusal(Context &Ctx, bool Amplification) {
-  ComPtr<ID3D12Device2> Device2;
-  HRESULT Result = check("ID3D12Device2",
-                         Ctx.Device->QueryInterface(IID_PPV_ARGS(&Device2)));
-  struct alignas(void *) MeshStream {
-    Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE,
-              ID3D12RootSignature *>
-        Root;
-    Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MS, D3D12_SHADER_BYTECODE> MS;
-    Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_AS, D3D12_SHADER_BYTECODE> AS;
-  } Desc;
-  Desc.Root.Value = Ctx.Root.Get();
-  if (SUCCEEDED(Result))
-    Result =
-        Ctx.shader(Amplification ? L"PayloadMS" : L"MeshMS", Desc.MS.Value);
-  if (SUCCEEDED(Result) && Amplification)
-    Result = Ctx.shader(L"AmpAS", Desc.AS.Value);
-  if (FAILED(Result))
-    return Result;
-  D3D12_PIPELINE_STATE_STREAM_DESC Stream{
-      Amplification ? sizeof(Desc) : offsetof(MeshStream, AS), &Desc};
-  ComPtr<ID3D12PipelineState> Pipeline;
-  return refusal(
-      Ctx, Amplification ? "amplification" : "mesh",
-      Device2->CreatePipelineState(&Stream, IID_PPV_ARGS(&Pipeline)));
 }
 
 HRESULT rayQueryRefusal(Context &Ctx) {
@@ -953,8 +920,7 @@ HRESULT libraryRefusal(Context &Ctx) {
 HRESULT exerciseRefusals(Context &Ctx) {
   HRESULT Result = S_OK;
   for (HRESULT Case :
-       {meshRefusal(Ctx, false), meshRefusal(Ctx, true), rayQueryRefusal(Ctx),
-        feedbackRefusal(Ctx), libraryRefusal(Ctx)})
+       {rayQueryRefusal(Ctx), feedbackRefusal(Ctx), libraryRefusal(Ctx)})
     if (FAILED(Case))
       Result = E_FAIL;
   return Result;

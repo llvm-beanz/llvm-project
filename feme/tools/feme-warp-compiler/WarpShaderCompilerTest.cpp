@@ -1101,7 +1101,94 @@ static bool testGraphicsDraw(const std::vector<std::uint32_t> &Vertex,
   return Passed;
 }
 
+// Draws a mesh pipeline whose amplification group sends two colors through
+// its payload to two mesh groups. Each draws one half of an 8x8 RGBA8 target
+// split along its diagonal and a culled full-target primitive.
+static bool testMeshDraw(const std::vector<std::uint32_t> &Mesh,
+                         const std::vector<std::uint32_t> &Pixel,
+                         const std::vector<std::uint32_t> &Amplification) {
+  void *MS = nullptr, *PS = nullptr, *AS = nullptr;
+  FeMeWarpCompiledShaderInfo Info;
+  for (auto [Program, Shader] : {std::pair{&Mesh, &MS}, std::pair{&Pixel, &PS},
+                                 std::pair{&Amplification, &AS}})
+    if (FeMeWarpCompileDXILProgram(Program->data(),
+                                   static_cast<std::uint32_t>(Program->size()),
+                                   Shader, &Info)) {
+      std::fprintf(stderr, "mesh stages did not compile\n");
+      return false;
+    }
+  FeMeWarpGraphicsPipelineDesc Desc;
+  Desc.RenderTargetFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+  Desc.MeshShader = MS;
+  Desc.AmplificationShader = AS;
+  void *Pipeline = nullptr;
+  bool Passed = true;
+  // A vertex shader alongside a mesh shader and an amplification shader
+  // without one are refused.
+  Passed &= FeMeWarpCreateGraphicsPipeline(MS, PS, &Desc, &Pipeline) ==
+                E_INVALIDARG &&
+            !Pipeline;
+  Desc.MeshShader = nullptr;
+  Passed &= FeMeWarpCreateGraphicsPipeline(nullptr, PS, &Desc, &Pipeline) ==
+                E_INVALIDARG &&
+            !Pipeline;
+  Desc.MeshShader = MS;
+  if (!Passed ||
+      FeMeWarpCreateGraphicsPipeline(nullptr, PS, &Desc, &Pipeline) ||
+      !Pipeline) {
+    std::fprintf(stderr, "mesh pipeline validation failure\n");
+    return false;
+  }
+  FeMeWarpDestroyCompiledShader(MS);
+  FeMeWarpDestroyCompiledShader(PS);
+  FeMeWarpDestroyCompiledShader(AS);
+  std::array<std::uint32_t, 64> Target;
+  Target.fill(0x11111111u);
+  FeMeWarpDrawDesc Draw;
+  float Viewport[6] = {0, 0, 8, 8, 0, 1};
+  Draw.ViewportCount = Draw.ScissorCount = 1;
+  std::memcpy(Draw.Viewports[0], Viewport, sizeof(Viewport));
+  Draw.Scissors[0][2] = Draw.Scissors[0][3] = 8;
+  Draw.RenderTargets[0] = {
+      Target.data(), sizeof(Target), DXGI_FORMAT_R8G8B8A8_UNORM, 8, 8, 8 * 4};
+  FeMeWarpGraphicsStatistics Statistics;
+  Draw.Statistics = &Statistics;
+  // A zero dimension draws nothing.
+  Draw.MeshGroupCount[0] = Draw.MeshGroupCount[1] = 1;
+  if (FeMeWarpDrawGraphics(Pipeline, &Draw) || Statistics.ASInvocations)
+    Passed = false;
+  Draw.MeshGroupCount[2] = 1;
+  if (FeMeWarpDrawGraphics(Pipeline, &Draw))
+    Passed = false;
+  std::printf("statistics as=%llu ms=%llu prims=%llu\n",
+              static_cast<unsigned long long>(Statistics.ASInvocations),
+              static_cast<unsigned long long>(Statistics.MSInvocations),
+              static_cast<unsigned long long>(Statistics.MSPrimitives));
+  for (unsigned Y = 0; Y != 8; ++Y)
+    for (unsigned X = 0; X != 8; ++X) {
+      std::uint32_t Got = Target[Y * 8 + X];
+      bool Valid = X + Y < 7   ? Got == 0xff0000ffu
+                   : X + Y > 7 ? Got == 0xff00ff00u
+                               : Got == 0xff0000ffu || Got == 0xff00ff00u;
+      if (!Valid) {
+        std::fprintf(stderr, "pixel %u,%u = 0x%08x\n", X, Y, Got);
+        Passed = false;
+      }
+    }
+  FeMeWarpDestroyGraphicsPipeline(Pipeline);
+  return Passed;
+}
+
 int main(int Argc, char **Argv) {
+  if (Argc == 5 && std::strcmp(Argv[2], "--dxil-mesh") == 0) {
+    std::vector<std::uint32_t> Mesh, Pixel, Amplification;
+    if (!readDXILProgram(Argv[1], Mesh) || !readDXILProgram(Argv[3], Pixel) ||
+        !readDXILProgram(Argv[4], Amplification) ||
+        !testMeshDraw(Mesh, Pixel, Amplification))
+      return 1;
+    std::puts("mesh draw passed");
+    return 0;
+  }
   if (Argc == 4 && std::strcmp(Argv[2], "--dxil-graphics") == 0) {
     std::vector<std::uint32_t> Vertex, Pixel;
     if (!readDXILProgram(Argv[1], Vertex) || !readDXILProgram(Argv[3], Pixel) ||

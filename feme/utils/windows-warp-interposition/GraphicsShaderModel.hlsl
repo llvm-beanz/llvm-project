@@ -203,46 +203,9 @@ void denormBody() {
 }
 
 //===----------------------------------------------------------------------===//
-// sm65-refusals: mesh, amplification, DXR, inline ray tracing and sampler
-// feedback, which stock WARP accepts and FeMe refuses until W4 slices 5 and
-// 6 and W5.
+// sm65-refusals: DXR, inline ray tracing and sampler feedback, which stock
+// WARP accepts and FeMe refuses until W4 slice 6 and W5.
 //===----------------------------------------------------------------------===//
-
-struct MeshVertex {
-  float4 Pos : SV_Position;
-};
-
-[outputtopology("triangle")] [numthreads(1, 1, 1)] void MeshMS(
-    out vertices MeshVertex Verts[3], out indices uint3 Tris[1]) {
-  SetMeshOutputCounts(3, 1);
-  Verts[0].Pos = float4(-1, 1, 0.5, 1);
-  Verts[1].Pos = float4(1, 1, 0.5, 1);
-  Verts[2].Pos = float4(-1, -1, 0.5, 1);
-  Tris[0] = uint3(0, 1, 2);
-}
-
-struct AmpPayload {
-  uint X;
-};
-
-groupshared AmpPayload Payload;
-
-[numthreads(1, 1, 1)] void AmpAS() {
-  Payload.X = 1;
-  DispatchMesh(1, 1, 1, Payload);
-}
-
-// The mesh stage paired with AmpAS reads its payload.
-[outputtopology("triangle")] [numthreads(1, 1, 1)] void PayloadMS(
-    in payload AmpPayload In, out vertices MeshVertex Verts[3],
-    out indices uint3 Tris[1]) {
-  SetMeshOutputCounts(3, 1);
-  float X = float(In.X);
-  Verts[0].Pos = float4(-X, X, 0.5, 1);
-  Verts[1].Pos = float4(X, X, 0.5, 1);
-  Verts[2].Pos = float4(-X, -X, 0.5, 1);
-  Tris[0] = uint3(0, 1, 2);
-}
 
 RaytracingAccelerationStructure Scene : register(t0);
 

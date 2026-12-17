@@ -60,6 +60,11 @@ std::optional<feme::ShaderStage>
 feme::warp::transport::compilerProgramStage(std::uint32_t FirstWord,
                                             bool DXIL) {
   auto Kind = FirstWord >> 16;
+  // DXIL programs also name mesh (13) and amplification (14) shaders.
+  if (DXIL && Kind == 13)
+    return feme::ShaderStage::Mesh;
+  if (DXIL && Kind == 14)
+    return feme::ShaderStage::Amplification;
   if (Kind > 5)
     return std::nullopt;
   constexpr std::array Stages{
@@ -74,7 +79,7 @@ bool feme::warp::transport::validCompilerStageInfo(
     std::uint32_t WaveSize, feme::ShaderStage Expected) {
   if (Expected == feme::ShaderStage::Compute)
     return validCompilerComputeInfo(Info, ArtifactVersion, WaveSize);
-  if (unsigned(Expected) > unsigned(feme::ShaderStage::Compute) ||
+  if (unsigned(Expected) > unsigned(feme::ShaderStage::Mesh) ||
       Info.Size != sizeof(Info) ||
       Info.BridgeVersion != FeMeWarpCompilerBridgeVersion || !ArtifactVersion ||
       Info.ArtifactVersion != ArtifactVersion ||

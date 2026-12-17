@@ -3099,9 +3099,22 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                                "fragment input element %u has no location "
                                "to link against a vertex output",
                                FSIn.ElementID);
-    const SignatureElement *VSOut = findElementByLocation(
-        RasterSig, SignatureDirection::Output, *FSIn.Location, /*Index=*/0,
-        FSIn.FirstComponent);
+    const SignatureElement *VSOut = nullptr;
+    if (MeshSig && D3DRaster) {
+      // A Direct3D mesh shader packs its per-vertex and per-primitive
+      // outputs independently of the pixel shader's inputs, which link to
+      // them by semantic.
+      for (const SignatureElement &Out : MeshSig->Elements)
+        if (Out.Direction == SignatureDirection::Output &&
+            Out.SystemValue == SignatureSystemValue::None &&
+            Out.SemanticIndex == FSIn.SemanticIndex &&
+            StringRef(Out.SemanticName).equals_insensitive(FSIn.SemanticName))
+          VSOut = &Out;
+    } else {
+      VSOut = findElementByLocation(RasterSig, SignatureDirection::Output,
+                                    *FSIn.Location, /*Index=*/0,
+                                    FSIn.FirstComponent);
+    }
     // (roadmap H108) It is legal Vulkan for the last pre-rasterization
     // stage to never write a `Location` that the fragment stage reads --
     // e.g. `dEQP-VK.mesh_shader.ext.synchronization.mesh_to_frag.*.
@@ -3715,12 +3728,21 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
     // pre-rasterization chain (vertex, tessellation, geometry, mesh)
     // assembled it -- exactly why this single lambda, not a per-chain
     // counter, is the right place for both clipping counters.
-    if (Draw.Stats)
+    if (Draw.Stats) {
       Draw.Stats->ClippingInvocations +=
           RasterClass == RasterPrimitiveClass::Point
               ? (AbsPointIndices.empty() ? RasterOutRef.InvocationCount
                                          : AbsPointIndices.size())
               : AbsTriIndices.size() + AbsLineIndices.size();
+      // Direct3D drops a mesh shader's SV_CullPrimitive primitives before
+      // the clipper, so they never count there.
+      if (D3DRaster && VSCullPrimitiveOut)
+        for (const std::array<uint32_t, 3> &Tri : AbsTriIndices)
+          if (RasterOut->readRaw(VSCullPrimitiveOut->ElementID,
+                                 VSCullPrimitiveOut->FirstComponent,
+                                 Tri[0]) != 0)
+            --Draw.Stats->ClippingInvocations;
+    }
     // D3D's clipper drops a primitive wholly outside one of the view
     // volume's x or y planes before setup, even within the guard band, so
     // it never counts as a clipper output primitive.
@@ -5065,6 +5087,56 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                                                   LineSubPixelPrecisionBits);
         FixedPointEdge Edge2 = makeFixedPointEdge(Tri.Pos[0], Tri.Pos[1],
                                                   LineSubPixelPrecisionBits);
+        // Stock WARP's single-sample polygon rasterizer walks each pixel
+        // row of a primitive as a [left, right) span and marks the quads
+        // from left / 2 to (right - 1) / 2 for its pixel-shader invocation
+        // count. A row whose span is exactly empty at an odd left pixel
+        // therefore still marks that pixel's quad, though nothing in it is
+        // covered. Returns whether quad (QX, QY) is marked that way.
+        auto countsEmptySpanQuad = [&](int32_t QX, int32_t QY) {
+          if (!D3DRaster || Tri.Conservative || Tri.IsLine || TriCoarse ||
+              RasterSampleCount != 1)
+            return false;
+          const int32_t Left = QX + 1;
+          if (Left < Tri.ScissorMinX || Left >= Tri.ScissorMaxX)
+            return false;
+          const FixedPointEdge *Edges[3] = {&Edge0, &Edge1, &Edge2};
+          const std::array<float, 2> *Ends[3][2] = {{&Tri.Pos[1], &Tri.Pos[2]},
+                                                    {&Tri.Pos[2], &Tri.Pos[0]},
+                                                    {&Tri.Pos[0], &Tri.Pos[1]}};
+          int64_t Px[2] = {
+              toSubpixelCoord(QX + 0.5f, LineSubPixelPrecisionBits),
+              toSubpixelCoord(Left + 0.5f, LineSubPixelPrecisionBits)};
+          for (int32_t PY = QY; PY != QY + 2; ++PY) {
+            float CenterY = PY + 0.5f;
+            if (CenterY < BBMinYf || CenterY >= BBMaxYf ||
+                PY < Tri.ScissorMinY || PY >= Tri.ScissorMaxY)
+              continue;
+            int64_t Py = toSubpixelCoord(CenterY, LineSubPixelPrecisionBits);
+            // The span starts at Left when a left-facing edge excludes QX
+            // and ends there when a right-facing edge excludes Left.
+            bool Valid = true, StartsAtLeft = false, EndsAtLeft = false;
+            for (unsigned E = 0; E != 3 && Valid; ++E) {
+              int64_t Value[2] = {evaluateFixedPointEdge(*Edges[E], Px[0], Py),
+                                  evaluateFixedPointEdge(*Edges[E], Px[1], Py)};
+              bool TopLeft = isTopLeftEdge(*Ends[E][0], *Ends[E][1]);
+              bool In[2] = {Value[0] > 0 || (Value[0] == 0 && TopLeft),
+                            Value[1] > 0 || (Value[1] == 0 && TopLeft)};
+              if (Value[1] > Value[0]) {
+                Valid = In[1];
+                StartsAtLeft |= !In[0];
+              } else if (Value[1] < Value[0]) {
+                Valid = In[0];
+                EndsAtLeft |= !In[1];
+              } else {
+                Valid = In[0];
+              }
+            }
+            if (Valid && StartsAtLeft && EndsAtLeft)
+              return true;
+          }
+          return false;
+        };
         for (int32_t QY = QStartY; QY < QMaxY; QY += 2 * LaneH) {
           for (int32_t QX = QStartX; QX < QMaxX; QX += 2 * LaneW) {
             PendingQuad Quad;
@@ -5228,8 +5300,12 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                     std::clamp((1.5f - std::abs(EdgeDist)) * 0.45f, 0.0f, 1.0f);
               }
             }
-            if (!AnyCovered)
+            if (!AnyCovered) {
+              if (D3DRaster && Draw.Stats && Pipeline.hasFragmentStage() &&
+                  !FSExplicitEarlyFragmentTests && countsEmptySpanQuad(QX, QY))
+                Draw.Stats->FragmentShaderInvocations += 4;
               continue;
+            }
             // D3D counts pixel shader invocations over each primitive's
             // covered quads before depth, stencil or discard, and per pixel
             // even when the shader runs per sample. Only an explicit
@@ -6387,7 +6463,18 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
 
       MeshOutputBuilder Builder(Mesh.OutputTopology, Mesh.MaxOutputVertices,
                                 Mesh.MaxOutputPrimitives);
-      if (Builder.setOutputCounts(ActualVertexCount, ActualPrimitiveCount)) {
+      bool ValidCounts =
+          Builder.setOutputCounts(ActualVertexCount, ActualPrimitiveCount);
+      if (Draw.Stats) {
+        ++Draw.Stats->MeshShaderWorkgroups;
+        if (ValidCounts)
+          for (uint32_t P = 0; P != ActualPrimitiveCount; ++P)
+            if (!VSCullPrimitiveOut ||
+                !PrimitiveOut->readRaw(VSCullPrimitiveOut->ElementID,
+                                       VSCullPrimitiveOut->FirstComponent, P))
+              ++Draw.Stats->MeshShaderPrimitives;
+      }
+      if (ValidCounts) {
         for (uint32_t V = 0; V != ActualVertexCount; ++V) {
           auto Row = flattenMeshRow(*VertexOut, SignatureFrequency::PerVertex, V);
           Builder.setVertex(V, Row);
@@ -6443,14 +6530,16 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           feme::graphics::TaskPayloadBuilder Payload(
               Pipeline.getMaxTaskPayloadBytes());
 
+          const cpu::DispatchResources &TaskRes =
+              Draw.TaskResources ? *Draw.TaskResources : Draw.Resources;
           cpu::TaskResources TRes;
-          TRes.ResourceHeap = Draw.Resources.ResourceHeap;
-          TRes.BoundResources = Draw.Resources.BoundResources;
-          TRes.BoundImages = Draw.Resources.BoundImages;
-          TRes.BoundSamplers = Draw.Resources.BoundSamplers;
-          TRes.ImageHeap = Draw.Resources.ImageHeap;
-          TRes.SamplerHeap = Draw.Resources.SamplerHeap;
-          TRes.RootConstants = Draw.Resources.RootConstants;
+          TRes.ResourceHeap = TaskRes.ResourceHeap;
+          TRes.BoundResources = TaskRes.BoundResources;
+          TRes.BoundImages = TaskRes.BoundImages;
+          TRes.BoundSamplers = TaskRes.BoundSamplers;
+          TRes.ImageHeap = TaskRes.ImageHeap;
+          TRes.SamplerHeap = TaskRes.SamplerHeap;
+          TRes.RootConstants = TaskRes.RootConstants;
           TRes.GroupID = GroupID;
           TRes.GroupCount = MDC.GroupCount;
           // (roadmap H6t) SPIR-V's `DrawIndex` builtin (`gl_DrawID`),
@@ -6467,6 +6556,8 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               cpu::PreparedTaskBatch::create(TS.getResourceInfo(), TRes);
           if (Error E = TS.invokeTask(PTB))
             return E;
+          if (Draw.Stats)
+            ++Draw.Stats->TaskShaderWorkgroups;
 
           std::array<uint32_t, 3> MeshGroupCount{RequestedMeshGroupCount[0],
                                                  RequestedMeshGroupCount[1],

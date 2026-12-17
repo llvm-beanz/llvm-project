@@ -58,6 +58,7 @@ enum class DXILSemanticKind : unsigned {
 /// `kDxilSignatureElementType`). See the same DXSA translator file for the
 /// writer side of this encoding.
 enum class DXILComponentType : unsigned {
+  I1 = 1,
   I16 = 2,
   U16 = 3,
   I32 = 4,
@@ -124,10 +125,11 @@ feme::SignatureSystemValue getSystemValue(DXILSemanticKind Kind) {
     return feme::SignatureSystemValue::DomainLocation;
   case DXILSemanticKind::Barycentrics:
     return feme::SignatureSystemValue::Barycentrics;
+  case DXILSemanticKind::CullPrimitive:
+    return feme::SignatureSystemValue::CullPrimitive;
   case DXILSemanticKind::Arbitrary:
   case DXILSemanticKind::Target:
   case DXILSemanticKind::ShadingRate:
-  case DXILSemanticKind::CullPrimitive:
     return feme::SignatureSystemValue::None;
   }
   return feme::SignatureSystemValue::None;
@@ -141,6 +143,9 @@ feme::SignatureSystemValue getSystemValue(DXILSemanticKind Kind) {
 std::pair<feme::SignatureComponentType, uint32_t>
 getComponentType(DXILComponentType Type) {
   switch (Type) {
+  // A mesh shader's SV_CullPrimitive is a bool stored as a 32-bit integer.
+  case DXILComponentType::I1:
+    return {feme::SignatureComponentType::UInt, 32};
   case DXILComponentType::I16:
     return {feme::SignatureComponentType::SInt, 16};
   case DXILComponentType::U16:
@@ -331,6 +336,15 @@ feme::dxil::convertEntrySignature(const MDNode *Signatures,
                    NextID, Sig);
   convertSignature(Signatures->getOperand(1), SignatureDirection::Output,
                    NextID, Sig);
+  // A mesh shader's third list holds its per-primitive outputs.
+  if (Stage == feme::ShaderStage::Mesh) {
+    std::size_t First = Sig.Elements.size();
+    convertSignature(Signatures->getOperand(2), SignatureDirection::Output,
+                     NextID, Sig);
+    for (std::size_t I = First; I != Sig.Elements.size(); ++I)
+      Sig.Elements[I].Frequency = feme::SignatureFrequency::PerPrimitive;
+    return Sig;
+  }
   // A domain shader consumes patch-constant rows a hull shader produced;
   // every other stage carrying this list (in practice, only the hull shader
   // itself) produces them.

@@ -352,6 +352,46 @@ compileStage(feme::Context &Context, feme::Module Module,
       return CompileFailure;
     }
   }
+  std::optional<std::array<std::uint32_t, 3>> MeshWords;
+  if (Stage == feme::ShaderStage::Mesh ||
+      Stage == feme::ShaderStage::Amplification) {
+    bool Amplification = Stage == feme::ShaderStage::Amplification;
+    std::optional<feme::warp::MeshStageState> State;
+    if (Entry) {
+      State.emplace();
+      unsigned Threads = 1;
+      llvm::SmallVector<llvm::StringRef, 3> Dims;
+      Entry->getFnAttribute("hlsl.numthreads")
+          .getValueAsString()
+          .split(Dims, ',');
+      for (llvm::StringRef Dim : Dims) {
+        unsigned Value = 0;
+        if (Dims.size() != 3 || Dim.getAsInteger(10, Value) || !Value ||
+            Value > 128)
+          Threads = 0;
+        Threads *= Value;
+      }
+      State->Threads = Threads > 128 ? 0 : Threads;
+      if (Entry->getFnAttribute(feme::dxil::getPayloadBytesAttrName())
+              .getValueAsString()
+              .getAsInteger(10, State->PayloadBytes))
+        State->PayloadBytes = UINT32_MAX;
+      if (!Amplification) {
+        auto Mesh = feme::graphics::getMeshState(*Entry);
+        if (Mesh)
+          State->Mesh = *Mesh;
+        else
+          State.reset();
+      }
+    }
+    if (State)
+      MeshWords = feme::warp::encodeMeshStageState(*State, Amplification);
+    if (!State || State->PayloadBytes > 16384 ||
+        !feme::warp::decodeMeshStageState(*MeshWords, Amplification)) {
+      llvm::errs() << "FeMe WARP shader compiler: unsupported mesh state\n";
+      return CompileFailure;
+    }
+  }
   std::optional<std::array<std::uint32_t, 3>> TessellationWords;
   if (Stage == feme::ShaderStage::Hull || Stage == feme::ShaderStage::Domain) {
     bool Domain = Stage == feme::ShaderStage::Domain;
@@ -398,6 +438,8 @@ compileStage(feme::Context &Context, feme::Module Module,
     (*Result)->GroupSize = feme::warp::encodeGeometryState(*Geometry);
   if (TessellationWords)
     (*Result)->GroupSize = *TessellationWords;
+  if (MeshWords)
+    (*Result)->GroupSize = *MeshWords;
   Bytes = 0;
   const auto &Native = **Result;
   const auto &Resources = Native.getResourceInfo();
@@ -514,8 +556,9 @@ std::int32_t feme::warp::compileDXILProgram(
       offsetof(llvm::dxbc::ProgramHeader, Bitcode);
   std::size_t Bytes = static_cast<std::size_t>(Count) * sizeof(*Program);
   if (Header.Size != Count || Header.getMajorVersion() != 6 ||
-      Header.ShaderKind > 5 || Header.Unused ||
-      std::memcmp(Header.Bitcode.Magic, "DXIL", 4) ||
+      (Header.ShaderKind > 5 && Header.ShaderKind != 13 &&
+       Header.ShaderKind != 14) ||
+      Header.Unused || std::memcmp(Header.Bitcode.Magic, "DXIL", 4) ||
       Header.Bitcode.MajorVersion != 1 || Header.Bitcode.Unused ||
       Header.Bitcode.Offset < sizeof(Header.Bitcode) ||
       Header.Bitcode.Offset > Bytes - BitcodeBase || !Header.Bitcode.Size ||
@@ -546,14 +589,17 @@ std::int32_t feme::warp::compileDXILProgram(
   auto *Minor = Kind ? llvm::mdconst::dyn_extract<llvm::ConstantInt>(
                            Description->getOperand(2))
                      : nullptr;
-  constexpr llvm::StringLiteral KindNames[] = {"ps", "vs", "gs",
-                                               "hs", "ds", "cs"};
+  constexpr llvm::StringLiteral KindNames[] = {"ps", "vs", "gs", "hs",
+                                               "ds", "cs", "ms", "as"};
   constexpr feme::ShaderStage KindStages[] = {
       feme::ShaderStage::Fragment, feme::ShaderStage::Vertex,
       feme::ShaderStage::Geometry, feme::ShaderStage::Hull,
-      feme::ShaderStage::Domain,   feme::ShaderStage::Compute};
-  if (!Kind || Kind->getString() != KindNames[Header.ShaderKind] || !Major ||
-      !Minor || !Major->getType()->isIntegerTy(32) ||
+      feme::ShaderStage::Domain,   feme::ShaderStage::Compute,
+      feme::ShaderStage::Mesh,     feme::ShaderStage::Amplification};
+  unsigned KindIndex =
+      Header.ShaderKind > 5 ? Header.ShaderKind - 7 : Header.ShaderKind;
+  if (!Kind || Kind->getString() != KindNames[KindIndex] || !Major || !Minor ||
+      !Major->getType()->isIntegerTy(32) ||
       !Minor->getType()->isIntegerTy(32) ||
       Major->getZExtValue() != Header.getMajorVersion() ||
       Minor->getZExtValue() != Header.getMinorVersion()) {
@@ -584,10 +630,9 @@ std::int32_t feme::warp::compileDXILProgram(
       return Unsupported;
     }
   }
-  return compileStage(Context, std::move(*Module),
-                      KindStages[Header.ShaderKind], Compiled, Info,
-                      std::move(CreateMemoryManager), std::move(NotifyLoaded),
-                      std::move(LookupSymbol));
+  return compileStage(Context, std::move(*Module), KindStages[KindIndex],
+                      Compiled, Info, std::move(CreateMemoryManager),
+                      std::move(NotifyLoaded), std::move(LookupSymbol));
 }
 
 const feme::cpu::ExecutableStage &

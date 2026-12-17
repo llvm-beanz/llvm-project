@@ -37,6 +37,12 @@
 namespace feme {
 namespace dxil {
 
+/// The function attribute recording a mesh or amplification entry's declared
+/// payload size in bytes.
+inline llvm::StringRef getPayloadBytesAttrName() {
+  return "feme.dxil.payload_bytes";
+}
+
 /// Raises DXIL's `dx.shaderModel`/`dx.entryPoints` named metadata into a
 /// modern shader-model target triple plus
 /// `hlsl.shader`/`hlsl.numthreads`/`feme.shader.stage` function attributes,

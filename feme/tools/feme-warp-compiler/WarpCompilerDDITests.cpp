@@ -800,7 +800,6 @@ bool testRefusedListWork(D3D12DDI_HDEVICE Device,
     return Reported && LastError == E_INVALIDARG;
   };
   if (Good) {
-    Good &= Refused([&] { Lists.pfnDispatchMesh(List, 1, 1, 1); });
     Good &= Refused([&] { Lists.pfnBarrier(List, 0, nullptr); });
     Good &= Refused([&] { Lists.pfnSetProgram(List, nullptr); });
     Good &= Refused([&] { Lists.pfnDispatchGraph(List, nullptr); });
@@ -3904,8 +3903,12 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
             LastError == E_INVALIDARG;
     LastError = S_OK;
     IndirectArgument.Type = D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH;
+    Good &= Core.pfnCalcPrivateCommandSignatureSize(Device, &SignatureArgs) &&
+            LastError == S_OK;
+    SignatureArgs.ByteStride = 8;
     Good &= !Core.pfnCalcPrivateCommandSignatureSize(Device, &SignatureArgs) &&
-            LastError == E_NOTIMPL;
+            LastError == E_INVALIDARG;
+    SignatureArgs.ByteStride = 16;
     LastError = S_OK;
     D3D12DDIARG_RESOURCE_BARRIER_0022 Alias{};
     D3D12DDIARG_RESOURCE_BARRIER_0022 Transition{};

@@ -1476,6 +1476,18 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
           D3D12DDI_VARIABLE_SHADING_RATE_TIER_1;
       Options62->AdditionalShadingRatesSupported = TRUE;
     }
+    // Mesh and amplification shaders. Like stock WARP, MSPrimitives counts
+    // only the primitives that survive SV_CullPrimitive, and mesh shaders do
+    // not write a per-primitive shading rate.
+    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0073))
+      static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0073 *>(Args->pData)
+          ->MeshShaderTier = D3D12DDI_MESH_SHADER_TIER_1;
+    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0081))
+      static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0081 *>(Args->pData)
+          ->MeshShaderSupportsFullRangeRenderTargetArrayIndex = TRUE;
+    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0086))
+      static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0086 *>(Args->pData)
+          ->MSPrimitivesPipelineStatisticIncludesCulledPrimitives = FALSE;
 #endif
     return RecordResult(S_OK);
   }
@@ -1606,7 +1618,8 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     return Options(D3D12DDI_OPTIONS_DATA_0109{});
   case D3D12DDICAPS_TYPE_OPTIONS_0110: {
     D3D12DDI_OPTIONS_DATA_0110 Value{};
-    Value.ExecuteIndirectTier = D3D12DDI_EXECUTE_INDIRECT_TIER_1_0;
+    // Like stock: DISPATCH_MESH and INCREMENTING_CONSTANT arguments.
+    Value.ExecuteIndirectTier = D3D12DDI_EXECUTE_INDIRECT_TIER_1_1;
     return Options(Value);
   }
   case D3D12DDICAPS_TYPE_OPTIONS1_0103:

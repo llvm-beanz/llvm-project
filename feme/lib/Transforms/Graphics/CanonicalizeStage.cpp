@@ -33,6 +33,7 @@
 #include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/GetElementPtrTypeIterator.h"
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
@@ -316,6 +317,85 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig,
   Changed |= forEachDXOpCall(F, 138, [&](CallInst &CI) { // ViewID
     return raiseSystemValueInput(CI, SignatureSystemValue::ViewIndex);
   });
+
+  // Mesh outputs: DXIL numbers the per-vertex and per-primitive lists
+  // independently, and EmitIndices writes the unpacked index element
+  // MetadataRaising appended.
+  if (Stage == ShaderStage::Mesh) {
+    SmallVector<uint32_t> VertexIDs, PrimitiveIDs;
+    const SignatureElement *Indices = nullptr;
+    for (const SignatureElement &E : Sig.Elements) {
+      if (E.Direction != SignatureDirection::Output)
+        continue;
+      if (E.SystemValue == SignatureSystemValue::PrimitiveIndices)
+        Indices = &E;
+      else
+        (E.Frequency == SignatureFrequency::PerPrimitive ? PrimitiveIDs
+                                                         : VertexIDs)
+            .push_back(E.ElementID);
+    }
+    auto raiseMeshStore = [&](CallInst &CI, ArrayRef<uint32_t> IDs) {
+      if (CI.arg_size() != 6)
+        return false;
+      std::optional<uint64_t> DXILID = getConstInt(CI.getArgOperand(1));
+      std::optional<uint32_t> ElementID =
+          DXILID ? resolveElementID(IDs, *DXILID) : std::nullopt;
+      if (!ElementID)
+        return false;
+      IRBuilder<> B(&CI);
+      Value *Row = toI32(B, CI.getArgOperand(2));
+      Value *Col =
+          absoluteColumn(B, toI32(B, CI.getArgOperand(3)), Sig, *ElementID);
+      createStageOutputStore(B, *ElementID, Row, Col, CI.getArgOperand(4),
+                             toI32(B, CI.getArgOperand(5)));
+      CI.eraseFromParent();
+      return true;
+    };
+    Changed |= forEachDXOpCall(F, 171, [&](CallInst &CI) { // StoreVertexOutput
+      return raiseMeshStore(CI, VertexIDs);
+    });
+    Changed |= forEachDXOpCall(F, 172, [&](CallInst &CI) { // StorePrimitiveOut
+      return raiseMeshStore(CI, PrimitiveIDs);
+    });
+    Changed |= forEachDXOpCall(F, 168, [&](CallInst &CI) { // SetMeshOutCounts
+      if (CI.arg_size() != 3)
+        return false;
+      IRBuilder<> B(&CI);
+      createStageSetMeshOutputs(B, toI32(B, CI.getArgOperand(1)),
+                                toI32(B, CI.getArgOperand(2)));
+      CI.eraseFromParent();
+      return true;
+    });
+    Changed |= forEachDXOpCall(F, 169, [&](CallInst &CI) { // EmitIndices
+      if (CI.arg_size() != 5 || !Indices)
+        return false;
+      IRBuilder<> B(&CI);
+      Value *Primitive = toI32(B, CI.getArgOperand(1));
+      for (unsigned K = 0; K != Indices->ComponentCount; ++K)
+        createStageOutputStore(B, Indices->ElementID, B.getInt32(0),
+                               B.getInt32(K), toI32(B, CI.getArgOperand(2 + K)),
+                               Primitive);
+      CI.eraseFromParent();
+      return true;
+    });
+  }
+  if (Stage == ShaderStage::Amplification)
+    Changed |= forEachDXOpCall(F, 173, [&](CallInst &CI) { // DispatchMesh
+      if (CI.arg_size() != 5)
+        return false;
+      Value *Payload = CI.getArgOperand(4)->stripPointerCasts();
+      IRBuilder<> B(&CI);
+      createStageEmitMeshTasks(B, toI32(B, CI.getArgOperand(1)),
+                               toI32(B, CI.getArgOperand(2)),
+                               toI32(B, CI.getArgOperand(3)));
+      CI.eraseFromParent();
+      if (auto *GV = dyn_cast<GlobalVariable>(Payload)) {
+        GV->removeDeadConstantUsers();
+        if (GV->use_empty())
+          GV->eraseFromParent();
+      }
+      return true;
+    });
   // Geometry-stage system values and stream operations. MetadataRaising
   // appended unpacked SV_PrimitiveID/SV_GSInstanceID inputs for the ops.
   Changed |= forEachDXOpCall(F, 108, [&](CallInst &CI) { // PrimitiveID
@@ -1417,6 +1497,139 @@ void storeTaskPayloadValue(IRBuilderBase &B, Value *Val, Type *Ty,
     return;
   }
   createStageTaskPayloadStore(B, Offset, Val);
+}
+
+/// Rewrites every access through \p Ptr, a pointer to a DXIL payload at
+/// byte \p Offset, into `feme.stage.task.payload.*` ops. An amplification
+/// entry's payload is a groupshared global and a mesh entry's is the
+/// GetMeshPayload result; neither has a signature element. Returns false
+/// on an access shape it cannot address; \p Dead collects the rewritten
+/// instructions, users first.
+bool lowerDXILPayloadAccess(Value *Ptr, Value *Offset, const DataLayout &DL,
+                            SmallVectorImpl<Instruction *> &Dead) {
+  for (User *U : make_early_inc_range(Ptr->users())) {
+    if (auto *GEP = dyn_cast<GEPOperator>(U)) {
+      auto *Inst = dyn_cast<Instruction>(U);
+      auto *ConstOffset = dyn_cast<Constant>(Offset);
+      if (!Inst && !ConstOffset)
+        return false;
+      LLVMContext &Ctx = Ptr->getContext();
+      IRBuilder<> B(Ctx);
+      if (Inst)
+        B.SetInsertPoint(Inst);
+      Value *Next = Offset;
+      for (gep_type_iterator GTI = gep_type_begin(GEP), E = gep_type_end(GEP);
+           GTI != E; ++GTI) {
+        Value *Idx = GTI.getOperand();
+        if (StructType *ST = GTI.getStructTypeOrNull()) {
+          uint64_t Field = cast<ConstantInt>(Idx)->getZExtValue();
+          Next = B.CreateAdd(
+              Next,
+              B.getInt32(DL.getStructLayout(ST)->getElementOffset(Field)));
+          continue;
+        }
+        uint64_t Size = GTI.getSequentialElementStride(DL);
+        if (auto *CI = dyn_cast<ConstantInt>(Idx)) {
+          Next = B.CreateAdd(Next, B.getInt32(CI->getSExtValue() * Size));
+          continue;
+        }
+        if (!Inst)
+          return false;
+        Next = B.CreateAdd(Next,
+                           B.CreateMul(B.CreateSExtOrTrunc(Idx, B.getInt32Ty()),
+                                       B.getInt32(Size)));
+      }
+      if (!lowerDXILPayloadAccess(U, Next, DL, Dead))
+        return false;
+      if (Inst)
+        Dead.push_back(Inst);
+      continue;
+    }
+    if (isa<BitCastOperator>(U) || isa<AddrSpaceCastOperator>(U)) {
+      if (!lowerDXILPayloadAccess(U, Offset, DL, Dead))
+        return false;
+      if (auto *Inst = dyn_cast<Instruction>(U))
+        Dead.push_back(Inst);
+      continue;
+    }
+    auto *I = dyn_cast<Instruction>(U);
+    if (!I)
+      return false;
+    IRBuilder<> B(I);
+    if (auto *LI = dyn_cast<LoadInst>(I)) {
+      LI->replaceAllUsesWith(
+          loadTaskPayloadValue(B, LI->getType(), Offset, DL));
+    } else if (auto *SI = dyn_cast<StoreInst>(I)) {
+      if (SI->getPointerOperand() != Ptr)
+        return false;
+      Value *Val = SI->getValueOperand();
+      storeTaskPayloadValue(B, Val, Val->getType(), Offset, DL);
+    } else if (auto *RMW = dyn_cast<AtomicRMWInst>(I)) {
+      RMW->replaceAllUsesWith(createStageTaskPayloadAtomicRMW(
+          B, Offset, RMW->getOperation(), RMW->getValOperand()));
+    } else if (auto *CX = dyn_cast<AtomicCmpXchgInst>(I)) {
+      Value *Old = createStageTaskPayloadAtomicCmpXchg(
+          B, Offset, CX->getCompareOperand(), CX->getNewValOperand());
+      Value *Pair =
+          B.CreateInsertValue(PoisonValue::get(CX->getType()), Old, 0);
+      Pair = B.CreateInsertValue(
+          Pair, B.CreateICmpEQ(Old, CX->getCompareOperand()), 1);
+      CX->replaceAllUsesWith(Pair);
+    } else if (auto *Call = dyn_cast<CallInst>(I);
+               Call && Call->getCalledFunction() &&
+               Call->getCalledFunction()->getName().starts_with(
+                   "dx.op.dispatchMesh")) {
+      continue;
+    } else {
+      return false;
+    }
+    Dead.push_back(I);
+  }
+  return true;
+}
+
+/// Retargets a DXIL amplification/mesh entry's payload accesses (see
+/// `lowerDXILPayloadAccess`) and drops the replaced pointer sources.
+bool canonicalizeDXILPayload(Function &F, ShaderStage Stage) {
+  const DataLayout &DL = F.getDataLayout();
+  SmallVector<Value *, 2> Roots;
+  for (Instruction &I : instructions(F)) {
+    auto *CI = dyn_cast<CallInst>(&I);
+    Function *Callee = CI ? CI->getCalledFunction() : nullptr;
+    if (!Callee || !Callee->getName().starts_with("dx.op."))
+      continue;
+    std::optional<uint64_t> Op =
+        CI->arg_size() ? getConstInt(CI->getArgOperand(0)) : std::nullopt;
+    if (Stage == ShaderStage::Mesh && Op == 170) // GetMeshPayload
+      Roots.push_back(CI);
+    else if (Stage == ShaderStage::Amplification && Op == 173 &&
+             CI->arg_size() == 5) // DispatchMesh
+      if (auto *GV = dyn_cast<GlobalVariable>(
+              CI->getArgOperand(4)->stripPointerCasts()))
+        if (!is_contained(Roots, GV))
+          Roots.push_back(GV);
+  }
+  bool Changed = false;
+  for (Value *Root : Roots) {
+    SmallVector<Instruction *, 16> Dead;
+    if (auto *GV = dyn_cast<GlobalVariable>(Root))
+      convertUsersOfConstantsToInstructions(GV, &F);
+    if (!lowerDXILPayloadAccess(
+            Root, ConstantInt::get(Type::getInt32Ty(F.getContext()), 0), DL,
+            Dead)) {
+      F.getContext().emitError("feme-canonicalize-stage: unsupported DXIL "
+                               "payload access");
+      return Changed;
+    }
+    for (Instruction *I : Dead)
+      I->replaceAllUsesWith(PoisonValue::get(I->getType()));
+    for (Instruction *I : Dead)
+      I->eraseFromParent();
+    if (auto *CI = dyn_cast<CallInst>(Root))
+      CI->eraseFromParent();
+    Changed = true;
+  }
+  return Changed;
 }
 
 /// (Roadmap H2e) Tracks, per (`ElementID`, `Row`, `Component`) leaf scalar
@@ -8378,8 +8591,14 @@ PreservedAnalyses CanonicalizeStagePass::run(Module &M,
     EntrySignature Sig = dxil::getEntrySignature(*F).value_or(EntrySignature{});
     if (*Stage == ShaderStage::Vertex || *Stage == ShaderStage::Fragment ||
         *Stage == ShaderStage::Geometry || *Stage == ShaderStage::Hull ||
-        *Stage == ShaderStage::Domain)
+        *Stage == ShaderStage::Domain || *Stage == ShaderStage::Mesh ||
+        *Stage == ShaderStage::Amplification) {
+      // DXIL MS/AS payloads become task payload ops before DispatchMesh
+      // drops its payload operand.
+      if (*Stage == ShaderStage::Mesh || *Stage == ShaderStage::Amplification)
+        Changed |= canonicalizeDXILPayload(*F, *Stage);
       Changed |= canonicalizeDXILStage(*F, Sig, *Stage);
+    }
     if (*Stage == ShaderStage::Hull)
       Changed |= canonicalizeSPIRVHullStage(*F);
     else

@@ -890,6 +890,11 @@ HRESULT exerciseStatistics(Context &Ctx) {
           Result = F.draw(Plain, TriList, rect(16, 16, 32, 32));
         return Result;
       }));
+  // At odd corners, stock also marks the quad at the start of the empty
+  // last row of the first triangle's span: 9 + 10 quads, not 8 + 10.
+  Run(statisticsCase(
+      Ctx, "list-odd", drawn(6, 6, 2, 4 * 19), 1, NoDepth,
+      [&](Frame &F) { return F.draw(Plain, TriList, rect(9, 9, 15, 15)); }));
   // An incomplete trailing primitive is fetched but never shaded.
   Run(statisticsCase(Ctx, "list-tail", rejected(8, 6, 2), 1, NoDepth,
                      [&](Frame &F) {

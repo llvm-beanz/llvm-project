@@ -262,6 +262,9 @@ struct PreparedDraw {
   const cpu::DispatchResources *HullResources = nullptr;
   const cpu::DispatchResources *PatchConstantResources = nullptr;
   const cpu::DispatchResources *DomainResources = nullptr;
+  /// The task stage's resources when they differ from the mesh stage's
+  /// (`Resources`), as for `FragmentResources`.
+  const cpu::DispatchResources *TaskResources = nullptr;
   llvm::ArrayRef<DrawCommand> Draws;
   /// (roadmap H6e) The mesh-pipeline draw commands to execute, used
   /// instead of `Draws` when the bound pipeline runs a mesh stage
@@ -342,6 +345,11 @@ struct PreparedDraw {
     uint64_t FragmentShaderInvocations = 0;
     uint64_t TessControlShaderPatches = 0;
     uint64_t TessEvalShaderInvocations = 0;
+    /// Task and mesh workgroups dispatched, and the mesh primitives they
+    /// output that `CullPrimitive` does not cull.
+    uint64_t TaskShaderWorkgroups = 0;
+    uint64_t MeshShaderWorkgroups = 0;
+    uint64_t MeshShaderPrimitives = 0;
     /// (roadmap H21d) Per-geometry-shader-output-stream primitive counts,
     /// keyed by `layout(stream=N)` (`SignatureElement::Stream`), for every
     /// stream *other than* `RasterizationStream` (`Executor.cpp`'s own

@@ -1703,15 +1703,19 @@ struct QueryData {
   UINT Count = 0;
   bool CopyQueue = false;
   bool Statistics = false;
+  // A PIPELINE_STATISTICS1 heap, which adds the mesh-pipeline counters.
+  bool Statistics1 = false;
   bool Occlusion = false;
   bool StreamOutput = false;
   feme::probe::WarpMemoryReservation Charge{};
   std::unique_ptr<QuerySlot[]> Slots;
   // Pipeline-statistics heaps: each slot's counters at Begin, then its
   // interval.
-  std::unique_ptr<D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS[]> Pipeline;
+  std::unique_ptr<D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS1[]> Pipeline;
 
   UINT resultSize() const {
+    if (Statistics1)
+      return sizeof(D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS1);
     if (Statistics)
       return sizeof(D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS);
     if (StreamOutput)
@@ -1743,9 +1747,10 @@ HRESULT validateQueryHeap(const D3D12DDIARG_CREATE_QUERY_HEAP_0001 *Args) {
   if constexpr (sizeof(SIZE_T) <= sizeof(UINT))
     if (Args->Count > std::numeric_limits<SIZE_T>::max() /
                           (sizeof(QuerySlot) +
-                           sizeof(D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS)))
+                           sizeof(D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS1)))
       return E_OUTOFMEMORY;
   return Args->Type == D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS ||
+                 Args->Type == D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS1 ||
                  Args->Type == D3D12DDI_QUERY_HEAP_TYPE_OCCLUSION ||
                  Args->Type == D3D12DDI_QUERY_HEAP_TYPE_SO_STATISTICS ||
                  Args->Type == D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP ||
@@ -1777,10 +1782,13 @@ HRESULT APIENTRY createQueryHeap(D3D12DDI_HDEVICE Device,
   Result = Owner->QueueRemovalResult.load();
   if (FAILED(Result))
     return Result;
-  bool Statistics = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
+  bool Statistics1 =
+      Args->Type == D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS1;
+  bool Statistics =
+      Statistics1 || Args->Type == D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
   UINT64 SlotSize =
       sizeof(QuerySlot) +
-      (Statistics ? sizeof(D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS) : 0);
+      (Statistics ? sizeof(D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS1) : 0);
   feme::probe::WarpMemoryReservation Charge;
   Result = Charge.reserve(sizeof(QueryHeap) + sizeof(QueryData) +
                           UINT64(Args->Count) * SlotSize);
@@ -1793,7 +1801,7 @@ HRESULT APIENTRY createQueryHeap(D3D12DDI_HDEVICE Device,
   Data->Slots.reset(new (std::nothrow) QuerySlot[Args->Count]);
   if (Statistics)
     Data->Pipeline.reset(new (
-        std::nothrow) D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS[Args->Count]);
+        std::nothrow) D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS1[Args->Count]);
   if (!Data->Slots || (Statistics && !Data->Pipeline)) {
     delete Data;
     return E_OUTOFMEMORY;
@@ -1802,6 +1810,7 @@ HRESULT APIENTRY createQueryHeap(D3D12DDI_HDEVICE Device,
   Data->CopyQueue =
       Args->Type == D3D12DDI_QUERY_HEAP_TYPE_0032_COPY_QUEUE_TIMESTAMP;
   Data->Statistics = Statistics;
+  Data->Statistics1 = Statistics1;
   Data->Occlusion = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_OCCLUSION;
   Data->StreamOutput = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_SO_STATISTICS;
   AcquireSRWLockExclusive(&Owner->CpuPageableLock);
@@ -2782,6 +2791,7 @@ struct PipelineObject {
   UINT64 ThreadsPerGroup;
   bool Graphics = false;
   bool StreamOutput = false;
+  bool Mesh = false;
   feme::probe::WarpMemoryReservation Charge{};
 };
 
@@ -2801,6 +2811,7 @@ struct GraphicsPipelineRequest {
   const ShaderObject *Pixel = nullptr;
   const ShaderObject *Geometry = nullptr;
   bool Graphics = false;
+  bool Mesh = false;
   bool VertexOnly = false, HasLayout = false;
   FeMeWarpGraphicsPipelineDesc Desc;
   std::array<FeMeWarpInputElement, FeMeWarpMaxInputElements> Elements{};
@@ -2824,9 +2835,8 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   if (HRESULT Result = validateLibraryReference(&Owner, Args->LibraryReference);
       FAILED(Result))
     return Result;
-  // Mesh and amplification stages and the dynamic depth-bias and strip-cut
-  // flags are not implemented. The runtime reports the dynamic flags
-  // supported for every DDI 0110 driver (W4 row A10).
+  // The dynamic depth-bias and strip-cut flags are not implemented. The
+  // runtime reports them supported for every DDI 0110 driver (W4 row A10).
   constexpr UINT DynamicFlags =
       D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS |
       D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_INDEX_BUFFER_STRIP_CUT;
@@ -2834,8 +2844,7 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
     return E_INVALIDARG;
   if ((Args->DSVFormat != DXGI_FORMAT_UNKNOWN &&
        !depthStencilFormat(Args->DSVFormat)) ||
-      Args->Flags || Args->hMeshShader.pDrvPrivate ||
-      Args->hAmplificationShader.pDrvPrivate)
+      Args->Flags)
     return E_NOTIMPL;
   const auto &Views = Args->ViewInstancingDesc;
   if (Views.ViewInstanceCount > 4 ||
@@ -2882,9 +2891,20 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       Geometry ? Geometry->StreamOutput.get() : nullptr;
   if (Geometry && (!Geometry->Compiled || Geometry->Info.Stage != 3))
     Geometry = nullptr;
+  // A mesh pipeline replaces the vertex stage with an optional amplification
+  // stage and a mesh stage.
+  const auto *Mesh = findOwnedShader(Owner, Args->hMeshShader);
+  const auto *Amplification =
+      findOwnedShader(Owner, Args->hAmplificationShader);
+  if ((Args->hMeshShader.pDrvPrivate &&
+       (!Mesh || !Mesh->Compiled || Mesh->Info.Stage != 7)) ||
+      (Args->hAmplificationShader.pDrvPrivate &&
+       (!Amplification || !Amplification->Compiled ||
+        Amplification->Info.Stage != 6 || !Mesh)))
+    return E_INVALIDARG;
   if (ComputeShader && ComputeShader->Compiled) {
     if (ComputeShader->Info.Stage != 5 || OtherGraphics || Pixel || Geometry ||
-        StreamOutput || (Vertex && Vertex->Compiled))
+        StreamOutput || (Vertex && Vertex->Compiled) || Mesh)
       return E_INVALIDARG;
     Stage = ComputeShader;
     Compute = true;
@@ -2903,8 +2923,12 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   auto *Depth = DepthState::find(&Owner, Args->hDepthStencilState);
   auto *Blend = BlendState::find(&Owner, Args->hBlendState);
   auto *Layout = ElementLayoutState::find(&Owner, Args->hElementLayout);
-  if (!Vertex || !Vertex->Compiled || Vertex->Info.Stage != 0 || !Raster ||
-      !Depth || !Blend || (Args->hElementLayout.pDrvPrivate && !Layout) ||
+  if (Mesh ? (Vertex && Vertex->Compiled) || Geometry || StreamOutput ||
+                 OtherGraphics
+           : !Vertex || !Vertex->Compiled || Vertex->Info.Stage != 0)
+    return E_INVALIDARG;
+  if (!Raster || !Depth || !Blend ||
+      (Args->hElementLayout.pDrvPrivate && !Layout) ||
       (Pixel && Pixel->Info.Stage != 4))
     return E_INVALIDARG;
   // Depth and stencil state and bias only matter with a depth-stencil target.
@@ -2926,7 +2950,9 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       !(std::fabs(Raster->Desc.DepthBias) < 2147483648.0f) ||
       Raster->Desc.DepthBias != std::trunc(Raster->Desc.DepthBias))
     return E_NOTIMPL;
-  switch (Args->PrimitiveTopologyType) {
+  // A mesh pipeline's topology comes from the mesh shader.
+  switch (Mesh ? D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE
+               : Args->PrimitiveTopologyType) {
   case D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_POINT:
     Desc.Topology = 0;
     break;
@@ -2993,14 +3019,15 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   Desc.ForcedSampleCount = Raster->Desc.ForcedSampleCount;
   Desc.Conservative = Raster->Desc.ConservativeRasterizationMode ==
                       D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_ON;
-  Stage = Vertex;
+  Stage = Mesh ? Mesh : Vertex;
   // Each stage must find its bindings among the parameters visible to it.
   auto View = rootView(*Root);
   for (void *Shader :
-       {Vertex->Compiled, Geometry ? Geometry->Compiled : nullptr,
+       {Stage->Compiled, Geometry ? Geometry->Compiled : nullptr,
         Pixel ? Pixel->Compiled : nullptr, Hull ? Hull->Compiled : nullptr,
         Hull ? Hull->PatchConstant : nullptr,
-        Domain ? Domain->Compiled : nullptr})
+        Domain ? Domain->Compiled : nullptr,
+        Amplification ? Amplification->Compiled : nullptr})
     if (Shader)
       if (HRESULT Result = FeMeWarpValidateNormalizedComputeRoot(Shader, &View);
           FAILED(Result))
@@ -3009,7 +3036,8 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   // nothing: stock counts its input assembly and vertex invocations but
   // never clips. One without an input layout keeps the vertex-only
   // pipeline object if the graphics runtime cannot build it.
-  bool VertexOnly = !Pixel && !HasDepth && !Geometry && !StreamOutput && !Hull;
+  bool VertexOnly =
+      !Pixel && !HasDepth && !Geometry && !StreamOutput && !Hull && !Mesh;
   for (UINT I = 0; I < Args->NumRenderTargets; ++I)
     if (Args->RTVFormats[I] != DXGI_FORMAT_UNKNOWN &&
         !renderTargetFormat(Args->RTVFormats[I]))
@@ -3020,6 +3048,12 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
     Graphics->Graphics = true;
     Graphics->Desc.Raster = Desc;
     Graphics->Desc.GeometryShader = Geometry ? Geometry->Compiled : nullptr;
+    if (Mesh) {
+      Graphics->Mesh = true;
+      Graphics->Desc.MeshShader = Mesh->Compiled;
+      Graphics->Desc.AmplificationShader =
+          Amplification ? Amplification->Compiled : nullptr;
+    }
     if (Hull) {
       Graphics->Desc.HullShader = Hull->Compiled;
       Graphics->Desc.HullPatchConstantShader = Hull->PatchConstant;
@@ -3068,6 +3102,9 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
         (Views.Flags &
          D3D12DDI_VIEW_INSTANCING_FLAG_ENABLE_VIEW_INSTANCE_MASKING) != 0;
 
+    // A mesh pipeline has no input assembler.
+    if (Mesh)
+      Layout = nullptr;
     Graphics->Desc.ElementCount = Layout ? Layout->Count : 0;
     if (Layout)
       Graphics->Elements = Layout->Elements;
@@ -3138,7 +3175,7 @@ HRESULT APIENTRY createPipeline(
       return E_INVALIDARG;
   }
   feme::probe::WarpMemoryReservation Charge;
-  bool Compute = false, Graphics = false, StreamOutput = false;
+  bool Compute = false, Graphics = false, StreamOutput = false, Mesh = false;
   void *Compiled = nullptr;
   UINT64 ThreadsPerGroup = 0;
   {
@@ -3150,13 +3187,14 @@ HRESULT APIENTRY createPipeline(
     if (FAILED(Result))
       return Result;
     Graphics = Request.Graphics;
+    Mesh = Request.Mesh;
     StreamOutput = Request.Desc.StreamOutputEntryCount != 0;
     Result = Charge.reserve(sizeof(PipelineObject));
     if (FAILED(Result))
       return Result;
     Result = Compute ? FeMeWarpCreateComputePipeline(Stage->Compiled, &Compiled)
              : Graphics ? FeMeWarpCreateGraphicsPipeline(
-                              Stage->Compiled,
+                              Request.Mesh ? nullptr : Stage->Compiled,
                               Request.Pixel ? Request.Pixel->Compiled : nullptr,
                               &Request.Desc, &Compiled)
                         : FeMeWarpCreateVertexPipeline(Stage->Compiled, &Desc,
@@ -3178,8 +3216,8 @@ HRESULT APIENTRY createPipeline(
     return E_INVALIDARG;
   }
   Pipelines = new (Pipeline.pDrvPrivate)
-      PipelineObject{Pipelines,       Owner,    Compiled,    Compute,
-                     ThreadsPerGroup, Graphics, StreamOutput};
+      PipelineObject{Pipelines,       Owner,    Compiled,     Compute,
+                     ThreadsPerGroup, Graphics, StreamOutput, Mesh};
   Pipelines->Charge.swap(Charge);
   ++Owner->LivePipelines;
   ++PipelinesCreated;
@@ -3600,10 +3638,13 @@ public:
   }
 };
 
+/// A root-constant argument. An incrementing constant reads no argument
+/// bytes; it takes the command's index within the ExecuteIndirect call.
 struct IndirectConstantArgument {
   UINT SourceOffset = 0;
   UINT ConstantOffset = 0;
   UINT ConstantCount = 0;
+  bool Incrementing = false;
 };
 
 struct IndirectBufferArgument {
@@ -3617,7 +3658,7 @@ struct IndirectVertexBufferArgument {
 };
 
 /// A command signature's packed record. DispatchOffset locates the terminal
-/// DISPATCH, DRAW or DRAW_INDEXED arguments named by Terminal.
+/// DISPATCH, DRAW, DRAW_INDEXED or DISPATCH_MESH arguments named by Terminal.
 struct IndirectDispatchLayout {
   UINT64 RootIdentity = 0;
   D3D12DDI_INDIRECT_ARGUMENT_TYPE Terminal =
@@ -3743,6 +3784,9 @@ struct GraphicsCommand {
   void *Pipeline = nullptr;
   bool StreamOutput = false;
   bool Indexed = false;
+  // A DispatchMesh and its thread-group counts.
+  bool Mesh = false;
+  UINT MeshGroups[3] = {};
   UINT CountPerInstance = 0;
   UINT InstanceCount = 0;
   UINT StartVertexOrIndex = 0;
@@ -3785,7 +3829,7 @@ struct RecordedCommandData {
   RecordedCommand *Next = nullptr;
   void *Pipeline = nullptr;
   // Graphics stage bindings: the borrowed draw pipeline and 0 VS, 1 PS,
-  // 2 GS.
+  // 2 GS, 3 HS, 4 the patch-constant function, 5 DS, 6 AS and 7 MS.
   void *GraphicsPipeline = nullptr;
   UINT Stage = 0;
   UINT64 ThreadsPerGroup = 0;
@@ -3860,7 +3904,8 @@ struct RecordedCommand : RecordedCommandData {
   // Draws snapshot root bindings per graphics stage.
   // Vertex, pixel, geometry, then for patch-list draws the hull
   // control-point phase, hull patch-constant function and domain stage.
-  std::array<std::unique_ptr<RecordedCommand>, 6> StageBindings;
+  // Mesh draws use the pixel, amplification (6) and mesh (7) entries.
+  std::array<std::unique_ptr<RecordedCommand>, 8> StageBindings;
 
   ~RecordedCommand() {
     releaseDispatchWorkspace(Workspace);
@@ -4185,6 +4230,7 @@ struct CommandList {
   UINT64 ThreadsPerGroup = 0;
   void *GraphicsPipeline = nullptr;
   bool GraphicsStreamOutput = false;
+  bool GraphicsMesh = false;
   GraphicsBindings Graphics{};
   UINT ActiveQueries = 0;
   RootBindingState ComputeRoot{}, GraphicsRoot{};
@@ -4208,6 +4254,7 @@ struct CommandList {
       FeMeWarpDestroyGraphicsPipeline(GraphicsPipeline);
     GraphicsPipeline = nullptr;
     GraphicsStreamOutput = false;
+    GraphicsMesh = false;
     Graphics = {};
     ThreadsPerGroup = 0;
     ActiveQueries = 0;
@@ -4314,6 +4361,9 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
   case D3D12DDI_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED:
     TerminalBytes = 5 * sizeof(UINT);
     break;
+  case D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH:
+    TerminalBytes = 3 * sizeof(UINT);
+    break;
   default:
     return E_NOTIMPL;
   }
@@ -4350,7 +4400,8 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
     const auto &Argument = Args->pArgumentDescs[I];
     if (Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH ||
         Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DRAW ||
-        Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED)
+        Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED ||
+        Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH)
       return E_INVALIDARG;
     if (Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_VERTEX_BUFFER_VIEW) {
       UINT Slot = Argument.VertexBuffer.Slot;
@@ -4375,7 +4426,10 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
     if (Layout.ConstantArgumentCount + Layout.BufferArgumentCount >=
         MaxRootParameters)
       return E_NOTIMPL;
-    if (Argument.Type != D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT) {
+    bool Incrementing =
+        Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_INCREMENTING_CONSTANT;
+    if (Argument.Type != D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT &&
+        !Incrementing) {
       UINT Index = 0, Namespace = 0;
       switch (Argument.Type) {
       case D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW:
@@ -4407,7 +4461,11 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
       PreviousConstantEnd = std::numeric_limits<UINT>::max();
       continue;
     }
-    const auto &Constant = Argument.Constant;
+    // An incrementing constant sets one value and reads no argument bytes.
+    auto Constant = Argument.Constant;
+    if (Incrementing)
+      Constant = {Argument.IncrementingConstant.RootParameterIndex,
+                  Argument.IncrementingConstant.DestOffsetIn32BitValues, 1};
     if (Constant.RootParameterIndex >= Root->Count ||
         !Constant.Num32BitValuesToSet)
       return E_INVALIDARG;
@@ -4425,8 +4483,9 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
     Layout.Constants[Layout.ConstantArgumentCount++] = {
         Layout.DispatchOffset,
         Parameter.ConstantOffset + Constant.DestOffsetIn32BitValues,
-        Constant.Num32BitValuesToSet};
-    Layout.DispatchOffset += Constant.Num32BitValuesToSet * WordBytes;
+        Constant.Num32BitValuesToSet, Incrementing};
+    if (!Incrementing)
+      Layout.DispatchOffset += Constant.Num32BitValuesToSet * WordBytes;
     HasPreviousRoot = true;
     PreviousRoot = Constant.RootParameterIndex;
     PreviousConstantEnd =
@@ -5102,6 +5161,7 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
     HRESULT Result =
         FeMeWarpRetainGraphicsPipeline(Object->Compiled, &Retained);
     bool StreamOutput = Object->StreamOutput;
+    bool Mesh = Object->Mesh;
     Access.unlock();
     if (FAILED(Result)) {
       reportObjectError(List, Result);
@@ -5115,6 +5175,7 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
       FeMeWarpDestroyGraphicsPipeline(State->GraphicsPipeline);
     State->GraphicsPipeline = Retained;
     State->GraphicsStreamOutput = StreamOutput;
+    State->GraphicsMesh = Mesh;
     return;
   }
   void *Retained = nullptr;
@@ -5289,10 +5350,16 @@ bool visibleTo(const RecordedCommand &Command,
   if (!Command.GraphicsPipeline)
     return false;
   constexpr D3D12DDI_SHADER_VISIBILITY Stages[] = {
-      D3D12DDI_SHADER_VISIBILITY_VERTEX,   D3D12DDI_SHADER_VISIBILITY_PIXEL,
-      D3D12DDI_SHADER_VISIBILITY_GEOMETRY, D3D12DDI_SHADER_VISIBILITY_HULL,
-      D3D12DDI_SHADER_VISIBILITY_HULL,     D3D12DDI_SHADER_VISIBILITY_DOMAIN};
-  return Command.Stage < 6 && Visibility == Stages[Command.Stage];
+      D3D12DDI_SHADER_VISIBILITY_VERTEX,
+      D3D12DDI_SHADER_VISIBILITY_PIXEL,
+      D3D12DDI_SHADER_VISIBILITY_GEOMETRY,
+      D3D12DDI_SHADER_VISIBILITY_HULL,
+      D3D12DDI_SHADER_VISIBILITY_HULL,
+      D3D12DDI_SHADER_VISIBILITY_DOMAIN,
+      D3D12DDI_SHADER_VISIBILITY_AMPLIFICATION,
+      D3D12DDI_SHADER_VISIBILITY_MESH};
+  return Command.Stage < std::size(Stages) &&
+         Visibility == Stages[Command.Stage];
 }
 
 HRESULT bindingRequirement(const RecordedCommand &Command, UINT Index,
@@ -5614,6 +5681,11 @@ void APIENTRY executeIndirect(D3D12DDI_HCOMMANDLIST List,
         State->Owner, CountBuffer.BaseAddress.UMD.hResource,
         CountBuffer.BaseAddress.UMD.Offset, sizeof(UINT), Data);
   std::unique_ptr<RecordedCommand> Command;
+  // DISPATCH_MESH needs a mesh pipeline and DRAW* a conventional one.
+  if (SUCCEEDED(Result) && Draw &&
+      State->GraphicsMesh !=
+          (Layout.Terminal == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH))
+    Result = E_INVALIDARG;
   if (SUCCEEDED(Result))
     Result = Draw ? prepareDraw(*State, Command, &Layout)
                   : prepareDispatch(State, Command, &Layout);
@@ -5832,14 +5904,16 @@ std::unique_ptr<RecordedCommand> prepareQuery(CommandList *State,
     Result = E_INVALIDARG;
     return nullptr;
   }
-  bool Statistics = Type == D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS;
+  bool Statistics1 = Type == D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS1;
+  bool Statistics =
+      Statistics1 || Type == D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS;
   bool Occlusion = Type == D3D12DDI_QUERY_TYPE_OCCLUSION ||
                    Type == D3D12DDI_QUERY_TYPE_BINARY_OCCLUSION;
   bool StreamOutput = isStreamOutputQuery(Type);
   if ((Type != D3D12DDI_QUERY_TYPE_TIMESTAMP && !Statistics && !Occlusion &&
        !StreamOutput) ||
-      Statistics != Data->Statistics || Occlusion != Data->Occlusion ||
-      StreamOutput != Data->StreamOutput ||
+      Statistics != Data->Statistics || Statistics1 != Data->Statistics1 ||
+      Occlusion != Data->Occlusion || StreamOutput != Data->StreamOutput ||
       ((Occlusion || StreamOutput) &&
        State->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT) ||
       First > Data->Count || Count > Data->Count - First ||
@@ -5887,6 +5961,7 @@ void APIENTRY beginQuery(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HQUERYHEAP Heap,
   if (!State)
     return;
   if (Type != D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS &&
+      Type != D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS1 &&
       Type != D3D12DDI_QUERY_TYPE_OCCLUSION &&
       Type != D3D12DDI_QUERY_TYPE_BINARY_OCCLUSION &&
       !isStreamOutputQuery(Type)) {
@@ -7028,8 +7103,9 @@ HRESULT prepareDraw(CommandList &State,
                    D3D12DDI_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST &&
                State.Graphics.Topology <=
                    D3D12DDI_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST;
-  switch (Patch ? D3D12DDI_PRIMITIVE_TOPOLOGY_POINTLIST
-                : State.Graphics.Topology) {
+  // A mesh draw ignores the input assembler's topology.
+  switch (Patch || State.GraphicsMesh ? D3D12DDI_PRIMITIVE_TOPOLOGY_POINTLIST
+                                      : State.Graphics.Topology) {
   case D3D12DDI_PRIMITIVE_TOPOLOGY_POINTLIST:
   case D3D12DDI_PRIMITIVE_TOPOLOGY_LINELIST:
   case D3D12DDI_PRIMITIVE_TOPOLOGY_LINESTRIP:
@@ -7051,6 +7127,13 @@ HRESULT prepareDraw(CommandList &State,
     return Result;
   Command->Type = RecordedCommand::Kind::Draw;
   Command->Graphics->StreamOutput = State.GraphicsStreamOutput;
+  Command->Graphics->Mesh = State.GraphicsMesh;
+  if (State.GraphicsMesh) {
+    for (UINT Stage : {1u, 6u, 7u})
+      if (SUCCEEDED(Result))
+        Result = prepareGraphicsStage(State, *Command, Stage, Indirect);
+    return Result;
+  }
   for (UINT Stage = 0; Stage != (Patch ? 6u : 3u) && SUCCEEDED(Result); ++Stage)
     Result = prepareGraphicsStage(State, *Command, Stage, Indirect);
   return Result;
@@ -7063,7 +7146,9 @@ void recordDraw(D3D12DDI_HCOMMANDLIST List, bool Indexed, UINT Count,
   if (!State)
     return;
   std::unique_ptr<RecordedCommand> Command;
-  HRESULT Result = prepareDraw(*State, Command, nullptr);
+  // A mesh pipeline draws only through DispatchMesh.
+  HRESULT Result = State->GraphicsMesh ? E_INVALIDARG
+                                       : prepareDraw(*State, Command, nullptr);
   if (FAILED(Result)) {
     reportRecordingError(State, Result);
     return;
@@ -7083,6 +7168,26 @@ void APIENTRY drawInstanced(D3D12DDI_HCOMMANDLIST List, UINT VertexCount,
                             UINT StartInstance) {
   recordDraw(List, false, VertexCount, InstanceCount, StartVertex, 0,
              StartInstance);
+}
+
+void APIENTRY dispatchMesh(D3D12DDI_HCOMMANDLIST List, UINT X, UINT Y, UINT Z) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  std::unique_ptr<RecordedCommand> Command;
+  // Like stock, the group counts are not range-checked here; the runtime
+  // validates them and a zero dimension draws nothing.
+  HRESULT Result = State->GraphicsMesh ? prepareDraw(*State, Command, nullptr)
+                                       : E_INVALIDARG;
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
+    return;
+  }
+  auto &Draw = *Command->Graphics;
+  Draw.MeshGroups[0] = X;
+  Draw.MeshGroups[1] = Y;
+  Draw.MeshGroups[2] = Z;
+  State->append(Command.release());
 }
 
 void APIENTRY drawIndexedInstanced(D3D12DDI_HCOMMANDLIST List, UINT IndexCount,
@@ -7721,11 +7826,29 @@ HRESULT vertexInputRange(feme::probe::WarpBufferAccess &Access, UINT64 Address,
   return Result;
 }
 
+// Apply an indirect command's root constants; incrementing constants take
+// the command's index within its ExecuteIndirect call.
+void applyIndirectConstants(std::uint32_t *RootConstants,
+                            const IndirectDispatchLayout &Layout,
+                            const char *Argument, UINT CommandIndex) {
+  for (UINT J = 0; J < Layout.ConstantArgumentCount; ++J) {
+    const auto &Constant = Layout.Constants[J];
+    if (Constant.Incrementing)
+      RootConstants[Constant.ConstantOffset] = CommandIndex;
+    else
+      std::memcpy(RootConstants + Constant.ConstantOffset,
+                  Argument + Constant.SourceOffset,
+                  UINT64(Constant.ConstantCount) * sizeof(UINT));
+  }
+}
+
 HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
                     const RecordedCommand &Command,
-                    const char *Argument = nullptr) {
+                    const char *Argument = nullptr, UINT CommandIndex = 0) {
   const auto &Draw = *Command.Graphics;
   const auto &Layout = Command.IndirectLayout;
+  UINT MeshGroups[3] = {Draw.MeshGroups[0], Draw.MeshGroups[1],
+                        Draw.MeshGroups[2]};
   // Indirect commands patch the recorded views and draw parameters.
   std::optional<GraphicsBindings> Patched;
   UINT DrawArguments[5] = {Draw.CountPerInstance, Draw.InstanceCount,
@@ -7740,7 +7863,13 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     if (Layout.HasIndexBuffer)
       std::memcpy(&Patched->IndexBuffer, Argument + Layout.IndexBufferOffset,
                   sizeof(D3D12DDI_INDEX_BUFFER_VIEW));
-    if (Draw.Indexed) {
+    if (Draw.Mesh) {
+      // Stock skips a mesh command with any empty dimension.
+      std::memcpy(MeshGroups, Argument + Layout.DispatchOffset,
+                  sizeof(MeshGroups));
+      if (!MeshGroups[0] || !MeshGroups[1] || !MeshGroups[2])
+        return S_OK;
+    } else if (Draw.Indexed) {
       std::memcpy(DrawArguments, Argument + Layout.DispatchOffset,
                   5 * sizeof(UINT));
     } else {
@@ -7754,7 +7883,7 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     }
     // Empty commands are skipped, as are index views without an index
     // format, which no direct draw can bind.
-    if (!DrawArguments[0] || !DrawArguments[1])
+    if (!Draw.Mesh && (!DrawArguments[0] || !DrawArguments[1]))
       return S_OK;
     if (Draw.Indexed && Patched->IndexBuffer.BufferLocation &&
         Patched->IndexBuffer.Format != DXGI_FORMAT_R16_UINT &&
@@ -7770,7 +7899,8 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
       Bindings.HasDepth && Bindings.Depth.Resource.pDrvPrivate != nullptr;
   FeMeWarpDrawDesc Desc;
   std::array<FeMeWarpVertexBufferView, FeMeWarpMaxVertexBuffers> Views{};
-  for (UINT I = 0; I < FeMeWarpMaxVertexBuffers; ++I) {
+  // A mesh draw reads no vertex buffers.
+  for (UINT I = 0; I < (Draw.Mesh ? 0u : FeMeWarpMaxVertexBuffers); ++I) {
     const auto &View = Bindings.VertexBuffers[I];
     UINT64 Size = 0;
     HRESULT Result =
@@ -7958,35 +8088,38 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
   const auto *Vertex = Command.StageBindings[0].get();
   const auto *Pixel = Command.StageBindings[1].get();
   const auto *Geometry = Command.StageBindings[2].get();
-  if (!Vertex || !Pixel || !Geometry)
+  const auto *Amplification = Command.StageBindings[6].get();
+  const auto *Mesh = Command.StageBindings[7].get();
+  if (Draw.Mesh ? !Pixel || !Mesh || !Amplification
+                : !Vertex || !Pixel || !Geometry)
     return E_INVALIDARG;
   const auto *Hull = Command.StageBindings[3].get();
   const auto *PatchConstant = Command.StageBindings[4].get();
   const auto *Domain = Command.StageBindings[5].get();
-  UINT StageCount = Hull ? 6 : 3;
   if (Hull && (!PatchConstant || !Domain))
     return E_INVALIDARG;
-  DispatchWorkspaceAccess VertexAccess(Vertex->Workspace),
-      PixelAccess(Pixel->Workspace), GeometryAccess(Geometry->Workspace),
+  DispatchWorkspaceAccess VertexAccess(Vertex ? Vertex->Workspace : nullptr),
+      PixelAccess(Pixel->Workspace),
+      GeometryAccess(Geometry ? Geometry->Workspace : nullptr),
       HullAccess(Hull ? Hull->Workspace : nullptr),
       PatchConstantAccess(PatchConstant ? PatchConstant->Workspace : nullptr),
-      DomainAccess(Domain ? Domain->Workspace : nullptr);
-  std::array<DispatchBindings, 6> Local;
-  std::array<const FeMeWarpDispatchDesc *, 6> Stages{};
-  for (UINT Stage = 0; Stage != StageCount; ++Stage) {
+      DomainAccess(Domain ? Domain->Workspace : nullptr),
+      AmplificationAccess(Amplification ? Amplification->Workspace : nullptr),
+      MeshAccess(Mesh ? Mesh->Workspace : nullptr);
+  std::array<DispatchBindings, 8> Local;
+  std::array<const FeMeWarpDispatchDesc *, 8> Stages{};
+  for (UINT Stage = 0; Stage != 8; ++Stage) {
     const auto *Stored = Command.StageBindings[Stage].get();
+    if (!Stored)
+      continue;
     auto &Prepared =
         Stored->Workspace ? Stored->Workspace->Prepared : Local[Stage];
     Result = resolveDispatchBindings(Queue, Stored, Access, Prepared, Argument);
     if (FAILED(Result))
       return Result;
     if (Argument)
-      for (UINT J = 0; J < Layout.ConstantArgumentCount; ++J) {
-        const auto &Constant = Layout.Constants[J];
-        std::memcpy(Prepared.RootConstants.data() + Constant.ConstantOffset,
-                    Argument + Constant.SourceOffset,
-                    UINT64(Constant.ConstantCount) * sizeof(UINT));
-      }
+      applyIndirectConstants(Prepared.RootConstants.data(), Layout, Argument,
+                             CommandIndex);
     // Draws run on the calling thread, and a mismatched table descriptor
     // binds no data instead of faulting the access.
     Prepared.Dispatch.ExecutionFlags = 0;
@@ -8000,6 +8133,12 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
   Desc.HullBindings = Stages[3];
   Desc.HullPatchConstantBindings = Stages[4];
   Desc.DomainBindings = Stages[5];
+  if (Draw.Mesh) {
+    std::copy(std::begin(MeshGroups), std::end(MeshGroups),
+              Desc.MeshGroupCount);
+    Desc.AmplificationBindings = Stages[6];
+    Desc.MeshBindings = Stages[7];
+  }
   Result = FeMeWarpDrawGraphics(Draw.Pipeline, &Desc);
   for (const auto &Stage : Staged) {
     size_t SliceBytes = size_t(Stage.RowBytes) * Stage.Height;
@@ -8111,14 +8250,15 @@ HRESULT executeRecording(CommandQueue *State,
         continue;
       const auto &Graphics = State->GraphicsStatistics;
       UINT64 IntervalValue = Data->Occlusion ? Graphics.PassedSamples : 0;
-      D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS PipelineValue{};
+      D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS1 PipelineValue{};
       if (Data->Statistics)
-        PipelineValue = {Graphics.IAVertices,      Graphics.IAPrimitives,
-                         Graphics.VSInvocations,   Graphics.GSInvocations,
-                         Graphics.GSPrimitives,    Graphics.CInvocations,
-                         Graphics.CPrimitives,     Graphics.PSInvocations,
-                         Graphics.HSInvocations,   Graphics.DSInvocations,
-                         State->ComputeInvocations};
+        PipelineValue = {Graphics.IAVertices,       Graphics.IAPrimitives,
+                         Graphics.VSInvocations,    Graphics.GSInvocations,
+                         Graphics.GSPrimitives,     Graphics.CInvocations,
+                         Graphics.CPrimitives,      Graphics.PSInvocations,
+                         Graphics.HSInvocations,    Graphics.DSInvocations,
+                         State->ComputeInvocations, Graphics.ASInvocations,
+                         Graphics.MSInvocations,    Graphics.MSPrimitives};
       UINT64 StorageValue = 0;
       if (Data->StreamOutput &&
           (Command->Type == RecordedCommand::Kind::BeginQuery ||
@@ -8161,7 +8301,10 @@ HRESULT executeRecording(CommandQueue *State,
                      PipelineValue.PSInvocations - Begin.PSInvocations,
                      PipelineValue.HSInvocations - Begin.HSInvocations,
                      PipelineValue.DSInvocations - Begin.DSInvocations,
-                     PipelineValue.CSInvocations - Begin.CSInvocations};
+                     PipelineValue.CSInvocations - Begin.CSInvocations,
+                     PipelineValue.ASInvocations - Begin.ASInvocations,
+                     PipelineValue.MSInvocations - Begin.MSInvocations,
+                     PipelineValue.MSPrimitives - Begin.MSPrimitives};
           }
           Slot = {Value, true, false, Command->QueryType,
                   StorageValue - Slot.Storage};
@@ -8184,7 +8327,7 @@ HRESULT executeRecording(CommandQueue *State,
                            UINT64(I) * Data->resultSize();
             if (Data->Statistics) {
               std::memcpy(Target, &Data->Pipeline[Command->FirstQuery + I],
-                          sizeof(D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS));
+                          Data->resultSize());
             } else if (Data->StreamOutput) {
               D3D12DDI_QUERY_DATA_SO_STATISTICS Statistics{};
               Statistics.NumPrimitivesWritten =
@@ -8254,7 +8397,8 @@ HRESULT executeRecording(CommandQueue *State,
       for (UINT I = 0; I < Count && SUCCEEDED(Result); ++I)
         Result = executeDraw(State, Access, *Command,
                              static_cast<const char *>(Arguments) +
-                                 UINT64(I) * Command->ByteStride);
+                                 UINT64(I) * Command->ByteStride,
+                             I);
       continue;
     }
     if (Command->Type == RecordedCommand::Kind::ImmediateWrite) {
@@ -8300,13 +8444,8 @@ HRESULT executeRecording(CommandQueue *State,
         if (FAILED(Result))
           break;
         if (Arguments) {
-          for (UINT J = 0; J < Command->IndirectLayout.ConstantArgumentCount;
-               ++J) {
-            const auto &Constant = Command->IndirectLayout.Constants[J];
-            std::memcpy(Prepared.RootConstants.data() + Constant.ConstantOffset,
-                        Argument + Constant.SourceOffset,
-                        UINT64(Constant.ConstantCount) * sizeof(UINT));
-          }
+          applyIndirectConstants(Prepared.RootConstants.data(),
+                                 Command->IndirectLayout, Argument, I);
           std::memcpy(Prepared.Dispatch.GroupCount,
                       Argument + Command->IndirectLayout.DispatchOffset,
                       sizeof(Prepared.Dispatch.GroupCount));
@@ -9042,6 +9181,11 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnCreateHullShader = createShader<3>;
     Table.pfnCreateDomainShader = createShader<4>;
     Table.pfnDestroyShader = destroyShader;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    Table.pfnCalcPrivateMeshShaderSize = shaderSize;
+    Table.pfnCreateMeshShader = createShader<13>;
+    Table.pfnCreateAmplificationShader = createShader<14>;
+#endif
     // Like stock, no implicit shader cache: the runtime skips a null entry.
     Table.pfnImplicitShaderCacheControl = nullptr;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
@@ -9150,6 +9294,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnSetGraphicsRootSignature = setGraphicsRoot;
     Table.pfnDrawInstanced = drawInstanced;
     Table.pfnDrawIndexedInstanced = drawIndexedInstanced;
+    Table.pfnDispatchMesh = dispatchMesh;
     Table.pfnClearRenderTargetView = clearRTV;
     Table.pfnClearDepthStencilView = clearDSV;
     Table.pfnClearUnorderedAccessViewFloat = clearUAVFloat;
@@ -9192,7 +9337,6 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
 #define WARP_REFUSED_LIST_WORK(Name)                                           \
   Table.Name = RefusedListWork<decltype(Table.Name), Name##ListEntry>::call;
 #define WARP_REFUSED_LIST_WORK_ENTRIES                                         \
-  WARP_REFUSED_LIST_WORK(pfnDispatchMesh)                                      \
   WARP_REFUSED_LIST_WORK(pfnBarrier)                                           \
   WARP_REFUSED_LIST_WORK(pfnSetProgram)                                        \
   WARP_REFUSED_LIST_WORK(pfnDispatchGraph)
@@ -9237,6 +9381,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnDispatch = BundleLogged<dispatch>::call;
       Table.pfnDrawInstanced = BundleLogged<drawInstanced>::call;
       Table.pfnDrawIndexedInstanced = BundleLogged<drawIndexedInstanced>::call;
+      Table.pfnDispatchMesh = BundleLogged<dispatchMesh>::call;
       Table.pfnExecuteIndirect = BundleLogged<executeIndirect>::call;
       Table.pfnSetDescriptorHeaps = bundleSetDescriptorHeaps;
       Table.pfnSetMarker = BundleLogged<setMarker>::call;

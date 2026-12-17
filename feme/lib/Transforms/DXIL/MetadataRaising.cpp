@@ -13,6 +13,7 @@
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/ADT/bit.h"
@@ -43,6 +44,8 @@ enum EntryPropTag : unsigned {
   HSStateTag = 3,
   NumThreadsTag = 4,
   ShaderKindTag = 8,
+  MSStateTag = 9,
+  ASStateTag = 10,
   WaveSizeTag = 11,
   // `DxilMDHelper::kDxilEntryRootSigTag`: an entry's serialized root
   // signature, stored as a byte blob (see `applyEntryProps`'s
@@ -273,6 +276,21 @@ Function *applyHullState(Function &F, const MDNode *State) {
   return PatchConstant;
 }
 
+/// Records a {x, y, z} numthreads tuple as hlsl.numthreads.
+void applyNumThreads(Function &F, const MDNode *Dims) {
+  if (!Dims || Dims->getNumOperands() != 3)
+    return;
+  SmallString<32> NumThreads;
+  raw_svector_ostream OS(NumThreads);
+  for (unsigned D = 0; D != 3; ++D) {
+    std::optional<uint64_t> Dim = getMDInt(Dims->getOperand(D));
+    if (!Dim)
+      return;
+    OS << (D ? "," : "") << *Dim;
+  }
+  F.addFnAttr("hlsl.numthreads", NumThreads);
+}
+
 /// Applies the `hlsl.*` function attributes described by an entry point's
 /// flat tag/value property list \p Props to \p F, records its root
 /// signature bytes (if any -- see `feme::dxil::setRootSignature`), and
@@ -313,22 +331,34 @@ std::optional<Triple::EnvironmentType> applyEntryProps(Function &F,
     }
 
     if (*Tag == NumThreadsTag) {
-      const auto *Dims = dyn_cast_or_null<MDNode>(Value);
-      if (!Dims || Dims->getNumOperands() != 3)
+      applyNumThreads(F, dyn_cast_or_null<MDNode>(Value));
+      continue;
+    }
+
+    // Mesh state is {numthreads, max vertices, max primitives, topology,
+    // payload bytes}; amplification state is {numthreads, payload bytes}.
+    if (*Tag == MSStateTag || *Tag == ASStateTag) {
+      const auto *State = dyn_cast_or_null<MDNode>(Value);
+      bool Mesh = *Tag == MSStateTag;
+      if (!State || State->getNumOperands() != (Mesh ? 5u : 2u))
         continue;
-      SmallString<32> NumThreads;
-      raw_svector_ostream OS(NumThreads);
-      bool Complete = true;
-      for (unsigned D = 0; D != 3; ++D) {
-        std::optional<uint64_t> Dim = getMDInt(Dims->getOperand(D));
-        if (!Dim) {
-          Complete = false;
-          break;
-        }
-        OS << (D ? "," : "") << *Dim;
-      }
-      if (Complete)
-        F.addFnAttr("hlsl.numthreads", NumThreads);
+      applyNumThreads(F, dyn_cast_or_null<MDNode>(State->getOperand(0).get()));
+      std::optional<uint64_t> Payload =
+          getMDInt(State->getOperand(Mesh ? 4 : 1));
+      if (Payload)
+        F.addFnAttr(feme::dxil::getPayloadBytesAttrName(), utostr(*Payload));
+      if (!Mesh)
+        continue;
+      std::optional<uint64_t> MaxVertices = getMDInt(State->getOperand(1));
+      std::optional<uint64_t> MaxPrimitives = getMDInt(State->getOperand(2));
+      std::optional<uint64_t> Topology = getMDInt(State->getOperand(3));
+      if (!MaxVertices || !MaxPrimitives || !Topology ||
+          (*Topology != 1 && *Topology != 2))
+        continue;
+      F.addFnAttr("feme.mesh.output_topology",
+                  *Topology == 1 ? "lines" : "triangles");
+      F.addFnAttr("feme.mesh.max_output_vertices", utostr(*MaxVertices));
+      F.addFnAttr("feme.mesh.max_output_primitives", utostr(*MaxPrimitives));
       continue;
     }
 
@@ -647,6 +677,27 @@ PreservedAnalyses MetadataRaisingPass::run(Module &M, ModuleAnalysisManager &) {
         }
         F->addFnAttr("feme.tessellation.domain", *DomainName);
         appendUnpackedDomainInputs(M, Sig, *Domain == 2 ? 3 : 2);
+      }
+      // EmitIndices writes a mesh entry's index list, which DXIL keeps out of
+      // the signature; it follows every DXIL-numbered row.
+      if (*Stage == feme::ShaderStage::Mesh) {
+        uint32_t NextID = 0;
+        for (const feme::SignatureElement &E : Sig.Elements)
+          NextID = std::max(NextID, E.ElementID + 1);
+        feme::SignatureElement Elt;
+        Elt.ElementID = NextID;
+        Elt.Direction = feme::SignatureDirection::Output;
+        Elt.Frequency = feme::SignatureFrequency::PerPrimitive;
+        Elt.SemanticName = "SV_PrimitiveIndices";
+        Elt.SystemValue = feme::SignatureSystemValue::PrimitiveIndices;
+        Elt.ComponentType = feme::SignatureComponentType::UInt;
+        Elt.ComponentCount =
+            F->getFnAttribute("feme.mesh.output_topology").getValueAsString() ==
+                    "lines"
+                ? 2
+                : 3;
+        Elt.Interpolation = feme::SignatureInterpolationMode::Flat;
+        Sig.Elements.push_back(std::move(Elt));
       }
       if (callsDXOp(*F, "dx.op.viewID."))
         appendUnpackedInput(Sig, "SV_ViewID",

@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 38;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 39;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -253,6 +253,12 @@ struct FeMeWarpGraphicsPipelineDesc {
   std::uint32_t ViewInstanceCount = 0;
   std::uint32_t ViewInstanceLocations[4][2] = {};
   std::uint32_t ViewInstanceMasking = 0;
+  /// Optional borrowed mesh shader and amplification shader, retained by the
+  /// pipeline. A mesh pipeline passes no vertex shader, input layout,
+  /// geometry, hull, domain or stream output; the amplification shader
+  /// needs a mesh shader.
+  void *MeshShader = nullptr;
+  void *AmplificationShader = nullptr;
 };
 
 /// One stream-output declaration entry, writing ComponentCount dwords of
@@ -305,6 +311,10 @@ struct FeMeWarpGraphicsStatistics {
   std::uint64_t HSInvocations = 0;
   std::uint64_t DSInvocations = 0;
   std::uint64_t PassedSamples = 0;
+  /// D3D12_QUERY_DATA_PIPELINE_STATISTICS1's mesh fields.
+  std::uint64_t ASInvocations = 0;
+  std::uint64_t MSInvocations = 0;
+  std::uint64_t MSPrimitives = 0;
 };
 
 /// Borrowed vertex buffer storage, already clipped to the bound view size.
@@ -405,6 +415,13 @@ struct FeMeWarpDrawDesc {
   std::uint32_t ViewInstanceMask = 0;
   /// The list's RSSetShadingRate base rate (D3D12_SHADING_RATE).
   std::uint32_t ShadingRate = 0;
+  /// A mesh pipeline's DispatchMesh thread-group counts, dispatching the
+  /// amplification shader when the pipeline has one and the mesh shader
+  /// otherwise; the vertex, index and topology fields are ignored. Any zero
+  /// count draws nothing.
+  std::uint32_t MeshGroupCount[3] = {};
+  const struct FeMeWarpDispatchDesc *MeshBindings = nullptr;
+  const struct FeMeWarpDispatchDesc *AmplificationBindings = nullptr;
 };
 /// Borrowed buffer storage; namespaces 1/2/3 are SRV/UAV/CBV.
 /// Kind 0 is raw, kind 1 is structured and kind 2 is typed.
@@ -608,8 +625,10 @@ FeMeWarpCreateVertexPipeline(void *CompiledShader,
                              const FeMeWarpVertexPipelineDesc *Desc,
                              void **Pipeline);
 FEME_WARP_COMPILER_API void FeMeWarpDestroyVertexPipeline(void *Pipeline);
-/// Create a vertex plus pixel pipeline; S_OK, E_INVALIDARG, E_OUTOFMEMORY, or
-/// E_NOTIMPL for valid shapes outside the conventional subset.
+/// Create a vertex plus pixel pipeline, or with a null vertex shader a mesh
+/// pipeline from the descriptor's MeshShader; S_OK, E_INVALIDARG,
+/// E_OUTOFMEMORY, or E_NOTIMPL for valid shapes outside the conventional
+/// subset.
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
                                const FeMeWarpGraphicsPipelineDesc *Desc,
@@ -621,7 +640,8 @@ FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpDrawGraphics(void *Pipeline, const FeMeWarpDrawDesc *Desc);
 /// Stage 0 is the vertex shader, 1 the pixel shader, 2 the geometry shader,
 /// 3 the hull control-point phase, 4 the hull patch-constant function and 5
-/// the domain shader of a graphics pipeline. Return S_FALSE at the end.
+/// the domain shader, 6 the amplification shader and 7 the mesh shader of a
+/// graphics pipeline. Return S_FALSE at the end.
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpGetGraphicsBindingRequirement(void *Pipeline, std::uint32_t Stage,
                                       std::uint32_t Index,

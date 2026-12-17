@@ -13,6 +13,7 @@
 #include "WarpCompilerMemory.h"
 #include "WarpRootValidation.h"
 #include "feme/Graphics/Geometry.h"
+#include "feme/Graphics/Mesh.h"
 #include "feme/Graphics/PatchPipeline.h"
 #include "feme/Target/CPU/ExecutableStage.h"
 #include "feme/Transforms/DXIL/RootBindingPlan.h"
@@ -93,11 +94,53 @@ decodeTessellationState(std::array<std::uint32_t, 3> Words, bool Domain) {
   return State;
 }
 
+/// Mesh and amplification stages loop their thread groups inside the native
+/// entry, so their declared output shape, payload bytes and per-group thread
+/// count travel in the group dimensions as well.
+struct MeshStageState {
+  graphics::MeshState Mesh;
+  std::uint32_t PayloadBytes = 0, Threads = 0;
+};
+
+inline std::array<std::uint32_t, 3>
+encodeMeshStageState(const MeshStageState &State, bool Amplification) {
+  std::uint32_t Group = State.PayloadBytes | (State.Threads << 16);
+  if (Amplification)
+    return {0x50000u, 0, Group};
+  return {0x40000u | std::uint32_t(State.Mesh.OutputTopology),
+          State.Mesh.MaxOutputVertices | (State.Mesh.MaxOutputPrimitives << 16),
+          Group};
+}
+
+inline std::optional<MeshStageState>
+decodeMeshStageState(std::array<std::uint32_t, 3> Words, bool Amplification) {
+  MeshStageState State;
+  State.PayloadBytes = Words[2] & 0xffff;
+  State.Threads = Words[2] >> 16;
+  if (State.PayloadBytes > 16384 || !State.Threads || State.Threads > 128)
+    return std::nullopt;
+  if (Amplification)
+    return Words[0] == 0x50000u && !Words[1] ? std::optional(State)
+                                             : std::nullopt;
+  auto Topology = Words[0] & 0xffff;
+  State.Mesh.MaxOutputVertices = Words[1] & 0xffff;
+  State.Mesh.MaxOutputPrimitives = Words[1] >> 16;
+  if ((Words[0] >> 16) != 4 ||
+      (Topology != unsigned(graphics::MeshOutputTopology::Lines) &&
+       Topology != unsigned(graphics::MeshOutputTopology::Triangles)) ||
+      State.Mesh.MaxOutputVertices > 256 ||
+      State.Mesh.MaxOutputPrimitives > 256)
+    return std::nullopt;
+  State.Mesh.OutputTopology = graphics::MeshOutputTopology(Topology);
+  return State;
+}
+
 /// Stages whose resource bindings the runtime admits against a root signature.
 inline bool stageHasBindings(ShaderStage Stage) {
   return Stage == ShaderStage::Compute || Stage == ShaderStage::Vertex ||
          Stage == ShaderStage::Hull || Stage == ShaderStage::Domain ||
-         Stage == ShaderStage::Geometry || Stage == ShaderStage::Fragment;
+         Stage == ShaderStage::Geometry || Stage == ShaderStage::Fragment ||
+         Stage == ShaderStage::Mesh || Stage == ShaderStage::Amplification;
 }
 
 struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {

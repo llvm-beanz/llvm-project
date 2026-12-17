@@ -275,19 +275,15 @@ struct OwnedOption {
   std::uint64_t Value;
 };
 const OwnedOption OwnedOptions[] = {
-    // Mesh shaders and sampler feedback (W4 rows E1-E6 and F1-F5).
-    {"OPTIONS7.MeshShaderTier", 0},
+    // Sampler feedback (W4 rows F1-F5) and mesh and amplification shader
+    // derivatives (W6, deferred from W4 row B10).
     {"OPTIONS7.SamplerFeedbackTier", 0},
-    {"OPTIONS9.MeshShaderPipelineStatsSupported", 0},
-    {"OPTIONS9.MeshShaderSupportsFullRangeRenderTargetArrayIndex", 0},
     {"OPTIONS9.DerivativesInMeshAndAmplificationShadersSupported", 0},
     // DDI 0110 options FeMe answers as unsupported (OPTIONS_0091 and
     // _0093, W7; W6 for SM 6.7 writeable MSAA textures).
     {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 0},
     {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 0},
     {"OPTIONS14.WriteableMSAATexturesSupported", 0},
-    // OPTIONS_0110: DISPATCH_MESH indirect arguments (W4 row E4).
-    {"OPTIONS21.ExecuteIndirectTier", 10},
 };
 const FormatCaps OwnedFormats[] = {
 #include "GraphicsCapsOwnedFormats.inc"
@@ -378,9 +374,11 @@ const DDICap DDICaps[] = {
      D3D_SHADER_MODEL_6_5},
     {"ROOT_SIGNATURE.HighestVersion", D3D_ROOT_SIGNATURE_VERSION_1_2,
      D3D_ROOT_SIGNATURE_VERSION_1_2},
-    // Mesh and amplification shaders (W4 E rows), sampler feedback (W4 F
-    // rows), enhanced barriers (W4 B rows) and work graphs (W4 G rows).
-    {"OPTIONS7.MeshShaderTier", D3D12_MESH_SHADER_TIER_1, 0},
+    // Mesh and amplification shaders (W4 E rows) match stock; sampler
+    // feedback (W4 F rows), enhanced barriers (W4 B rows) and work graphs
+    // (W4 G rows) do not yet.
+    {"OPTIONS7.MeshShaderTier", D3D12_MESH_SHADER_TIER_1,
+     D3D12_MESH_SHADER_TIER_1},
     {"OPTIONS7.SamplerFeedbackTier", D3D12_SAMPLER_FEEDBACK_TIER_1_0, 0},
     {"OPTIONS12.EnhancedBarriersSupported", 1, 0},
     {"OPTIONS21.WorkGraphsTier", D3D12_WORK_GRAPHS_TIER_1_0, 0},
@@ -417,9 +415,10 @@ const DDICap DDICaps[] = {
     {"OPTIONS19.MaxViewDescriptorHeapSize", 0x200000, 1000000},
     // OPTIONS_0109: neither driver supports creation at a chosen address.
     {"OPTIONS20.RecreateAtTier", 0, 0},
-    // OPTIONS_0110: DISPATCH_MESH indirect arguments (W4 row E4).
+    // OPTIONS_0110: DISPATCH_MESH and incrementing-constant indirect
+    // arguments (W4 row E4).
     {"OPTIONS21.ExecuteIndirectTier", D3D12_EXECUTE_INDIRECT_TIER_1_1,
-     D3D12_EXECUTE_INDIRECT_TIER_1_0},
+     D3D12_EXECUTE_INDIRECT_TIER_1_1},
     // SHADER_MODEL_6_8_OPTIONS_0110 (W6).
     {"OPTIONS21.SampleCmpGradientAndBiasSupported", 1, 0},
     {"OPTIONS21.ExtendedCommandInfoSupported", 1, 0},
