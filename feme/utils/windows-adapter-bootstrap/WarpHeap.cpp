@@ -1277,6 +1277,69 @@ HRESULT retainCallbackResult(WarpDeviceState *State, HRESULT Result) {
 constexpr auto UnknownResourceState =
     static_cast<D3D12DDI_RESOURCE_STATES>(0x00008000u);
 
+// The legacy state an enhanced-barrier layout stands for. Read layouts name
+// any combination of legacy read states, so they and UNDEFINED leave State
+// as UnknownResourceState. So do the common layouts: they allow copies and
+// reads (and, queue-specifically, UAV writes) in any order across lists, which
+// the sticky legacy COMMON promotion of textures would refuse.
+HRESULT layoutState(D3D12DDI_BARRIER_LAYOUT Layout,
+                    D3D12DDI_RESOURCE_STATES &State) {
+  State = UnknownResourceState;
+  switch (Layout) {
+  case D3D12DDI_BARRIER_LAYOUT_RENDER_TARGET:
+    State = D3D12DDI_RESOURCE_STATE_RENDER_TARGET;
+    return S_OK;
+  case D3D12DDI_BARRIER_LAYOUT_UNORDERED_ACCESS:
+  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_UNORDERED_ACCESS:
+  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_UNORDERED_ACCESS:
+    State = D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS;
+    return S_OK;
+  case D3D12DDI_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE:
+    State = D3D12DDI_RESOURCE_STATE_DEPTH_WRITE;
+    return S_OK;
+  case D3D12DDI_BARRIER_LAYOUT_COPY_DEST:
+  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_COPY_DEST:
+  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_COPY_DEST:
+  case D3D12DDI_BARRIER_LAYOUT_LEGACY_COPY_DEST:
+    State = D3D12DDI_RESOURCE_STATE_COPY_DEST;
+    return S_OK;
+  case D3D12DDI_BARRIER_LAYOUT_RESOLVE_DEST:
+    State = D3D12DDI_RESOURCE_STATE_RESOLVE_DEST;
+    return S_OK;
+  case D3D12DDI_BARRIER_LAYOUT_UNDEFINED:
+  case D3D12DDI_BARRIER_LAYOUT_COMMON:
+  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON:
+  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_COMMON:
+  case D3D12DDI_BARRIER_LAYOUT_GENERIC_READ:
+  case D3D12DDI_BARRIER_LAYOUT_DEPTH_STENCIL_READ:
+  case D3D12DDI_BARRIER_LAYOUT_SHADER_RESOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_COPY_SOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_RESOLVE_SOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ:
+  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_COPY_SOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_GENERIC_READ:
+  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_SHADER_RESOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_COPY_SOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE:
+  case D3D12DDI_BARRIER_LAYOUT_LEGACY_COPY_SOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_LEGACY_SHADER_RESOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_LEGACY_PIXEL_SHADER_RESOURCE:
+    return S_OK;
+  case D3D12DDI_BARRIER_LAYOUT_SHADING_RATE_SOURCE:
+  case D3D12DDI_BARRIER_LAYOUT_VIDEO_DECODE_READ:
+  case D3D12DDI_BARRIER_LAYOUT_VIDEO_DECODE_WRITE:
+  case D3D12DDI_BARRIER_LAYOUT_VIDEO_PROCESS_READ:
+  case D3D12DDI_BARRIER_LAYOUT_VIDEO_PROCESS_WRITE:
+  case D3D12DDI_BARRIER_LAYOUT_VIDEO_ENCODE_READ:
+  case D3D12DDI_BARRIER_LAYOUT_VIDEO_ENCODE_WRITE:
+  case D3D12DDI_BARRIER_LAYOUT_VIDEO_QUEUE_COMMON:
+    return E_NOTIMPL;
+  default:
+    return E_INVALIDARG;
+  }
+}
+
 HRESULT validateResourceState(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
                               D3D12DDI_RESOURCE_STATES State) {
   constexpr UINT Supported =
@@ -3612,6 +3675,94 @@ HRESULT WarpBufferAccess::validateBarrierRange(D3D12DDI_HRESOURCE Resource,
   return E_INVALIDARG;
 }
 
+HRESULT WarpBufferAccess::executeEnhancedBarrier(
+    D3D12DDI_HRESOURCE Resource,
+    const D3D12DDI_BARRIER_SUBRESOURCE_RANGE_0088 *Range,
+    D3D12DDI_BARRIER_LAYOUT Before, D3D12DDI_BARRIER_LAYOUT After) {
+  if (!Owner || !Resource.pDrvPrivate)
+    return E_INVALIDARG;
+  if (Batch && (Batch->Owner != Owner || FAILED(Batch->status())))
+    return Batch->Owner != Owner ? E_INVALIDARG : Batch->status();
+  for (auto *Entry = static_cast<ResourceState *>(Owner->ResourceList); Entry;
+       Entry = Entry->Next) {
+    if (Entry != Resource.pDrvPrivate)
+      continue;
+    if ((Entry->Desc.ResourceType == D3D12DDI_RT_BUFFER) != !Range)
+      return E_INVALIDARG;
+    UINT Count = subresourceCount(Entry->Desc);
+    UINT Mips = Entry->Desc.MipLevels, Layers = layerCount(Entry->Desc);
+    UINT Planes = planeCount(Entry->Desc.Format);
+    UINT FirstMip = 0, MipCount = Mips, FirstLayer = 0, LayerCount = Layers;
+    UINT FirstPlane = 0, PlaneCount = Planes;
+    D3D12DDI_RESOURCE_STATES State = UnknownResourceState;
+    if (Range) {
+      for (auto Layout : {Before, After}) {
+        HRESULT Result = layoutState(Layout, State);
+        if (FAILED(Result))
+          return Result;
+        if (State != UnknownResourceState &&
+            FAILED(validateResourceState(Entry->Desc, State)))
+          return E_INVALIDARG;
+      }
+      // NumMipLevels zero selects one subresource index, or all of them.
+      if (!Range->NumMipLevels) {
+        if (Range->IndexOrFirstMipLevel != std::numeric_limits<UINT>::max()) {
+          if (Range->IndexOrFirstMipLevel >= Count)
+            return E_INVALIDARG;
+          FirstMip = Range->IndexOrFirstMipLevel % Mips;
+          FirstLayer = Range->IndexOrFirstMipLevel / Mips % Layers;
+          FirstPlane = Range->IndexOrFirstMipLevel / (Mips * Layers);
+          MipCount = LayerCount = PlaneCount = 1;
+        }
+      } else {
+        FirstMip = Range->IndexOrFirstMipLevel;
+        MipCount = Range->NumMipLevels;
+        FirstLayer = Range->FirstArraySlice;
+        LayerCount = Range->NumArraySlices;
+        FirstPlane = Range->FirstPlane;
+        PlaneCount = Range->NumPlanes;
+        if (FirstMip >= Mips || MipCount > Mips - FirstMip ||
+            FirstLayer >= Layers || LayerCount > Layers - FirstLayer ||
+            FirstPlane >= Planes || PlaneCount > Planes - FirstPlane)
+          return E_INVALIDARG;
+      }
+    }
+    if (!Batch)
+      return S_OK;
+    AcquireSRWLockExclusive(&Entry->TransitionLock);
+    Entry->HasExecutionHistory = true;
+    for (UINT Plane = FirstPlane; Plane < FirstPlane + PlaneCount; ++Plane)
+      for (UINT Layer = FirstLayer; Layer < FirstLayer + LayerCount; ++Layer)
+        for (UINT Mip = FirstMip; Mip < FirstMip + MipCount; ++Mip) {
+          auto &Execution =
+              Entry->History.Execution[(Plane * Layers + Layer) * Mips + Mip];
+          Execution.State = State;
+          Execution.PromotedRead = false;
+          Execution.LastBatch = Batch->Serial;
+        }
+    ReleaseSRWLockExclusive(&Entry->TransitionLock);
+    return S_OK;
+  }
+  return E_INVALIDARG;
+}
+
+void WarpBufferAccess::executeGlobalBarrier() {
+  if (!Owner || !Batch || Batch->Owner != Owner)
+    return;
+  for (auto *Entry = static_cast<ResourceState *>(Owner->ResourceList); Entry;
+       Entry = Entry->Next) {
+    if (Entry->Desc.ResourceType != D3D12DDI_RT_BUFFER)
+      continue;
+    AcquireSRWLockExclusive(&Entry->TransitionLock);
+    Entry->HasExecutionHistory = true;
+    auto &Execution = Entry->History.Execution[0];
+    Execution.State = UnknownResourceState;
+    Execution.PromotedRead = false;
+    Execution.LastBatch = Batch->Serial;
+    ReleaseSRWLockExclusive(&Entry->TransitionLock);
+  }
+}
+
 HRESULT WarpBufferAccess::description(D3D12DDI_HRESOURCE Resource,
                                       D3D12DDIARG_CREATERESOURCE_0003 &Desc,
                                       WarpCastableFormats *Castable) {
@@ -4411,62 +4562,7 @@ HRESULT legacyResource(const D3D12DDIARG_CREATERESOURCE_0109 &Args,
           Args.pRowMajorLayout};
   if (Feedback)
     Desc.SampleDesc.Quality = warpFeedbackQuality(Region.Width, Region.Height);
-  switch (Args.InitialBarrierLayout) {
-  case D3D12DDI_BARRIER_LAYOUT_COMMON:
-  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON:
-  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_COMMON:
-    Desc.InitialResourceState = D3D12DDI_RESOURCE_STATE_COMMON;
-    return S_OK;
-  case D3D12DDI_BARRIER_LAYOUT_RENDER_TARGET:
-    Desc.InitialResourceState = D3D12DDI_RESOURCE_STATE_RENDER_TARGET;
-    return S_OK;
-  case D3D12DDI_BARRIER_LAYOUT_UNORDERED_ACCESS:
-  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_UNORDERED_ACCESS:
-  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_UNORDERED_ACCESS:
-    Desc.InitialResourceState = D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS;
-    return S_OK;
-  case D3D12DDI_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE:
-    Desc.InitialResourceState = D3D12DDI_RESOURCE_STATE_DEPTH_WRITE;
-    return S_OK;
-  case D3D12DDI_BARRIER_LAYOUT_COPY_DEST:
-  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_COPY_DEST:
-  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_COPY_DEST:
-  case D3D12DDI_BARRIER_LAYOUT_LEGACY_COPY_DEST:
-    Desc.InitialResourceState = D3D12DDI_RESOURCE_STATE_COPY_DEST;
-    return S_OK;
-  case D3D12DDI_BARRIER_LAYOUT_RESOLVE_DEST:
-    Desc.InitialResourceState = D3D12DDI_RESOURCE_STATE_RESOLVE_DEST;
-    return S_OK;
-  // Read layouts stand for any combination of legacy read states.
-  case D3D12DDI_BARRIER_LAYOUT_UNDEFINED:
-  case D3D12DDI_BARRIER_LAYOUT_GENERIC_READ:
-  case D3D12DDI_BARRIER_LAYOUT_DEPTH_STENCIL_READ:
-  case D3D12DDI_BARRIER_LAYOUT_SHADER_RESOURCE:
-  case D3D12DDI_BARRIER_LAYOUT_COPY_SOURCE:
-  case D3D12DDI_BARRIER_LAYOUT_RESOLVE_SOURCE:
-  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ:
-  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE:
-  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_COPY_SOURCE:
-  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_GENERIC_READ:
-  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_SHADER_RESOURCE:
-  case D3D12DDI_BARRIER_LAYOUT_COMPUTE_QUEUE_COPY_SOURCE:
-  case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE:
-  case D3D12DDI_BARRIER_LAYOUT_LEGACY_COPY_SOURCE:
-  case D3D12DDI_BARRIER_LAYOUT_LEGACY_SHADER_RESOURCE:
-  case D3D12DDI_BARRIER_LAYOUT_LEGACY_PIXEL_SHADER_RESOURCE:
-    return S_OK;
-  case D3D12DDI_BARRIER_LAYOUT_SHADING_RATE_SOURCE:
-  case D3D12DDI_BARRIER_LAYOUT_VIDEO_DECODE_READ:
-  case D3D12DDI_BARRIER_LAYOUT_VIDEO_DECODE_WRITE:
-  case D3D12DDI_BARRIER_LAYOUT_VIDEO_PROCESS_READ:
-  case D3D12DDI_BARRIER_LAYOUT_VIDEO_PROCESS_WRITE:
-  case D3D12DDI_BARRIER_LAYOUT_VIDEO_ENCODE_READ:
-  case D3D12DDI_BARRIER_LAYOUT_VIDEO_ENCODE_WRITE:
-  case D3D12DDI_BARRIER_LAYOUT_VIDEO_QUEUE_COMMON:
-    return E_NOTIMPL;
-  default:
-    return E_INVALIDARG;
-  }
+  return layoutState(Args.InitialBarrierLayout, Desc.InitialResourceState);
 }
 
 D3D12DDI_HEAP_AND_RESOURCE_SIZES APIENTRY calcPrivateSizes0109(

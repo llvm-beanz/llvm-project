@@ -216,6 +216,18 @@ public:
   HRESULT
   executeTransition(const D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 &Transition,
                     UINT Flags);
+  /// Validate an enhanced (DDI 0094) texture barrier's layouts and subresource
+  /// range, or a buffer barrier when Range is null. Within a batch, record
+  /// the layout's legacy state (unknown for read layouts and buffers) so
+  /// later legacy barriers and accesses accept it.
+  HRESULT
+  executeEnhancedBarrier(D3D12DDI_HRESOURCE Resource,
+                         const D3D12DDI_BARRIER_SUBRESOURCE_RANGE_0088 *Range,
+                         D3D12DDI_BARRIER_LAYOUT Before,
+                         D3D12DDI_BARRIER_LAYOUT After);
+  /// Within a batch, release every buffer's legacy state after a global
+  /// enhanced barrier, which may change any buffer's access.
+  void executeGlobalBarrier();
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   /// Resolve a selected image view without exposing texture storage as a
   /// buffer.

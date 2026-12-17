@@ -75,6 +75,9 @@ bool isGraphicsShaderModelMode(const wchar_t *Mode);
 bool isGraphicsRasterFeaturesMode(const wchar_t *Mode);
 bool isGraphicsTiledMode(const wchar_t *Mode);
 bool isGraphicsMeshMode(const wchar_t *Mode);
+bool isGraphicsBarrierMode(const wchar_t *Mode);
+HRESULT exerciseGraphicsBarrier(ID3D12Device *Device, ID3D12CommandQueue *Queue,
+                                const wchar_t *Mode, const wchar_t *Prefix);
 bool isGraphicsFeedbackMode(const wchar_t *Mode);
 HRESULT exerciseGraphicsFeedback(ID3D12Device *Device,
                                  ID3D12CommandQueue *Queue, const wchar_t *Mode,
@@ -1503,6 +1506,8 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
     Result = exerciseGraphicsMesh(Device, Ctx.Queue.Get(), Mode, Prefix);
   else if (isGraphicsFeedbackMode(Mode))
     Result = exerciseGraphicsFeedback(Device, Ctx.Queue.Get(), Mode, Prefix);
+  else if (isGraphicsBarrierMode(Mode))
+    Result = exerciseGraphicsBarrier(Device, Ctx.Queue.Get(), Mode, Prefix);
   else
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))

@@ -474,6 +474,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsTiledProbe.cpp
   ../windows-adapter-probe/WarpGraphicsMeshProbe.cpp
   ../windows-adapter-probe/WarpGraphicsFeedbackProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsBarrierProbe.cpp
   ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
   ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
   ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
@@ -575,6 +576,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsTiledProbe.cpp
     ../windows-adapter-probe/WarpGraphicsMeshProbe.cpp
     ../windows-adapter-probe/WarpGraphicsFeedbackProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsBarrierProbe.cpp
     ../windows-adapter-probe/WarpGraphicsRasterProbe.cpp
     ../windows-adapter-probe/WarpGraphicsBlendProbe.cpp
     ../windows-adapter-probe/WarpGraphicsTessellationProbe.cpp
@@ -1830,6 +1832,12 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${feedback_mode}_source GraphicsSamplerFeedback.hlsl)
       set(graphics_pipeline_${feedback_mode}_model 6_5)
     endforeach()
+    # The enhanced-barrier modes check group B of the W6 acceptance list.
+    set(graphics_barrier_modes enhanced-barriers enhanced-layouts enhanced-queues)
+    foreach(barrier_mode IN LISTS graphics_barrier_modes)
+      set(graphics_pipeline_${barrier_mode}_source GraphicsEnhancedBarriers.hlsl)
+      set(graphics_pipeline_${barrier_mode}_entries FillCS ReadCS StepCS)
+    endforeach()
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)
@@ -1849,7 +1857,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         corpus-w4
         ${graphics_shader_model_modes} ${graphics_sm65_modes}
         ${graphics_raster_feature_modes} ${graphics_tiled_modes}
-        ${graphics_mesh_modes} ${graphics_feedback_modes})
+        ${graphics_mesh_modes} ${graphics_feedback_modes}
+        ${graphics_barrier_modes})
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")

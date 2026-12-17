@@ -382,18 +382,18 @@ const DDICap DDICaps[] = {
      D3D_SHADER_MODEL_6_5},
     {"ROOT_SIGNATURE.HighestVersion", D3D_ROOT_SIGNATURE_VERSION_1_2,
      D3D_ROOT_SIGNATURE_VERSION_1_2},
-    // Mesh and amplification shaders (W4 E rows) and sampler feedback (W4 F
-    // rows) match stock; enhanced barriers (W4 B rows) and work graphs (W4 G
-    // rows) do not yet.
+    // Mesh and amplification shaders (W4 E rows), sampler feedback (W4 F rows)
+    // and enhanced barriers (W6 B rows) match stock; work graphs (W6 row E6)
+    // do not yet.
     {"OPTIONS7.MeshShaderTier", D3D12_MESH_SHADER_TIER_1,
      D3D12_MESH_SHADER_TIER_1},
     {"OPTIONS7.SamplerFeedbackTier", D3D12_SAMPLER_FEEDBACK_TIER_1_0,
      D3D12_SAMPLER_FEEDBACK_TIER_1_0},
-    {"OPTIONS12.EnhancedBarriersSupported", 1, 0},
+    {"OPTIONS12.EnhancedBarriersSupported", 1, 1},
     {"OPTIONS21.WorkGraphsTier", D3D12_WORK_GRAPHS_TIER_1_0, 0},
     // OPTIONS_0090: castable formats (W4 row G7). The runtime gates it on
-    // enhanced barriers (W6).
-    {"OPTIONS12.RelaxedFormatCastingSupported", 1, 0},
+    // enhanced barriers (W6 row B4).
+    {"OPTIONS12.RelaxedFormatCastingSupported", 1, 1},
     // OPTIONS_0091 (W7).
     {"OPTIONS13.UnrestrictedBufferTextureCopyPitchSupported", 1, 0},
     {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 1, 0},

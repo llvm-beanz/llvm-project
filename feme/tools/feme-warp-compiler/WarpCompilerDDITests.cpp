@@ -800,9 +800,46 @@ bool testRefusedListWork(D3D12DDI_HDEVICE Device,
     return Reported && LastError == E_INVALIDARG;
   };
   if (Good) {
-    Good &= Refused([&] { Lists.pfnBarrier(List, 0, nullptr); });
     Good &= Refused([&] { Lists.pfnSetProgram(List, nullptr); });
     Good &= Refused([&] { Lists.pfnDispatchGraph(List, nullptr); });
+    // Enhanced barriers record; a missing barrier array is invalid.
+    Lists.pfnResetCommandList(List, &Reset);
+    LastError = S_OK;
+    D3D12DDIARG_BARRIER_0094 Global{};
+    Global.Type = D3D12DDI_BARRIER_TYPE_GLOBAL;
+    Lists.pfnBarrier(List, 0, nullptr);
+    Lists.pfnBarrier(List, 1, &Global);
+    Good &= LastError == S_OK;
+    Lists.pfnBarrier(List, 1, nullptr);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    auto Invalid = Global;
+    Invalid.Type = static_cast<D3D12DDI_BARRIER_TYPE>(4);
+    Lists.pfnBarrier(List, 1, &Invalid);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    Invalid.Type = D3D12DDI_BARRIER_TYPE_RANGED;
+    Invalid.RangedBarrier.Range = {4, 4};
+    Lists.pfnBarrier(List, 1, &Invalid);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    Invalid.RangedBarrier.Range = {0, 4};
+    Invalid.RangedBarrier.Flags =
+        static_cast<D3D12DDI_RANGED_BARRIER_FLAGS_0094>(8);
+    Lists.pfnBarrier(List, 1, &Invalid);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    Invalid.Type = D3D12DDI_BARRIER_TYPE_BUFFER;
+    Invalid.BufferBarrier.hResource.pDrvPrivate = &Owner;
+    Lists.pfnBarrier(List, 1, &Invalid);
+    Good &= LastError == E_INVALIDARG;
+    Lists.pfnCloseCommandList(List);
+    // Bundles may not record barriers.
+    D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Bundles{};
+    Good &= feme::probe::fillWarpPrototypeTable(
+                D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D, &Bundles, sizeof(Bundles),
+                D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) == S_OK &&
+            Bundles.pfnBarrier != Lists.pfnBarrier;
     // Reset clears the refusal.
     Lists.pfnResetCommandList(List, &Reset);
     LastError = S_OK;

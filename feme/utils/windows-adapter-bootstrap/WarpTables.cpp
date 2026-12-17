@@ -3959,6 +3959,9 @@ struct RecordedCommandData {
   bool ResolveStates = false;
   D3D12DDI_HRESOURCE BarrierResource{};
   D3D12DDIARG_RESOURCE_BARRIER_0022 Barrier{};
+  // Enhanced (DDI 0094) barriers keep their own payload instead of Barrier.
+  bool EnhancedBarrier = false;
+  D3D12DDIARG_BARRIER_0094 Enhanced{};
   D3D12DDIARG_BUFFER_PLACEMENT ArgumentBuffer{};
   D3D12DDIARG_BUFFER_PLACEMENT CountBuffer{};
   UINT MaxCommandCount = 0;
@@ -5218,8 +5221,8 @@ CommandList *recordingList(D3D12DDI_HCOMMANDLIST List) {
   return FAILED(State->RecordingError) ? nullptr : State;
 }
 
-// Work that stock implements but this driver does not yet (mesh dispatch,
-// enhanced barriers, work graphs) reports E_NOTIMPL and invalidates the list,
+// Work that this driver does not implement (work graphs, and barriers in
+// bundles) reports E_NOTIMPL and invalidates the list,
 // so a later execution refuses it instead of running without that work.
 template <typename Function, typename Entry> struct RefusedListWork;
 template <typename Entry, typename... Args>
@@ -7086,6 +7089,88 @@ void APIENTRY setMarker(D3D12DDI_HCOMMANDLIST List, UINT64 Marker) {
     State->Marker = Marker;
 }
 
+// Validates one enhanced barrier against the device's live resources; a
+// batched Access also applies its legacy state history.
+HRESULT enhancedBarrier(feme::probe::WarpBufferAccess &Access,
+                        const D3D12DDIARG_BARRIER_0094 &Barrier,
+                        D3D12DDI_HRESOURCE &Resource) {
+  switch (Barrier.Type) {
+  case D3D12DDI_BARRIER_TYPE_GLOBAL:
+    Resource = {};
+    Access.executeGlobalBarrier();
+    return S_OK;
+  case D3D12DDI_BARRIER_TYPE_TEXTURE: {
+    const auto &Texture = Barrier.TextureBarrier;
+    if (Texture.Flags & ~D3D12DDI_TEXTURE_BARRIER_FLAG_DISCARD)
+      return E_INVALIDARG;
+    Resource = Texture.hResource;
+    return Access.executeEnhancedBarrier(Resource, &Texture.Subresources,
+                                         Texture.LayoutBefore,
+                                         Texture.LayoutAfter);
+  }
+  case D3D12DDI_BARRIER_TYPE_BUFFER:
+    Resource = Barrier.BufferBarrier.hResource;
+    return Access.executeEnhancedBarrier(Resource, nullptr,
+                                         D3D12DDI_BARRIER_LAYOUT_UNDEFINED,
+                                         D3D12DDI_BARRIER_LAYOUT_UNDEFINED);
+  case D3D12DDI_BARRIER_TYPE_RANGED: {
+    const auto &Ranged = Barrier.RangedBarrier;
+    constexpr UINT Flags = D3D12DDI_RANGED_BARRIER_FLAG_ATOMIC_COPY_0094 |
+                           D3D12DDI_RANGED_BARRIER_FLAG_ACQUIRE_0094 |
+                           D3D12DDI_RANGED_BARRIER_FLAG_RELEASE_0094;
+    if ((Ranged.Flags & ~Flags) || Ranged.Range.Begin >= Ranged.Range.End)
+      return E_INVALIDARG;
+    Resource = Ranged.hResource;
+    return Resource.pDrvPrivate
+               ? Access.validateBarrierRange(Resource, Ranged.Subresource,
+                                             Ranged.Range)
+               : S_OK;
+  }
+  default:
+    return E_INVALIDARG;
+  }
+}
+
+// Enhanced barriers. Stock WARP folds a group into one full serialization
+// point and keeps no layouts; FeMe records one ordering point per barrier
+// and maps texture layouts onto the legacy state history, so lists may mix
+// both barrier styles. DISCARD leaves contents intact, like DiscardResource.
+// Split halves (SYNC_SPLIT) each serialize, so either half orders the work.
+void APIENTRY barrier(D3D12DDI_HCOMMANDLIST List, UINT32 Count,
+                      const D3D12DDIARG_BARRIER_0094 *Barriers) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  if (Count && !Barriers) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  for (UINT I = 0; I < Count; ++I) {
+    D3D12DDI_HRESOURCE Resource{};
+    HRESULT Result = S_OK;
+    {
+      feme::probe::WarpBufferAccess Access(State->Owner);
+      Result = enhancedBarrier(Access, Barriers[I], Resource);
+    }
+    if (FAILED(Result)) {
+      reportObjectError(List, Result);
+      return;
+    }
+    std::unique_ptr<RecordedCommand> Command;
+    Result = allocateRecordedCommand(Command);
+    if (FAILED(Result)) {
+      std::fprintf(stderr, "FeMe WARP barrier recording admission failed\n");
+      reportRecordingError(State, Result);
+      return;
+    }
+    Command->Type = RecordedCommand::Kind::Barrier;
+    Command->BarrierResource = Resource;
+    Command->EnhancedBarrier = true;
+    Command->Enhanced = Barriers[I];
+    State->append(Command.release());
+  }
+}
+
 // Stock WARP leaves discarded contents intact, so discard is a no-op.
 void APIENTRY discardResource(D3D12DDI_HCOMMANDLIST, D3D10DDI_HRESOURCE,
                               const D3D12DDIARG_DISCARD_RESOURCE_0003 *) {}
@@ -8812,13 +8897,17 @@ HRESULT executeRecording(CommandQueue *State,
       // CPU resource layouts do not change. A full fence for either split
       // transition half conservatively orders the serial executor.
       void *Data = nullptr;
-      if (Command->BarrierResource.pDrvPrivate)
+      if (Command->EnhancedBarrier) {
+        D3D12DDI_HRESOURCE Resource{};
+        Result = enhancedBarrier(Access, Command->Enhanced, Resource);
+      } else if (Command->BarrierResource.pDrvPrivate)
         Result = Access.resourceRange(Command->BarrierResource, 0, 0, Data);
-      if (SUCCEEDED(Result) &&
+      if (SUCCEEDED(Result) && !Command->EnhancedBarrier &&
           Command->Barrier.Type == D3D12DDI_RESOURCE_BARRIER_TYPE_TRANSITION)
         Result = Access.executeTransition(Command->Barrier.Transition,
                                           Command->Barrier.Flags);
       if (SUCCEEDED(Result) && Command->BarrierResource.pDrvPrivate &&
+          !Command->EnhancedBarrier &&
           Command->Barrier.Type == D3D12DDI_RESOURCE_BARRIER_TYPE_0022_RANGED)
         Result = Access.validateBarrierRange(
             Command->BarrierResource, Command->Barrier.Ranged.Subresource,
@@ -9827,10 +9916,10 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
 #define WARP_REFUSED_LIST_WORK(Name)                                           \
   Table.Name = RefusedListWork<decltype(Table.Name), Name##ListEntry>::call;
 #define WARP_REFUSED_LIST_WORK_ENTRIES                                         \
-  WARP_REFUSED_LIST_WORK(pfnBarrier)                                           \
   WARP_REFUSED_LIST_WORK(pfnSetProgram)                                        \
   WARP_REFUSED_LIST_WORK(pfnDispatchGraph)
     WARP_REFUSED_LIST_WORK_ENTRIES
+    Table.pfnBarrier = barrier;
     if (TableIndex == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
       // Bundles log their state and work for replay into the calling list;
       // other DDIs remain explicitly unsupported.
@@ -9843,6 +9932,8 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnCloseCommandList = closeList;
       Table.pfnResetCommandList = resetList;
       WARP_REFUSED_LIST_WORK_ENTRIES
+      // Bundles may not record barriers.
+      WARP_REFUSED_LIST_WORK(pfnBarrier)
       Table.pfnSetPipelineState = BundleLogged<setPipeline>::call;
       Table.pfnSetComputeRootSignature = BundleLogged<setComputeRoot>::call;
       Table.pfnSetComputeRootUnorderedAccessView =

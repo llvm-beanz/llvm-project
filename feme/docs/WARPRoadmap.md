@@ -7108,7 +7108,8 @@ on). The two gaps close:
   enhanced barriers (W6), so the owned twin of
   `-graphics-castable-formats` checks the clean refusal. The reference
   twin covers stock's BC1 block writes and castable render targets for
-  when W6 lands.
+  when W6 lands. Since W6 slice 1 both twins run them
+  ([W6 enhanced barriers](#w6-enhanced-barriers)).
 - **G9 and multisample 64KB shares.** Stock stores multisample textures
   in 2x2 quads: element (x, y, layer, s) is at
   `layer*Slice + (((y>>1)*QW + (x>>1))*4S + 4s + 2(y&1) + (x&1))*E`,
@@ -7188,7 +7189,7 @@ Follow-up work:
 
 - zero-element null buffer views (done in slice 8);
 - executing A12 sampler flags once FeMe reports shader model 6.7 (W6);
-- G7 relaxed casting once enhanced barriers land (W6).
+- G7 relaxed casting (done in W6 slice 1).
 
 ### W4 tile residency status
 
@@ -7378,7 +7379,7 @@ status note at the top of the list below).
 **W4 complete (2026-12-17).** Every row below is Covered or Deferred, and the rows that stock does not support say so. Slices 1 to 8 cover the feature level 12_2 advanced graphics and resource features at stock WARP's values, with owned and stock-reference controls on the production service package: DDI 0110, shader model 6.5, depth bounds, conservative rasterization tier 3 with inner coverage, ROVs, view instancing, VRS tier 1, tiled resources tier 3 with per-texel residency, mesh and amplification shaders, sampler feedback 1.0, the OPTIONS14 to 19 binding and raster features, cross-driver MS sharing, the machine-readable gap report (`feme/docs/WARPW4GapReport.json`) and an off-screen W4 corpus that matches stock exactly ([W4 caps, gap report and close](#w4-caps-gap-report-and-close)). Deferrals and their milestones:
 
 - W5: DXR library targets (B4), and DXR 1.1 with `RayQuery` (H2).
-- W6: SM 6.6 64-bit atomics (B9) and mesh derivatives (B10); executing A12 sampler flags once FeMe reports SM 6.7; relaxed casting once enhanced barriers land (G7); enhanced barriers and work graphs (G10).
+- W6: SM 6.6 64-bit atomics (B9) and mesh derivatives (B10); executing A12 sampler flags once FeMe reports SM 6.7; work graphs (G10). Relaxed casting (G7) and enhanced barriers landed in W6 slice 1.
 - W7: feature level 12_2 reporting (H1, W4-D3); stock's values for the options outside W4, including the 0102 heap sizes (G10); bit-exact sloped per-sample depth, where stock evaluates a plane equation and FeMe interpolates barycentrically; tiled decoded storage for feedback resolves; and a guard band, if the inbox WARP adopts the newer source's.
 - Stock does not support; FeMe matches: VRS tier 2 (C5), per-primitive shading rate and the sum combiner (E7), 40 address bits per resource (G5), and tiled resources tiers 4 and 5 (D1).
 
@@ -7568,7 +7569,7 @@ the runtime and stock.
 |---|---|---|
 | A1 | Negotiate DDI 0110: `GetSupportedVersions` lists 0110 as the highest version, and the runtime creates the device at 0110 (Adapter.cpp:1451-1555) | Covered (slice 1, [W4 DDI migration](#w4-ddi-migration)). The three WARP package shims pin `D3D12DDI_SUPPORTED_0110`, so `getSupportedVersions` lists 0110 last. `os-routed-warp-compiler-owned-graphics-ddi-caps` reads the bootstrap audit and requires that the runtime created the device at `D3D12DDI_SUPPORTED_0110` (interface `0x000c0050`, build 110); the W0 prototype probe requires the same |
 | A2 | Device core table at 0110, stock's 0109 table (Adapter.cpp:386-726): the 12 changed signatures and 7 new entries listed under the DDI findings | Covered (slice 1). FeMe fills `D3D12DDI_DEVICE_FUNCS_CORE_0109` (`WarpTables.cpp`, `WarpHeap.cpp` `populateWarpHeapDDIs`, `WarpTableEntries.def`). The resource entries that take `D3D12DDIARG_CREATERESOURCE_0109` translate it to the legacy descriptor: castable-format lists, sampler feedback and creation at a chosen virtual address return E_NOTIMPL, and the initial barrier layout maps to the matching legacy state, or to an internal any-state value for layouts that name no single state (buffers' undefined layout and the read layouts). The 0096 sampler descriptor's new flags are refused (A12). Mesh, amplification and sampler-feedback UAV entries refuse cleanly until E1 and F2; `GetProgramIdentifier` and `GetWorkGraphMemoryRequirements` refuse until W6; `ImplicitShaderCacheControl` is null like stock. Tests: `feme-warp-table-tests`, `feme-warp-heap-tests` (0109 layout scenarios), `feme-warp-compiler-test --ddi` and every package probe |
-| A3 | 3D command-list table at 0108, direct and bundle (Adapter.cpp:735-990): the 8 new entries listed under the DDI findings | Covered (slice 1). FeMe fills `_FUNCS_3D_0108` for direct lists and bundles. `DispatchMesh` and `Barrier`, which stock implements, record E_NOTIMPL and make Close fail without device removal until E3 and the enhanced-barrier rows implement them; `SetProgram` and `DispatchGraph` do the same until W6 (`feme-warp-compiler-test --ddi`, `testRefusedListWork`). `OmSetFrontAndBackStencilRef` sets the reference when both faces match and records E_NOTIMPL otherwise (A8). `RSSetDepthBias` and `IASetIndexBufferStripCutValue` are no-ops; the runtime calls them while initializing every list, and they only affect pipelines with the dynamic flags, which creation refuses (A10). `OmSetAlphaBlendFactor` is null, like stock's entry |
+| A3 | 3D command-list table at 0108, direct and bundle (Adapter.cpp:735-990): the 8 new entries listed under the DDI findings | Covered (slice 1). FeMe fills `_FUNCS_3D_0108` for direct lists and bundles. `DispatchMesh` and `Barrier`, which stock implements, record E_NOTIMPL and make Close fail without device removal until E3 and the enhanced-barrier rows implement them (`Barrier` since W6 slice 1); `SetProgram` and `DispatchGraph` do the same until W6 (`feme-warp-compiler-test --ddi`, `testRefusedListWork`). `OmSetFrontAndBackStencilRef` sets the reference when both faces match and records E_NOTIMPL otherwise (A8). `RSSetDepthBias` and `IASetIndexBufferStripCutValue` are no-ops; the runtime calls them while initializing every list, and they only affect pipelines with the dynamic flags, which creation refuses (A10). `OmSetAlphaBlendFactor` is null, like stock's entry |
 | A4 | Command-queue table `_CORE_0001` with `UpdateTileMappings` and `CopyTileMappings` (CommandQueue.cpp:156-205) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): `UpdateTileMappings` and `CopyTileMappings` in `_CORE_0001` on direct, compute and copy queues, ordered with each queue's work (`tiled-mappings`) |
 | A5 | 0096 extended-features table, type 27 (32 bytes) | Covered (slice 1). `FillDDITable` returns the 32-byte type-27 `D3D12DDI_EXTENDED_FEATURES_FUNCS_0096` table and refuses the 0020 type-8 request with E_NOTIMPL (`feme-warp-table-tests`) |
 | A6 | Every cap the runtime queries at 0110 (listed under the DDI findings): the 0089-sized `D3D12_OPTIONS` (Adapter.cpp:3702-3800), SHADER at 0084 (3268-3358), OPTIONS_0090 to _0110 (3377-3469), OPTIONS1_0103 (4130-4146), SM6_8_OPTIONS_0110 (4375) | Covered (slice 1). `getCaps` answers OPTIONS_0090, _0091, _0093, _0102, _0109, _0110, OPTIONS1_0103 and SM6_8_OPTIONS_0110 with FeMe's real values: zero for unimplemented features; 4000 sampler, 4000 static-sampler and 1,000,000 view descriptors (W2 a7); `SupportedSampleCountsWithNoOutputs` 1; `ExecuteIndirectTier` 1.0 (E4). Like stock, OPTIONS_0098, OPTIONS_0101, mis-sized options and a mis-sized 3DPIPELINESUPPORT1 return E_UNEXPECTED. `os-routed-warp-compiler-{owned,reference}-graphics-ddi-caps` checks 32 public answers against each driver's expected value, requires for the owned driver that the runtime queried each option and FeMe answered it, creates the largest reported sampler heap and checks that one more is refused, and creates a root signature 1.2. `-graphics-caps` stays green (42 options, 118 formats). The runtime queries SM6_8_OPTIONS_0110 only from SM 6.8 drivers, so no public probe reaches it. The runtime reports nine OPTIONS14 to 19 fields for every 0110 driver, whatever the driver says; they become rows A8 to A13. Matching stock on the rest stays with E, F and G10 |
@@ -7621,10 +7622,10 @@ the runtime and stock.
 | G4 | Copy-queue timestamps (Adapter.cpp:3741) | Covered (W2 d4). Both drivers report 1 |
 | G5 | GPU virtual-address bits: the installed binary reports 32 per resource and 47 per process (Adapter.cpp:4226) | Covered for 32 per resource, which FeMe also reports. Stock does not support; FeMe matches for FL 12_2's 40 per resource. The newer source uses 40 on 64-bit builds (Libraries\PixelJIT10\public\PixelJit.h:2219) |
 | G6 | `TypedUAVLoadAdditionalFormats`, `CastingFullyTypedFormatSupported` and `UnalignedBlockTexturesSupported`, which FL 12_2 requires | Covered. Both drivers report 1 |
-| G7 | Relaxed format casting (`RelaxedFormatCastingSupported`, OPTIONS_0090, Adapter.cpp:3377-3388): castable-format lists through the 0109 resource descriptor | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): FeMe reports `RelaxedFormatCastingSupported` 1, as stock does, and keeps the 0109 castable-format list. Views, render targets and depth targets may take any castable format, and block-compressed resources accept uncompressed UAV and RTV views with block-scaled extents. The runtime reports relaxed casting only alongside enhanced barriers (W6), so the owned twin of `-graphics-castable-formats` checks the clean refusal; the reference twin covers stock's BC1 block writes and castable render targets for when W6 lands |
+| G7 | Relaxed format casting (`RelaxedFormatCastingSupported`, OPTIONS_0090, Adapter.cpp:3377-3388): castable-format lists through the 0109 resource descriptor | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): FeMe reports `RelaxedFormatCastingSupported` 1, as stock does, and keeps the 0109 castable-format list. Views, render targets and depth targets may take any castable format, and block-compressed resources accept uncompressed UAV and RTV views with block-scaled extents. The runtime reports relaxed casting only alongside enhanced barriers, so until W6 row B1 the owned twin checked the clean refusal. Since W6 slice 1 both twins of `-graphics-castable-formats` run stock's BC1 block writes and castable render targets |
 | G8 | `OutputMergerLogicOp` and `VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, which FL 12_2 requires | Covered (W3 A4, C9) |
 | G9 | Cross-driver MS sharing: stock MS exports open in FeMe and FeMe's open in stock | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): committed and shared multisample textures use stock's 2x2-quad layout and stock's private export info (storage layout 2), and shares open in both directions, including 64KB_UNDEFINED and arrays (`-graphics-msaa-share-to-owned` and `-to-reference`, four process routes) |
-| G10 | Options reachable at 0110 that are not W4 features: enhanced barriers and the 0102 heap sizes, the other OPTIONS12 to 21 fields, `AlphaBlendFactorSupported`, R9G9B9E5 and A4B4G4R4, work graphs, `RecreateAtTier` | Deferred: W6/W7. Slice 1 (A6) answers each with FeMe's real value (`-graphics-ddi-caps`). `AlphaBlendFactorSupported` and A4B4G4R4 already pass (W3 A3, W2 b5). The 0102 heap sizes stay at 4000/4000/1,000,000 against stock's 2,097,152 (W2 a7, W7). R9G9B9E5 render targets became public when slice 3 raised the reported feature level to 11_1 (C3), and they match stock. `RecreateAtTier` is 0 on both drivers. Matching stock on the rest is W6 (enhanced barriers, work graphs, SM 6.6+) or W7 (W4-D1) |
+| G10 | Options reachable at 0110 that are not W4 features: enhanced barriers and the 0102 heap sizes, the other OPTIONS12 to 21 fields, `AlphaBlendFactorSupported`, R9G9B9E5 and A4B4G4R4, work graphs, `RecreateAtTier` | Deferred: W6/W7. Slice 1 (A6) answers each with FeMe's real value (`-graphics-ddi-caps`). `AlphaBlendFactorSupported` and A4B4G4R4 already pass (W3 A3, W2 b5). The 0102 heap sizes stay at 4000/4000/1,000,000 against stock's 2,097,152 (W2 a7, W7). R9G9B9E5 render targets became public when slice 3 raised the reported feature level to 11_1 (C3), and they match stock. `RecreateAtTier` is 0 on both drivers. Enhanced barriers match stock since W6 slice 1 ([W6 enhanced barriers](#w6-enhanced-barriers)). Matching stock on the rest is W6 (work graphs, SM 6.6+) or W7 (W4-D1) |
 | H1 | Feature-level reporting: the installed binary reports 12_1 through `3DPIPELINESUPPORT` (Adapter.cpp:4163-4183) and fails `3DPIPELINESUPPORT1` | Deferred: W7 (W4-D3). Stock does not support; FeMe matches for 12_2. The newer source reports 12_2 (Adapter.cpp:4190-4220) |
 | H2 | DXR 1.1 (`RaytracingTier` 1.1 in the installed binary; the source says 1.2, Adapter.cpp:3756) and `RayQuery` | Deferred: W5 |
 | H3 | Machine-readable gap report | Covered (W4 caps, gap report and close). `feme/docs/WARPW4GapReport.json` lists each feature level 12_2 requirement, plus the inherited 12_0/12_1 ones (23 in all). Each entry gives the requirement, the minimum, the comparison, FeMe's value, stock's value, a status (meets, matches-stock-below-12_2, or deferred Wn) and the row. It also lists the status of every W4 row. `-graphics-gap-report` (owned and reference twins) regenerates the report from the live answers plus the other driver's recorded column and requires a byte match. A live cap that diverges from the JSON fails, and so does any requirement that is below 12_2 without matching stock or carrying a deferral. `FEME_GAP_REPORT_WRITE=<path>` writes the regenerated report. Deliberate break: changing FeMe's recorded shader model in the JSON failed both twins |
@@ -7694,11 +7695,11 @@ is the highest DDI the runtime negotiates (W4 DDI findings).
 | A4 | `GetPresentPrivateDriverDataSize` returns 0 outside host-managed presentation (Device.cpp:9643-9651) | Gap |
 | A5 | Swap-chain back buffers: flip-model (FLIP_DISCARD, FLIP_SEQUENTIAL) and bitblt-model swap chains in the display formats stock reports (R8G8B8A8_UNORM with SRGB views, B8G8R8A8_UNORM, R10G10B10A2_UNORM, R16G16B16A16_FLOAT), `ResizeBuffers`, and the present-related format support bits | Gap |
 | A6 | Windowed presentation end to end: a windowed program draws and presents frames on the WARP adapter and the window shows them | Gap |
-| B1 | `EnhancedBarriersSupported` 1 (Adapter.cpp:3788-3797) | Gap |
-| B2 | Command-list `Barrier` (0094): global, texture and buffer barrier groups with sync, access and layout transitions, subresource ranges and the discard flag (CommandList.cpp:3151-3164) | Gap |
-| B3 | Layout-based creation: committed, placed and reserved resources with an initial layout through the 0109 descriptor, mixed with legacy barriers | Gap |
-| B4 | Relaxed format casting (W4 row G7): the runtime exposes it once enhanced barriers are reported (Adapter.cpp:3377-3388) | Gap |
-| B5 | Enhanced barriers on compute and copy queues, split barriers (`SYNC_SPLIT`) and the queue-specific layouts | Gap |
+| B1 | `EnhancedBarriersSupported` 1 (Adapter.cpp:3788-3797) | Covered (slice 1). FeMe reports 1, as stock does (`-graphics-ddi-caps`) |
+| B2 | Command-list `Barrier` (0094): global, texture and buffer barrier groups with sync, access and layout transitions, subresource ranges and the discard flag (CommandList.cpp:3151-3164) | Covered (slice 1, [W6 enhanced barriers](#w6-enhanced-barriers)): `-graphics-enhanced-barriers` and the `testWarpEnhancedBarrierHistory` heap unit test |
+| B3 | Layout-based creation: committed, placed and reserved resources with an initial layout through the 0109 descriptor, mixed with legacy barriers | Covered (slice 1): `-graphics-enhanced-layouts` |
+| B4 | Relaxed format casting (W4 row G7): the runtime exposes it once enhanced barriers are reported (Adapter.cpp:3377-3388) | Covered (slice 1): both twins of `-graphics-castable-formats` run stock's checks, and `-graphics-ddi-caps` matches stock |
+| B5 | Enhanced barriers on compute and copy queues, split barriers (`SYNC_SPLIT`) and the queue-specific layouts | Covered (slice 1): `-graphics-enhanced-queues` |
 | C1 | SM 6.6 resource handles: `CreateHandleFromBinding` and `AnnotateHandle` for every resource class and stage (JIT\ShaderInstructions.cpp:5617-5618) | Gap |
 | C2 | Dynamic resources: `CreateHandleFromHeap` (`ResourceDescriptorHeap` and `SamplerDescriptorHeap`) with the root-signature heap-indexing flags (JIT\ShaderInstructions.cpp:5619, 12081-12100) | Gap |
 | C3 | 64-bit integer atomics on raw and structured buffers, typed R64 UAVs, groupshared and heap-indexed resources (Adapter.cpp:3278-3305, OPTIONS9 and OPTIONS11; W4 row B9) | Gap |
@@ -7733,6 +7734,87 @@ through the inbox runtime:
 4. **Shader model 6.7** (D1-D6).
 5. **Shader model 6.8** (E1-E5).
 6. **Caps, corpus, gap report and close** (F1-F3).
+
+### W6 enhanced barriers
+
+W6 slice 1 closes rows B1 to B5 of the
+[W6 finite acceptance list](#w6-finite-acceptance-list-from-stock-warp).
+Each mode has an owned and a reference probe twin with analytic oracles,
+and every case ends with a device-health check.
+
+**Runtime behavior.** Measured on the inbox runtime at DDI 0110:
+
+- Once a driver reports `EnhancedBarriersSupported`, the runtime never
+  calls `pfnResourceBarrier`. It translates every legacy
+  `ResourceBarrier` into `pfnBarrier`, so every existing package test now
+  runs through the enhanced path.
+- A legacy texture transition arrives as one texture barrier in index
+  form (`NumMipLevels` 0) that keeps its subresource index or the
+  all-subresources marker, with the `LEGACY_*` layouts for copy and
+  shader-resource states and `SYNC_ALL` on the `COMMON` side. Legacy
+  split transitions become `SYNC_SPLIT` pairs, buffer transitions become
+  buffer barriers, and UAV barriers become global barriers.
+- All resource creation arrives through the 0109 descriptor with an
+  initial layout; buffers carry `UNDEFINED`.
+- The runtime refuses to close a list whose barrier targets
+  `DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE` (E_INVALIDARG on
+  both drivers), so cross-queue handoffs use `COMMON`.
+
+**Design.** Stock folds a barrier group into one serialization point and
+ignores layouts and `DISCARD`. FeMe:
+
+- reports `EnhancedBarriersSupported` 1 (B1);
+- fills `pfnBarrier` on direct, compute and copy lists, recording one
+  ordering point per global, texture, buffer or ranged barrier (B2).
+  Bundles still refuse it. Predication does not skip barriers, and
+  `DISCARD` leaves contents intact, as `DiscardResource` does;
+- maps layouts onto the legacy state history, so lists can mix both
+  barrier styles (B3). Render-target, UAV, depth-write, copy-dest and
+  resolve-dest layouts are tracked per subresource range. The
+  `COMMON`-family, read and `UNDEFINED` layouts are permissive, because
+  the common layouts allow copies and reads in any order across lists,
+  which the sticky legacy promotion of textures would refuse. A global
+  barrier returns buffers to the permissive state. `LayoutBefore` is not
+  checked: the history is a safety net, not a validator;
+- relaxed casting (B4, W4 row G7) needs no driver change beyond B1: the
+  runtime reports it once enhanced barriers are.
+
+**Tests.**
+
+- `-graphics-enhanced-barriers` (B2): barriers over subresource ranges,
+  single indices and all subresources of a mipped array; buffer, global
+  and legacy UAV barriers between dependent dispatches; `DISCARD` from
+  `UNDEFINED` before render-target clears; and legacy and enhanced
+  barriers mixed in one list.
+- `-graphics-enhanced-layouts` (B3): committed textures created in each
+  of nine initial layouts and round-tripped; `COMMON` textures copied and
+  read across three lists without barriers; direct use of UAV,
+  render-target and depth layouts; `CreatePlacedResource2` and
+  `CreateReservedResource2` (one mapped tile); `UNDEFINED` buffers; and
+  legacy barriers on layout-created resources and the reverse.
+- `-graphics-enhanced-queues` (B5): compute-queue layouts, buffers and
+  `COMMON`; global and buffer barriers on the copy queue; `SYNC_SPLIT`
+  pairs within one list and across two lists of one submission; a
+  direct-to-compute handoff after a fence; and the direct-queue layouts.
+- `-graphics-castable-formats` (B4): the owned twin now runs stock's
+  checks, and `-graphics-ddi-caps` reports stock's values for both caps.
+- `testWarpEnhancedBarrierHistory` (heap unit test): layout tracking per
+  subresource range, permissive common and read layouts across batches,
+  and buffer and global barriers releasing legacy buffer states.
+  `testRefusedListWork` (`feme-warp-compiler-test --ddi`) records
+  global barriers, refuses null arrays, unknown types, empty ranged
+  barriers, unknown ranged flags and unknown handles, and checks that
+  bundles keep the refusing `pfnBarrier`.
+
+Deliberate break: mapping `COPY_SOURCE` to the copy-dest state failed all
+three owned modes (queue execution E_INVALIDARG at the first copy-out),
+and they passed again after the revert.
+
+Results: the five owned/reference twin pairs pass; the package filter
+`admission|quota|dispatch|graphics|barrier|castable|enhanced` passes
+241/241; the full package lit passes 11304/11309 with only the known
+private-ordinal/public-exports/reference-forwarding failures and the two
+stride-2048 load timeouts.
 
 Root-signature lifecycle, pipeline admission, indirect signature admission
 and compute root binding check the live root registry. Shader creation and

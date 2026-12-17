@@ -1492,6 +1492,11 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0086))
       static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0086 *>(Args->pData)
           ->MSPrimitivesPipelineStatisticIncludesCulledPrimitives = FALSE;
+    // Enhanced barriers (DDI 0094 pfnBarrier) serialize the CPU executor,
+    // as stock reports.
+    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0089))
+      static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0089 *>(Args->pData)
+          ->EnhancedBarriersSupported = TRUE;
 #endif
     return RecordResult(S_OK);
   }
@@ -1598,7 +1603,7 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
   case D3D12DDICAPS_TYPE_OPTIONS_0090: {
     // Relaxed casting: resources keep the castable formats they were
     // created with and views may take any of them, as stock does. The
-    // runtime reports it only alongside enhanced barriers (W6).
+    // runtime reports it only alongside enhanced barriers.
     D3D12DDI_OPTIONS_DATA_0090 Value{};
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     Value.RelaxedFormatCastingSupported = TRUE;

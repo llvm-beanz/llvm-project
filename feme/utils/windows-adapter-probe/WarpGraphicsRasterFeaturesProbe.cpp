@@ -4081,34 +4081,6 @@ HRESULT castableTargetCase(Context &Ctx) {
   return Check.result();
 }
 
-HRESULT castableRefusalCase(Context &Ctx) {
-  ComPtr<ID3D12Device10> Device10;
-  HRESULT Result = check("Query ID3D12Device10",
-                         Ctx.Device->QueryInterface(IID_PPV_ARGS(&Device10)));
-  if (FAILED(Result))
-    return Result;
-  D3D12_RESOURCE_DESC1 Desc{};
-  Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-  Desc.Width = Desc.Height = 4;
-  Desc.DepthOrArraySize = 1;
-  Desc.MipLevels = 1;
-  Desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-  Desc.SampleDesc.Count = 1;
-  const DXGI_FORMAT Castable[] = {DXGI_FORMAT_R32_UINT};
-  D3D12_HEAP_PROPERTIES Default{D3D12_HEAP_TYPE_DEFAULT};
-  ComPtr<ID3D12Resource> Texture;
-  HRESULT Created = Device10->CreateCommittedResource3(
-      &Default, D3D12_HEAP_FLAG_NONE, &Desc, D3D12_BARRIER_LAYOUT_COMMON,
-      nullptr, nullptr, 1, Castable, IID_PPV_ARGS(&Texture));
-  bool Refused =
-      Created == E_INVALIDARG && Ctx.Device->GetDeviceRemovedReason() == S_OK;
-  std::printf("Castable formats without enhanced barriers create=0x%08lx "
-              "refused=%u: %s\n",
-              static_cast<unsigned long>(Created), Refused,
-              Refused ? "PASS" : "FAIL");
-  return Refused ? S_OK : E_FAIL;
-}
-
 HRESULT exerciseCastableFormats(Context &Ctx) {
   Checker Check{"castable formats"};
   D3D12_FEATURE_DATA_D3D12_OPTIONS12 Options{};
@@ -4116,13 +4088,10 @@ HRESULT exerciseCastableFormats(Context &Ctx) {
       check("Query options 12",
             Ctx.Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12,
                                             &Options, sizeof(Options)));
-  // The runtime reports relaxed casting only with enhanced barriers (W6), and
-  // refuses castable-format lists without it; check that refusal leaves the
-  // device usable.
-  if (SUCCEEDED(Status) && !Options.RelaxedFormatCastingSupported &&
-      !Options.EnhancedBarriersSupported)
-    return castableRefusalCase(Ctx);
-  if (SUCCEEDED(Status) && !Options.RelaxedFormatCastingSupported)
+  // The runtime reports relaxed casting only with enhanced barriers (W6 row
+  // B4), and refuses castable-format lists without it.
+  if (SUCCEEDED(Status) && (!Options.RelaxedFormatCastingSupported ||
+                            !Options.EnhancedBarriersSupported))
     Status = check("RelaxedFormatCastingSupported", E_FAIL);
   ComputeRig Rig(Ctx);
   HRESULT Result = Rig.begin({});
@@ -4186,6 +4155,8 @@ HRESULT exerciseCastableFormats(Context &Ctx) {
     Checked = castableBlockCase(Ctx);
   if (SUCCEEDED(Checked))
     Checked = castableTargetCase(Ctx);
+  if (SUCCEEDED(Checked))
+    Checked = check("Device health", Ctx.Device->GetDeviceRemovedReason());
   return FAILED(Status) ? Status : Checked;
 }
 

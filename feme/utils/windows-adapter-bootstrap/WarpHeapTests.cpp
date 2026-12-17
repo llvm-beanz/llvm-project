@@ -2471,6 +2471,154 @@ bool testWarpTextureStateHistory() {
   return Valid;
 }
 
+// Enhanced barriers map texture layouts onto the legacy state history and
+// release buffer states, so lists may mix both barrier styles.
+bool testWarpEnhancedBarrierHistory() {
+  Fixture F;
+  F.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;
+  F.ResourceArgs.ResourceType = D3D12DDI_RT_TEXTURE2D;
+  F.ResourceArgs.Width = F.ResourceArgs.Height = 4;
+  F.ResourceArgs.DepthOrArraySize = F.ResourceArgs.MipLevels = 2;
+  F.ResourceArgs.Format = DXGI_FORMAT_R32G32B32A32_UINT;
+  F.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE |
+                         D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
+  F.Errors.ExpectedDimension = D3D10DDIRESOURCE_TEXTURE2D;
+  F.Errors.ExpectedHeight = 4;
+  F.Errors.ExpectedArraySize = F.Errors.ExpectedMipLevels = 2;
+  if (!check(F.create() == S_OK, "create enhanced-barrier fixture"))
+    return false;
+  std::array<D3D12DDI_SUBRESOURCE_INFO, 4> Infos{};
+  void *Data = nullptr;
+  {
+    feme::probe::WarpBufferAccess Access(&F.State);
+    for (UINT I = 0; I < Infos.size(); ++I)
+      if (Access.subresource(F.Resource, I, Infos[I]) != S_OK)
+        return false;
+  }
+  constexpr auto Read = D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+  constexpr auto Destination = D3D12DDI_RESOURCE_STATE_COPY_DEST;
+  constexpr auto UAV = D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS;
+  auto Access4 = [&](feme::probe::WarpBufferAccess &Access, UINT I,
+                     D3D12DDI_RESOURCE_STATES Usage) {
+    return Access.resourceRange(F.Resource, Infos[I].Offset, sizeof(UINT), Data,
+                                true, Usage);
+  };
+  D3D12DDI_BARRIER_SUBRESOURCE_RANGE_0088 All{
+      std::numeric_limits<UINT>::max(), 0, 0, 0, 0, 0};
+  bool Valid = true;
+  {
+    feme::probe::WarpBufferAccess Access(&F.State);
+    auto Bad = [&](D3D12DDI_BARRIER_SUBRESOURCE_RANGE_0088 Range,
+                   D3D12DDI_BARRIER_LAYOUT After, HRESULT Expected) {
+      return Access.executeEnhancedBarrier(F.Resource, &Range,
+                                           D3D12DDI_BARRIER_LAYOUT_UNDEFINED,
+                                           After) == Expected;
+    };
+    Valid &= check(
+        Bad({4, 0, 0, 0, 0, 0}, D3D12DDI_BARRIER_LAYOUT_COMMON, E_INVALIDARG) &&
+            Bad({1, 2, 0, 1, 0, 1}, D3D12DDI_BARRIER_LAYOUT_COMMON,
+                E_INVALIDARG) &&
+            Bad({0, 1, 1, 2, 0, 1}, D3D12DDI_BARRIER_LAYOUT_COMMON,
+                E_INVALIDARG) &&
+            Bad({0, 1, 0, 1, 1, 1}, D3D12DDI_BARRIER_LAYOUT_COMMON,
+                E_INVALIDARG) &&
+            Bad(All, D3D12DDI_BARRIER_LAYOUT_RENDER_TARGET, E_INVALIDARG) &&
+            Bad(All, D3D12DDI_BARRIER_LAYOUT_VIDEO_DECODE_READ, E_NOTIMPL) &&
+            Bad(All, static_cast<D3D12DDI_BARRIER_LAYOUT>(0x1000),
+                E_INVALIDARG) &&
+            Access.executeEnhancedBarrier(
+                F.Resource, nullptr, D3D12DDI_BARRIER_LAYOUT_UNDEFINED,
+                D3D12DDI_BARRIER_LAYOUT_UNDEFINED) == E_INVALIDARG &&
+            Bad({0, 2, 0, 2, 0, 1}, D3D12DDI_BARRIER_LAYOUT_COPY_DEST, S_OK),
+        "enhanced barriers validate layouts and subresource ranges");
+  }
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+    D3D12DDI_BARRIER_SUBRESOURCE_RANGE_0088 Mip1{1, 1, 1, 1, 0, 1};
+    Valid &= check(
+        Access.executeEnhancedBarrier(
+            F.Resource, &All, D3D12DDI_BARRIER_LAYOUT_COMMON,
+            D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_UNORDERED_ACCESS) == S_OK &&
+            Access.executeEnhancedBarrier(
+                F.Resource, &Mip1, D3D12DDI_BARRIER_LAYOUT_UNORDERED_ACCESS,
+                D3D12DDI_BARRIER_LAYOUT_COPY_DEST) == S_OK &&
+            Access4(Access, 0, UAV) == S_OK &&
+            Access4(Access, 3, UAV) == E_INVALIDARG &&
+            Access4(Access, 3, Destination) == S_OK,
+        "texture layouts select the legacy state of their subresources");
+    D3D12DDI_BARRIER_SUBRESOURCE_RANGE_0088 Index2{2, 0, 0, 0, 0, 0};
+    D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 Transition{};
+    Transition.hResource = F.Resource;
+    Transition.Subresource = 1;
+    Transition.StateBefore = UAV;
+    Transition.StateAfter = Read;
+    Valid &=
+        check(Access.executeEnhancedBarrier(
+                  F.Resource, &Index2, D3D12DDI_BARRIER_LAYOUT_UNORDERED_ACCESS,
+                  D3D12DDI_BARRIER_LAYOUT_SHADER_RESOURCE) == S_OK &&
+                  Access4(Access, 2, Read) == S_OK &&
+                  Access4(Access, 2, Destination) == S_OK &&
+                  Access.executeTransition(Transition, 0) == S_OK &&
+                  Access4(Access, 1, Read) == S_OK &&
+                  Access4(Access, 1, UAV) == E_INVALIDARG,
+              "read layouts accept any use and legacy barriers follow layouts");
+    Valid &= check(Access.executeEnhancedBarrier(
+                       F.Resource, &Mip1, D3D12DDI_BARRIER_LAYOUT_COPY_DEST,
+                       D3D12DDI_BARRIER_LAYOUT_COMMON) == S_OK &&
+                       Access4(Access, 3, Destination) == S_OK,
+                   "common layouts accept copies");
+  }
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+    Valid &=
+        check(Access4(Access, 3, D3D12DDI_RESOURCE_STATE_COPY_SOURCE) == S_OK &&
+                  Access4(Access, 3, Read) == S_OK,
+              "common layouts do not keep promotions across lists");
+  }
+  F.destroy();
+  Fixture B;
+  B.ResourceArgs.InitialResourceState = Destination;
+  if (!check(B.create() == S_OK, "create enhanced buffer-barrier fixture"))
+    return false;
+  {
+    feme::probe::WarpExecutionBatch Batch(&B.State, false);
+    feme::probe::WarpBufferAccess Access(&B.State, &Batch);
+    Valid &= check(Access.resourceRange(B.Resource, 0, sizeof(UINT), Data, true,
+                                        Read) == E_INVALIDARG,
+                   "legacy buffer states reject other uses");
+    Access.executeGlobalBarrier();
+    Valid &= check(Access.resourceRange(B.Resource, 0, sizeof(UINT), Data, true,
+                                        Read) == S_OK,
+                   "global barriers release buffer states");
+  }
+  {
+    feme::probe::WarpExecutionBatch Batch(&B.State, false);
+    feme::probe::WarpBufferAccess Access(&B.State, &Batch);
+    D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 Transition{};
+    Transition.hResource = B.Resource;
+    Transition.Subresource = 0;
+    Transition.StateBefore = D3D12DDI_RESOURCE_STATE_COPY_SOURCE;
+    Transition.StateAfter = Destination;
+    D3D12DDI_BARRIER_SUBRESOURCE_RANGE_0088 Range{};
+    Valid &=
+        check(Access.executeTransition(Transition, 0) == S_OK &&
+                  Access.resourceRange(B.Resource, 0, sizeof(UINT), Data, true,
+                                       Read) == E_INVALIDARG &&
+                  Access.executeEnhancedBarrier(
+                      B.Resource, &Range, D3D12DDI_BARRIER_LAYOUT_UNDEFINED,
+                      D3D12DDI_BARRIER_LAYOUT_COMMON) == E_INVALIDARG &&
+                  Access.executeEnhancedBarrier(
+                      B.Resource, nullptr, D3D12DDI_BARRIER_LAYOUT_UNDEFINED,
+                      D3D12DDI_BARRIER_LAYOUT_UNDEFINED) == S_OK &&
+                  Access.resourceRange(B.Resource, 0, sizeof(UINT), Data, true,
+                                       Read) == S_OK,
+              "buffer barriers release the buffer's legacy state");
+  }
+  return Valid;
+}
+
 bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
                                        feme::probe::WarpDeviceState &Owner,
                                        D3D12DDI_HRESOURCE Output,
@@ -3538,8 +3686,9 @@ bool testWarpHeapRangeBounds() {
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D,
                                    DXGI_FORMAT_P016) &&
          textureBarrierRanges() && atomicCopyBounds() && stateHistory() &&
-         testWarpTextureStateHistory() && removalCallbacks() &&
-         removedResourceOperations() && removedObjectCreation();
+         testWarpTextureStateHistory() && testWarpEnhancedBarrierHistory() &&
+         removalCallbacks() && removedResourceOperations() &&
+         removedObjectCreation();
 }
 #else
 int wmain(int Argc, wchar_t **Argv) {
