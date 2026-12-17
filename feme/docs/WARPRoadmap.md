@@ -6783,9 +6783,131 @@ Remaining work: per-texel residency feedback for `CheckAccessFullyMapped`,
 stock's byte layout for placed multisample textures, multisample 64KB
 shares, and zero-element null buffer views.
 
+### W4 mesh and amplification shaders
+
+W4 slice 5 closes group E of the
+[W4 finite acceptance list](#w4-finite-acceptance-list-from-stock-warp).
+FeMe now reports `MeshShaderTier` 1,
+`MeshShaderSupportsFullRangeRenderTargetArrayIndex` TRUE,
+`MSPrimitivesPipelineStatisticIncludesCulledPrimitives` FALSE and
+`ExecuteIndirectTier` 1.1, the values stock reports at DDI 0110. The
+runtime reports `MeshShaderPipelineStatsSupported` 1 for both drivers;
+neither driver answers it. The mesh owned-deviation entries in
+`WarpGraphicsCorpusProbe.cpp` are gone, so `-graphics-caps` and
+`-graphics-ddi-caps` require stock's values.
+`DerivativesInMeshAndAmplificationShaders` stays 0 and owned, as the list
+decided (W6, row B10), and per-primitive shading rate stays 0 on both
+drivers (E7). Every rule below was measured on stock WARP with the
+reference twins of `os-routed-warp-compiler-{owned,reference}-graphics-mesh-*`;
+the stock source only guided where to look.
+
+**Design.**
+
+- **Shaders and PSOs (E1).** `CreateMeshShader`, `CreateAmplificationShader`
+  and their size entry in the 0109 device table compile DXIL program
+  kinds 13 and 14 in the worker. A PSO stream with an MS, and optionally
+  an AS, creates a mesh pipeline. It has no input assembler or vertex
+  stage, takes its topology from the mesh shader, and is refused with a
+  VS, GS, HS, DS or stream output. Mesh pipelines round-trip through
+  pipeline libraries and cached blobs. Slice 2's refusals of mesh and
+  amplification entries and of `DispatchMesh` are gone.
+- **DXIL raising (E2).** Metadata raising reads the MS (tag 9) and AS
+  (tag 10) entry properties: thread counts, the output limits, line or
+  triangle topology and the payload size. Signature import reads the
+  per-primitive signature list, including `SV_CullPrimitive`, and adds
+  an index element for `EmitIndices`. Stage canonicalization turns
+  `SetMeshOutputCounts`, `EmitIndices`, `StoreVertexOutput` and
+  `StorePrimitiveOutput` into FeMe's stage ops, and payload loads, stores
+  and atomics (the AS groupshared payload and `GetMeshPayload`) into task
+  payload ops before `DispatchMesh` drops its payload operand. MS
+  `SV_ViewID` reads the draw's view index. The compiler encodes the
+  thread count, output limits, topology and payload size in the stage's
+  group-size words and refuses more than 128 threads or a payload over
+  16 KiB.
+- **Linking.** DXIL numbers per-vertex and per-primitive output rows
+  independently, from 0, and D3D links mesh outputs to pixel inputs by
+  semantic. The executor relocates the mesh outputs to the pixel
+  shader's locations by semantic, and pipeline creation refuses a pixel
+  input with no matching mesh output. Per-primitive `SV_PrimitiveID`,
+  `SV_RenderTargetArrayIndex` (full range), `SV_ViewportArrayIndex` and
+  user `nointerpolation` attributes reach the pixel shader. Primitives
+  with `SV_CullPrimitive` are dropped before the clipper, so they never
+  count there.
+- **Dispatch (E3, E4).** `DispatchMesh` (the 0108 list entry, in direct
+  lists and bundles) and `ExecuteIndirect` with DISPATCH_MESH arguments,
+  count buffers and INCREMENTING_CONSTANT arguments (the command's index
+  within its call) run the mesh pipeline. Like stock, a dispatch with any
+  zero dimension draws nothing and the driver applies no group-count
+  limits of its own; the runtime validates them. Predication applies as
+  for other draws. Conventional draws on a mesh pipeline, and mesh
+  dispatches on a conventional one, are refused.
+- **Statistics (E5).** PIPELINE_STATISTICS1 heaps and queries add
+  `ASInvocations`, `MSInvocations` and `MSPrimitives`. As on stock, each
+  workgroup adds its declared thread count to the invocation counters,
+  and `MSPrimitives` counts the primitives `SV_CullPrimitive` did not
+  cull. Clipper and pixel-shader counters follow the existing W3 rules.
+  Stock's single-sample rasterizer also counts a pixel-shader quad for a
+  span row that is exactly empty at an odd left pixel; FeMe models that.
+- **Memory admission.** Pipeline creation reserves, after the code
+  charges, the storage one mesh workgroup runs in: the payload, both
+  stages' groupshared memory, a 16-byte row per output element for every
+  vertex and primitive, and the indices. A denial logs
+  "FeMe WARP graphics pipeline: mesh storage admission failed" and
+  fails creation with E_OUTOFMEMORY, leaving the device usable. In the
+  service package the worker's 64 KiB reflection reservations are larger
+  than the mesh storage, so `mesh-admission` checks the logged denial
+  site only in the in-process package.
+
+**Tests.** `os-routed-warp-compiler-{owned,reference}-graphics-mesh-*`
+run seven modes: `basic` (rectangles, output order, maximum output,
+line topology, zero dimensions), `amplification` (payloads up to 16 KiB
+and zero dimensions), `attributes` (per-primitive attributes and
+`SV_ViewID` with view masks), `indirect` (plain, count buffer,
+incrementing constant, bundle and predication), `statistics`
+(PIPELINE_STATISTICS1 and the legacy query for the same draws, with
+culling and empty output), `limits` (culling, empty output, out-of-range
+indices and the 65535 and 2^22 group-count limits) and `library`
+(pipeline libraries and cached blobs). The owned-only `mesh-admission`
+fills the 4 MiB budget and denies the reservation. The native lit test
+`warp-compiler-mesh.hlsl` covers the compiler and runtime directly.
+
+**Deviations, all documented in the probe:**
+
+- An index past the output vertex count or array reads undefined data.
+  Stock reads whatever an earlier mesh draw left in that slot, even from
+  another pipeline; FeMe drops the primitive. The probe checks only the
+  in-range triangle.
+- `DerivativesInMeshAndAmplificationShaders` stays 0 (W6, row B10).
+
+**Deliberate breaks** (each failed as expected and was reverted):
+
+- skipping the mesh storage reservation failed the in-process
+  `mesh-admission` (its denial site never logged);
+- counting `SV_CullPrimitive` primitives in `MSPrimitives` failed
+  `mesh-statistics` and the native `warp-compiler-mesh.hlsl`;
+- writing 0 for every INCREMENTING_CONSTANT failed `mesh-indirect`;
+- reading the payload 4 bytes late failed `mesh-amplification`,
+  `mesh-library` and `mesh-admission`;
+- linking mesh outputs to pixel inputs by register instead of semantic
+  failed `mesh-attributes`;
+- reporting `MeshShaderTier` 0 failed `-graphics-ddi-caps`
+  ("got 0x0, expected 0xa"), `-graphics-caps` and `mesh-basic`.
+
+Results: `check-feme` 4642 passed, 0 failed (the run found the two DDI tests
+that still expected DISPATCH_MESH command signatures to be refused; they
+now expect them to be admitted and pass on rerun); the native
+warp-compiler lit suite 25/25, including `warp-compiler-mesh.hlsl`; the
+package filter `admission|quota|dispatch|graphics|caps|reserved|64kb|mesh`
+205/205, including the 15 `graphics-mesh` tests, which also pass in the
+in-process package. The full package lit passes 11261 tests, and the
+only failures are the three known shim-link failures (private-ordinal,
+public-exports and reference forwarding).
+
+Remaining work: derivatives in mesh and amplification shaders (W6).
+
 ### W4 finite acceptance list (from stock WARP)
 
-**W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. Slice 2 ([W4 shader model 6.5](#w4-shader-model-65)) closes group B except the deferred B4, B9 and B10. Slice 3 ([W4 raster features](#w4-raster-features)) closes group C. Slice 4 ([W4 tiled resources](#w4-tiled-resources)) closes group D and A4. This
+**W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. Slice 2 ([W4 shader model 6.5](#w4-shader-model-65)) closes group B except the deferred B4, B9 and B10. Slice 3 ([W4 raster features](#w4-raster-features)) closes group C. Slice 4 ([W4 tiled resources](#w4-tiled-resources)) closes group D and A4. Slice 5 ([W4 mesh and amplification shaders](#w4-mesh-and-amplification-shaders)) closes group E except E7, which stock does not support. This
 list bounds W4 by what stock WARP reports and executes for the feature
 level 12_2 advanced graphics and resource features, under the rule that
 FeMe matches stock WARP behavior. Citations are file:line in
@@ -7004,12 +7126,12 @@ the runtime and stock.
 | D7 | 64KB-aligned MSAA (`ReservedBufferPlacementSupported`, which is the public `MSAA64KBAlignedTextureSupported`, Adapter.cpp:3747) and MSAA reserved textures | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): `MSAA64KBAlignedTextureSupported` 1, 64KB-aligned MSAA allocation info, and reserved MSAA textures storing stock's layout (`tiled-msaa`) |
 | D8 | Volume tiled resources (tier 3) and `SRVOnlyTiledResourceTier3` (Adapter.cpp:3749) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): volume tiles and `SRVOnlyTiledResourceTier3` 1 (`tiled-resources`, `tiled-shader`) |
 | D9 | MINIMUM and MAXIMUM reduction filters, which the runtime exposes only at tiled tier 2 or above (warp10\JIT\SamplerJIT.cpp:488-871) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): the runtime admits them at tier 3; reductions match stock (`tiled-shader`) |
-| E1 | Mesh and amplification shaders: `CreateMeshShader` and `CreateAmplificationShader` (Device.cpp:9856-9910; DeviceDDITables12.cpp:3420-3421), AS/MS/PS PSOs through the 0099 PSO descriptor, `MeshShaderTier` 1 (Adapter.cpp:3764) | Gap |
-| E2 | The mesh DXIL ops `SetMeshOutputCounts`, `EmitIndices`, `GetMeshPayload`, `StoreVertexOutput`, `StorePrimitiveOutput` and `DispatchMesh` (ops 168-173, warp10\JIT\ShaderInstructions.cpp:5567-5572) | Gap. FeMe has Vulkan-side mesh and task wrappers and no DXIL raising |
-| E3 | `DispatchMesh` (CommandList.cpp:2665-2690) within the mesh limits: 128 threads per group, 256 vertices and 256 primitives, the payload and output size limits, and the group-count limits | Gap |
-| E4 | `ExecuteIndirect` with DISPATCH_MESH arguments (CommandList.cpp:5272) and `ExecuteIndirectTier` 1.1 (Adapter.cpp:3457-3469) | Gap. FeMe reports tier 1.0 |
-| E5 | PIPELINE_STATISTICS1: AS and MS invocations and MS primitives (Query.cpp:1125-1135; Context.cpp:8711); `MeshShaderPipelineStatsSupported` 1; `MSPrimitivesPipelineStatisticIncludesCulledPrimitives` FALSE (Adapter.cpp:3790) | Gap (W3 E2) |
-| E6 | `MeshShaderSupportsFullRangeRenderTargetArrayIndex` TRUE (Adapter.cpp:3775) | Gap |
+| E1 | Mesh and amplification shaders: `CreateMeshShader` and `CreateAmplificationShader` (Device.cpp:9856-9910; DeviceDDITables12.cpp:3420-3421), AS/MS/PS PSOs through the 0099 PSO descriptor, `MeshShaderTier` 1 (Adapter.cpp:3764) | Covered (slice 5, ([W4 mesh and amplification shaders](#w4-mesh-and-amplification-shaders))): `-graphics-mesh-basic`, `-amplification` and `-library` create AS/MS/PS pipelines directly, from pipeline libraries and from cached blobs; `-graphics-caps` and `-graphics-ddi-caps` require tier 1 |
+| E2 | The mesh DXIL ops `SetMeshOutputCounts`, `EmitIndices`, `GetMeshPayload`, `StoreVertexOutput`, `StorePrimitiveOutput` and `DispatchMesh` (ops 168-173, warp10\JIT\ShaderInstructions.cpp:5567-5572) | Covered (slice 5): DXIL raising lowers all six ops onto the existing mesh and task wrappers; `-graphics-mesh-basic` (triangle and line output, output order, maximum output), `-amplification` (payloads up to 16 KiB) and `-attributes` (per-primitive SV_PrimitiveID, RT array and viewport index, nointerpolation attributes, SV_ViewID) match stock |
+| E3 | `DispatchMesh` (CommandList.cpp:2665-2690) within the mesh limits: 128 threads per group, 256 vertices and 256 primitives, the payload and output size limits, and the group-count limits | Covered (slice 5): `-graphics-mesh-limits` runs 65535 groups in each dimension and 2^22 in total, culling, empty output and out-of-range indices; the compiler refuses more than 128 threads or a payload over 16 KiB. As on stock, the driver applies no group-count limits of its own and a zero dimension draws nothing. The out-of-range index deviation is documented in the slice |
+| E4 | `ExecuteIndirect` with DISPATCH_MESH arguments (CommandList.cpp:5272) and `ExecuteIndirectTier` 1.1 (Adapter.cpp:3457-3469) | Covered (slice 5): `-graphics-mesh-indirect` checks plain, count-buffer, INCREMENTING_CONSTANT, bundle and predicated mesh dispatch; FeMe reports tier 1.1 |
+| E5 | PIPELINE_STATISTICS1: AS and MS invocations and MS primitives (Query.cpp:1125-1135; Context.cpp:8711); `MeshShaderPipelineStatsSupported` 1; `MSPrimitivesPipelineStatisticIncludesCulledPrimitives` FALSE (Adapter.cpp:3790) | Covered (slice 5): `-graphics-mesh-statistics` compares every PIPELINE_STATISTICS1 counter and the legacy query for plain, amplified, culled and empty mesh draws |
+| E6 | `MeshShaderSupportsFullRangeRenderTargetArrayIndex` TRUE (Adapter.cpp:3775) | Covered (slice 5): FeMe reports TRUE, and `-graphics-mesh-attributes` routes per-primitive RT array indices to slice 1 |
 | E7 | Per-primitive shading rate from mesh shaders and the VRS sum combiner: the installed binary reports 0 for both (OPTIONS10), although the source sets them (Adapter.cpp:3781-3789) | Stock does not support; FeMe matches |
 | F1 | The SAMPLER_FEEDBACK_MIN_MIP_OPAQUE and MIP_REGION_USED_OPAQUE formats (warp10\Inc\FormatLib.h:215-216) report Support1 0x1020 and Support2 0x8000 (SAMPLER_FEEDBACK) | Gap. FeMe's format query fails with E_FAIL (`GraphicsCapsOwnedFormats.inc` notes the gap) |
 | F2 | Feedback textures with a mip region through the 0109 resource descriptor, and `CreateSamplerFeedbackUnorderedAccessView` (Device.cpp:5879-5900) | Gap |
@@ -7049,7 +7171,8 @@ Row IDs G10 to G14 are unused.
    volume tiles, and min/max reduction filters. Done
    ([W4 tiled resources](#w4-tiled-resources)).
 5. **Mesh and amplification** (E1-E6): shaders, PSOs, DispatchMesh,
-   indirect mesh dispatch and PIPELINE_STATISTICS1.
+   indirect mesh dispatch and PIPELINE_STATISTICS1. Done
+   ([W4 mesh and amplification shaders](#w4-mesh-and-amplification-shaders)).
 6. **Sampler feedback** (F1-F5).
 7. **Binding and misc caps** (G7, G9): relaxed casting and cross-driver
    MS sharing; recheck G1 to G8.
