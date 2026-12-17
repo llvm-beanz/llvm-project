@@ -515,7 +515,7 @@ exceptions.
 | ~~W3 — Conventional graphics~~ | **Complete** | Closed 2026-12-16 against the [finite acceptance list](#w3-finite-acceptance-list-from-stock-warp) derived from stock WARP: PSOs with every stage, input assembly, rasterization, interpolation, depth/stencil, blending, logic ops, MSAA, geometry shaders, stream output, tessellation, graphics queries, predication, indirect draws, bundles, pipeline libraries, graphics caps and an off-screen corpus are Covered with owned and stock-reference controls. Advanced features (conservative rasterization, depth bounds, VRS, ROVs, tiled resources, sampler feedback) move to W4; SM 6.6 items to W6; feature level 11_1, DDI-gated options and formats, and the Vulkan corpus comparison to W7. |
 | ~~W4 — FL 12_2 advanced graphics/resources~~ | **Complete** | Closed 2026-12-17 against the [finite acceptance list](#w4-finite-acceptance-list-from-stock-warp) derived from stock WARP: DDI 0110, SM 6.5, depth bounds, conservative rasterization tier 3, ROVs, view instancing, VRS tier 1, tiled resources tier 3, mesh and amplification shaders, sampler feedback, the OPTIONS14 to 19 features, cross-driver MS sharing, the machine-readable gap report and an off-screen W4 corpus are Covered with owned and stock-reference controls. DXR moves to W5; SM 6.6 and later, enhanced barriers and work graphs to W6; feature level 12_2 reporting, the non-W4 options and bit-exact sloped depth to W7. VRS tier 2, per-primitive shading rate and 40-bit resource addresses are stock limitations that FeMe matches. |
 | W5 — DXR 1.1 | **Open** | Portable acceleration-structure planning exists; no BVH/ray execution, DXR objects, or ray conformance evidence. |
-| W6 — Presentation and modern options | **Open** | Portable enhanced-barrier and presentation contracts exist; no enhanced-barrier execution, DXGI presentation, or modern-profile implementation. |
+| W6 — Presentation and modern options | **In progress** | Opened 2026-12-17 against the [finite acceptance list](#w6-finite-acceptance-list-from-stock-warp) derived from stock WARP: presentation, enhanced barriers and shader models 6.6 to 6.8. Work graphs follow W5 (W6-D2). |
 | W7 — Product/conformance evidence | **Open** | No complete capability profile, applicable Direct3D conformance result, or release evidence. |
 
 Shared extractions WS0-WS3 (image mechanics, task execution, and regression
@@ -7658,6 +7658,81 @@ Row IDs G10 to G14 are unused.
 8. **Caps, gap report and close** (H3, H4): the generated gap report, the
    corpus extension and a final comparison of every W4 option with
    stock's. Done ([W4 caps, gap report and close](#w4-caps-gap-report-and-close)).
+
+### W6 finite acceptance list (from stock WARP)
+
+Opened 2026-12-17 (autopilot). W6 is the presentation and modern-options
+milestone. This list covers every W6 item that does not depend on W5
+(DXR). Citations are file:line in `src\warp\warp10\UMDriver`; those
+prefixed `JIT\` are relative to `src\warp\warp10`. W6 closes when every
+**Gap** row passes owned public execution on the production service
+package with an independent stock-reference control
+(`os-routed-warp-compiler-owned-*` and `-reference-*`). The stock values
+are the installed binary's answers on the inbox runtime at DDI 0110, which
+is the highest DDI the runtime negotiates (W4 DDI findings).
+
+**Decisions.**
+
+- **W6-D1: shader models are reported in steps.** FeMe reports 6.6, then
+  6.7, then 6.8 (stock's `HighestShaderModel`), each once every non-DXR
+  operation of that model works, as W4-D2 did for 6.5. DXR operations,
+  payload access qualifiers and `RayQuery` stay W5.
+- **W6-D2: work graphs follow W5.** Work graphs (`WorkGraphsTier`,
+  `SetProgram`, `DispatchGraph`, `GetProgramIdentifier`,
+  `GetWorkGraphMemoryRequirements` and DXIL ops 238 to 253) need the state
+  object and DXIL library linking machinery that DXR also needs. They are
+  built after W5 on that foundation (row E6). They are the only W6 item
+  that depends on W5.
+- **W6-D3: the OPTIONS13 fields and the 0102 heap sizes stay W7**, as
+  W4-D1 decided. W6 does not change their answers.
+
+| ID | Stock WARP behavior (citation) | Status |
+|---|---|---|
+| A1 | DXGI table (`D3D12DDI_TABLE_TYPE_DXGI`): stock fills `DXGI1_4_DDI_BASE_FUNCTIONS` (Adapter.cpp:979-988); FeMe refuses the table type | Gap |
+| A2 | Command-list `Present` (0051) on direct queues (CommandList.cpp:1140-1260): the present copy is queued with the list's work and the runtime's present callback data is filled | Gap |
+| A3 | Command-list `Blt` (DeviceFunctions.cpp:2195-2304): a resource blit with copy-state transitions | Gap |
+| A4 | `GetPresentPrivateDriverDataSize` returns 0 outside host-managed presentation (Device.cpp:9643-9651) | Gap |
+| A5 | Swap-chain back buffers: flip-model (FLIP_DISCARD, FLIP_SEQUENTIAL) and bitblt-model swap chains in the display formats stock reports (R8G8B8A8_UNORM with SRGB views, B8G8R8A8_UNORM, R10G10B10A2_UNORM, R16G16B16A16_FLOAT), `ResizeBuffers`, and the present-related format support bits | Gap |
+| A6 | Windowed presentation end to end: a windowed program draws and presents frames on the WARP adapter and the window shows them | Gap |
+| B1 | `EnhancedBarriersSupported` 1 (Adapter.cpp:3788-3797) | Gap |
+| B2 | Command-list `Barrier` (0094): global, texture and buffer barrier groups with sync, access and layout transitions, subresource ranges and the discard flag (CommandList.cpp:3151-3164) | Gap |
+| B3 | Layout-based creation: committed, placed and reserved resources with an initial layout through the 0109 descriptor, mixed with legacy barriers | Gap |
+| B4 | Relaxed format casting (W4 row G7): the runtime exposes it once enhanced barriers are reported (Adapter.cpp:3377-3388) | Gap |
+| B5 | Enhanced barriers on compute and copy queues, split barriers (`SYNC_SPLIT`) and the queue-specific layouts | Gap |
+| C1 | SM 6.6 resource handles: `CreateHandleFromBinding` and `AnnotateHandle` for every resource class and stage (JIT\ShaderInstructions.cpp:5617-5618) | Gap |
+| C2 | Dynamic resources: `CreateHandleFromHeap` (`ResourceDescriptorHeap` and `SamplerDescriptorHeap`) with the root-signature heap-indexing flags (JIT\ShaderInstructions.cpp:5619, 12081-12100) | Gap |
+| C3 | 64-bit integer atomics on raw and structured buffers, typed R64 UAVs, groupshared and heap-indexed resources (Adapter.cpp:3278-3305, OPTIONS9 and OPTIONS11; W4 row B9) | Gap |
+| C4 | `Pack4x8` and `Unpack4x8` (JIT\ShaderInstructions.cpp:5620-5621, 15805) | Gap |
+| C5 | `IsHelperLane` (JIT\ShaderInstructions.cpp:5622, 14416) | Gap |
+| C6 | The `WaveSize` entry attribute, with stock's acceptance of each size (stock picks the wave size per shader, shaderinfo.cpp:327-330, 555-561) | Gap |
+| C7 | Derivatives and implicit-LOD sampling in compute, mesh and amplification shaders (`DerivativesInMeshAndAmplificationShadersSupported`, Adapter.cpp:3283; W4 row B10) | Gap |
+| C8 | SM 6.6 float bitwise atomics (`InterlockedCompareStoreFloatBitwise`, `InterlockedCompareExchangeFloatBitwise`) | Gap |
+| C9 | `SHADER_MODELS` lists 6.6 (Adapter.cpp:4250-4269) | Gap |
+| D1 | Advanced texture ops (`AdvancedTextureOpsSupported` 1, Adapter.cpp:3411-3420): `TextureGatherRaw`, `SampleCmpLevel`, non-immediate texel offsets and integer-format sampling (JIT\ShaderInstructions.cpp:5626-5627, 12298, 12335) | Gap |
+| D2 | Writeable MSAA textures (`WriteableMSAATexturesSupported` 1): `TextureStoreSample` and `RWTexture2DMS`/`RWTexture2DMSArray` (JIT\ShaderInstructions.cpp:5628, 12838-12871) | Gap |
+| D3 | `QuadVote` (`QuadAny`, `QuadAll`; JIT\ShaderInstructions.cpp:5625, 15627-15645) | Gap |
+| D4 | The `WaveOpsIncludeHelperLanes` entry attribute | Gap |
+| D5 | Executing the 0096 sampler flags (W4 row A12): UINT border colours and non-normalized coordinates, on dynamic and static samplers | Gap |
+| D6 | `SHADER_MODELS` lists 6.7 | Gap |
+| E1 | `SampleCmpGrad` and `SampleCmpBias` (`SampleCmpGradientAndBiasSupported` 1; JIT\ShaderInstructions.cpp:5661-5662, 12374-12381) | Gap |
+| E2 | `StartVertexLocation` and `StartInstanceLocation` (`ExtendedCommandInfoSupported` 1; JIT\ShaderInstructions.cpp:5663-5664, 18063-18080) | Gap |
+| E3 | The `WaveSizeRange` entry attribute | Gap |
+| E4 | `BarrierByMemoryType` and `BarrierByMemoryHandle` outside work graphs (JIT\ShaderInstructions.cpp:5651-5652) | Gap |
+| E5 | `SHADER_MODELS` lists 6.8, stock's `HighestShaderModel` | Gap |
+| E6 | Work graphs (`WorkGraphsTier` 1.0, OPTIONS21) | Deferred: after W5 (W6-D2) |
+| F1 | Caps: every option matches stock except the W5 and W7 deferrals, with no W6 entries left in the owned-deviation tables | Gap |
+| F2 | Off-screen corpus with W6 features | Gap |
+| F3 | Gap report updated for W6 | Gap |
+
+**Slice plan.** The slices are ordered so each one's tests can run
+through the inbox runtime:
+1. **Enhanced barriers** (B1-B5), including relaxed casting.
+2. **Presentation** (A1-A6).
+3. **Shader model 6.6** (C1-C9). C1 comes first: DXC emits SM 6.6
+   handles for every 6.6 shader.
+4. **Shader model 6.7** (D1-D6).
+5. **Shader model 6.8** (E1-E5).
+6. **Caps, corpus, gap report and close** (F1-F3).
 
 Root-signature lifecycle, pipeline admission, indirect signature admission
 and compute root binding check the live root registry. Shader creation and
