@@ -2158,6 +2158,22 @@ InputAssemblyCounts countInputAssembly(const FeMeWarpDrawDesc &Desc,
   case 5: // TRIANGLESTRIP
     Strip(3);
     break;
+  case 6: { // TRIANGLEFAN
+    // Each triangle is (v[i+1], v[i+2], v[0]) of its cut-free run.
+    std::uint64_t Base = 0;
+    for (std::uint64_t I = 0; I < Count; ++I) {
+      if (!Fetch(I)) {
+        Base = I + 1;
+        continue;
+      }
+      if (I < Base + 2)
+        continue;
+      const std::uint32_t Offsets[3] = {std::uint32_t(I - 1), std::uint32_t(I),
+                                        std::uint32_t(Base)};
+      Assemble(0, Offsets, 3);
+    }
+    break;
+  }
   case 10: // LINELIST_ADJ
     List(4);
     break;
@@ -2794,6 +2810,9 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     break;
   case 5: // D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP
     Topology = PrimitiveTopology::TriangleStrip;
+    break;
+  case 6: // D3D_PRIMITIVE_TOPOLOGY_TRIANGLEFAN
+    Topology = PrimitiveTopology::TriangleFan;
     break;
   case 10: // D3D_PRIMITIVE_TOPOLOGY_LINELIST_ADJ
     Topology = PrimitiveTopology::LineListWithAdjacency;
