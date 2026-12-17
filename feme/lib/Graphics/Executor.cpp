@@ -1226,10 +1226,12 @@ ConservativeClip conservativeTileBand(const std::array<int32_t, 3> &X,
 }
 
 /// Stock WARP's inner coverage: each edge, in the stage's vertex order,
-/// moves half a pixel along its nearest diagonal toward the opposite
-/// vertex, and a pixel is inner when its center lies strictly inside the
+/// moves half a pixel along its nearest diagonal, toward the opposite
+/// vertex when that vertex has a positive edge distance and away from it
+/// otherwise, and a pixel is inner when its center lies strictly inside the
 /// moved edges. Stock leaves the test unset, so no pixel is inner, when an
-/// edge lies within half a pixel of the opposite vertex. On success
+/// edge lies within half a pixel of the opposite vertex on its positive
+/// side. On success
 /// `Out` holds the plane equations `s = Out[0] x + Out[1] y + Out[2]` and
 /// `t = Out[3] x + Out[4] y + Out[5]` over 16.8 pixel centers.
 bool conservativeInner(const std::array<int32_t, 3> &X,

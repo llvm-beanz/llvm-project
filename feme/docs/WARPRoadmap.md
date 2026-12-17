@@ -6514,9 +6514,154 @@ Remaining: full view instancing (C4, slice 3); mesh and amplification
 (slice 5); sampler feedback (slice 6); RayQuery and DXR (W5); and SM 6.6
 and later, including the 64-bit atomics (B9, B10), in W6.
 
+### W4 raster features
+
+W4 slice 3 closes group C of the
+[W4 finite acceptance list](#w4-finite-acceptance-list-from-stock-warp).
+FeMe now reports the same raster caps as stock: `DepthBoundsTestSupported`
+1, `ConservativeRasterizationTier` 3, `ROVsSupported` 1,
+`ViewInstancingTier` 1, `VariableShadingRateTier` 1 and
+`AdditionalShadingRatesSupported` 1. The owned-deviation entries for these
+caps are gone from `WarpGraphicsCorpusProbe.cpp`, so `-graphics-caps`
+requires them to match stock. Every rule below was measured on stock WARP
+with the reference twins; the stock source only guided where to look.
+Each feature is gated on Direct3D rasterization in the shared executor,
+so Vulkan behaviour is unchanged.
+
+- **Depth bounds (C1).** `DEPTH_STENCIL1`'s `DepthBoundsTestEnable` and
+  `OMSetDepthBounds` (direct lists and bundles) reach the executor through
+  the bridge (version 35). The executor's `Direct3DBounds` depth mode
+  follows stock:
+  - a NaN bound reads as 0;
+  - fixed-point formats compare the stored integer with each bound
+    converted like a depth value, and D32 compares floats; both ends are
+    inclusive, so min > max fails every sample and bounds outside [0, 1]
+    pass every sample;
+  - the bounds alone gate the color and depth writes; the depth
+    comparison only selects the stencil op, and without a depth test an
+    out-of-bounds sample keeps its stencil;
+  - the bounds are ignored without a DSV, or when neither the depth nor
+    the stencil test is enabled; a new list starts with [0, 1].
+- **ROVs (C3).** The executor already shades each tile's primitives in
+  submission order, so rasterizer-ordered textures
+  and buffers lower like other UAVs. The runtime admits ROVs only at
+  feature level 11_1, so FeMe now reports 11_1 (W4-D3). This also makes
+  `SupportedSampleCountsWithNoOutputs` 0x1f, PS-specified stencil
+  references and R9G9B9E5 render targets public; each matches stock
+  (`-stencil-ref`, the format and MSAA probes).
+- **View instancing (C4).** FeMe reports tier 1. The runtime replays each
+  draw once per view; the bridge (version 36) carries the view count,
+  locations, the masking flag and the draw's mask. Each replay offsets the
+  shader-written viewport and render-target array indices by the view's
+  location, while the pixel shader reads them un-offset. SV_ViewID reaches
+  the VS, HS (including the patch-constant phase), DS, GS and PS. As on
+  stock, `SetViewInstanceMask` is queue state: it starts at 0, a list
+  that does not set it inherits the previous list's mask, and a mask with
+  bits past the four views is ignored. Masking pipelines skip views whose bit is
+  clear. Shared-core fix: the patch-constant phase read SV_ViewID from
+  generic input storage, which also affected Vulkan multiview
+  tessellation control shaders that read `gl_ViewIndex` there.
+- **VRS tier 1 (C5).** Stock really shades coarsely. A triangle draw at a
+  rate other than 1x1 shades once per coarse pixel per triangle, on a grid
+  aligned to the coarse size, with SV_Position and the attributes taken at
+  the coarse center, and replicates the result to each covered fine
+  sample. The rate is clamped by the sample count: up to 4x4 at 1 sample,
+  2x4 at 2, 2x2 at 4 and 1x1 beyond. Stock's quirks, all matched:
+  - the combiners are ignored at tier 1, and a new list resets to 1x1;
+  - two triangles sharing an edge both shade the coarse pixels on it;
+  - SV_Coverage holds only sample 0 of the first fine pixel and sample 1
+    of the second;
+  - the depth test always passes and stores 0, even when the rate is
+    clamped to 1x1 at 8 samples, except that an SV_Depth shader under
+    ALWAYS stores its own depth;
+  - points shade at full rate.
+  SV_ShadingRate and the shading-rate image are tier 2, which stock does
+  not report either.
+- **Conservative rasterization tier 3 (C2).** The PSO's conservative mode
+  reaches the executor through the bridge (version 38); any mode other
+  than OFF or ON is rejected with E_INVALIDARG. For each triangle, the
+  executor snaps the vertices to 16.8 and builds per-row pixel spans the
+  way stock's conservative rasterizer does:
+  - each edge moves 129/256 of a pixel outward along its nearest diagonal,
+    the moved corners round to 16.8, and that triangle scan converts at
+    pixel centers inside the bounding box grown by about a pixel;
+  - a degenerate triangle (zero 16.8 determinant) becomes a parallelogram
+    around its segment; it is not culled, faces backward (so back-face
+    culling removes it) and shades with its first vertex's attributes;
+  - under MSAA, a pixel is covered on every sample when any sample's
+    shifted triangle covers it, and the bounding box grows one more row
+    downward;
+  - stock bins each primitive into the screen tiles its unexpanded
+    bounding box touches and rasterizes only inside them, which trims the
+    grown coverage. The grid depends on the target size and the
+    processor count, and FeMe follows it with
+    `std::thread::hardware_concurrency`;
+  - the pixel shader sees the extrapolated depth unclamped; the depth
+    test clamps it.
+  SV_InnerCoverage (DXIL op 92; DXBC `vInnerCoverage` lowers to the same
+  op) is a new system value. It follows stock's inner test: each edge, in
+  the stage's vertex order, moves half a pixel, and a pixel is inner when
+  its center is strictly inside. When an edge lies within half a pixel of
+  the opposite vertex, stock leaves the test unset and no pixel is inner.
+  Inner coverage is tested at the pixel center even under MSAA. A
+  pipeline whose pixel shader reads SV_InnerCoverage without conservative
+  rasterization fails creation with E_INVALIDARG on both drivers.
+
+New tests are the owned and reference twins
+`os-routed-warp-compiler-{owned,reference}-graphics-pipeline-<mode>`, with
+fixtures from `GraphicsRasterFeatures.hlsl`. Each oracle is computed on
+the CPU and passes on stock:
+
+| Mode | Fixture entries | Oracle |
+| --- | --- | --- |
+| `depth-bounds` | DepthVS, ColorPS | Bounds per D16, D24S8, D32 and D32S8, including NaN, min > max and out-of-range bounds; stencil interaction; defaults; no DSV; bundles |
+| `rov` | DepthVS, RovPS (DXIL and DXBC) | Overlapping rectangles fold their ids into a texture, a raw buffer and a typed buffer in primitive order |
+| `stencil-ref` | DepthVS, StencilRefPS | Shader stencil references replace and conditionally increment |
+| `view-instancing` | ViewVS, ViewPS, ViewIndexVS, ViewIndexPS, ViewGS, ViewHS, ViewDS | Eight cases on one queue: the initial mask, four views, an inherited mask, masked views, one view, GS, tessellation and shader-written indices |
+| `vrs` | DepthVS, VrsPS, VrsDepthPS | 46 cases: every rate and sample count, the combiners, the list reset, points and the coarse depth and coverage rules |
+| `conservative` | DepthVS, ConservativePS, InnerCoveragePS | 70 cases: the exact coverage mask, invocation count, attributes, facing and depth of 38 triangles, the inner coverage of 31, and the refused pipeline without conservative rasterization |
+
+The conservative oracle is an independent model of stock's rasterizer in
+the probe; it was fitted case by case against stock until every case
+passed, then checked against FeMe.
+
+Deliberate breaks, each reverted:
+- depth bounds: turning `Direct3DBounds` off failed owned `depth-bounds`;
+- ROVs: shading each tile's bin in reverse order failed owned `rov`;
+- view instancing: ignoring the view's viewport offset failed the owned
+  shader-indices case;
+- VRS: shading at the fine pixel center failed owned `vrs`;
+- conservative: an edge radius of 128 and no MSAA row growth failed 28
+  owned cases, for example "conservative pixel aligned: 33 mismatches";
+  requiring an inner margin of 0.1 failed 14 inner cases.
+The reference twins, which do not load FeMe, still passed.
+
+Results: check-feme 4641 passed, 0 failed (4667 discovered, 15 skipped,
+11 unsupported); native `--filter warp-compiler` lit 24/24; package
+filter `admission|quota|dispatch|graphics|caps` 164/164; full package lit
+11220 passed. The only full-package failures are the known ones:
+`private-ordinal-interception`, `public-exports-interception`,
+`reference-forwarding` and the two stride-2048 timeouts.
+
+Deviations and gaps:
+- Stock clips or splits triangles that extend past the viewport, and at
+  coarse rates it shades duplicates along the split; FeMe uses a guard
+  band, so it does not. The VRS probe keeps its geometry inside the
+  viewport. For the same reason a conservative triangle that the guard
+  band clips is rasterized per fan triangle, which stock may not match.
+- Conservative rasterization with VRS, per-sample depth under
+  conservative MSAA, and lines under VRS are untested.
+- Stencil under coarse shading stays per fine sample.
+- `RSSetShadingRate` on a device that reports tier 0 makes Close fail.
+- The tile band depends on the host's processor count, as on stock, so
+  the owned and reference twins must run on the same machine.
+- `MSAA64KBAlignedTextureSupported` and `StandardSwizzle64KBSupported`
+  are group D rows (D6, D7), not raster features; they stay owned
+  deviations until the tiled-resources slice.
+
 ### W4 finite acceptance list (from stock WARP)
 
-**W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. Slice 2 ([W4 shader model 6.5](#w4-shader-model-65)) closes group B except the deferred B4, B9 and B10. This
+**W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. Slice 2 ([W4 shader model 6.5](#w4-shader-model-65)) closes group B except the deferred B4, B9 and B10. Slice 3 ([W4 raster features](#w4-raster-features)) closes group C. This
 list bounds W4 by what stock WARP reports and executes for the feature
 level 12_2 advanced graphics and resource features, under the rule that
 FeMe matches stock WARP behavior. Citations are file:line in
@@ -6721,11 +6866,11 @@ the runtime and stock.
 | B8 | 64-bit integer ops, which FL 12_2 requires (`Int64Ops`, Adapter.cpp:3279), and double-precision ops (`Doubles`, 3271) | Covered (slice 2). `-graphics-pipeline-sm60-int64-double`; both caps match stock (`-graphics-caps`) |
 | B9 | 64-bit atomics on typed resources, groupshared and the descriptor heap (Adapter.cpp:3281-3285; OPTIONS9 and OPTIONS11) | Deferred: W6. These are SM 6.6 ops (W2 b7) |
 | B10 | `DerivativesInMeshAndAmplificationShaders` (Adapter.cpp:3283) | Deferred: W6 (SM 6.6) |
-| C1 | Depth bounds: `OMSetDepthBounds` (CommandList.cpp:526-546), `DepthBoundsTestSupported` (Adapter.cpp:3739) and the 0095 depth-stencil state's `DepthBoundsTestEnable` | Gap (W3 B11) |
-| C2 | Conservative rasterization tier 3 (Adapter.cpp:3717): overestimation, degenerate-triangle culling, and InnerCoverage (op 92, SV_InnerCoverage) from inner-coverage equations (warp10\HW\clipper.cpp:1417-1552, 2527) | Gap (W3 C10 and C5) |
-| C3 | Rasterizer-ordered views (`ROVs`, Adapter.cpp:3274, 3333) | Gap (W3 C10) |
-| C4 | View instancing tier 1 (Adapter.cpp:3745): `SetViewInstanceMask` (CommandList.cpp:574-590), PSO view-instance locations and SV_ViewID (B2) | Gap |
-| C5 | VRS: the installed binary reports tier 1 with `AdditionalShadingRatesSupported` 1, `PerPrimitiveShadingRateSupportedWithViewportIndexing` 0 and tile size 0. `RSSetShadingRate` with combiners (CommandList.cpp:4904-4935) feeds real coarse pixel shading in the pixel JIT (warp10\HW\pixelunit.cpp:455-463), clamped per sample count (warp10\HW\misc.cpp:142-190) | Gap for tier 1: per-draw rates, the additional 2x4, 4x2 and 4x4 rates and the sample-count clamps. Stock does not support; FeMe matches for tier 2 (`RSSetShadingRateImage`, CommandList.cpp:4937-4955; SV_ShadingRate; the sum combiner), which FL 12_2 requires. The newer source reports tier 2 (Adapter.cpp:3758-3761) |
+| C1 | Depth bounds: `OMSetDepthBounds` (CommandList.cpp:526-546), `DepthBoundsTestSupported` (Adapter.cpp:3739) and the 0095 depth-stencil state's `DepthBoundsTestEnable` | Covered (slice 3, [W4 raster features](#w4-raster-features)). FeMe reports `DepthBoundsTestSupported` 1 and tests the stored depth the way stock does, on D16, D24S8, D32 and D32S8, with stencil interaction, the [0, 1] defaults, NaN bounds, min > max, no DSV and bundles (`-graphics-pipeline-depth-bounds`) |
+| C2 | Conservative rasterization tier 3 (Adapter.cpp:3717): overestimation, degenerate-triangle culling, and InnerCoverage (op 92, SV_InnerCoverage) from inner-coverage equations (warp10\HW\clipper.cpp:1417-1552, 2527) | Covered (slice 3). FeMe reports tier 3 and matches stock's coverage pixel for pixel in 38 cases at 1, 2, 4 and 8 samples: overestimation, tile-band trimming, culling, scissor, degenerate triangles (kept and back-facing) and the extrapolated depth. SV_InnerCoverage matches in 31 more, and a pipeline that reads it without conservative rasterization is refused like stock's (`-graphics-pipeline-conservative`) |
+| C3 | Rasterizer-ordered views (`ROVs`, Adapter.cpp:3274, 3333) | Covered (slice 3). FeMe reports `ROVsSupported` 1, which needs feature level 11_1 (W4-D3), and shades each tile's primitives in order. An order-dependent read-modify-write passes for textures, raw and typed buffers in DXIL and DXBC (`-graphics-pipeline-rov`, `-stencil-ref`) |
+| C4 | View instancing tier 1 (Adapter.cpp:3745): `SetViewInstanceMask` (CommandList.cpp:574-590), PSO view-instance locations and SV_ViewID (B2) | Covered (slice 3). FeMe reports tier 1; SV_ViewID reaches every stage, the view locations offset viewports and render-target slices, and the mask is queue state as in stock (`-graphics-pipeline-view-instancing`) |
+| C5 | VRS: the installed binary reports tier 1 with `AdditionalShadingRatesSupported` 1, `PerPrimitiveShadingRateSupportedWithViewportIndexing` 0 and tile size 0. `RSSetShadingRate` with combiners (CommandList.cpp:4904-4935) feeds real coarse pixel shading in the pixel JIT (warp10\HW\pixelunit.cpp:455-463), clamped per sample count (warp10\HW\misc.cpp:142-190) | Covered for tier 1 (slice 3): FeMe reports tier 1 and `AdditionalShadingRatesSupported` 1 and shades coarsely like stock, with every rate, the sample-count clamps, ignored combiners and stock's coarse depth and coverage quirks (`-graphics-pipeline-vrs`). Stock does not support; FeMe matches for tier 2 (`RSSetShadingRateImage`, CommandList.cpp:4937-4955; SV_ShadingRate; the sum combiner), which FL 12_2 requires. The newer source reports tier 2 (Adapter.cpp:3758-3761) |
 | D1 | Tiled resources tier 3: `gTiledResourcesTier` defaults to 5 (Libraries\Platform\win32\PlatformWin32.cpp:108, 575) and is limited to 3 below DDI 0117 (Adapter.cpp:3723-3733) | Gap. FeMe reports tier 0. Tiers 4 and 5 need DDI 0117 and 0126, above the runtime's 0110: stock does not support; FeMe matches |
 | D2 | Reserved resources: `CreateHeapAndResource` with no heap, tile pools as heaps, and the standard tile shapes from the texture-layout caps (Adapter.cpp:3018, 3085-3129) | Gap (W2 c14) |
 | D3 | `UpdateTileMappings` and `CopyTileMappings` on every queue type (CommandQueue.cpp:156-205) | Gap. FeMe's queue table reports both unavailable |
