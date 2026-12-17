@@ -1706,6 +1706,18 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     # scenes and compares them with stock golden hashes.
     set(graphics_pipeline_caps_entries)
     set(graphics_pipeline_ddi-caps_entries)
+    # gap-report checks each driver's feature level 12_2 answers against the
+    # checked-in W4 gap report, which is its PREFIX.
+    foreach(owner IN ITEMS owned reference)
+      set(mode "")
+      if(owner STREQUAL "reference")
+        set(mode "reference-")
+      endif()
+      feme_add_probe_test(
+        NAME os-routed-warp-compiler-${owner}-graphics-gap-report
+        COMMAND warp-compiler-harness "--${mode}graphics-pipeline" gap-report
+          "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/WARPW4GapReport.json")
+    endforeach()
     set(graphics_pipeline_corpus_source GraphicsCorpus.hlsl)
     set(graphics_pipeline_corpus_entries MeshVS MeshPS ColorVS ColorPS FlatPS
       TintPS FullVS PointVS SpriteGS SpritePS PatchVS QuadHS QuadDS WirePS

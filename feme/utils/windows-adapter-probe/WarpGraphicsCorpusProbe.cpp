@@ -17,6 +17,9 @@
 //    asks a DDI 0110 driver for against a stock and an owned table, that the
 //    reported sampler-heap limit and root signature 1.2 are honored, and for
 //    the owned driver that it negotiated DDI 0110.
+//  - gap-report compares each driver's answers for the feature level 12_2
+//    requirements with the checked-in W4 gap report (PREFIX is its path).
+//    Setting FEME_GAP_REPORT_WRITE to a path writes the generated report.
 //  - corpus renders scenes that each combine several pipeline features and
 //    compares a hash of every output with the hash captured from stock WARP.
 //    Setting FEME_GRAPHICS_CORPUS_DUMP to a directory also writes each
@@ -653,6 +656,379 @@ HRESULT exerciseDDICaps(ID3D12Device *Device) {
     return check("DDI caps", Result);
   std::printf("DDI caps: %zu DDI 0110 answers match the %s table\n",
               Caps.size(), Owned ? "owned" : "stock");
+  return S_OK;
+}
+
+//===----------------------------------------------------------------------===//
+// gap-report
+//===----------------------------------------------------------------------===//
+
+// One feature level 12_2 requirement: the public answer, its minimum, the
+// value each driver reports and, when FeMe falls short, the milestone that
+// closes the gap. A requirement is met when the value reaches the minimum, or
+// for a flag mask, when it holds every bit of the minimum.
+struct GapRequirement {
+  const char *Name;
+  const char *Requirement;
+  std::uint64_t Minimum;
+  bool Mask;
+  std::uint64_t Stock, Owned;
+  const char *Row;
+  const char *Deferral;
+};
+
+// The feature level 12_2 table from DirectX-Specs
+// (d3d/D3D12_FeatureLevel12_2.md, "Capabilities"), plus the feature level
+// 12_1 requirements 12_2 inherits that the 12_2 table does not restate. The
+// required driver model (WDDM 2.0) is not a CheckFeatureSupport answer.
+const GapRequirement GapRequirements[] = {
+    {"FEATURE_LEVELS.MaxSupportedFeatureLevel", "12_2", D3D_FEATURE_LEVEL_12_2,
+     false, D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_11_1, "H1", "W7"},
+    {"SHADER_MODEL.HighestShaderModel", "6.5", D3D_SHADER_MODEL_6_5, false,
+     D3D_SHADER_MODEL_6_8, D3D_SHADER_MODEL_6_5, "B1", nullptr},
+    {"OPTIONS5.RaytracingTier", "1.1", D3D12_RAYTRACING_TIER_1_1, false,
+     D3D12_RAYTRACING_TIER_1_1, D3D12_RAYTRACING_TIER_NOT_SUPPORTED, "H2",
+     "W5"},
+    {"OPTIONS6.VariableShadingRateTier", "Tier 2",
+     D3D12_VARIABLE_SHADING_RATE_TIER_2, false,
+     D3D12_VARIABLE_SHADING_RATE_TIER_1, D3D12_VARIABLE_SHADING_RATE_TIER_1,
+     "C5", nullptr},
+    {"OPTIONS7.MeshShaderTier", "Tier 1", D3D12_MESH_SHADER_TIER_1, false,
+     D3D12_MESH_SHADER_TIER_1, D3D12_MESH_SHADER_TIER_1, "E1", nullptr},
+    {"OPTIONS7.SamplerFeedbackTier", "Tier 0.9",
+     D3D12_SAMPLER_FEEDBACK_TIER_0_9, false, D3D12_SAMPLER_FEEDBACK_TIER_1_0,
+     D3D12_SAMPLER_FEEDBACK_TIER_1_0, "F5", nullptr},
+    {"OPTIONS.ResourceBindingTier", "Tier 3", D3D12_RESOURCE_BINDING_TIER_3,
+     false, D3D12_RESOURCE_BINDING_TIER_3, D3D12_RESOURCE_BINDING_TIER_3, "G1",
+     nullptr},
+    {"OPTIONS.TiledResourcesTier", "Tier 3", D3D12_TILED_RESOURCES_TIER_3,
+     false, D3D12_TILED_RESOURCES_TIER_3, D3D12_TILED_RESOURCES_TIER_3, "D1",
+     nullptr},
+    {"OPTIONS.ConservativeRasterizationTier", "Tier 3",
+     D3D12_CONSERVATIVE_RASTERIZATION_TIER_3, false,
+     D3D12_CONSERVATIVE_RASTERIZATION_TIER_3,
+     D3D12_CONSERVATIVE_RASTERIZATION_TIER_3, "C2", nullptr},
+    {"ROOT_SIGNATURE.HighestVersion", "1.1", D3D_ROOT_SIGNATURE_VERSION_1_1,
+     false, D3D_ROOT_SIGNATURE_VERSION_1_2, D3D_ROOT_SIGNATURE_VERSION_1_2,
+     "G2", nullptr},
+    {"OPTIONS2.DepthBoundsTestSupported", "TRUE", 1, false, 1, 1, "C1",
+     nullptr},
+    {"OPTIONS3.WriteBufferImmediateSupportFlags", "Direct, Compute, Bundle",
+     D3D12_COMMAND_LIST_SUPPORT_FLAG_DIRECT |
+         D3D12_COMMAND_LIST_SUPPORT_FLAG_BUNDLE |
+         D3D12_COMMAND_LIST_SUPPORT_FLAG_COMPUTE,
+     true, 0xf, 0xf, "G3", nullptr},
+    {"GPU_VIRTUAL_ADDRESS_SUPPORT.MaxGPUVirtualAddressBitsPerResource",
+     "40 (64-bit process)", 40, false, 32, 32, "G5", nullptr},
+    {"GPU_VIRTUAL_ADDRESS_SUPPORT.MaxGPUVirtualAddressBitsPerProcess",
+     "40 (64-bit process)", 40, false, 47, 47, "G5", nullptr},
+    {"OPTIONS1.WaveOps", "TRUE", 1, false, 1, 1, "B7", nullptr},
+    {"OPTIONS.OutputMergerLogicOp", "TRUE", 1, false, 1, 1, "G8", nullptr},
+    {"OPTIONS."
+     "VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulati"
+     "on",
+     "TRUE", 1, false, 1, 1, "G8", nullptr},
+    {"OPTIONS3.CopyQueueTimestampQueriesSupported", "TRUE", 1, false, 1, 1,
+     "G4", nullptr},
+    {"OPTIONS3.CastingFullyTypedFormatSupported", "TRUE", 1, false, 1, 1, "G6",
+     nullptr},
+    {"OPTIONS8.UnalignedBlockTexturesSupported", "TRUE", 1, false, 1, 1, "G6",
+     nullptr},
+    {"OPTIONS1.Int64ShaderOps", "TRUE", 1, false, 1, 1, "B8", nullptr},
+    // Inherited from feature level 12_1.
+    {"OPTIONS.ROVsSupported", "TRUE (12_1)", 1, false, 1, 1, "C3", nullptr},
+    {"OPTIONS.TypedUAVLoadAdditionalFormats", "TRUE (12_0)", 1, false, 1, 1,
+     "G6", nullptr},
+};
+
+// Every W4 acceptance-list row and its closing status.
+struct GapRow {
+  const char *Row;
+  const char *Status;
+};
+const GapRow GapRows[] = {
+    {"A1", "covered"},
+    {"A2", "covered"},
+    {"A3", "covered"},
+    {"A4", "covered"},
+    {"A5", "covered"},
+    {"A6", "covered"},
+    {"A7", "covered"},
+    {"A8", "covered"},
+    {"A9", "covered"},
+    {"A10", "covered"},
+    {"A11", "covered"},
+    {"A12", "covered"},
+    {"A13", "covered"},
+    {"B1", "covered"},
+    {"B2", "covered"},
+    {"B3", "covered"},
+    {"B4", "deferred W5"},
+    {"B5", "covered"},
+    {"B6", "covered"},
+    {"B7", "covered"},
+    {"B8", "covered"},
+    {"B9", "deferred W6"},
+    {"B10", "deferred W6"},
+    {"C1", "covered"},
+    {"C2", "covered"},
+    {"C3", "covered"},
+    {"C4", "covered"},
+    {"C5", "covered (tier 1); stock does not support tier 2"},
+    {"D1", "covered"},
+    {"D2", "covered"},
+    {"D3", "covered"},
+    {"D4", "covered"},
+    {"D5", "covered"},
+    {"D6", "covered"},
+    {"D7", "covered"},
+    {"D8", "covered"},
+    {"D9", "covered"},
+    {"E1", "covered"},
+    {"E2", "covered"},
+    {"E3", "covered"},
+    {"E4", "covered"},
+    {"E5", "covered"},
+    {"E6", "covered"},
+    {"E7", "stock does not support"},
+    {"F1", "covered"},
+    {"F2", "covered"},
+    {"F3", "covered"},
+    {"F4", "covered"},
+    {"F5", "covered"},
+    {"G1", "covered"},
+    {"G2", "covered"},
+    {"G3", "covered"},
+    {"G4", "covered"},
+    {"G5", "covered (32 bits); stock does not support 40"},
+    {"G6", "covered"},
+    {"G7", "covered"},
+    {"G8", "covered"},
+    {"G9", "covered"},
+    {"G10", "deferred W6/W7"},
+    {"H1", "deferred W7"},
+    {"H2", "deferred W5"},
+    {"H3", "covered"},
+    {"H4", "covered"},
+};
+
+std::vector<CapValue> gapCaps(ID3D12Device *Device) {
+  std::vector<CapValue> Caps;
+  auto Add = [&](bool Queried, const char *Name, std::uint64_t Value) {
+    Caps.push_back({Name, Queried ? Value : NoQuery});
+  };
+#define CAP(Struct, Field) Add(Q, #Struct "." #Field, std::uint64_t(D.Field))
+  {
+    const D3D_FEATURE_LEVEL Levels[] = {
+        D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_12_0,
+        D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_12_2};
+    D3D12_FEATURE_DATA_FEATURE_LEVELS D{UINT(std::size(Levels)), Levels};
+    bool Q = SUCCEEDED(Device->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS,
+                                                   &D, sizeof(D)));
+    CAP(FEATURE_LEVELS, MaxSupportedFeatureLevel);
+  }
+  {
+    D3D12_FEATURE_DATA_SHADER_MODEL D{D3D_HIGHEST_SHADER_MODEL};
+    bool Q = SUCCEEDED(
+        Device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &D, sizeof(D)));
+    CAP(SHADER_MODEL, HighestShaderModel);
+  }
+  {
+    D3D12_FEATURE_DATA_ROOT_SIGNATURE D{D3D_ROOT_SIGNATURE_VERSION_1_2};
+    bool Q = SUCCEEDED(Device->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE,
+                                                   &D, sizeof(D)));
+    CAP(ROOT_SIGNATURE, HighestVersion);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS, D);
+    CAP(OPTIONS, ResourceBindingTier);
+    CAP(OPTIONS, TiledResourcesTier);
+    CAP(OPTIONS, ConservativeRasterizationTier);
+    CAP(OPTIONS, OutputMergerLogicOp);
+    CAP(OPTIONS,
+        VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation);
+    CAP(OPTIONS, ROVsSupported);
+    CAP(OPTIONS, TypedUAVLoadAdditionalFormats);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS1 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS1, D);
+    CAP(OPTIONS1, WaveOps);
+    CAP(OPTIONS1, Int64ShaderOps);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS2 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS2, D);
+    CAP(OPTIONS2, DepthBoundsTestSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS3 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS3, D);
+    CAP(OPTIONS3, WriteBufferImmediateSupportFlags);
+    CAP(OPTIONS3, CopyQueueTimestampQueriesSupported);
+    CAP(OPTIONS3, CastingFullyTypedFormatSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS5 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS5, D);
+    CAP(OPTIONS5, RaytracingTier);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS6 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS6, D);
+    CAP(OPTIONS6, VariableShadingRateTier);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS7 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS7, D);
+    CAP(OPTIONS7, MeshShaderTier);
+    CAP(OPTIONS7, SamplerFeedbackTier);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS8 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS8, D);
+    CAP(OPTIONS8, UnalignedBlockTexturesSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_GPU_VIRTUAL_ADDRESS_SUPPORT D;
+    bool Q = query(Device, D3D12_FEATURE_GPU_VIRTUAL_ADDRESS_SUPPORT, D);
+    CAP(GPU_VIRTUAL_ADDRESS_SUPPORT, MaxGPUVirtualAddressBitsPerResource);
+    CAP(GPU_VIRTUAL_ADDRESS_SUPPORT, MaxGPUVirtualAddressBitsPerProcess);
+  }
+#undef CAP
+  return Caps;
+}
+
+bool meets(const GapRequirement &R, std::uint64_t Value) {
+  return R.Mask ? (Value & R.Minimum) == R.Minimum : Value >= R.Minimum;
+}
+
+std::string gapStatus(const GapRequirement &R, std::uint64_t Owned,
+                      std::uint64_t Stock) {
+  if (meets(R, Owned))
+    return "meets";
+  if (R.Deferral)
+    return std::string("deferred ") + R.Deferral;
+  if (Owned == Stock)
+    return "matches-stock-below-12_2";
+  return "unexplained";
+}
+
+std::string hex(std::uint64_t Value) {
+  char Text[32];
+  std::snprintf(Text, sizeof(Text), "\"0x%llx\"",
+                static_cast<unsigned long long>(Value));
+  return Text;
+}
+
+/// The report for \p Owned and \p Stock values in GapRequirements order.
+std::string gapReport(const std::vector<std::uint64_t> &Owned,
+                      const std::vector<std::uint64_t> &Stock) {
+  std::string Out =
+      "{\n"
+      "  \"schema\": \"feme-warp-w4-gap-report/1\",\n"
+      "  \"generator\": \"warp-compiler-harness --graphics-pipeline "
+      "gap-report; set FEME_GAP_REPORT_WRITE to a path to regenerate\",\n"
+      "  \"requirementSource\": \"DirectX-Specs "
+      "d3d/D3D12_FeatureLevel12_2.md Capabilities, plus the inherited "
+      "feature level 12_1 requirements\",\n"
+      "  \"stock\": \"installed d3d10warp.dll at DDI 0110\",\n"
+      "  \"requirements\": [\n";
+  for (size_t I = 0; I < std::size(GapRequirements); ++I) {
+    const GapRequirement &R = GapRequirements[I];
+    Out += "    {\"name\": \"" + std::string(R.Name) +
+           "\", \"requirement\": \"" + R.Requirement +
+           "\", \"minimum\": " + hex(R.Minimum) + ", \"comparison\": \"" +
+           (R.Mask ? "all-bits" : "at-least") +
+           "\", \"feme\": " + hex(Owned[I]) + ", \"stock\": " + hex(Stock[I]) +
+           ", \"status\": \"" + gapStatus(R, Owned[I], Stock[I]) +
+           "\", \"row\": \"" + R.Row + "\"}";
+    Out += I + 1 < std::size(GapRequirements) ? ",\n" : "\n";
+  }
+  Out += "  ],\n  \"rows\": [\n";
+  for (size_t I = 0; I < std::size(GapRows); ++I) {
+    Out += "    {\"row\": \"" + std::string(GapRows[I].Row) +
+           "\", \"status\": \"" + GapRows[I].Status + "\"}";
+    Out += I + 1 < std::size(GapRows) ? ",\n" : "\n";
+  }
+  Out += "  ]\n}\n";
+  return Out;
+}
+
+/// Checks each live answer against this driver's column, and the report the
+/// columns generate against the checked-in JSON at \p Path.
+HRESULT exerciseGapReport(ID3D12Device *Device, const wchar_t *Path) {
+  bool Owned = ownedDriver();
+  HRESULT Result = S_OK;
+  std::vector<CapValue> Caps = gapCaps(Device);
+  std::vector<std::uint64_t> OwnedValues, StockValues;
+  for (const GapRequirement &R : GapRequirements) {
+    const CapValue *Got = nullptr;
+    for (const CapValue &C : Caps)
+      if (C.Name == R.Name)
+        Got = &C;
+    std::uint64_t Want = Owned ? R.Owned : R.Stock;
+    std::uint64_t Live = Got ? Got->Value : NoQuery;
+    if (Live != Want) {
+      std::fprintf(stderr, "Gap report %s: got 0x%llx, expected 0x%llx\n",
+                   R.Name, static_cast<unsigned long long>(Live),
+                   static_cast<unsigned long long>(Want));
+      Result = E_FAIL;
+    }
+    OwnedValues.push_back(Owned ? Live : R.Owned);
+    StockValues.push_back(Owned ? R.Stock : Live);
+    std::string Status = gapStatus(R, R.Owned, R.Stock);
+    if (Status == "unexplained") {
+      std::fprintf(stderr, "Gap report %s: FeMe misses 12_2 with no reason\n",
+                   R.Name);
+      Result = E_FAIL;
+    }
+  }
+  if (Caps.size() != std::size(GapRequirements)) {
+    std::fprintf(stderr, "Gap report: %zu answers for %zu requirements\n",
+                 Caps.size(), std::size(GapRequirements));
+    Result = E_FAIL;
+  }
+  std::string Report = gapReport(OwnedValues, StockValues);
+  wchar_t Write[MAX_PATH];
+  DWORD Length =
+      GetEnvironmentVariableW(L"FEME_GAP_REPORT_WRITE", Write, MAX_PATH);
+  if (Length && Length < MAX_PATH) {
+    FILE *File = nullptr;
+    if (_wfopen_s(&File, Write, L"wb") || !File)
+      return check("Write gap report", E_FAIL);
+    std::fwrite(Report.data(), 1, Report.size(), File);
+    std::fclose(File);
+    std::printf("Gap report written to %ls\n", Write);
+  }
+  std::string Checked;
+  FILE *Input = nullptr;
+  if (_wfopen_s(&Input, Path, L"rb") || !Input) {
+    std::fprintf(stderr, "Open %ls failed\n", Path);
+    return E_FAIL;
+  }
+  char Chunk[4096];
+  size_t Read;
+  while ((Read = std::fread(Chunk, 1, sizeof(Chunk), Input)) != 0)
+    Checked.append(Chunk, Read);
+  std::fclose(Input);
+  Checked.erase(std::remove(Checked.begin(), Checked.end(), '\r'),
+                Checked.end());
+  if (Checked != Report) {
+    std::fprintf(stderr,
+                 "Gap report: %ls differs from the generated report:\n%s", Path,
+                 Report.c_str());
+    Result = E_FAIL;
+  }
+  if (FAILED(Result))
+    return check("Gap report", Result);
+  size_t Met = 0;
+  for (size_t I = 0; I < std::size(GapRequirements); ++I)
+    Met += meets(GapRequirements[I], OwnedValues[I]);
+  std::printf("Gap report: %zu of %zu feature level 12_2 requirements met; "
+              "%s answers match %ls\n",
+              Met, std::size(GapRequirements), Owned ? "FeMe" : "stock", Path);
   return S_OK;
 }
 
@@ -1937,6 +2313,7 @@ HRESULT exerciseCorpus(Context &Ctx) {
 bool isGraphicsCorpusMode(const wchar_t *Mode) {
   return std::wcscmp(Mode, L"caps") == 0 ||
          std::wcscmp(Mode, L"ddi-caps") == 0 ||
+         std::wcscmp(Mode, L"gap-report") == 0 ||
          std::wcscmp(Mode, L"corpus") == 0;
 }
 
@@ -1946,6 +2323,8 @@ HRESULT exerciseGraphicsCorpus(ID3D12Device *Device, ID3D12CommandQueue *Queue,
     return exerciseCaps(Device);
   if (std::wcscmp(Mode, L"ddi-caps") == 0)
     return exerciseDDICaps(Device);
+  if (std::wcscmp(Mode, L"gap-report") == 0)
+    return exerciseGapReport(Device, Prefix);
   Context Ctx;
   Ctx.Device = Device;
   Ctx.Queue = Queue;
