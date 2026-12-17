@@ -1775,7 +1775,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     endforeach()
     # The feedback modes check group F of the W4 acceptance list.
     set(graphics_feedback_modes feedback-caps feedback-resources
-      feedback-write feedback-resolve feedback-clear)
+      feedback-write feedback-resolve feedback-clear feedback-tiled)
     set(graphics_feedback_shaders LevelCS GradCS GradClampCS ArrayLevelCS
       ArrayGradCS LevelVS QuadVS ImplicitPS ClampPS BiasPS ArrayPS)
     set(graphics_pipeline_feedback-write_entries ${graphics_feedback_shaders})
