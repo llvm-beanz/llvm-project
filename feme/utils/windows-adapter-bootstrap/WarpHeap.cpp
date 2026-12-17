@@ -649,6 +649,9 @@ struct TiledState {
   std::array<UINT, 64> ZOffsets{};
   std::array<UINT, 16> SampleOffsets{};
   bool RowRuns = false;
+  // Committed and placed multisample storage: see forEachQuadRun.
+  bool Quads = false;
+  UINT Width = 0, Height = 0;
   UINT64 TileCount = 0;
   std::unique_ptr<TileRef[]> Tiles;
   UINT SubresourceCount = 0;
@@ -916,6 +919,20 @@ reportedLayout(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
       0x100 + log2Exact(warpTextureElementSize(Desc.Format)));
 }
 
+/// Stock stores a multisample texture by 2x2 pixel quads, each holding every
+/// sample of its four pixels, in tightly packed rows; array slices start on
+/// 16 bytes.
+UINT64 multisampleQuadSlice(UINT64 Width, UINT Height, UINT Samples,
+                            UINT Element) {
+  return ((Width + 1) / 2 * ((Height + 1) / 2) * 4 * Samples * Element + 15) &
+         ~UINT64(15);
+}
+
+UINT64 multisampleQuadBytes(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
+  return multisampleQuadSlice(Desc.Width, Desc.Height, Desc.SampleDesc.Count,
+                              warpTextureElementSize(Desc.Format)) *
+         Desc.DepthOrArraySize;
+}
 /// Allocate tiled storage: a zeroed shadow and snapshot in FeMe's usual
 /// geometry and a tile table that maps consecutive tiles of Backing from Base,
 /// or null tiles for reserved resources.
@@ -924,12 +941,22 @@ HRESULT makeTiledState(WarpDeviceState *Owner,
                        const ResourceGeometry &Geometry, bool Reserved,
                        HeapState *Backing, UINT64 Base,
                        std::unique_ptr<TiledState> &Out) {
+  // Multisample textures without a 64KB layout keep only their quad storage,
+  // addressed through 64KB tiles of the backing.
+  const bool QuadsOnly =
+      Desc.SampleDesc.Count > 1 && !isTiledLayout(Desc.Layout);
   TiledState Shape(nullptr);
-  describeTileShape(Desc, Shape);
-  UINT64 Tiles = countTiles(Desc, Shape, nullptr);
-  UINT Subresources =
-      Shape.Buffer ? 1
-                   : (Shape.Is3D ? 1 : Desc.DepthOrArraySize) * Desc.MipLevels;
+  UINT64 Tiles = 0;
+  UINT Subresources = 0;
+  if (QuadsOnly) {
+    Tiles = (multisampleQuadBytes(Desc) + TileBytes - 1) / TileBytes;
+  } else {
+    describeTileShape(Desc, Shape);
+    Tiles = countTiles(Desc, Shape, nullptr);
+    Subresources = Shape.Buffer ? 1
+                                : (Shape.Is3D ? 1 : Desc.DepthOrArraySize) *
+                                      Desc.MipLevels;
+  }
   UINT64 ShadowBytes =
       (std::max<UINT64>(Geometry.ByteSize, 1) + 4095) & ~UINT64(4095);
   WarpMemoryReservation Charge;
@@ -941,7 +968,11 @@ HRESULT makeTiledState(WarpDeviceState *Owner,
   std::unique_ptr<TiledState> T(new (std::nothrow) TiledState(Owner));
   if (!T)
     return E_OUTOFMEMORY;
-  describeTileShape(Desc, *T);
+  if (QuadsOnly) {
+    T->Element = warpTextureElementSize(Desc.Format);
+    T->Samples = Desc.SampleDesc.Count;
+  } else
+    describeTileShape(Desc, *T);
   T->Tiles.reset(new (std::nothrow) TileRef[Tiles]);
   T->Subresources.reset(new (std::nothrow) TiledSubresource[Subresources]);
   T->Shadow.Memory = VirtualAlloc(nullptr, ShadowBytes,
@@ -950,8 +981,12 @@ HRESULT makeTiledState(WarpDeviceState *Owner,
       nullptr, ShadowBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
   if (!T->Tiles || !T->Subresources || !T->Shadow.Memory || !T->Snapshot)
     return E_OUTOFMEMORY;
-  T->TileCount = countTiles(Desc, *T, T->Subresources.get());
+  T->TileCount =
+      QuadsOnly ? Tiles : countTiles(Desc, *T, T->Subresources.get());
   T->SubresourceCount = Subresources;
+  T->Quads = !Reserved && Desc.SampleDesc.Count > 1;
+  T->Width = static_cast<UINT>(Desc.Width);
+  T->Height = Desc.Height;
   T->ShadowBytes = ShadowBytes;
   T->Shadow.ByteSize = static_cast<SIZE_T>(ShadowBytes);
   T->Shadow.Locked = true;
@@ -1016,10 +1051,48 @@ unsigned char *tileMemory(const TileRef &Tile) {
   return static_cast<unsigned char *>(Tile.Heap->Memory) + Tile.Offset;
 }
 
+/// Visit a multisample texture's elements in stock's quad order: element
+/// (x, y, layer, sample) is stored at layer * slice plus element
+/// ((y / 2) * QW + x / 2) * 4S + 4s + 2(y & 1) + (x & 1).
+template <typename Fn> void forEachQuadRun(const ResourceState &R, Fn Visit) {
+  const TiledState &T = *R.Tiled;
+  const UINT64 Element = T.Element, Samples = T.Samples;
+  const UINT64 QuadWidth = (T.Width + 1) / 2;
+  const UINT64 Slice =
+      multisampleQuadSlice(T.Width, T.Height, T.Samples, T.Element);
+  const auto &L = R.Geometry.Mips[0];
+  auto Store = [&](UINT64 Offset, UINT64 ShadowOffset, UINT64 Bytes) {
+    while (Bytes) {
+      UINT64 Index = Offset / TileBytes, Inside = Offset % TileBytes;
+      UINT64 Run = std::min(Bytes, TileBytes - Inside);
+      Visit(Index < T.TileCount ? tileMemory(T.Tiles[Index]) : nullptr, Inside,
+            ShadowOffset, Run);
+      Offset += Run;
+      ShadowOffset += Run;
+      Bytes -= Run;
+    }
+  };
+  for (UINT Layer = 0; Layer < R.Desc.DepthOrArraySize; ++Layer)
+    for (UINT Y = 0; Y < T.Height; ++Y) {
+      UINT64 Row = L.Offset + Layer * L.SlicePitch + UINT64(Y) * L.RowPitch;
+      UINT64 Quads = UINT64(Y / 2) * QuadWidth;
+      for (UINT X = 0; X < T.Width; ++X)
+        for (UINT64 S = 0; S < Samples; ++S)
+          Store(Layer * Slice + ((Quads + X / 2) * 4 * Samples + 4 * S +
+                                 2 * (Y & 1) + (X & 1)) *
+                                    Element,
+                Row + (X * Samples + S) * Element, Element);
+    }
+}
+
 /// Visit each contiguous run shared by a tile and the shadow as
 /// (tile memory or null, byte offset in tile, byte offset in shadow, bytes).
 template <typename Fn> void forEachTiledRun(const ResourceState &R, Fn Visit) {
   const TiledState &T = *R.Tiled;
+  if (T.Quads) {
+    forEachQuadRun(R, Visit);
+    return;
+  }
   if (T.Buffer) {
     for (UINT64 I = 0; I < T.TileCount; ++I) {
       UINT64 Start = I * TileBytes;
@@ -1672,6 +1745,11 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     if (Tiles > (std::numeric_limits<UINT32>::max() + UINT64(1)) / TileBytes)
       return E_NOTIMPL;
     Size = Tiles * TileBytes;
+  } else if (Samples > 1) {
+    // Placed multisample storage holds stock's quads.
+    UINT64 Quads = multisampleQuadBytes(*Args);
+    Size = std::max(Size, (Quads + BufferAlignment - 1) &
+                              ~UINT64(BufferAlignment - 1));
   }
 #endif
   if (Geometry)
@@ -2220,7 +2298,9 @@ HRESULT APIENTRY createHeapAndResource(
     ResourceHistory History;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     std::unique_ptr<TiledState> Tiled;
-    if (SUCCEEDED(Result) && isTiledTexture(*ResourceArgs))
+    // Placed multisample textures alias other resources in stock's layout.
+    if (SUCCEEDED(Result) &&
+        (isTiledTexture(*ResourceArgs) || ResourceArgs->SampleDesc.Count > 1))
       Result = makeTiledState(Owner, *ResourceArgs, Geometry, false,
                               Backing->Heap, Offset, Tiled);
 #endif
@@ -2924,14 +3004,18 @@ void APIENTRY checkAllocationInfo(
     if (!Size)
       Result = E_INVALIDARG;
   }
-  // Multisample textures also place at the default 4MB MSAA alignment.
+  // Multisample textures also place at the default 4MB MSAA alignment, and a
+  // heap created with that alignment queries its backing buffer with it.
   bool MultisampleAlignment =
       Alignment == D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT && Args &&
       Args->SampleDesc.Count > 1;
-  if (SUCCEEDED(Result) &&
-      (!Info || VisibleNodeMask != 1 ||
-       (Alignment && Alignment != BufferAlignment &&
-        Alignment != SmallTextureAlignment && !MultisampleAlignment)))
+  bool HeapAlignment =
+      Alignment == D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT && Args &&
+      Args->ResourceType == D3D12DDI_RT_BUFFER;
+  if (SUCCEEDED(Result) && (!Info || VisibleNodeMask != 1 ||
+                            (Alignment && Alignment != BufferAlignment &&
+                             Alignment != SmallTextureAlignment &&
+                             !MultisampleAlignment && !HeapAlignment)))
     Result = E_INVALIDARG;
   constexpr UINT AllowedFlags =
       D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_SHADER_RESOURCE |
@@ -2994,7 +3078,7 @@ void APIENTRY checkExistingAllocationInfo(
     Info->AdditionalDataAlignment = 1;
     Info->Layout = D3D12DDI_TL_ROW_MAJOR;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-    if (State.Tiled && !State.Tiled->Buffer)
+    if (State.Tiled && isTiledTexture(State.Desc))
       Info->ResourceDataSize = State.Tiled->TileCount * TileBytes;
     Info->Layout = reportedLayout(State.Desc);
 #endif
@@ -3047,7 +3131,7 @@ void APIENTRY checkSubresourceInfo(D3D12DDI_HDEVICE Device,
   // starts on a tile, and the strides step over rows and slices of tiles.
   else if (auto *Owner = deviceState(Device)) {
     const auto *Entry = findResource(*Owner, Resource.pDrvPrivate);
-    if (Entry && Entry->Tiled && !Entry->Tiled->Buffer) {
+    if (Entry && Entry->Tiled && isTiledTexture(Entry->Desc)) {
       const auto &S = Entry->Tiled->Subresources[Subresource];
       Info->Offset = S.FirstTile * TileBytes;
       Info->RowStride = UINT64(S.TilesX) * TileBytes;

@@ -102,3 +102,22 @@ float4 PlainPS(VSOut In) : SV_Target {
   float4 V = FloatTex.Sample(Smp, In.UV, int2(0, 0), 0.0f, Status);
   return float4(V.x, V.y, CheckAccessFullyMapped(Status) ? 1 : 0, 1);
 }
+
+// tiled-msaa reads every sample of a multisample texture through its own
+// root signature in space 1: element (x, y, z, s) to word
+// ((z * H + y) * W + x) * S + s.
+cbuffer MsParams : register(b0, space1) {
+  uint MsWidth;
+  uint MsHeight;
+  uint MsSamples;
+};
+Texture2DMSArray<uint> MsTex : register(t0, space1);
+RWByteAddressBuffer MsOut : register(u0, space1);
+
+[numthreads(8, 8, 1)] void MsLoadCS(uint3 P : SV_DispatchThreadID) {
+  if (P.x < MsWidth && P.y < MsHeight)
+    for (uint S = 0; S < MsSamples; ++S)
+      MsOut.Store((((P.z * MsHeight + P.y) * MsWidth + P.x) * MsSamples + S) *
+                      4,
+                  MsTex.Load(P, S));
+}

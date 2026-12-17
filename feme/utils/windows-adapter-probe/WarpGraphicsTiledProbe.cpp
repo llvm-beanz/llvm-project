@@ -28,6 +28,8 @@
 #include <deque>
 #include <functional>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -1335,11 +1337,74 @@ HRESULT exerciseSwizzle(Context &Ctx) {
 
 const char *MsaaReport =
     R"(placed msaa4: create=0x00000000 size=262144 align=65536
-  resolved=c902ece31123cc29
+  head: ff20df00 ff20df00 ff20df00 ff20df00 ff20df00 ff20df00 ff20df00 ff20df00 ff20df00 ffbf8040 ffbf8040 ffbf8040 ffbf8040 ffbf8040 ffbf8040 ffbf8040
+  resolved=c902ece31123cc29 stored=6fac379b6708ebc3
 reserved msaa4: create=0x00000000 size=262144 align=65536
   head: ff20df00 ff20df00 ff20df00 ff20df00 ff20df00 ff20df00 ff20df00 ff20df00 ff20df00 ffbf8040 ffbf8040 ffbf8040 ffbf8040 ffbf8040 ff20df00 ff20df00
   resolved=c902ece31123cc29 stored=d6f5e6071f94d7c3
+msaa layout r8 x2 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=6267e8d054c0cb00
+msaa layout r8 x2 unknown64kb: 64,64,64,64,64,64,64,64 hash=6267e8d054c0cb00
+msaa layout r8 x2 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
+msaa layout r8 x4 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=dcb769d2e35d7328
+msaa layout r8 x4 unknown64kb: 64,64,64,64,64,64,64,64 hash=dcb769d2e35d7328
+msaa layout r8 x4 undefined: 64,-,64,-,64,-,64,- hash=c3d961c8a794c668
+msaa layout r8 x8 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=f2bca8e8780651a8
+msaa layout r8 x8 unknown64kb: 64,64,64,64,64,64,64,64 hash=f2bca8e8780651a8
+msaa layout r8 x8 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
+msaa layout r8 x16 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=399c6e0b48750e28
+msaa layout r8 x16 unknown64kb: 64,64,64,64,64,64,64,64 hash=399c6e0b48750e28
+msaa layout r8 x16 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
+msaa layout r16 x2 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=5d995e3f3a10f100
+msaa layout r16 x2 unknown64kb: 64,64,64,64,64,64,64,64 hash=5d995e3f3a10f100
+msaa layout r16 x2 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
+msaa layout r16 x4 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=a055ae2e8ad7df68
+msaa layout r16 x4 unknown64kb: 64,64,64,64,64,64,64,64 hash=a055ae2e8ad7df68
+msaa layout r16 x4 undefined: 64,-,64,-,64,-,64,- hash=dc5b17be072e0ff8
+msaa layout r16 x8 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=62334b3b9526c0e8
+msaa layout r16 x8 unknown64kb: 64,64,64,64,64,64,64,64 hash=62334b3b9526c0e8
+msaa layout r16 x8 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
+msaa layout r16 x16 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=a92181f0c9f9e668
+msaa layout r16 x16 unknown64kb: 64,64,64,64,64,64,64,128 hash=a92181f0c9f9e668
+msaa layout r16 x16 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
+msaa layout r32 x2 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=5d995e3f3a10f100
+msaa layout r32 x2 unknown64kb: 64,64,64,64,64,64,64,64 hash=5d995e3f3a10f100
+msaa layout r32 x2 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
+msaa layout r32 x4 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=a055ae2e8ad7df68
+msaa layout r32 x4 unknown64kb: 64,64,64,64,64,64,64,64 hash=a055ae2e8ad7df68
+msaa layout r32 x4 undefined: 64,-,64,-,64,-,128,- hash=dc5b17be072e0ff8
+msaa layout r32 x8 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=62334b3b9526c0e8
+msaa layout r32 x8 unknown64kb: 64,64,64,64,64,64,64,128 hash=62334b3b9526c0e8
+msaa layout r32 x8 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
+msaa layout r32 x16 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=a92181f0c9f9e668
+msaa layout r32 x16 unknown64kb: 64,64,64,64,64,64,64,192 hash=a92181f0c9f9e668
+msaa layout r32 x16 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
+msaa layout rg32 x2 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=5d995e3f3a10f100
+msaa layout rg32 x2 unknown64kb: 64,64,64,64,64,64,64,64 hash=5d995e3f3a10f100
+msaa layout rg32 x2 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
+msaa layout rg32 x4 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=a055ae2e8ad7df68
+msaa layout rg32 x4 unknown64kb: 64,64,64,64,64,64,64,128 hash=a055ae2e8ad7df68
+msaa layout rg32 x4 undefined: 64,-,64,-,64,-,128,- hash=dc5b17be072e0ff8
+msaa layout rg32 x8 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=62334b3b9526c0e8
+msaa layout rg32 x8 unknown64kb: 64,64,64,64,64,64,64,192 hash=62334b3b9526c0e8
+msaa layout rg32 x8 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
+msaa layout rg32 x16 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=a92181f0c9f9e668
+msaa layout rg32 x16 unknown64kb: 64,64,64,64,64,64,128,384 hash=a92181f0c9f9e668
+msaa layout rg32 x16 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
+msaa layout rgba32 x2 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=5d995e3f3a10f100
+msaa layout rgba32 x2 unknown64kb: 64,64,64,64,64,64,64,128 hash=5d995e3f3a10f100
+msaa layout rgba32 x2 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
+msaa layout rgba32 x4 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=a055ae2e8ad7df68
+msaa layout rgba32 x4 unknown64kb: 64,64,64,64,64,64,64,192 hash=a055ae2e8ad7df68
+msaa layout rgba32 x4 undefined: 64,-,64,-,128,-,256,- hash=dc5b17be072e0ff8
+msaa layout rgba32 x8 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=62334b3b9526c0e8
+msaa layout rgba32 x8 unknown64kb: 64,64,64,64,64,64,128,384 hash=62334b3b9526c0e8
+msaa layout rgba32 x8 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
+msaa layout rgba32 x16 unknown: 4096,4096,4096,4096,4096,4096,4096,4096 hash=a92181f0c9f9e668
+msaa layout rgba32 x16 unknown64kb: 64,64,64,64,64,128,256,768 hash=a92181f0c9f9e668
+msaa layout rgba32 x16 undefined: -,-,-,-,-,-,-,- hash=f6905e9b7314b228
 )";
+
+HRESULT msaaLayouts(Context &Ctx);
 
 HRESULT exerciseMsaa(Context &Ctx) {
   ComPtr<ID3D12DescriptorHeap> Targets;
@@ -1429,14 +1494,6 @@ HRESULT exerciseMsaa(Context &Ctx) {
       Result = Ctx.read(Raw.Get(), HeapBytes, Bytes);
     if (FAILED(Result))
       return Result;
-    // A placed UNKNOWN-layout texture's bytes are opaque; FeMe keeps its own
-    // multisample layout there. Reserved textures store stock's 64KB
-    // undefined swizzle, which aliasing exposes.
-    if (!Reserved) {
-      Ctx.line("  resolved=%016llx", static_cast<unsigned long long>(
-                                         fnv(Texels.data(), Texels.size())));
-      continue;
-    }
     // The stored layout's samples and pixels: offsets of the first bytes.
     std::string Head = "  head:";
     for (UINT I = 0; I < 16; ++I) {
@@ -1451,6 +1508,9 @@ HRESULT exerciseMsaa(Context &Ctx) {
              static_cast<unsigned long long>(fnv(Texels.data(), Texels.size())),
              static_cast<unsigned long long>(fnv(Bytes.data(), Bytes.size())));
   }
+  Result = msaaLayouts(Ctx);
+  if (FAILED(Result))
+    return Result;
   return finish("msaa", Ctx.Report, MsaaReport);
 }
 
@@ -1857,6 +1917,194 @@ void summarize(Context &Ctx, const char *Name,
   else
     Ctx.line("  %s: values=%016llx", Name,
              static_cast<unsigned long long>(Hash));
+}
+
+// Reads every sample of a placed multisample texture whose heap was filled
+// with element indices, giving the element each sample is stored in.
+HRESULT msaaLayout(Context &Ctx, Shaders &S, ID3D12RootSignature *Root,
+                   ID3D12PipelineState *Pipeline, DXGI_FORMAT Format,
+                   UINT Element, UINT W, UINT H, UINT16 Layers, UINT Samples,
+                   D3D12_TEXTURE_LAYOUT Layout, UINT64 Alignment,
+                   std::vector<std::uint32_t> &Map, UINT64 &Size) {
+  auto Desc = textureDesc(T2, Format, W, H, Layers, 1, Layout, Samples, RT);
+  Desc.Alignment = Alignment;
+  D3D12_RESOURCE_ALLOCATION_INFO Info =
+      Ctx.Device->GetResourceAllocationInfo(0, 1, &Desc);
+  Size = Info.SizeInBytes;
+  if (Info.SizeInBytes == UINT64(-1))
+    return E_INVALIDARG;
+  UINT64 HeapBytes = (Info.SizeInBytes + Tile - 1) & ~(Tile - 1);
+  D3D12_HEAP_DESC HeapDesc{};
+  HeapDesc.SizeInBytes = HeapBytes;
+  HeapDesc.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+  HeapDesc.Alignment = Info.Alignment;
+  ComPtr<ID3D12Heap> Heap;
+  ComPtr<ID3D12Resource> Texture, Alias, Fill, Out, Back;
+  HRESULT Result =
+      check("Create MSAA heap",
+            Ctx.Device->CreateHeap(&HeapDesc, IID_PPV_ARGS(&Heap)));
+  if (SUCCEEDED(Result))
+    Result = check("Place MSAA texture",
+                   Ctx.Device->CreatePlacedResource(
+                       Heap.Get(), 0, &Desc,
+                       D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr,
+                       IID_PPV_ARGS(&Texture)));
+  auto AliasDesc = bufferDesc(HeapBytes);
+  if (SUCCEEDED(Result))
+    Result =
+        check("Place MSAA alias",
+              Ctx.Device->CreatePlacedResource(Heap.Get(), 0, &AliasDesc,
+                                               D3D12_RESOURCE_STATE_COPY_DEST,
+                                               nullptr, IID_PPV_ARGS(&Alias)));
+  std::vector<unsigned char> Pattern(HeapBytes);
+  for (UINT64 I = 0; I < HeapBytes; I += 4) {
+    std::uint32_t Word = Element == 2 ? std::uint32_t((I / 2) & 0xffff) |
+                                            std::uint32_t((I / 2 + 1) << 16)
+                                      : std::uint32_t(I / 4);
+    if (Element == 1)
+      Word = std::uint32_t(I & 0xff) | std::uint32_t(((I + 1) & 0xff) << 8) |
+             std::uint32_t(((I + 2) & 0xff) << 16) |
+             std::uint32_t(((I + 3) & 0xff) << 24);
+    std::memcpy(Pattern.data() + I, &Word, 4);
+  }
+  UINT64 Count = UINT64(W) * H * Layers * Samples;
+  auto OutDesc = bufferDesc(Count * 4);
+  OutDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  if (SUCCEEDED(Result))
+    Result = Ctx.upload(Pattern.data(), Pattern.size(), Fill);
+  if (SUCCEEDED(Result))
+    Result = Ctx.committed(D3D12_HEAP_TYPE_DEFAULT, OutDesc,
+                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS, Out);
+  if (SUCCEEDED(Result))
+    Result = Ctx.readback(Count * 4, Back);
+  if (FAILED(Result))
+    return Result;
+  D3D12_SHADER_RESOURCE_VIEW_DESC SRV{};
+  SRV.Format = Format;
+  SRV.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY;
+  SRV.Texture2DMSArray.ArraySize = Layers;
+  SRV.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  Ctx.Device->CreateShaderResourceView(Texture.Get(), &SRV, S.slot(0));
+  D3D12_UNORDERED_ACCESS_VIEW_DESC UAV{};
+  UAV.Format = DXGI_FORMAT_R32_TYPELESS;
+  UAV.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+  UAV.Buffer.NumElements = UINT(Count);
+  UAV.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+  Ctx.Device->CreateUnorderedAccessView(Out.Get(), nullptr, &UAV, S.slot(1));
+  Result = Ctx.run([&](ID3D12GraphicsCommandList *List) {
+    List->CopyBufferRegion(Alias.Get(), 0, Fill.Get(), 0, HeapBytes);
+    aliasing(List);
+    ID3D12DescriptorHeap *Heaps[] = {S.Views.Get()};
+    List->SetDescriptorHeaps(1, Heaps);
+    List->SetComputeRootSignature(Root);
+    const UINT Constants[3] = {W, H, Samples};
+    List->SetComputeRoot32BitConstants(0, 3, Constants, 0);
+    List->SetComputeRootDescriptorTable(
+        1, S.Views->GetGPUDescriptorHandleForHeapStart());
+    List->SetPipelineState(Pipeline);
+    List->Dispatch((W + 7) / 8, (H + 7) / 8, Layers);
+    transition(List, Out.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+    List->CopyBufferRegion(Back.Get(), 0, Out.Get(), 0, Count * 4);
+  });
+  std::vector<unsigned char> Bytes;
+  if (SUCCEEDED(Result))
+    Result = Ctx.read(Back.Get(), Count * 4, Bytes);
+  if (FAILED(Result))
+    return Result;
+  Map.resize(Count);
+  for (UINT64 I = 0; I < Count; ++I) {
+    std::uint32_t V;
+    std::memcpy(&V, Bytes.data() + I * 4, 4);
+    Map[I] = Element == 2   ? V & 0xffff
+             : Element == 1 ? V & 0xff
+                            : V * 4 / Element;
+  }
+  return S_OK;
+}
+
+HRESULT msaaLayouts(Context &Ctx) {
+  Shaders S(Ctx);
+  D3D12_DESCRIPTOR_RANGE Ranges[2] = {
+      {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 1, 0},
+      {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 1, 1}};
+  D3D12_ROOT_PARAMETER Params[2]{};
+  Params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+  Params[0].Constants = {0, 1, 3};
+  Params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Params[1].DescriptorTable = {2, Ranges};
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{2, Params};
+  ComPtr<ID3DBlob> Blob, Error;
+  ComPtr<ID3D12RootSignature> Root;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  HRESULT Result =
+      check("Serialize MSAA root",
+            D3D12SerializeRootSignature(&RootDesc, D3D_ROOT_SIGNATURE_VERSION_1,
+                                        &Blob, &Error));
+  if (SUCCEEDED(Result))
+    Result = check("Create MSAA root",
+                   Ctx.Device->CreateRootSignature(0, Blob->GetBufferPointer(),
+                                                   Blob->GetBufferSize(),
+                                                   IID_PPV_ARGS(&Root)));
+  D3D12_DESCRIPTOR_HEAP_DESC ViewDesc{
+      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2,
+      D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+  if (SUCCEEDED(Result))
+    Result = check("Create MSAA views", Ctx.Device->CreateDescriptorHeap(
+                                            &ViewDesc, IID_PPV_ARGS(&S.Views)));
+  if (SUCCEEDED(Result))
+    S.ViewSize = Ctx.Device->GetDescriptorHandleIncrementSize(
+        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+  D3D12_COMPUTE_PIPELINE_STATE_DESC PipelineDesc{};
+  PipelineDesc.pRootSignature = Root.Get();
+  if (SUCCEEDED(Result))
+    Result = S.shader(L"MsLoadCS", PipelineDesc.CS);
+  if (SUCCEEDED(Result))
+    Result = check("Create MSAA pipeline",
+                   Ctx.Device->CreateComputePipelineState(
+                       &PipelineDesc, IID_PPV_ARGS(&Pipeline)));
+  if (FAILED(Result))
+    return Result;
+  struct Case {
+    const char *Name;
+    DXGI_FORMAT Format;
+    UINT Element;
+  };
+  const Case Formats[] = {{"r8", DXGI_FORMAT_R8_UINT, 1},
+                          {"r16", DXGI_FORMAT_R16_UINT, 2},
+                          {"r32", DXGI_FORMAT_R32_UINT, 4},
+                          {"rg32", DXGI_FORMAT_R32G32_UINT, 8},
+                          {"rgba32", DXGI_FORMAT_R32G32B32A32_UINT, 16}};
+  // One line per format, sample count and layout: each size's allocation
+  // size in KB (or - when refused) and a hash of every element map.
+  for (const Case &C : Formats)
+    for (UINT Samples : {2u, 4u, 8u, 16u})
+      for (auto [Name, Layout, Alignment] :
+           {std::tuple{"unknown", D3D12_TEXTURE_LAYOUT_UNKNOWN, UINT64(0)},
+            std::tuple{"unknown64kb", D3D12_TEXTURE_LAYOUT_UNKNOWN,
+                       UINT64(Tile)},
+            std::tuple{"undefined", Undefined, UINT64(0)}}) {
+        std::string Sizes;
+        std::uint64_t Hash = 0;
+        for (auto [W, H] : {std::pair{1u, 1u}, std::pair{5u, 5u},
+                            std::pair{37u, 3u}, std::pair{100u, 9u}})
+          for (UINT16 Layers : {UINT16(1), UINT16(3)}) {
+            std::vector<std::uint32_t> Map;
+            UINT64 Size = 0;
+            Result = msaaLayout(Ctx, S, Root.Get(), Pipeline.Get(), C.Format,
+                                C.Element, W, H, Layers, Samples, Layout,
+                                Alignment, Map, Size);
+            if (!Sizes.empty())
+              Sizes += ',';
+            Sizes += SUCCEEDED(Result) ? std::to_string(Size / 1024) : "-";
+            Hash = Hash * 0x100000001b3ull ^
+                   fnv(reinterpret_cast<const unsigned char *>(Map.data()),
+                       Map.size() * 4);
+          }
+        Ctx.line("msaa layout %s x%u %s: %s hash=%016llx", C.Name, Samples,
+                 Name, Sizes.c_str(), static_cast<unsigned long long>(Hash));
+      }
+  return S_OK;
 }
 
 HRESULT exerciseShader(Context &Ctx) {

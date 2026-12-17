@@ -1758,6 +1758,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       tiled-mappings tiled-copy-tiles tiled-swizzle tiled-msaa tiled-shader)
     set(graphics_pipeline_tiled-shader_entries FillCS ReadCS TexLoadCS VolLoadCS
       TexWriteCS SampleCS QuadVS ClampPS PlainPS)
+    set(graphics_pipeline_tiled-msaa_entries MsLoadCS)
     foreach(tiled_mode IN LISTS graphics_tiled_modes)
       set(graphics_pipeline_${tiled_mode}_source GraphicsTiled.hlsl)
       set(graphics_pipeline_${tiled_mode}_model 6_5)
