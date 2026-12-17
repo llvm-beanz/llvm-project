@@ -4400,7 +4400,9 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         }
         return StippleCounter;
       } else if (Raster.LineMode == LineRasterizationMode::D3DAntialiased ||
-                 Raster.LineMode == LineRasterizationMode::D3DQuadrilateral) {
+                 Raster.LineMode == LineRasterizationMode::D3DQuadrilateral ||
+                 Raster.LineMode ==
+                     LineRasterizationMode::D3DQuadrilateralNarrow) {
         // See `LineRasterizationMode::D3DAntialiased` for the rule.
         auto Snap = [](float V) { return std::nearbyint(V * 256.0f); };
         float F0X = Snap(P0[0]), F0Y = Snap(P0[1]);
@@ -4410,8 +4412,9 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         if (PerpLen == 0.0f)
           return ArcAccum;
         float HalfWidth =
-            Raster.LineMode == LineRasterizationMode::D3DAntialiased ? 2.0f
-                                                                     : 0.7f;
+            Raster.LineMode == LineRasterizationMode::D3DAntialiased     ? 2.0f
+            : Raster.LineMode == LineRasterizationMode::D3DQuadrilateral ? 0.7f
+                                                                         : 0.5f;
         float Scale = HalfWidth / PerpLen;
         float FX = std::nearbyint(PerpX * Scale * 256.0f) / 256.0f;
         float FY = std::nearbyint(PerpY * Scale * 256.0f) / 256.0f;

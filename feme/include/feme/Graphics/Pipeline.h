@@ -427,10 +427,11 @@ struct DepthState {
 /// end pixel is still lit when the segment crosses the diamond's span that
 /// is parallel to the line's major axis.
 ///
-/// `D3DAntialiased` and `D3DQuadrilateral` are WARP's alpha-antialiased and
-/// multisample-enabled lines. Both snap the endpoints to the 1/256 subpixel
-/// grid and offset them by the segment's perpendicular scaled to a
-/// half-width (2 and 0.7 pixels), itself snapped, with no end caps. The
+/// `D3DAntialiased`, `D3DQuadrilateral` and `D3DQuadrilateralNarrow` are
+/// WARP's alpha-antialiased, multisample-enabled and narrow quadrilateral
+/// lines. All snap the endpoints to the 1/256 subpixel grid and offset them
+/// by the segment's perpendicular scaled to a half-width (2, 0.7 and 0.5
+/// pixels), itself snapped, with no end caps. The
 /// four corners form two triangles rasterized like any other. An
 /// antialiased line scales the first target's alpha by
 /// `clamp((1.5 - d) * 0.45, 0, 1)`, where `d` is the pixel center's
@@ -442,6 +443,7 @@ enum class LineRasterizationMode : uint8_t {
   D3DAliased,
   D3DAntialiased,
   D3DQuadrilateral,
+  D3DQuadrilateralNarrow,
 };
 
 /// Fixed-function rasterization state that does not vary per draw.

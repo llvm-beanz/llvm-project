@@ -3108,10 +3108,11 @@ HRESULT dynamicBiasCase(Context &Ctx, DXGI_FORMAT Format) {
 
 // A strip of two rectangles joined by index 0xFFFF, which names vertex 65535
 // when it does not cut.
-enum class CutStep { Dynamic, DynamicOff, Reset, Static };
+enum class CutStep { Dynamic, DynamicOff, Reset, Static, StaticOverride };
 
 HRESULT dynamicCutCase(Context &Ctx, CutStep Step) {
-  static const char *Names[] = {"dynamic", "dynamic off", "reset", "static"};
+  static const char *Names[] = {"dynamic", "dynamic off", "reset", "static",
+                                "static override"};
   Checker Check{std::string("dynamic strip cut ") + Names[UINT(Step)]};
   ComPtr<ID3D12PipelineState> Off, On, Static;
   PipelineShape Shape;
@@ -3162,6 +3163,11 @@ HRESULT dynamicCutCase(Context &Ctx, CutStep Step) {
     F.List->SetPipelineState(Static.Get());
     Cuts = true;
     break;
+  case CutStep::StaticOverride:
+    F.List->SetPipelineState(Static.Get());
+    List9->IASetIndexBufferStripCutValue(
+        D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED);
+    break;
   }
   Result = F.drawIndexed(nullptr, V, Indices);
   Plane Image;
@@ -3209,8 +3215,8 @@ HRESULT exerciseDynamicState(Context &Ctx) {
   for (DXGI_FORMAT Format : BiasFormats)
     if (FAILED(dynamicBiasCase(Ctx, Format)))
       Status = E_FAIL;
-  for (CutStep Step :
-       {CutStep::Dynamic, CutStep::DynamicOff, CutStep::Reset, CutStep::Static})
+  for (CutStep Step : {CutStep::Dynamic, CutStep::DynamicOff, CutStep::Reset,
+                       CutStep::Static, CutStep::StaticOverride})
     if (FAILED(dynamicCutCase(Ctx, Step)))
       Status = E_FAIL;
   return Status;

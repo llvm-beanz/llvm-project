@@ -2850,6 +2850,9 @@ struct PipelineObject {
   bool StreamOutput = false;
   bool Mesh = false;
   feme::probe::WarpMemoryReservation Charge{};
+  // The depth bias and strip cut that binding the pipeline sets.
+  float DepthBias[3] = {};
+  UINT StripCut = 0;
 };
 
 PipelineObject *Pipelines = nullptr;
@@ -2892,16 +2895,15 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   if (HRESULT Result = validateLibraryReference(&Owner, Args->LibraryReference);
       FAILED(Result))
     return Result;
-  // The dynamic depth-bias and strip-cut flags are not implemented. The
-  // runtime reports them supported for every DDI 0110 driver (W4 row A10).
+  // Like stock, the dynamic depth bias and strip cut need no flag: binding a
+  // pipeline sets both and the list's setters override them either way.
   constexpr UINT DynamicFlags =
       D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS |
       D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_INDEX_BUFFER_STRIP_CUT;
   if (static_cast<UINT>(Args->Flags) & ~DynamicFlags)
     return E_INVALIDARG;
-  if ((Args->DSVFormat != DXGI_FORMAT_UNKNOWN &&
-       !depthStencilFormat(Args->DSVFormat)) ||
-      Args->Flags)
+  if (Args->DSVFormat != DXGI_FORMAT_UNKNOWN &&
+      !depthStencilFormat(Args->DSVFormat))
     return E_NOTIMPL;
   const auto &Views = Args->ViewInstancingDesc;
   if (Views.ViewInstanceCount > 4 ||
@@ -2998,15 +3000,6 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       Raster->Desc.ConservativeRasterizationMode !=
           D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_ON)
     return E_INVALIDARG;
-  // The executor takes one stencil mask pair and an integral depth bias.
-  if ((Depth->Desc.StencilEnable &&
-       (Depth->Desc.BackFaceStencilReadMask !=
-            Depth->Desc.FrontFaceStencilReadMask ||
-        Depth->Desc.BackFaceStencilWriteMask !=
-            Depth->Desc.FrontFaceStencilWriteMask)) ||
-      !(std::fabs(Raster->Desc.DepthBias) < 2147483648.0f) ||
-      Raster->Desc.DepthBias != std::trunc(Raster->Desc.DepthBias))
-    return E_NOTIMPL;
   // A mesh pipeline's topology comes from the mesh shader.
   switch (Mesh ? D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE
                : Args->PrimitiveTopologyType) {
@@ -3049,9 +3042,7 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   Desc.Wireframe = Raster->Desc.FillMode == D3D12DDI_FILL_MODE_WIREFRAME;
   Desc.FrontCounterClockwise = Raster->Desc.FrontCounterClockwise != FALSE;
   Desc.DepthClamp = Raster->Desc.DepthClipEnable == FALSE;
-  // Wide quadrilateral lines are the legacy multisample-enabled lines. The
-  // narrow ones are not implemented, though the runtime reports them for
-  // every DDI 0110 driver (W4 row A11).
+  // Wide quadrilateral lines are the legacy multisample-enabled lines.
   switch (Raster->Desc.LineRasterizationMode) {
   case D3D12DDI_LINE_RASTERIZATION_MODE_ALIASED:
     Desc.LineMode = 0;
@@ -3063,7 +3054,8 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
     Desc.LineMode = 2;
     break;
   case D3D12DDI_LINE_RASTERIZATION_MODE_QUADRILATERAL_NARROW:
-    return E_NOTIMPL;
+    Desc.LineMode = 3;
+    break;
   default:
     return E_INVALIDARG;
   }
@@ -3178,6 +3170,8 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       Out.StencilEnable = State.StencilEnable != FALSE;
       Out.StencilReadMask = State.FrontFaceStencilReadMask;
       Out.StencilWriteMask = State.FrontFaceStencilWriteMask;
+      Out.BackStencilReadMask = State.BackFaceStencilReadMask;
+      Out.BackStencilWriteMask = State.BackFaceStencilWriteMask;
       // A disabled face keeps its stencil value and always passes.
       auto Face = [&](BOOL Enable, const D3D12DDI_DEPTH_STENCILOP_DESC &Op) {
         FeMeWarpStencilFace Result;
@@ -3190,7 +3184,7 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       };
       Out.FrontFace = Face(State.FrontEnable, State.FrontFace);
       Out.BackFace = Face(State.BackEnable, State.BackFace);
-      Out.DepthBias = static_cast<INT>(Raster->Desc.DepthBias);
+      Out.DepthBias = Raster->Desc.DepthBias;
       Out.DepthBiasClamp = Raster->Desc.DepthBiasClamp;
       Out.SlopeScaledDepthBias = Raster->Desc.SlopeScaledDepthBias;
     }
@@ -3235,6 +3229,8 @@ HRESULT APIENTRY createPipeline(
   bool Compute = false, Graphics = false, StreamOutput = false, Mesh = false;
   void *Compiled = nullptr;
   UINT64 ThreadsPerGroup = 0;
+  float DepthBias[3] = {};
+  UINT StripCut = 0;
   {
     RegistryReadAccess Access(ShaderLock);
     FeMeWarpVertexPipelineDesc Desc;
@@ -3246,6 +3242,10 @@ HRESULT APIENTRY createPipeline(
     Graphics = Request.Graphics;
     Mesh = Request.Mesh;
     StreamOutput = Request.Desc.StreamOutputEntryCount != 0;
+    DepthBias[0] = Request.Desc.DepthBias;
+    DepthBias[1] = Request.Desc.DepthBiasClamp;
+    DepthBias[2] = Request.Desc.SlopeScaledDepthBias;
+    StripCut = Request.Desc.StripCut;
     Result = Charge.reserve(sizeof(PipelineObject));
     if (FAILED(Result))
       return Result;
@@ -3276,6 +3276,10 @@ HRESULT APIENTRY createPipeline(
       PipelineObject{Pipelines,       Owner,    Compiled,     Compute,
                      ThreadsPerGroup, Graphics, StreamOutput, Mesh};
   Pipelines->Charge.swap(Charge);
+  Pipelines->DepthBias[0] = DepthBias[0];
+  Pipelines->DepthBias[1] = DepthBias[1];
+  Pipelines->DepthBias[2] = DepthBias[2];
+  Pipelines->StripCut = StripCut;
   ++Owner->LivePipelines;
   ++PipelinesCreated;
   return S_OK;
@@ -3821,6 +3825,11 @@ struct GraphicsBindings {
   bool HasDepth = false;
   RenderTargetBinding Depth{};
   UINT StencilRef = 0;
+  UINT BackStencilRef = 0;
+  // The bound pipeline's depth bias and strip cut, or RSSetDepthBias' and
+  // IASetIndexBufferStripCutValue's values when they were set after it.
+  float DepthBias[3] = {};
+  UINT StripCut = 0;
   // OMSetDepthBounds' values; the runtime initializes each list to [0, 1].
   float DepthBounds[2] = {0.0f, 1.0f};
   // RSSetShadingRate's base rate. Like stock at tier 1, the combiners are
@@ -5234,6 +5243,9 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
         FeMeWarpRetainGraphicsPipeline(Object->Compiled, &Retained);
     bool StreamOutput = Object->StreamOutput;
     bool Mesh = Object->Mesh;
+    std::copy(std::begin(Object->DepthBias), std::end(Object->DepthBias),
+              State->Graphics.DepthBias);
+    State->Graphics.StripCut = Object->StripCut;
     Access.unlock();
     if (FAILED(Result)) {
       reportObjectError(List, Result);
@@ -7200,19 +7212,16 @@ void APIENTRY setStencil(D3D12DDI_HCOMMANDLIST List, UINT Reference) {
     return;
   // The runtime masks the reference to the stencil width.
   State->Graphics.StencilRef = Reference & 0xff;
+  State->Graphics.BackStencilRef = Reference & 0xff;
 }
 
-// The executor keeps one reference for both faces. Independent references
-// are not implemented, though the runtime reports them for every DDI 0110
-// driver (W4 row A8).
 void APIENTRY setFrontAndBackStencil(D3D12DDI_HCOMMANDLIST List, UINT Front,
                                      UINT Back) {
-  if (Front != Back) {
-    if (graphicsList(List, false))
-      reportObjectError(List, E_NOTIMPL);
+  auto *State = graphicsList(List, Front == 0 && Back == 0);
+  if (!State)
     return;
-  }
-  setStencil(List, Front);
+  State->Graphics.StencilRef = Front & 0xff;
+  State->Graphics.BackStencilRef = Back & 0xff;
 }
 
 // Like stock, the bounds are stored unvalidated.
@@ -7254,16 +7263,27 @@ void APIENTRY setViewInstanceMask(D3D12DDI_HCOMMANDLIST List, UINT Mask) {
   State->append(Command.release());
 }
 
-// The dynamic depth bias and strip cut only apply to pipelines created with
-// the matching dynamic flags, which pipeline creation refuses; the runtime's
-// list initialization reaches these DDIs regardless.
-void APIENTRY setDepthBias(D3D12DDI_HCOMMANDLIST List, FLOAT, FLOAT, FLOAT) {
-  graphicsList(List, true);
+// Like stock, the dynamic depth bias and strip cut replace the bound
+// pipeline's whether or not it has the dynamic flags, until the next
+// SetPipelineState.
+void APIENTRY setDepthBias(D3D12DDI_HCOMMANDLIST List, FLOAT Bias, FLOAT Clamp,
+                           FLOAT Slope) {
+  auto *State =
+      graphicsList(List, Bias == 0.0f && Clamp == 0.0f && Slope == 0.0f);
+  if (!State)
+    return;
+  State->Graphics.DepthBias[0] = Bias;
+  State->Graphics.DepthBias[1] = Clamp;
+  State->Graphics.DepthBias[2] = Slope;
 }
 
 void APIENTRY setStripCut(D3D12DDI_HCOMMANDLIST List,
-                          D3D12DDI_INDEX_BUFFER_STRIP_CUT_VALUE) {
-  graphicsList(List, true);
+                          D3D12DDI_INDEX_BUFFER_STRIP_CUT_VALUE Value) {
+  auto *State = graphicsList(
+      List, Value == D3D12DDI_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED);
+  if (!State || static_cast<UINT>(Value) > 2)
+    return;
+  State->Graphics.StripCut = static_cast<UINT>(Value);
 }
 
 void APIENTRY setIndexBuffer(D3D12DDI_HCOMMANDLIST List,
@@ -8448,12 +8468,17 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     Desc.DepthStencilRowPitch = Depth.RowPitch;
     Desc.DepthStencilReadOnly = Depth.ReadOnly;
     Desc.StencilRef = Bindings.StencilRef;
+    Desc.BackStencilRef = Bindings.BackStencilRef;
     Desc.DepthStencilSampleCount = Depth.Samples;
     Desc.DepthBounds[0] = Bindings.DepthBounds[0];
     Desc.DepthBounds[1] = Bindings.DepthBounds[1];
   }
   Desc.ViewInstanceMask = Queue->ViewInstanceMask;
   Desc.ShadingRate = Bindings.ShadingRate;
+  Desc.OverrideDepthBias = 1;
+  std::copy(std::begin(Bindings.DepthBias), std::end(Bindings.DepthBias),
+            Desc.DepthBias);
+  Desc.StripCut = Bindings.StripCut;
   Desc.SamplePositionCount = Bindings.SamplePositionCount;
   Desc.SamplePositionPixels = Bindings.SamplePositionPixels;
   std::memcpy(Desc.SamplePositions, Bindings.SamplePositions,
@@ -9406,6 +9431,26 @@ struct BundleLogged<Fn> {
   }
 };
 
+// The runtime initializes each bundle with a zero depth bias and no strip
+// cut; that initialization is not replayed into the calling list.
+void APIENTRY bundleSetDepthBias(D3D12DDI_HCOMMANDLIST List, FLOAT Bias,
+                                 FLOAT Clamp, FLOAT Slope) {
+  if (Bias == 0.0f && Clamp == 0.0f && Slope == 0.0f) {
+    recordingList(List);
+    return;
+  }
+  BundleLogged<setDepthBias>::call(List, Bias, Clamp, Slope);
+}
+
+void APIENTRY bundleSetStripCut(D3D12DDI_HCOMMANDLIST List,
+                                D3D12DDI_INDEX_BUFFER_STRIP_CUT_VALUE Value) {
+  if (Value == D3D12DDI_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED) {
+    recordingList(List);
+    return;
+  }
+  BundleLogged<setStripCut>::call(List, Value);
+}
+
 void APIENTRY bundleSetDescriptorHeaps(D3D12DDI_HCOMMANDLIST List, UINT Count,
                                        D3D12DDI_HDESCRIPTORHEAP *Heaps) {
   // The runtime initializes each bundle with no heaps; bundles inherit the
@@ -9815,8 +9860,8 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnOMSetDepthBounds = BundleLogged<setDepthBounds>::call;
       Table.pfnSetViewInstanceMask = BundleLogged<setViewInstanceMask>::call;
       Table.pfnRSSetShadingRate = BundleLogged<setShadingRate>::call;
-      Table.pfnRSSetDepthBias = setDepthBias;
-      Table.pfnIASetIndexBufferStripCutValue = setStripCut;
+      Table.pfnRSSetDepthBias = bundleSetDepthBias;
+      Table.pfnIASetIndexBufferStripCutValue = bundleSetStripCut;
       Table.pfnIASetIndexBuffer = bundleSetIndexBuffer;
       Table.pfnIASetVertexBuffers = bundleSetVertexBuffers;
       Table.pfnWriteBufferImmediate = bundleWriteBufferImmediate;

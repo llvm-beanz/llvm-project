@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 39;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 40;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -144,7 +144,7 @@ struct FeMeWarpVertexPipelineDesc {
   std::uint32_t DepthClamp = 0;
   std::uint32_t SampleMask = 0xffffffffu;
   /// Line and wireframe rasterization: 0 aliased, 1 alpha-antialiased,
-  /// 2 multisample quadrilateral.
+  /// 2 wide and 3 narrow quadrilateral.
   std::uint32_t LineMode = 0;
   /// Render-target sample count: 1, 2, 4, 8 or 16. CenterPattern places
   /// every sample at the pixel center (D3D12_CENTER_MULTISAMPLE_PATTERN).
@@ -204,7 +204,9 @@ struct FeMeWarpRenderTargetBlend {
 /// RenderTargetFormats entry or DepthStencilFormat binds no such target; a
 /// pipeline without a pixel shader must write depth or stencil only, or stream
 /// output. Blend holds one resolved entry per target. DepthFunc is a D3D12
-/// comparison function; the bias fields follow D3D12_RASTERIZER_DESC.
+/// comparison function; the bias fields follow D3D12_RASTERIZER_DESC2. The
+/// Stencil masks apply to front faces and the BackStencil masks to back
+/// faces.
 struct FeMeWarpGraphicsPipelineDesc {
   std::uint32_t Size = sizeof(FeMeWarpGraphicsPipelineDesc);
   FeMeWarpVertexPipelineDesc Raster;
@@ -223,7 +225,7 @@ struct FeMeWarpGraphicsPipelineDesc {
   std::uint32_t StencilWriteMask = 0xff;
   FeMeWarpStencilFace FrontFace;
   FeMeWarpStencilFace BackFace;
-  std::int32_t DepthBias = 0;
+  float DepthBias = 0.0f;
   float DepthBiasClamp = 0.0f;
   float SlopeScaledDepthBias = 0.0f;
   /// Optional borrowed geometry shader, retained by the pipeline.
@@ -259,6 +261,8 @@ struct FeMeWarpGraphicsPipelineDesc {
   /// needs a mesh shader.
   void *MeshShader = nullptr;
   void *AmplificationShader = nullptr;
+  std::uint32_t BackStencilReadMask = 0xff;
+  std::uint32_t BackStencilWriteMask = 0xff;
 };
 
 /// One stream-output declaration entry, writing ComponentCount dwords of
@@ -422,7 +426,19 @@ struct FeMeWarpDrawDesc {
   std::uint32_t MeshGroupCount[3] = {};
   const struct FeMeWarpDispatchDesc *MeshBindings = nullptr;
   const struct FeMeWarpDispatchDesc *AmplificationBindings = nullptr;
+  /// StencilRef is the front faces' reference and BackStencilRef the back
+  /// faces'.
+  std::uint32_t BackStencilRef = 0;
+  /// A nonzero OverrideDepthBias replaces the pipeline's bias with
+  /// DepthBias (constant, clamp and slope-scaled, as RSSetDepthBias takes
+  /// them). A StripCut other than FeMeWarpPipelineStripCut replaces the
+  /// pipeline's D3D12_INDEX_BUFFER_STRIP_CUT_VALUE.
+  std::uint32_t OverrideDepthBias = 0;
+  float DepthBias[3] = {};
+  std::uint32_t StripCut = 0xffffffffu;
 };
+
+inline constexpr std::uint32_t FeMeWarpPipelineStripCut = 0xffffffffu;
 /// Borrowed buffer storage; namespaces 1/2/3 are SRV/UAV/CBV.
 /// Kind 0 is raw, kind 1 is structured and kind 2 is typed.
 /// Storage must outlive dispatch. Format is a DXGI format for typed buffers,

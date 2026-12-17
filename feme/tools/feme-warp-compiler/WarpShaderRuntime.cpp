@@ -2398,7 +2398,7 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
         Desc->RasterizedStream)) ||
       Desc->Raster.Size != sizeof(Desc->Raster) || Desc->Raster.Cull > 2 ||
       Desc->Raster.FrontCounterClockwise > 1 || Desc->Raster.Wireframe > 1 ||
-      Desc->Raster.DepthClamp > 1 || Desc->Raster.LineMode > 2 ||
+      Desc->Raster.DepthClamp > 1 || Desc->Raster.LineMode > 3 ||
       !llvm::is_contained({1u, 2u, 4u, 8u, 16u}, Desc->Raster.SampleCount) ||
       Desc->Raster.CenterPattern > 1 || Desc->Raster.Conservative > 1 ||
       !llvm::is_contained({0u, 1u, 2u, 4u, 8u, 16u},
@@ -2407,7 +2407,8 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
       (Desc->ElementCount && !Desc->Elements) || Desc->DepthEnable > 1 ||
       Desc->DepthWrite > 1 || Desc->DepthFunc < 1 || Desc->DepthFunc > 8 ||
       Desc->StencilEnable > 1 || Desc->StencilReadMask > 0xff ||
-      Desc->StencilWriteMask > 0xff ||
+      Desc->StencilWriteMask > 0xff || Desc->BackStencilReadMask > 0xff ||
+      Desc->BackStencilWriteMask > 0xff ||
       (Desc->RasterizedStream > 3 &&
        Desc->RasterizedStream != FeMeWarpNoRasterizedStream) ||
       (!Desc->GeometryShader && Desc->RasterizedStream &&
@@ -2619,10 +2620,9 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   // enabled, so clipping and clamping are independent.
   Object->Raster.DepthClampEnable = true;
   Object->Raster.DepthClipEnable = Desc->Raster.DepthClamp == 0;
-  if (Desc->DepthBias || Desc->SlopeScaledDepthBias != 0.0f) {
+  if (Desc->DepthBias != 0.0f || Desc->SlopeScaledDepthBias != 0.0f) {
     Object->Raster.DepthBiasEnable = true;
-    Object->Raster.DepthBiasConstantFactor =
-        static_cast<float>(Desc->DepthBias);
+    Object->Raster.DepthBiasConstantFactor = Desc->DepthBias;
     Object->Raster.DepthBiasClamp = Desc->DepthBiasClamp;
     Object->Raster.DepthBiasSlopeFactor = Desc->SlopeScaledDepthBias;
   }
@@ -2630,7 +2630,8 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   // triangles draw their edges as lines of the same mode.
   constexpr LineRasterizationMode LineModes[] = {
       LineRasterizationMode::D3DAliased, LineRasterizationMode::D3DAntialiased,
-      LineRasterizationMode::D3DQuadrilateral};
+      LineRasterizationMode::D3DQuadrilateral,
+      LineRasterizationMode::D3DQuadrilateralNarrow};
   Object->Raster.LineMode = LineModes[Desc->Raster.LineMode];
   if (Desc->Raster.Wireframe)
     Object->Raster.Polygon = PolygonMode::Line;
@@ -2659,15 +2660,17 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
     Object->Stencil.TestEnable =
         Desc->StencilEnable &&
         graphicsDepthHasStencil(Desc->DepthStencilFormat);
-    for (auto [Face, Source] :
-         {std::pair{&Object->Stencil.Front, &Desc->FrontFace},
-          std::pair{&Object->Stencil.Back, &Desc->BackFace}}) {
+    for (auto [Face, Source, ReadMask, WriteMask] :
+         {std::tuple{&Object->Stencil.Front, &Desc->FrontFace,
+                     Desc->StencilReadMask, Desc->StencilWriteMask},
+          std::tuple{&Object->Stencil.Back, &Desc->BackFace,
+                     Desc->BackStencilReadMask, Desc->BackStencilWriteMask}}) {
       Face->Compare = static_cast<CompareOp>(Source->Func - 1);
       Face->FailOp = static_cast<StencilOp>(Source->FailOp - 1);
       Face->DepthFailOp = static_cast<StencilOp>(Source->DepthFailOp - 1);
       Face->PassOp = static_cast<StencilOp>(Source->PassOp - 1);
-      Face->CompareMask = static_cast<std::uint8_t>(Desc->StencilReadMask);
-      Face->WriteMask = static_cast<std::uint8_t>(Desc->StencilWriteMask);
+      Face->CompareMask = static_cast<std::uint8_t>(ReadMask);
+      Face->WriteMask = static_cast<std::uint8_t>(WriteMask);
     }
   }
   Object->StripCut = Desc->StripCut;
@@ -2772,6 +2775,8 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
       Desc->VertexBufferCount > FeMeWarpMaxVertexBuffers ||
       (Desc->VertexBufferCount && !Desc->VertexBuffers) || Desc->Indexed > 1 ||
       Desc->DepthStencilReadOnly > 3 || Desc->StencilRef > 0xff ||
+      Desc->BackStencilRef > 0xff || Desc->OverrideDepthBias > 1 ||
+      (Desc->StripCut > 2 && Desc->StripCut != FeMeWarpPipelineStripCut) ||
       Desc->ViewportCount > FeMeWarpMaxViewports ||
       Desc->ScissorCount > FeMeWarpMaxViewports) {
     llvm::errs() << "FeMe WARP graphics draw: invalid descriptor\n";
@@ -2870,6 +2875,13 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   // viewport every scissor is empty, so nothing is rasterized but the
   // earlier stages still run.
   RasterState Raster = Object.Raster;
+  if (Desc->OverrideDepthBias) {
+    Raster.DepthBiasEnable =
+        Desc->DepthBias[0] != 0.0f || Desc->DepthBias[2] != 0.0f;
+    Raster.DepthBiasConstantFactor = Desc->DepthBias[0];
+    Raster.DepthBiasClamp = Desc->DepthBias[1];
+    Raster.DepthBiasSlopeFactor = Desc->DepthBias[2];
+  }
   auto DepthFormat = graphicsDepthFormat(Object.DepthFormat);
   if (HasDepth && (Desc->DepthStencilFormat != Object.DepthFormat ||
                    !Desc->DepthStencilWidth || !Desc->DepthStencilHeight ||
@@ -2903,9 +2915,12 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     // D3D cuts every topology at the pipeline's cut value, compared against
     // the fetched index: a 0xFFFF cut also cuts 32-bit indices of 0xFFFF,
     // and a 0xFFFFFFFF cut never matches a 16-bit index.
-    if (Object.StripCut == 1)
+    std::uint32_t StripCut = Desc->StripCut == FeMeWarpPipelineStripCut
+                                 ? Object.StripCut
+                                 : Desc->StripCut;
+    if (StripCut == 1)
       CutIndex = 0xffffu;
-    else if (Object.StripCut == 2 && Index.Type == IndexType::UInt32)
+    else if (StripCut == 2 && Index.Type == IndexType::UInt32)
       CutIndex = 0xffffffffu;
   }
   // D3D's SV_VertexID excludes StartVertexLocation and BaseVertexLocation,
@@ -2961,7 +2976,7 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     Stencil.Back.WriteMask = 0;
   }
   Stencil.Front.Reference = static_cast<std::uint8_t>(Desc->StencilRef);
-  Stencil.Back.Reference = static_cast<std::uint8_t>(Desc->StencilRef);
+  Stencil.Back.Reference = static_cast<std::uint8_t>(Desc->BackStencilRef);
   Depth.MinDepthBounds = Desc->DepthBounds[0];
   Depth.MaxDepthBounds = Desc->DepthBounds[1];
   // Unbound slots stay in place so targets keep their output locations.
