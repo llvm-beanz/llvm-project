@@ -6611,10 +6611,7 @@ HRESULT prepareFeedbackResolve(CommandList &State,
                     DecodedDesc.SampleDesc.Count != 1 ||
                     warpTextureElementSize(DecodedDesc.Format) != 1))
     return E_INVALIDARG;
-  // Tiled decoded storage is not implemented.
-  if (!Buffer && DecodedDesc.Layout != D3D12DDI_TL_UNDEFINED &&
-      DecodedDesc.Layout != D3D12DDI_TL_ROW_MAJOR)
-    return E_NOTIMPL;
+  // Reserved decoded textures resolve through their tiled shadow.
   UINT MapWidth = UINT((MapDesc.Width + RW - 1) / RW);
   UINT MapHeight = (MapDesc.Height + RH - 1) / RH;
   UINT MapPitch = MapWidth * 4;

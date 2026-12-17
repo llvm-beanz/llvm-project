@@ -27,7 +27,9 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -1659,6 +1661,10 @@ const char *TiledReport =
 reserved unmapped: min=14,14*1=00 used=-,-,-,-,-,-,-,-,-
 reserved packed mip: min=14,14*1=07 used=-,-,-,-,-,-,-,1,1*1=ff,-
 reserved pixel: min=0,0*16=02;0,1*16=02;0,2*16=02;0,3*16=02;0,4*16=02;0,5*16=02;0,6*16=02;0,7*16=02;0,8*16=02;0,9*16=02;0,10*16=02;0,11*16=02;0,12*16=02;0,13*16=02;0,14*16=02;0,15*16=02 used=-,-,0,0*16=ff;0,1*16=ff;0,2*16=ff;0,3*16=ff;0,4*16=ff;0,5*16=ff;0,6*16=ff;0,7*16=ff;0,8*16=ff;0,9*16=ff;0,10*16=ff;0,11*16=ff;0,12*16=ff;0,13*16=ff;0,14*16=ff;0,15*16=ff,-,-,-,-,-,-
+reserved decoded tiles=1
+reserved decoded tiles=9
+reserved decoded: min=0,0*1=00 used=0,0*16=ff;0,1*16=ff;0,2*16=ff;0,3*16=ff;0,4*16=ff;0,5*16=ff;0,6*16=ff;0,7*16=ff;0,8*16=ff;0,9*16=ff;0,10*16=ff;0,11*16=ff;0,12*16=ff;0,13*16=ff;0,14*16=ff;0,15*16=ff,-,-,-,-,-,-,-,-
+reserved decoded mip 2: min=4,9*1=02 used=-,-,-,-,-,-,-,-,-
 layout 189: last=477 hash=059a104466afccd3 words: 1 2 4 8 0 8 0 1 2 4 2 4 8 0 1 0 1 2 4 8 4 8 0 1 2 1 2 4 8 0 8 0
 layout 190: last=757 hash=ab6cb2b6f13af543 words: 9 8 8 9 e e d c 9 8 8 9 e e d c 9 8 8 9 e e d c 9 8 8 9 e e d c
 device ok
@@ -1694,6 +1700,45 @@ HRESULT exerciseTiled(Context &Ctx) {
        params(0, 0, 0, 0, 1.0f / 64, 0, 0, 1.0f / 64), 64},
   };
   Result = runWrites(Ctx, B, M, Cases);
+  if (FAILED(Result))
+    return Result;
+  // Decode into reserved R8_UINT textures with every tile mapped.
+  ComPtr<ID3D12Heap> DecodedHeap;
+  Result = Ctx.heap(16 * Tile, DecodedHeap);
+  if (FAILED(Result))
+    return Result;
+  UINT HeapTile = 0;
+  for (auto [Out, Desc] :
+       {std::pair{std::addressof(M.MinMipOut), M.MinMipDecoded.Desc},
+        std::pair{std::addressof(M.UsedOut), M.UsedDecoded.Desc}}) {
+    Desc.Layout = D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE;
+    D3D12_RESOURCE_DESC Legacy{};
+    std::memcpy(&Legacy, &Desc, sizeof(Legacy));
+    Out->Reset();
+    Result = Ctx.Device->CreateReservedResource(
+        &Legacy, D3D12_RESOURCE_STATE_RESOLVE_DEST, nullptr,
+        IID_PPV_ARGS(Out->GetAddressOf()));
+    if (FAILED(Result)) {
+      Ctx.line("reserved decoded: create=0x%08lx device %s",
+               static_cast<unsigned long>(Result), Ctx.health().c_str());
+      return finish(Ctx, "tiled", TiledReport);
+    }
+    UINT Tiles = 0;
+    Ctx.Device->GetResourceTiling(Out->Get(), &Tiles, nullptr, nullptr, nullptr,
+                                  0, nullptr);
+    Ctx.line("reserved decoded tiles=%u", Tiles);
+    UINT First = HeapTile;
+    HeapTile += Tiles;
+    if (HeapTile > 16)
+      return check("Reserved decoded tiles", E_FAIL);
+    Ctx.Queue->UpdateTileMappings(Out->Get(), 1, nullptr, nullptr,
+                                  DecodedHeap.Get(), 1, nullptr, &First, &Tiles,
+                                  D3D12_TILE_MAPPING_FLAG_NONE);
+  }
+  Result = runWrites(
+      Ctx, B, M,
+      {{"reserved decoded", L"LevelCS", P, params(0.05f, 0.05f, 0)},
+       {"reserved decoded mip 2", L"LevelCS", P, params(0.3f, 0.6f, 2)}});
   if (FAILED(Result))
     return Result;
   // The bytes of placed feedback maps, encoded from a pattern, read back
