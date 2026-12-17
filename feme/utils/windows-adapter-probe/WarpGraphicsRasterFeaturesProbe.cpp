@@ -4177,6 +4177,53 @@ HRESULT exerciseCastableFormats(Context &Ctx) {
   return FAILED(Status) ? Status : Checked;
 }
 
+// Zero-element null buffer views: a typed SRV, a structured SRV, a raw SRV and
+// a typed UAV, each with NumElements 0. Stock accepts them, loads read zero,
+// GetDimensions reports zero elements and writes are dropped.
+HRESULT exerciseNullBufferViews(Context &Ctx) {
+  Checker Check{"null buffer views"};
+  ComputeRig Rig(Ctx);
+  HRESULT Result = Rig.begin({});
+  if (FAILED(Result))
+    return Result;
+  D3D12_SHADER_RESOURCE_VIEW_DESC SRV{};
+  SRV.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  SRV.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+  SRV.Format = DXGI_FORMAT_R32G32B32A32_UINT;
+  Ctx.Device->CreateShaderResourceView(nullptr, &SRV, Rig.cpu(0));
+  SRV.Format = DXGI_FORMAT_UNKNOWN;
+  SRV.Buffer.StructureByteStride = 4;
+  Ctx.Device->CreateShaderResourceView(nullptr, &SRV, Rig.cpu(1));
+  SRV.Format = DXGI_FORMAT_R32_TYPELESS;
+  SRV.Buffer.StructureByteStride = 0;
+  SRV.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+  Ctx.Device->CreateShaderResourceView(nullptr, &SRV, Rig.cpu(3));
+  D3D12_UNORDERED_ACCESS_VIEW_DESC UAV{};
+  UAV.Format = DXGI_FORMAT_R32_UINT;
+  UAV.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+  Ctx.Device->CreateUnorderedAccessView(nullptr, nullptr, &UAV, Rig.cpu(5));
+  Result = check("Create zero-element null buffer views",
+                 Ctx.Device->GetDeviceRemovedReason());
+  if (SUCCEEDED(Result))
+    Result = Rig.dispatch(L"NullViewsCS");
+  std::vector<std::uint32_t> Words;
+  if (SUCCEEDED(Result))
+    Result = Rig.finish(Words, 12);
+  if (SUCCEEDED(Result))
+    Result = check("Device health", Ctx.Device->GetDeviceRemovedReason());
+  if (FAILED(Result))
+    return Result;
+  static const char *const Names[12] = {
+      "typed x", "typed y",  "typed z",   "typed w",    "struct",    "raw",
+      "uav",     "sentinel", "typed dim", "struct dim", "raw bytes", "uav dim"};
+  for (UINT I = 0; I < 12; ++I) {
+    std::uint32_t Want = I == 7 ? 0x600du : 0;
+    if (Words[I] != Want)
+      Check.fail("%s got 0x%08x expected 0x%08x", Names[I], Words[I], Want);
+  }
+  return Check.result();
+}
+
 struct ModeEntry {
   const wchar_t *Name;
   HRESULT (*Run)(Context &);
@@ -4189,6 +4236,7 @@ constexpr ModeEntry Modes[] = {
     {L"dynamic-state", exerciseDynamicState},
     {L"guarantees", exerciseGuarantees},
     {L"narrow-lines", exerciseNarrowLines},
+    {L"null-buffer-views", exerciseNullBufferViews},
     {L"rov", exerciseRov},
     {L"sampler-flags", exerciseSamplerFlags},
     {L"stencil-faces", exerciseStencilFaces},

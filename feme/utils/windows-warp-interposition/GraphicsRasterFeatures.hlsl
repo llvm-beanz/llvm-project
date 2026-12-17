@@ -278,3 +278,21 @@ Texture2D<float4> BlockSRV : register(t4);
   uint4 C = uint4(round(saturate(BlockSRV[P]) * 255));
   VrsCount.Store((P.y * 8 + P.x) * 4, C.r | C.g << 8 | C.b << 16 | C.a << 24);
 }
+// null-buffer-views: zero-element null buffer views read zero, report zero
+// elements, and drop writes.
+Buffer<uint4> NullTypedSRV : register(t0);
+StructuredBuffer<uint> NullStructSRV : register(t1);
+RWBuffer<uint> NullTypedUAV : register(u1);
+
+[numthreads(1, 1, 1)] void NullViewsCS() {
+  uint Typed, Structs, Stride, Raw, UAV;
+  NullTypedSRV.GetDimensions(Typed);
+  NullStructSRV.GetDimensions(Structs, Stride);
+  Coords.GetDimensions(Raw);
+  NullTypedUAV.GetDimensions(UAV);
+  NullTypedUAV[0] = 7;
+  VrsCount.Store4(0, NullTypedSRV[0]);
+  VrsCount.Store4(16, uint4(NullStructSRV[0], Coords.Load(0), NullTypedUAV[0],
+                            0x600du));
+  VrsCount.Store4(32, uint4(Typed, Structs, Raw, UAV));
+}

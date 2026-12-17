@@ -1744,7 +1744,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     # The raster-feature modes check group C of the W4 acceptance list.
     set(graphics_raster_feature_modes conservative depth-bounds rov
       stencil-ref view-instancing vrs stencil-faces triangle-fan dynamic-state
-      narrow-lines sampler-flags guarantees castable-formats)
+      narrow-lines sampler-flags guarantees castable-formats null-buffer-views)
     foreach(feature_mode IN LISTS graphics_raster_feature_modes)
       set(graphics_pipeline_${feature_mode}_source GraphicsRasterFeatures.hlsl)
       set(graphics_pipeline_${feature_mode}_model 6_5)
@@ -1766,6 +1766,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       AnisoCS)
     set(graphics_pipeline_castable-formats_entries CastWriteCS CastReadCS
       BlockWriteCS BlockReadCS)
+    set(graphics_pipeline_null-buffer-views_entries NullViewsCS)
     # The tiled modes check group D of the W4 acceptance list.
     set(graphics_tiled_modes tiled-caps tiled-resources tiled-layout
       tiled-mappings tiled-copy-tiles tiled-swizzle tiled-msaa tiled-shader

@@ -2290,7 +2290,8 @@ HRESULT makeBufferView(feme::probe::WarpDeviceState *Owner,
                        D3D12DDI_HRESOURCE Resource, DXGI_FORMAT Format,
                        UINT64 First, UINT Count, UINT Stride, UINT Flags,
                        UINT Namespace, DescriptorSlot &Value) {
-  if (!Count || Flags > 1 ||
+  // Stock accepts zero-element views of a null resource.
+  if ((!Count && Resource.pDrvPrivate) || Flags > 1 ||
       (Flags && (Format != DXGI_FORMAT_R32_TYPELESS || Stride)) ||
       (Stride &&
        (Format != DXGI_FORMAT_UNKNOWN || Stride % 4 || Stride > 2048 || Flags)))
