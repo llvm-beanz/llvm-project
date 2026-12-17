@@ -2553,7 +2553,8 @@ HRESULT renderTargetSlot(feme::probe::WarpDeviceState *Owner,
     return renderTargetFormat(Desc.Format) ? S_OK : E_NOTIMPL;
   feme::probe::WarpBufferAccess Access(Owner);
   D3D12DDIARG_CREATERESOURCE_0003 Resource{};
-  HRESULT Result = Access.description(Desc.hDrvResource, Resource);
+  feme::probe::WarpCastableFormats Castable{};
+  HRESULT Result = Access.description(Desc.hDrvResource, Resource, &Castable);
   if (FAILED(Result))
     return Result;
   DXGI_FORMAT Format =
@@ -2616,8 +2617,9 @@ HRESULT renderTargetSlot(feme::probe::WarpDeviceState *Owner,
                  Format == DXGI_FORMAT_R16_UINT ||
                  Format == DXGI_FORMAT_R16G16_UNORM ||
                  Format == DXGI_FORMAT_R16G16_UINT)
-          : !Plane && feme::probe::warpTextureViewFormatCompatible(
-                          Resource.Format, Format);
+          : !Plane && (feme::probe::warpTextureViewFormatCompatible(
+                           Resource.Format, Format) ||
+                       feme::probe::warpCastableTo(Castable, Format));
   if (Resource.ResourceType != ResourceType || Mip >= Resource.MipLevels ||
       !Compatible)
     return E_INVALIDARG;
@@ -2636,6 +2638,10 @@ HRESULT renderTargetSlot(feme::probe::WarpDeviceState *Owner,
   Slices = std::max(Slices, 1u);
   if (First >= Extent || Slices > Extent - First)
     return E_INVALIDARG;
+  // A view of a block-compressed resource writes one texel per block.
+  UINT Block = feme::probe::warpTextureBlockExtent(Resource.Format);
+  Layout.PhysicalWidth = (Layout.PhysicalWidth + Block - 1) / Block;
+  Layout.PhysicalHeight = (Layout.PhysicalHeight + Block - 1) / Block;
   UINT Samples = Resource.SampleDesc.Count;
   if (Layout.Pitch < UINT64(Layout.PhysicalWidth) * Element * Samples)
     return E_INVALIDARG;
@@ -2703,7 +2709,8 @@ HRESULT depthStencilSlot(feme::probe::WarpDeviceState *Owner,
     return E_NOTIMPL;
   feme::probe::WarpBufferAccess Access(Owner);
   D3D12DDIARG_CREATERESOURCE_0003 Resource{};
-  HRESULT Result = Access.description(Desc.hDrvResource, Resource);
+  feme::probe::WarpCastableFormats Castable{};
+  HRESULT Result = Access.description(Desc.hDrvResource, Resource, &Castable);
   if (FAILED(Result))
     return Result;
   // Draws write the first slice; clears write every slice in the view.
@@ -2716,8 +2723,9 @@ HRESULT depthStencilSlot(feme::probe::WarpDeviceState *Owner,
       Desc.Tex2D.MipSlice >= Resource.MipLevels ||
       Desc.Tex2D.FirstArraySlice >= Resource.DepthOrArraySize ||
       Slices > Resource.DepthOrArraySize - Desc.Tex2D.FirstArraySlice ||
-      feme::probe::warpTextureFormatFamily(Resource.Format) !=
-          feme::probe::warpTextureFormatFamily(Desc.Format))
+      (feme::probe::warpTextureFormatFamily(Resource.Format) !=
+           feme::probe::warpTextureFormatFamily(Desc.Format) &&
+       !feme::probe::warpCastableTo(Castable, Desc.Format)))
     return E_INVALIDARG;
   D3D12DDI_SUBRESOURCE_INFO Info{};
   D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT Layout{};

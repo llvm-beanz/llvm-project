@@ -836,6 +836,38 @@ HRESULT validateTiledDesc(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
 struct TiledState {};
 #endif
 
+// The castable formats of the 0109 creation in progress on this thread, which
+// the legacy description the creation paths share does not carry.
+thread_local const WarpCastableFormats *PendingCastable = nullptr;
+
+struct PendingCastableScope {
+  explicit PendingCastableScope(const WarpCastableFormats &Set) {
+    PendingCastable = &Set;
+  }
+  ~PendingCastableScope() { PendingCastable = nullptr; }
+  PendingCastableScope(const PendingCastableScope &) = delete;
+  PendingCastableScope &operator=(const PendingCastableScope &) = delete;
+};
+
+WarpCastableFormats pendingCastable() {
+  return PendingCastable ? *PendingCastable : WarpCastableFormats{};
+}
+
+// Whether a castable format views a block-compressed resource one block per
+// texel, which lets the resource be written through that view.
+bool castsToUncompressed(DXGI_FORMAT Format) {
+  if (!PendingCastable || warpTextureBlockExtent(Format) == 1)
+    return false;
+  for (UINT Value = 1; Value < 256; ++Value) {
+    auto Candidate = static_cast<DXGI_FORMAT>(Value);
+    if (warpCastableTo(*PendingCastable, Candidate) &&
+        warpTextureBlockExtent(Candidate) == 1 &&
+        warpTextureBlockWidth(Candidate) == 1)
+      return true;
+  }
+  return false;
+}
+
 struct ResourceState {
   WarpDeviceState *Owner;
   HeapState *Heap;
@@ -848,6 +880,7 @@ struct ResourceState {
   bool PlacementBacking = false;
   bool HasSplitHistory = false;
   bool HasExecutionHistory = false;
+  WarpCastableFormats Castable{};
   SRWLOCK TransitionLock = SRWLOCK_INIT;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   // Tiled resources point Heap at Tiled->Shadow with a zero Offset.
@@ -1513,10 +1546,14 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     UINT BlockWidth = warpTextureBlockWidth(Args->Format);
     if (!ElementSize)
       return E_NOTIMPL;
+    // A block-compressed resource castable to an uncompressed format may be
+    // written through that format, one block per texel.
+    bool BlockWrites = castsToUncompressed(Args->Format);
     if (Block > 1 &&
         (Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->Width % Block ||
          Args->Height % Block ||
-         (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
+         (!BlockWrites &&
+          (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))))
       return E_INVALIDARG;
     // Packed 4:2:2 pixel pairs keep their stock row geometry in 2D only.
     if (BlockWidth != Block &&
@@ -1531,7 +1568,7 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     // Conventional draws write only linear color storage, including the
     // planes of planar video formats.
     if ((Args->Flags & D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET) &&
-        (Block > 1 || BlockWidth > 1 ||
+        ((Block > 1 && !BlockWrites) || BlockWidth > 1 ||
          isInterleavedDepthStencil(Args->Format)))
       return E_NOTIMPL;
     // Depth-stencil targets are 2D depth-family textures in implicit storage;
@@ -1546,12 +1583,15 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
           Family != DXGI_FORMAT_R32_TYPELESS &&
           Family != DXGI_FORMAT_R32G8X24_TYPELESS)
         return E_INVALIDARG;
+      auto Castable = pendingCastable();
       if ((Family == DXGI_FORMAT_R16_TYPELESS &&
            Args->Format != DXGI_FORMAT_R16_TYPELESS &&
-           Args->Format != DXGI_FORMAT_D16_UNORM) ||
+           Args->Format != DXGI_FORMAT_D16_UNORM &&
+           !warpCastableTo(Castable, DXGI_FORMAT_D16_UNORM)) ||
           (Family == DXGI_FORMAT_R32_TYPELESS &&
            Args->Format != DXGI_FORMAT_R32_TYPELESS &&
-           Args->Format != DXGI_FORMAT_D32_FLOAT) ||
+           Args->Format != DXGI_FORMAT_D32_FLOAT &&
+           !warpCastableTo(Castable, DXGI_FORMAT_D32_FLOAT)) ||
           Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->pRowMajorLayout)
         return E_NOTIMPL;
     }
@@ -2052,6 +2092,7 @@ void publishHeap(HeapState &State, D3D12DDI_HHEAP Heap,
                                                    std::move(Geometry),
                                                    std::move(History)};
     Buffer->Desc.pRowMajorLayout = nullptr;
+    Buffer->Castable = pendingCastable();
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     if (Tiled) {
       Buffer->Heap = &Tiled->Shadow;
@@ -2149,6 +2190,7 @@ HRESULT APIENTRY createHeapAndResource(
                                                      std::move(Geometry),
                                                      std::move(History)};
       Buffer->Desc.pRowMajorLayout = nullptr;
+      Buffer->Castable = pendingCastable();
       Buffer->Tiled = std::move(Tiled);
       Buffer->Next = static_cast<ResourceState *>(Owner->ResourceList);
       Owner->ResourceList = Buffer;
@@ -2195,6 +2237,7 @@ HRESULT APIENTRY createHeapAndResource(
                                                      std::move(Geometry),
                                                      std::move(History)};
       Buffer->Desc.pRowMajorLayout = nullptr;
+      Buffer->Castable = pendingCastable();
       Buffer->Offset = Offset;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
       if (Tiled) {
@@ -3445,13 +3488,16 @@ HRESULT WarpBufferAccess::validateBarrierRange(D3D12DDI_HRESOURCE Resource,
 }
 
 HRESULT WarpBufferAccess::description(D3D12DDI_HRESOURCE Resource,
-                                      D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
+                                      D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                                      WarpCastableFormats *Castable) {
   if (!Owner || !Resource.pDrvPrivate)
     return E_INVALIDARG;
   for (auto *Entry = static_cast<ResourceState *>(Owner->ResourceList); Entry;
        Entry = Entry->Next)
     if (Entry == Resource.pDrvPrivate) {
       Desc = Entry->Desc;
+      if (Castable)
+        *Castable = Entry->Castable;
       return S_OK;
     }
   return E_INVALIDARG;
@@ -3681,7 +3727,13 @@ HRESULT WarpBufferAccess::imageView(
             ? Plane == (StencilView ? 1u : 0u) &&
                   warpTextureViewFormatCompatible(Desc.Format, View.Format)
             : !Plane &&
-                  warpTextureViewFormatCompatible(Desc.Format, View.Format);
+                  (warpTextureViewFormatCompatible(Desc.Format, View.Format) ||
+                   (warpCastableTo(Entry->Castable, View.Format) &&
+                    warpTextureViewFormatCompatible(View.Format, View.Format)));
+    // An uncompressed view of a block-compressed resource addresses one
+    // texel per block.
+    UINT ViewBlock = warpTextureBlockExtent(Desc.Format) /
+                     warpTextureBlockExtent(View.Format);
     // Packed pixel-pair video views address one RGBA texel per pair.
     bool PairAlias = warpTextureBlockWidth(Desc.Format) == 2 &&
                      !isSampledOnlyFormat(Desc.Format);
@@ -3721,6 +3773,8 @@ HRESULT WarpBufferAccess::imageView(
     if (PairAlias)
       Image.Width = (Image.Width + 1) / 2;
     Image.Height = std::max(1u, Desc.Height >> Shift);
+    Image.Width = (Image.Width + ViewBlock - 1) / ViewBlock;
+    Image.Height = (Image.Height + ViewBlock - 1) / ViewBlock;
     Image.Depth =
         Volume ? std::max(1u, UINT(Desc.DepthOrArraySize) >> FirstMip) : 1;
     Image.ArrayLayers = LayerCount;
@@ -4157,13 +4211,25 @@ HRESULT getWarpBufferAddress(WarpDeviceState *Owner, UINT64 Address,
 }
 
 // Translate a 0109 resource description to the legacy one the resource code
-// keeps. Castable formats and creation at a chosen virtual address are not
-// implemented, and no cap advertises them. Sampler feedback maps keep their
-// mip region in the sample quality; the runtime has validated it.
+// keeps, and its castable formats to a set. The runtime has validated the
+// castable list against the relaxed casting rules. Creation at a chosen
+// virtual address is not implemented, and no cap advertises it. Sampler
+// feedback maps keep their mip region in the sample quality; the runtime has
+// validated it.
 HRESULT legacyResource(const D3D12DDIARG_CREATERESOURCE_0109 &Args,
-                       D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
-  if (Args.NumCastableFormats || Args.CreateAtVirtualAddress)
+                       D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                       WarpCastableFormats &Castable) {
+  if (Args.CreateAtVirtualAddress)
     return E_NOTIMPL;
+  Castable = {};
+  if (Args.NumCastableFormats && !Args.pCastableFormats)
+    return E_INVALIDARG;
+  for (UINT I = 0; I < Args.NumCastableFormats; ++I) {
+    UINT Format = Args.pCastableFormats[I];
+    if (Format == DXGI_FORMAT_UNKNOWN || Format >= 256)
+      return E_INVALIDARG;
+    Castable[Format / 64] |= UINT64(1) << (Format % 64);
+  }
   const auto &Region = Args.SamplerFeedbackMipRegion;
   bool Feedback = isWarpFeedbackFormat(Args.Format);
   if (Feedback != (Region.Width || Region.Height || Region.Depth) ||
@@ -4247,13 +4313,15 @@ D3D12DDI_HEAP_AND_RESOURCE_SIZES APIENTRY calcPrivateSizes0109(
     const D3D12DDIARG_CREATERESOURCE_0109 *Resource,
     D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected) {
   D3D12DDIARG_CREATERESOURCE_0003 Desc{};
+  WarpCastableFormats Castable{};
   if (Resource) {
-    HRESULT Result = legacyResource(*Resource, Desc);
+    HRESULT Result = legacyResource(*Resource, Desc, Castable);
     if (FAILED(Result)) {
       reportError(deviceState(Device), Result);
       return {};
     }
   }
+  PendingCastableScope Scope(Castable);
   return calcPrivateSizes(Device, Heap, Resource ? &Desc : nullptr, Protected);
 }
 
@@ -4265,9 +4333,12 @@ HRESULT APIENTRY createHeapAndResource0109(
     D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected,
     D3D12DDI_HRESOURCE Resource) {
   D3D12DDIARG_CREATERESOURCE_0003 Desc{};
+  WarpCastableFormats Castable{};
   if (ResourceArgs)
-    if (HRESULT Result = legacyResource(*ResourceArgs, Desc); FAILED(Result))
+    if (HRESULT Result = legacyResource(*ResourceArgs, Desc, Castable);
+        FAILED(Result))
       return Result;
+  PendingCastableScope Scope(Castable);
   return createHeapAndResource(Device, HeapArgs, Heap, RTResource,
                                ResourceArgs ? &Desc : nullptr, ClearValues,
                                Protected, Resource);
@@ -4278,11 +4349,14 @@ void APIENTRY checkAllocationInfo0109(
     D3D12DDI_RESOURCE_OPTIMIZATION_FLAGS Flags, UINT32 Alignment,
     UINT VisibleNodeMask, D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 *Info) {
   D3D12DDIARG_CREATERESOURCE_0003 Desc{};
+  WarpCastableFormats Castable{};
   if (Args)
-    if (HRESULT Result = legacyResource(*Args, Desc); FAILED(Result)) {
+    if (HRESULT Result = legacyResource(*Args, Desc, Castable);
+        FAILED(Result)) {
       reportError(deviceState(Device), Result);
       return;
     }
+  PendingCastableScope Scope(Castable);
   checkAllocationInfo(Device, Args ? &Desc : nullptr, Flags, Alignment,
                       VisibleNodeMask, Info);
 }

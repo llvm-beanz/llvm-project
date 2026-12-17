@@ -1595,9 +1595,16 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     return RecordResult(S_OK);
   };
   switch (Args->Type) {
-  case D3D12DDICAPS_TYPE_OPTIONS_0090:
-    // Castable formats are refused at resource creation.
-    return Options(D3D12DDI_OPTIONS_DATA_0090{});
+  case D3D12DDICAPS_TYPE_OPTIONS_0090: {
+    // Relaxed casting: resources keep the castable formats they were
+    // created with and views may take any of them, as stock does. The
+    // runtime reports it only alongside enhanced barriers (W6).
+    D3D12DDI_OPTIONS_DATA_0090 Value{};
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    Value.RelaxedFormatCastingSupported = TRUE;
+#endif
+    return Options(Value);
+  }
   case D3D12DDICAPS_TYPE_OPTIONS_0091:
     return Options(D3D12DDI_OPTIONS_DATA_0091{});
   case D3D12DDICAPS_TYPE_OPTIONS_0093:

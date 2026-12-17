@@ -1751,7 +1751,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_pipeline_sampler-flags_entries SamplerCS)
     set(graphics_pipeline_guarantees_entries DepthVS TwoTargetPS PointCS
       AnisoCS)
-    set(graphics_pipeline_castable-formats_entries CastWriteCS CastReadCS)
+    set(graphics_pipeline_castable-formats_entries CastWriteCS CastReadCS
+      BlockWriteCS BlockReadCS)
     # The tiled modes check group D of the W4 acceptance list.
     set(graphics_tiled_modes tiled-caps tiled-resources tiled-layout
       tiled-mappings tiled-copy-tiles tiled-swizzle tiled-msaa tiled-shader)

@@ -383,7 +383,8 @@ const DDICap DDICaps[] = {
      D3D12_SAMPLER_FEEDBACK_TIER_1_0},
     {"OPTIONS12.EnhancedBarriersSupported", 1, 0},
     {"OPTIONS21.WorkGraphsTier", D3D12_WORK_GRAPHS_TIER_1_0, 0},
-    // OPTIONS_0090: castable formats (W4 row G7).
+    // OPTIONS_0090: castable formats (W4 row G7). The runtime gates it on
+    // enhanced barriers (W6).
     {"OPTIONS12.RelaxedFormatCastingSupported", 1, 0},
     // OPTIONS_0091 (W7).
     {"OPTIONS13.UnrestrictedBufferTextureCopyPitchSupported", 1, 0},
@@ -395,8 +396,8 @@ const DDICap DDICaps[] = {
     // textures (W6).
     {"OPTIONS14.AdvancedTextureOpsSupported", 1, 0},
     {"OPTIONS14.WriteableMSAATexturesSupported", 1, 0},
-    // Forced on by the runtime at DDI 0110; FeMe refuses the work cleanly
-    // until W4 rows A8 to A12 implement it.
+    // Forced on by the runtime at DDI 0110; W4 rows A8 to A13 implement
+    // them.
     {"OPTIONS14.IndependentFrontAndBackStencilRefMaskSupported", 1, 1},
     {"OPTIONS15.TriangleFanSupported", 1, 1},
     {"OPTIONS15.DynamicIndexBufferStripCutSupported", 1, 1},

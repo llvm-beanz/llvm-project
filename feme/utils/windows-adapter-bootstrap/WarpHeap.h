@@ -13,6 +13,8 @@
 #include "WarpDeviceState.h"
 #include "WarpMemoryBudget.h"
 
+#include <array>
+
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 #include "WarpShaderCompilerABI.h"
 #include <array>
@@ -52,6 +54,13 @@ UINT warpMultisampleQualityLevels(DXGI_FORMAT Format, UINT SampleCount);
 /// D3D12_STANDARD_MULTISAMPLE_PATTERN and D3D12_CENTER_MULTISAMPLE_PATTERN.
 inline constexpr UINT WarpStandardSamplePattern = 0xffffffffu;
 inline constexpr UINT WarpCenterSamplePattern = 0xfffffffeu;
+/// The formats a 0109 resource was additionally created castable to, one bit
+/// per DXGI format.
+using WarpCastableFormats = std::array<UINT64, 4>;
+inline bool warpCastableTo(const WarpCastableFormats &Set, DXGI_FORMAT Format) {
+  return UINT(Format) < 256 &&
+         (Set[UINT(Format) / 64] >> (UINT(Format) % 64) & 1);
+}
 /// Texture copies preserve bits within a mapped typeless format family.
 bool warpTextureCopyFormatsCompatible(DXGI_FORMAT Source,
                                       DXGI_FORMAT Destination);
@@ -193,7 +202,8 @@ public:
               WarpTexelAccess *Texel = nullptr);
   /// Copy an owned resource's creation description.
   HRESULT description(D3D12DDI_HRESOURCE Resource,
-                      D3D12DDIARG_CREATERESOURCE_0003 &Desc);
+                      D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                      WarpCastableFormats *Castable = nullptr);
   /// The bytes of an owned resource's storage.
   HRESULT storageBytes(D3D12DDI_HRESOURCE Resource, UINT64 &Bytes);
   /// Check nonempty byte ranges against owned buffer or texture subresources.

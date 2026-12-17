@@ -1819,16 +1819,21 @@ bool layout0109() {
     Args.InitialBarrierLayout = Layout;
     Valid &= check(Create() == S_OK, "0109 buffer layout maps to a state");
   }
+  DXGI_FORMAT Castable = DXGI_FORMAT_R32_FLOAT;
+  Args.NumCastableFormats = 1;
+  Args.pCastableFormats = &Castable;
+  Valid &= check(Create() == S_OK, "0109 accepts castable formats");
   UINT Allocations = F.Errors.Allocations;
   Args.InitialBarrierLayout = D3D12DDI_BARRIER_LAYOUT_VIDEO_DECODE_READ;
   Valid &= check(Create() == E_NOTIMPL, "0109 refuses video layouts");
   Args.InitialBarrierLayout = static_cast<D3D12DDI_BARRIER_LAYOUT>(0x7fff);
   Valid &= check(Create() == E_INVALIDARG, "0109 rejects unknown layouts");
   Args.InitialBarrierLayout = D3D12DDI_BARRIER_LAYOUT_UNDEFINED;
-  DXGI_FORMAT Castable = DXGI_FORMAT_R32_FLOAT;
-  Args.NumCastableFormats = 1;
-  Args.pCastableFormats = &Castable;
-  Valid &= check(Create() == E_NOTIMPL, "0109 refuses castable formats");
+  Castable = static_cast<DXGI_FORMAT>(256);
+  Valid &= check(Create() == E_INVALIDARG, "0109 rejects unknown castables");
+  Args.NumCastableFormats = 0;
+  Args.CreateAtVirtualAddress = 0x10000;
+  Valid &= check(Create() == E_NOTIMPL, "0109 refuses creation at an address");
   UINT Errors = F.Errors.Calls;
   D3D12DDI_HEAP_AND_RESOURCE_SIZES Sizes{1, 1};
   {

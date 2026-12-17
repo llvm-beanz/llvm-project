@@ -260,3 +260,21 @@ SamplerState S2 : register(s2);
 [numthreads(4, 4, 1)] void CastReadCS(uint2 P : SV_DispatchThreadID) {
   VrsCount.Store((P.y * 4 + P.x) * 4, asuint(CastSRV[P]));
 }
+
+// castable-formats: writes BC1 blocks through an R32G32_UINT cast of a
+// block-compressed texture, one texel per block, then loads them through the
+// BC1 view. Equal endpoints and zero indices decode every texel of a block to
+// its first endpoint.
+RWTexture2D<uint2> BlockUAV : register(u1);
+Texture2D<float4> BlockSRV : register(t4);
+
+[numthreads(2, 2, 1)] void BlockWriteCS(uint2 P : SV_DispatchThreadID) {
+  static const uint Endpoints[4] = {0xf800u, 0x07e0u, 0x001fu, 0xffffu};
+  uint E = Endpoints[P.y * 2 + P.x];
+  BlockUAV[P] = uint2(E | E << 16, 0);
+}
+
+[numthreads(8, 8, 1)] void BlockReadCS(uint2 P : SV_DispatchThreadID) {
+  uint4 C = uint4(round(saturate(BlockSRV[P]) * 255));
+  VrsCount.Store((P.y * 8 + P.x) * 4, C.r | C.g << 8 | C.b << 16 | C.a << 24);
+}

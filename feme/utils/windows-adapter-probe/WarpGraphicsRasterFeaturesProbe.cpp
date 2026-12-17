@@ -3951,6 +3951,152 @@ HRESULT exerciseGuarantees(Context &Ctx) {
 // An RGBA8_UNORM texture created with castable formats R32_UINT and
 // R32_FLOAT is written through an R32_UINT UAV and read back through an
 // R32_FLOAT SRV and by copy.
+// A BC1 texture castable to R32G32_UINT is written one block per texel through
+// an unordered-access view of that format, then read through its BC1 view.
+HRESULT castableBlockCase(Context &Ctx) {
+  Checker Check{"castable block view"};
+  ComputeRig Rig(Ctx);
+  HRESULT Result = Rig.begin({});
+  ComPtr<ID3D12Device10> Device10;
+  if (SUCCEEDED(Result))
+    Result = check("Query ID3D12Device10",
+                   Ctx.Device->QueryInterface(IID_PPV_ARGS(&Device10)));
+  D3D12_RESOURCE_DESC1 Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  Desc.Width = Desc.Height = 8;
+  Desc.DepthOrArraySize = 1;
+  Desc.MipLevels = 1;
+  Desc.Format = DXGI_FORMAT_BC1_UNORM;
+  Desc.SampleDesc.Count = 1;
+  Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  const DXGI_FORMAT Castable[] = {DXGI_FORMAT_R32G32_UINT};
+  D3D12_HEAP_PROPERTIES Default{D3D12_HEAP_TYPE_DEFAULT};
+  ComPtr<ID3D12Resource> Texture;
+  if (SUCCEEDED(Result))
+    Result = check("CreateCommittedResource3 BC1 castable to R32G32_UINT",
+                   Device10->CreateCommittedResource3(
+                       &Default, D3D12_HEAP_FLAG_NONE, &Desc,
+                       D3D12_BARRIER_LAYOUT_COMMON, nullptr, nullptr, 1,
+                       Castable, IID_PPV_ARGS(&Texture)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_UNORDERED_ACCESS_VIEW_DESC UAV{};
+  UAV.Format = DXGI_FORMAT_R32G32_UINT;
+  UAV.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+  Ctx.Device->CreateUnorderedAccessView(Texture.Get(), nullptr, &UAV,
+                                        Rig.cpu(5));
+  Rig.texture(4, Texture.Get(), DXGI_FORMAT_BC1_UNORM);
+  Rig.F.transition(Texture.Get(), D3D12_RESOURCE_STATE_COMMON,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  Result = Rig.dispatch(L"BlockWriteCS");
+  Rig.F.transition(Texture.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  if (SUCCEEDED(Result))
+    Result = Rig.dispatch(L"BlockReadCS");
+  std::vector<std::uint32_t> Words;
+  if (SUCCEEDED(Result))
+    Result = Rig.finish(Words, 64);
+  if (FAILED(Result))
+    return Result;
+  const std::uint32_t Colors[4] = {0xff0000ffu, 0xff00ff00u, 0xffff0000u,
+                                   0xffffffffu};
+  for (UINT I = 0; I < 64; ++I) {
+    UINT X = I % 8, Y = I / 8;
+    std::uint32_t Want = Colors[(Y / 4) * 2 + X / 4];
+    if (Words[I] != Want)
+      Check.fail("texel (%u,%u) got 0x%08x expected 0x%08x", X, Y, Words[I],
+                 Want);
+  }
+  return Check.result();
+}
+
+// An R8G8B8A8_UNORM render target castable to R32_FLOAT is cleared through
+// an R32_FLOAT render-target view.
+HRESULT castableTargetCase(Context &Ctx) {
+  Checker Check{"castable render target"};
+  Frame F(Ctx);
+  HRESULT Result = F.begin(DXGI_FORMAT_UNKNOWN);
+  ComPtr<ID3D12Device10> Device10;
+  if (SUCCEEDED(Result))
+    Result = check("Query ID3D12Device10",
+                   Ctx.Device->QueryInterface(IID_PPV_ARGS(&Device10)));
+  D3D12_RESOURCE_DESC1 Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  Desc.Width = Desc.Height = 4;
+  Desc.DepthOrArraySize = 1;
+  Desc.MipLevels = 1;
+  Desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  Desc.SampleDesc.Count = 1;
+  Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+  const DXGI_FORMAT Castable[] = {DXGI_FORMAT_R32_FLOAT};
+  D3D12_HEAP_PROPERTIES Default{D3D12_HEAP_TYPE_DEFAULT};
+  ComPtr<ID3D12Resource> Texture;
+  ComPtr<ID3D12DescriptorHeap> RTVs;
+  if (SUCCEEDED(Result))
+    Result = check("CreateCommittedResource3 castable target",
+                   Device10->CreateCommittedResource3(
+                       &Default, D3D12_HEAP_FLAG_NONE, &Desc,
+                       D3D12_BARRIER_LAYOUT_RENDER_TARGET, nullptr, nullptr, 1,
+                       Castable, IID_PPV_ARGS(&Texture)));
+  D3D12_DESCRIPTOR_HEAP_DESC RTVDesc{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1};
+  if (SUCCEEDED(Result))
+    Result =
+        check("Create RTV heap",
+              Ctx.Device->CreateDescriptorHeap(&RTVDesc, IID_PPV_ARGS(&RTVs)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_RENDER_TARGET_VIEW_DESC View{};
+  View.Format = DXGI_FORMAT_R32_FLOAT;
+  View.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = RTVs->GetCPUDescriptorHandleForHeapStart();
+  Ctx.Device->CreateRenderTargetView(Texture.Get(), &View, RTV);
+  const float Clear[4] = {2.5f, 0, 0, 0};
+  F.List->ClearRenderTargetView(RTV, Clear, 0, nullptr);
+  F.transition(Texture.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+  Plane Copy;
+  Result = F.read(Texture.Get(), 0, Copy);
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  if (FAILED(Result))
+    return Result;
+  for (UINT Y = 0; Y < 4; ++Y)
+    for (UINT X = 0; X < 4; ++X) {
+      std::uint32_t Got = Copy.at<std::uint32_t>(X, Y);
+      if (Got != 0x40200000u)
+        Check.fail("texel (%u,%u) got 0x%08x", X, Y, Got);
+    }
+  return Check.result();
+}
+
+HRESULT castableRefusalCase(Context &Ctx) {
+  ComPtr<ID3D12Device10> Device10;
+  HRESULT Result = check("Query ID3D12Device10",
+                         Ctx.Device->QueryInterface(IID_PPV_ARGS(&Device10)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_RESOURCE_DESC1 Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  Desc.Width = Desc.Height = 4;
+  Desc.DepthOrArraySize = 1;
+  Desc.MipLevels = 1;
+  Desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  Desc.SampleDesc.Count = 1;
+  const DXGI_FORMAT Castable[] = {DXGI_FORMAT_R32_UINT};
+  D3D12_HEAP_PROPERTIES Default{D3D12_HEAP_TYPE_DEFAULT};
+  ComPtr<ID3D12Resource> Texture;
+  HRESULT Created = Device10->CreateCommittedResource3(
+      &Default, D3D12_HEAP_FLAG_NONE, &Desc, D3D12_BARRIER_LAYOUT_COMMON,
+      nullptr, nullptr, 1, Castable, IID_PPV_ARGS(&Texture));
+  bool Refused =
+      Created == E_INVALIDARG && Ctx.Device->GetDeviceRemovedReason() == S_OK;
+  std::printf("Castable formats without enhanced barriers create=0x%08lx "
+              "refused=%u: %s\n",
+              static_cast<unsigned long>(Created), Refused,
+              Refused ? "PASS" : "FAIL");
+  return Refused ? S_OK : E_FAIL;
+}
+
 HRESULT exerciseCastableFormats(Context &Ctx) {
   Checker Check{"castable formats"};
   D3D12_FEATURE_DATA_D3D12_OPTIONS12 Options{};
@@ -3958,6 +4104,12 @@ HRESULT exerciseCastableFormats(Context &Ctx) {
       check("Query options 12",
             Ctx.Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12,
                                             &Options, sizeof(Options)));
+  // The runtime reports relaxed casting only with enhanced barriers (W6), and
+  // refuses castable-format lists without it; check that refusal leaves the
+  // device usable.
+  if (SUCCEEDED(Status) && !Options.RelaxedFormatCastingSupported &&
+      !Options.EnhancedBarriersSupported)
+    return castableRefusalCase(Ctx);
   if (SUCCEEDED(Status) && !Options.RelaxedFormatCastingSupported)
     Status = check("RelaxedFormatCastingSupported", E_FAIL);
   ComputeRig Rig(Ctx);
@@ -4018,6 +4170,10 @@ HRESULT exerciseCastableFormats(Context &Ctx) {
                  Copied, Want);
   }
   HRESULT Checked = Check.result();
+  if (SUCCEEDED(Checked))
+    Checked = castableBlockCase(Ctx);
+  if (SUCCEEDED(Checked))
+    Checked = castableTargetCase(Ctx);
   return FAILED(Status) ? Status : Checked;
 }
 
