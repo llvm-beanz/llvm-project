@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 37;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 38;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -153,6 +153,8 @@ struct FeMeWarpVertexPipelineDesc {
   std::uint32_t SampleCount = 1;
   std::uint32_t CenterPattern = 0;
   std::uint32_t ForcedSampleCount = 0;
+  /// Conservative rasterization (D3D12_CONSERVATIVE_RASTERIZATION_MODE_ON).
+  std::uint32_t Conservative = 0;
 };
 
 /// One D3D12 DDI input-layout element. InputRegister names the vertex shader

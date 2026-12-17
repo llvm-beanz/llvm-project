@@ -1722,12 +1722,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${sm_mode}_model 6_5)
     endforeach()
     # The raster-feature modes check group C of the W4 acceptance list.
-    set(graphics_raster_feature_modes depth-bounds rov stencil-ref
-      view-instancing vrs)
+    set(graphics_raster_feature_modes conservative depth-bounds rov
+      stencil-ref view-instancing vrs)
     foreach(feature_mode IN LISTS graphics_raster_feature_modes)
       set(graphics_pipeline_${feature_mode}_source GraphicsRasterFeatures.hlsl)
       set(graphics_pipeline_${feature_mode}_model 6_5)
     endforeach()
+    set(graphics_pipeline_conservative_entries DepthVS ConservativePS
+      InnerCoveragePS)
     set(graphics_pipeline_depth-bounds_entries DepthVS ColorPS)
     set(graphics_pipeline_rov_entries DepthVS RovPS)
     set(graphics_pipeline_stencil-ref_entries DepthVS StencilRefPS)

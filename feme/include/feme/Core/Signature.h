@@ -189,6 +189,11 @@ enum class SignatureSystemValue : uint8_t {
   /// through the ordinary varying path. Added at the end for the same
   /// no-renumbering reason as the values above.
   Barycentrics,
+  /// (W4 slice 3) Direct3D `SV_InnerCoverage`: a fragment-shader-only
+  /// `uint` input, 1 when conservative rasterization finds the pixel
+  /// entirely inside the primitive and 0 otherwise. Added at the end for
+  /// the same no-renumbering reason as the values above.
+  InnerCoverage,
   // Keep last: the number of system values, for range checks.
   NumSystemValues,
 };

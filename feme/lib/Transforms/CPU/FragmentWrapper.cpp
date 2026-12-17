@@ -337,6 +337,13 @@ Value *loadFragmentSystemValue(IRBuilder<> &Builder,
         {Builder.getInt32(0), Builder.getInt32(QuadLane)});
     return Builder.CreateLoad(Builder.getInt32Ty(), LanePtr);
   }
+  case SignatureSystemValue::InnerCoverage: {
+    Value *Ptr = Builder.CreateStructGEP(
+        InvocationTy, InvocationPtr, FragmentInvocationFieldInnerCoverageMask);
+    Value *Mask = Builder.CreateLoad(Builder.getInt32Ty(), Ptr);
+    return Builder.CreateAnd(Builder.CreateLShr(Mask, QuadLane),
+                             Builder.getInt32(1));
+  }
   case SignatureSystemValue::IsFrontFace: {
     Value *Ptr = Builder.CreateStructGEP(InvocationTy, InvocationPtr,
                                          FragmentInvocationFieldIsFrontFace);

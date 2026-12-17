@@ -1976,12 +1976,666 @@ HRESULT exerciseVrs(Context &Ctx) {
   return Status;
 }
 
+//===----------------------------------------------------------------------===//
+// Conservative rasterization tier 3 and SV_InnerCoverage.
+//===----------------------------------------------------------------------===//
+
+// One triangle in 16.8 fixed-point pixel coordinates, the stage's own
+// vertex order.
+struct CrTriangle {
+  std::array<int, 3> X, Y;
+};
+
+// The pixels of each row the triangle covers, [Left, Right).
+struct CrCoverage {
+  int Top = 0, Bottom = 0;
+  std::vector<std::array<int, 2>> Rows;
+  bool covers(int PX, int PY) const {
+    if (PY < Top || PY >= Bottom)
+      return false;
+    const auto &R = Rows[PY - Top];
+    return PX >= R[0] && PX < R[1];
+  }
+};
+
+std::int64_t crDeterminant(const CrTriangle &T) {
+  return std::int64_t(T.X[1] - T.X[0]) * (T.Y[2] - T.Y[0]) -
+         std::int64_t(T.X[2] - T.X[0]) * (T.Y[1] - T.Y[0]);
+}
+
+// Stock WARP's clipper starts each triangle at its leftmost vertex, the
+// topmost of those on a tie, keeping the winding.
+CrTriangle crRotate(const CrTriangle &T, UINT &First) {
+  First = 0;
+  for (UINT I = 1; I < 3; ++I)
+    if (T.X[I] < T.X[First] || (T.X[I] == T.X[First] && T.Y[I] < T.Y[First]))
+      First = I;
+  CrTriangle R;
+  for (UINT I = 0; I < 3; ++I) {
+    R.X[I] = T.X[(First + I) % 3];
+    R.Y[I] = T.Y[(First + I) % 3];
+  }
+  return R;
+}
+
+// The x of the pixel an edge from (TopX, TopY) to (BottomX, BottomY) starts
+// at in a row sampled at y = SampleY: the first pixel whose center is at or
+// right of the edge, from a 22.42 fixed-point slope.
+int crEdgeX(int TopX, int TopY, int BottomX, int BottomY, int SampleY) {
+  std::uint32_t DeltaY = std::uint32_t(BottomY - TopY);
+  std::uint64_t Tangent;
+  if (TopX <= BottomX)
+    Tangent = (std::uint64_t(std::uint32_t(BottomX - TopX)) << 42) / DeltaY;
+  else
+    Tangent =
+        0 - ((std::uint64_t(std::uint32_t(TopX - BottomX)) << 42) + DeltaY) /
+                DeltaY;
+  std::uint64_t Offset = Tangent * std::uint64_t(std::int64_t(SampleY - TopY));
+  std::uint64_t One = std::uint64_t(1) << 50;
+  std::uint64_t X = (std::uint64_t(std::int64_t(TopX)) << 42) + Offset +
+                    (One - 1 - (One >> 1));
+  return int(std::int64_t(X) >> 50);
+}
+
+int crRowIndex(int Y) { return (Y + 127) >> 8; }
+
+// Stock WARP bins each primitive into the screen tiles its unexpanded
+// bounding box touches and rasterizes it only inside those tiles, which
+// clips the grown coverage of a conservative triangle at the tile edges.
+// The tile grid depends on the target size and the processor count.
+struct CrTiles {
+  int SizeX, SizeY, CountX, CountY;
+};
+
+CrTiles crTiles(int Width, int Height) {
+  SYSTEM_INFO Info;
+  GetSystemInfo(&Info);
+  int Cores = int(Info.dwNumberOfProcessors);
+  if (Cores <= 1)
+    return {Width, Height, 1, 1};
+  int SizeX = std::max(Width, 16);
+  int SizeY = std::max(Height / std::min(Cores * 8, 63), 8);
+  if (SizeY >= Height) {
+    if (Height / Cores >= 2)
+      SizeY = Height / Cores;
+    else if (SizeX > 16)
+      SizeX = std::max(Width / Cores, 16);
+  }
+  SizeX = (SizeX + 7) & ~7;
+  SizeY = (SizeY + 7) & ~7;
+  for (;;) {
+    int CountX = (Width + SizeX - 1) / SizeX;
+    int CountY = (Height + SizeY - 1) / SizeY;
+    if (CountX * CountY <= 64)
+      return {SizeX, SizeY, CountX, CountY};
+    if (Width > Height && SizeX <= Width)
+      SizeX *= 2;
+    else
+      SizeY *= 2;
+  }
+}
+
+// The pixel rectangle of the tiles a triangle with these vertices is binned
+// into.
+D3D12_RECT crTileBand(const CrTriangle &T, const CrTiles &Tiles) {
+  int Left = std::min({T.X[0], T.X[1], T.X[2]}) >> 8;
+  int Right = (std::max({T.X[0], T.X[1], T.X[2]}) + 255) >> 8;
+  int Top = std::min({T.Y[0], T.Y[1], T.Y[2]}) >> 8;
+  int Bottom = (std::max({T.Y[0], T.Y[1], T.Y[2]}) + 255) >> 8;
+  D3D12_RECT Band{0, 0, LONG(Tiles.SizeX * Tiles.CountX),
+                  LONG(Tiles.SizeY * Tiles.CountY)};
+  auto floorDiv = [](int A, int B) {
+    return A >= 0 ? A / B : -((B - 1 - A) / B);
+  };
+  if (Tiles.CountX > 1) {
+    Band.left = LONG(std::max(floorDiv(Left, Tiles.SizeX), 0) * Tiles.SizeX);
+    Band.right = LONG(std::clamp(floorDiv(Right + Tiles.SizeX - 1, Tiles.SizeX),
+                                 0, Tiles.CountX) *
+                      Tiles.SizeX);
+  }
+  if (Tiles.CountY > 1) {
+    Band.top = LONG(std::max(floorDiv(Top, Tiles.SizeY), 0) * Tiles.SizeY);
+    Band.bottom =
+        LONG(std::clamp(floorDiv(Bottom + Tiles.SizeY - 1, Tiles.SizeY), 0,
+                        Tiles.CountY) *
+             Tiles.SizeY);
+  }
+  return Band;
+}
+
+// The model of stock WARP's conservative rasterizer: the triangle grows by
+// moving each edge 129/256 of a pixel outward along its nearest diagonal,
+// rounds the grown corners to 16.8 and scan converts that triangle at pixel
+// centers inside the bounding box grown by the same amount. A degenerate
+// triangle becomes a parallelogram around its segment instead. Clip is the
+// viewport and scissor intersection.
+CrCoverage crCoverage(const CrTriangle &Input, const D3D12_RECT &Clip,
+                      bool Multisample = false, int OffsetX = 0,
+                      int OffsetY = 0) {
+  UINT First;
+  CrTriangle T = crRotate(Input, First);
+  std::int64_t Det = crDeterminant(T);
+  bool Positive = Det >= 0, Degenerate = Det == 0;
+  int MinX = (std::min({T.X[0], T.X[1], T.X[2]}) - 1) >> 8;
+  int MaxX = (std::max({T.X[0], T.X[1], T.X[2]}) + 256) >> 8;
+  int MinY = std::min({T.Y[0], T.Y[1], T.Y[2]}) - 1;
+  int MaxY = std::max({T.Y[0], T.Y[1], T.Y[2]}) + 256;
+  // A multisampled draw's bounding box reaches one more pixel down.
+  if (Multisample)
+    MaxY += 256;
+  for (UINT I = 0; I < 3; ++I) {
+    T.X[I] -= OffsetX;
+    T.Y[I] -= OffsetY;
+  }
+  std::array<int, 3> X = T.X, Y = T.Y;
+  if (!Degenerate) {
+    std::array<float, 3> FX, FY;
+    for (UINT I = 0; I < 3; ++I) {
+      FX[I] = float(T.X[I]);
+      FY[I] = float(T.Y[I]);
+    }
+    float Radius = Positive ? -129.0f : 129.0f;
+    // Each plane is the edge into vertex I from vertex I - 1.
+    std::array<std::array<float, 3>, 3> Planes;
+    const UINT From[3] = {2, 0, 1}, To[3] = {0, 1, 2};
+    for (UINT P = 0; P < 3; ++P) {
+      UINT A = To[P], B = From[P];
+      float PX = FY[A] - FY[B];
+      float PY = FX[B] - FX[A];
+      float Cross = FX[A] * FY[B];
+      Cross -= FY[A] * FX[B];
+      float Grow = std::fabs(PX) + std::fabs(PY);
+      Grow *= Radius;
+      Planes[P] = {PX, PY, Cross + Grow};
+    }
+    for (UINT I = 0; I < 3; ++I) {
+      const auto &P0 = Planes[I], &P1 = Planes[(I + 1) % 3];
+      float A = P0[1] * P1[2], B = P1[1] * P0[2];
+      float PX = A - B;
+      A = P0[2] * P1[0];
+      B = P1[2] * P0[0];
+      float PY = A - B;
+      A = P0[0] * P1[1];
+      B = P1[0] * P0[1];
+      float PW = A - B;
+      X[I] = int(std::nearbyint(PX / PW));
+      Y[I] = int(std::nearbyint(PY / PW));
+    }
+  }
+  UINT Top = 0;
+  for (UINT I = 1; I < 3; ++I)
+    if (Y[I] < Y[Top] || (Y[I] == Y[Top] && X[I] < X[Top]))
+      Top = I;
+  UINT LeftIndex = (Top + (Positive ? 2 : 1)) % 3;
+  UINT RightIndex = (Top + (Positive ? 1 : 2)) % 3;
+  int TopX = X[Top], TopY = Y[Top];
+  int LeftX = X[LeftIndex], LeftY = Y[LeftIndex];
+  int RightX = X[RightIndex], RightY = Y[RightIndex];
+  int LeftTopX = TopX, RightTopX = TopX;
+  if (Degenerate) {
+    int BottomX, BottomY;
+    bool Horizontal = false;
+    if (LeftY > RightY) {
+      BottomX = LeftX;
+      BottomY = LeftY;
+    } else if (LeftY < RightY) {
+      BottomX = RightX;
+      BottomY = RightY;
+    } else {
+      Horizontal = true;
+      if (LeftX > RightX) {
+        TopX = std::min(TopX, RightX);
+        BottomX = LeftX;
+      } else {
+        TopX = std::min(TopX, LeftX);
+        BottomX = RightX;
+      }
+      BottomY = LeftY;
+    }
+    TopY -= 129;
+    LeftY = RightY = BottomY + 129;
+    if (Horizontal) {
+      LeftTopX = LeftX = TopX - 129;
+      RightTopX = RightX = BottomX + 129;
+    } else {
+      int Shift = (BottomX - TopX) * 258 / (LeftY - TopY);
+      if (TopX < BottomX) {
+        LeftTopX = TopX - 129 - Shift;
+        RightTopX = TopX + 129;
+        LeftX = BottomX - 129;
+        RightX = BottomX + 129 + Shift;
+      } else {
+        LeftTopX = TopX - 129;
+        RightTopX = TopX + 129 - Shift;
+        LeftX = BottomX - 129 + Shift;
+        RightX = BottomX + 129;
+      }
+    }
+  }
+  int MiddleY = std::min(LeftY, RightY), BottomY = std::max(LeftY, RightY);
+  CrCoverage Out;
+  Out.Top = std::max({crRowIndex(TopY), int(Clip.top), MinY >> 8});
+  Out.Bottom = std::min({crRowIndex(BottomY), int(Clip.bottom), MaxY >> 8});
+  if (Out.Top >= Out.Bottom) {
+    Out.Bottom = Out.Top;
+    return Out;
+  }
+  int Middle = std::clamp(crRowIndex(MiddleY), int(Clip.top), int(Clip.bottom));
+  if (Degenerate)
+    Middle = Out.Bottom;
+  int ClipLeft = std::max(int(Clip.left), MinX);
+  int ClipRight = std::min(int(Clip.right), MaxX);
+  bool Clamp = false;
+  for (int V : {TopX, LeftX, RightX})
+    Clamp |= V < ClipLeft * 256 || V > ClipRight * 256;
+  for (int Row = Out.Top; Row < Out.Bottom; ++Row) {
+    int SampleY = Row * 256 + 128;
+    int L, R;
+    if (Degenerate) {
+      L = crEdgeX(LeftTopX, TopY, LeftX, LeftY, SampleY);
+      R = crEdgeX(RightTopX, TopY, RightX, RightY, SampleY);
+    } else if (Row < Middle) {
+      L = crEdgeX(TopX, TopY, LeftX, LeftY, SampleY);
+      R = crEdgeX(TopX, TopY, RightX, RightY, SampleY);
+    } else if (LeftY < RightY) {
+      L = crEdgeX(LeftX, LeftY, RightX, RightY, SampleY);
+      R = crEdgeX(TopX, TopY, RightX, RightY, SampleY);
+    } else {
+      L = crEdgeX(TopX, TopY, LeftX, LeftY, SampleY);
+      R = crEdgeX(RightX, RightY, LeftX, LeftY, SampleY);
+    }
+    if (Clamp) {
+      L = std::clamp(L, ClipLeft, ClipRight);
+      R = std::clamp(R, ClipLeft, ClipRight);
+    }
+    Out.Rows.push_back({L, R});
+  }
+  return Out;
+}
+
+// Stock WARP's inner coverage: each edge of the triangle, in the stage's
+// vertex order, moves by half a pixel along its nearest diagonal, toward
+// the opposite vertex when that vertex has a positive edge distance and
+// away from it otherwise; a pixel is inner when its center is strictly
+// inside the moved edges. Returns false when stock leaves its equations
+// unset, for an edge within half a pixel of the opposite vertex on its
+// positive side.
+struct CrInner {
+  float S0, S1, S2, T0, T1, T2;
+  bool inner(int PX, int PY) const {
+    float X = float(PX * 256 + 128), Y = float(PY * 256 + 128);
+    float A = S0 * X, B = S1 * Y;
+    float S = A + B;
+    S += S2;
+    A = T0 * X;
+    B = T1 * Y;
+    float T = A + B;
+    T += T2;
+    float R = 1.0f - (S + T);
+    return S > 0 && T > 0 && R > 0;
+  }
+};
+
+bool crInner(const CrTriangle &T, CrInner &Out) {
+  std::array<float, 3> EX, EY, EW;
+  for (UINT I0 = 0; I0 < 3; ++I0) {
+    UINT I1 = (I0 + 1) % 3, I2 = (I0 + 2) % 3;
+    EX[I0] = float(T.Y[I1]) - float(T.Y[I2]);
+    EY[I0] = float(T.X[I2]) - float(T.X[I1]);
+    float A = EX[I0] * float(T.X[I1]), B = EY[I0] * float(T.Y[I1]);
+    EW[I0] = A + B;
+    A = EX[I0] * float(T.X[I0]);
+    B = EY[I0] * float(T.Y[I0]);
+    float Dist = A + B;
+    Dist -= EW[I0];
+    float Shift = std::fabs(EX[I0]) + std::fabs(EY[I0]);
+    Shift *= 128.0f;
+    if (!((Dist > 0 && Dist > Shift) || (Dist < 0 && Dist < Shift)))
+      return false;
+    EW[I0] += Shift;
+  }
+  std::array<float, 3> FX, FY;
+  for (UINT I0 = 0; I0 < 3; ++I0) {
+    UINT I1 = (I0 + 1) % 3, I2 = (I0 + 2) % 3;
+    float A = EY[I1] * EW[I2], B = EY[I2] * EW[I1];
+    float PX = A - B;
+    A = EW[I1] * EX[I2];
+    B = EW[I2] * EX[I1];
+    float PY = A - B;
+    A = EX[I2] * EY[I1];
+    B = EX[I1] * EY[I2];
+    float PW = A - B;
+    FX[I0] = PX / PW;
+    FY[I0] = PY / PW;
+  }
+  float A = FX[1] * FY[2], B = FY[1] * FX[2];
+  float Area = A - B;
+  A = FX[2] - FX[1];
+  A *= FY[0];
+  Area += A;
+  A = FY[1] - FY[2];
+  A *= FX[0];
+  Area += A;
+  Out.S0 = (FY[2] - FY[0]) / Area;
+  Out.S1 = (FX[0] - FX[2]) / Area;
+  A = FY[0] * FX[2];
+  B = FX[0] * FY[2];
+  Out.S2 = (A - B) / Area;
+  Out.T0 = (FY[0] - FY[1]) / Area;
+  Out.T1 = (FX[1] - FX[0]) / Area;
+  A = FX[0] * FY[1];
+  B = FY[0] * FX[1];
+  Out.T2 = (A - B) / Area;
+  return true;
+}
+
+struct CrCase {
+  std::string Name;
+  // Vertices in 1/256 pixel units and their z.
+  std::array<std::array<int, 2>, 3> V;
+  std::array<float, 3> Z{0.5f, 0.5f, 0.5f};
+  D3D12_CULL_MODE Cull = D3D12_CULL_MODE_NONE;
+  BOOL FrontCCW = FALSE;
+  UINT Samples = 1;
+  // Whether the pixel shader reads SV_InnerCoverage instead of SV_Coverage.
+  bool Inner = false;
+  bool DepthTarget = false;
+  D3D12_RECT Scissor{0, 0, LONG(Size), LONG(Size)};
+  // Conservative rasterization off, for the inner-coverage default.
+  bool Off = false;
+};
+
+std::vector<CrCase> crCases() {
+  auto px = [](float X, float Y) {
+    return std::array<int, 2>{int(std::lround(X * 256)),
+                              int(std::lround(Y * 256))};
+  };
+  std::vector<CrCase> Cases;
+  auto add = [&](std::string Name, std::array<float, 2> A,
+                 std::array<float, 2> B, std::array<float, 2> C) -> CrCase & {
+    Cases.push_back({});
+    Cases.back().Name = Name;
+    Cases.back().V = {px(A[0], A[1]), px(B[0], B[1]), px(C[0], C[1])};
+    return Cases.back();
+  };
+  // Clockwise on screen (y down) unless named otherwise.
+  add("small", {4.3f, 4.1f}, {9.7f, 5.3f}, {6.2f, 10.9f});
+  add("small ccw", {4.3f, 4.1f}, {6.2f, 10.9f}, {9.7f, 5.3f});
+  add("large", {2.4f, 1.6f}, {29.1f, 6.3f}, {9.8f, 30.2f});
+  add("large ccw", {2.4f, 1.6f}, {9.8f, 30.2f}, {29.1f, 6.3f});
+  add("left major", {20.6f, 2.2f}, {26.3f, 28.7f}, {3.1f, 17.4f});
+  add("flat top", {5.25f, 6.5f}, {25.75f, 6.5f}, {12.4f, 22.6f});
+  add("flat bottom", {14.6f, 3.3f}, {27.2f, 24.5f}, {4.1f, 24.5f});
+  add("pixel aligned", {8, 8}, {24, 8}, {8, 24});
+  add("sliver", {2.2f, 2.1f}, {29.6f, 4.4f}, {29.5f, 4.9f});
+  add("steep sliver", {15.1f, 1.3f}, {16.2f, 30.4f}, {15.6f, 30.7f});
+  add("tiny", {10.3f, 10.3f}, {10.6f, 10.4f}, {10.4f, 10.7f});
+  add("tiny ccw", {10.3f, 10.3f}, {10.4f, 10.7f}, {10.6f, 10.4f});
+  add("degenerate down", {5.2f, 5.1f}, {15.2f, 10.1f}, {25.2f, 15.1f});
+  add("degenerate up", {25.2f, 5.1f}, {15.2f, 10.1f}, {5.2f, 15.1f});
+  add("degenerate order", {15.2f, 10.1f}, {25.2f, 15.1f}, {5.2f, 5.1f});
+  add("degenerate horizontal", {4.4f, 8.6f}, {20.3f, 8.6f}, {12.1f, 8.6f});
+  add("degenerate vertical", {8.6f, 20.3f}, {8.6f, 4.4f}, {8.6f, 12.1f});
+  add("degenerate steep", {12.1f, 2.3f}, {13.4f, 27.9f}, {12.75f, 15.1f});
+  add("degenerate point", {12.3f, 12.7f}, {12.3f, 12.7f}, {12.3f, 12.7f});
+  add("degenerate pair", {6.3f, 7.7f}, {18.6f, 21.2f}, {6.3f, 7.7f});
+  add("cull back cw", {4.3f, 4.1f}, {9.7f, 5.3f}, {6.2f, 10.9f}).Cull =
+      D3D12_CULL_MODE_BACK;
+  add("cull back ccw", {4.3f, 4.1f}, {6.2f, 10.9f}, {9.7f, 5.3f}).Cull =
+      D3D12_CULL_MODE_BACK;
+  add("cull back degenerate", {5.2f, 5.1f}, {15.2f, 10.1f}, {25.2f, 15.1f})
+      .Cull = D3D12_CULL_MODE_BACK;
+  add("cull front degenerate", {5.2f, 5.1f}, {15.2f, 10.1f}, {25.2f, 15.1f})
+      .Cull = D3D12_CULL_MODE_FRONT;
+  {
+    CrCase &C = add("front ccw cull back degenerate", {5.2f, 5.1f},
+                    {15.2f, 10.1f}, {25.2f, 15.1f});
+    C.Cull = D3D12_CULL_MODE_BACK;
+    C.FrontCCW = TRUE;
+  }
+  add("scissor", {2.4f, 1.6f}, {29.1f, 6.3f}, {9.8f, 30.2f}).Scissor = {9, 7,
+                                                                        21, 25};
+  add("scissor degenerate", {5.2f, 5.1f}, {15.2f, 10.1f}, {25.2f, 15.1f})
+      .Scissor = {8, 4, 18, 30};
+  add("4 samples", {4.3f, 4.1f}, {19.7f, 8.3f}, {9.2f, 22.9f}).Samples = 4;
+  add("2 samples tiny", {10.3f, 10.3f}, {10.6f, 10.4f}, {10.4f, 10.7f})
+      .Samples = 2;
+  add("2 samples left major", {20.6f, 2.2f}, {26.3f, 28.7f}, {3.1f, 17.4f})
+      .Samples = 2;
+  add("2 samples steep sliver", {15.1f, 1.3f}, {16.2f, 30.4f}, {15.6f, 30.7f})
+      .Samples = 2;
+  add("4 samples flat top", {5.25f, 6.5f}, {25.75f, 6.5f}, {12.4f, 22.6f})
+      .Samples = 4;
+  add("4 samples degenerate steep", {12.1f, 2.3f}, {13.4f, 27.9f},
+      {12.75f, 15.1f})
+      .Samples = 4;
+  add("8 samples large", {2.4f, 1.6f}, {29.1f, 6.3f}, {9.8f, 30.2f}).Samples =
+      8;
+  add("8 samples small", {4.3f, 4.1f}, {9.7f, 5.3f}, {6.2f, 10.9f}).Samples = 8;
+  add("8 samples degenerate", {5.2f, 5.1f}, {15.2f, 10.1f}, {25.2f, 15.1f})
+      .Samples = 8;
+  {
+    CrCase &C = add("depth", {10.2f, 10.3f}, {14.1f, 10.6f}, {10.6f, 14.4f});
+    C.Z = {0.0f, 1.0f, 0.5f};
+    C.DepthTarget = true;
+  }
+  {
+    CrCase &C =
+        add("depth degenerate", {5.2f, 5.1f}, {15.2f, 10.1f}, {25.2f, 15.1f});
+    C.Z = {0.25f, 0.5f, 0.75f};
+    C.DepthTarget = true;
+  }
+  for (CrCase C : std::vector<CrCase>(Cases)) {
+    if (C.Name.rfind("cull", 0) == 0 || C.Name.rfind("front", 0) == 0 ||
+        C.Name.rfind("depth", 0) == 0)
+      continue;
+    C.Name = "inner " + C.Name;
+    C.Inner = true;
+    Cases.push_back(C);
+  }
+  {
+    CrCase &C = add("inner off", {2.4f, 1.6f}, {29.1f, 6.3f}, {9.8f, 30.2f});
+    C.Inner = true;
+    C.Off = true;
+  }
+  return Cases;
+}
+
+// Draws one triangle with each pixel shader invocation counted and its
+// SV_Coverage (or SV_InnerCoverage, in bit 8) ORed into its pixel's texel.
+// The pixel shader returns (COLOR.xy, SV_Position.z, 1 for front-facing or
+// 2, plus 4 * COLOR.z); COLOR is the vertex position and COLOR.z its index.
+HRESULT crCase(Context &Ctx, const CrCase &Case) {
+  Checker Check{std::string("conservative ") + Case.Name};
+  PipelineShape Shape;
+  Shape.PS = Case.Inner ? L"InnerCoveragePS" : L"ConservativePS";
+  Shape.Samples = Case.Samples;
+  Shape.Raster.CullMode = Case.Cull;
+  Shape.Raster.FrontCounterClockwise = Case.FrontCCW;
+  if (!Case.Off)
+    Shape.Raster.ConservativeRaster = D3D12_CONSERVATIVE_RASTERIZATION_MODE_ON;
+  if (Case.DepthTarget) {
+    Shape.DSV = DXGI_FORMAT_D32_FLOAT;
+    Shape.Depth = depthState(D3D12_COMPARISON_FUNC_ALWAYS, true, true);
+  }
+  ComPtr<ID3D12PipelineState> Pipeline;
+  HRESULT Result = Ctx.pipeline(Shape, Pipeline);
+  // SV_InnerCoverage needs conservative rasterization.
+  if (Case.Off) {
+    if (Result != E_INVALIDARG)
+      Check.fail("pipeline creation got 0x%08lx expected E_INVALIDARG",
+                 static_cast<unsigned long>(Result));
+    return Check.result();
+  }
+  Frame F(Ctx);
+  if (SUCCEEDED(Result))
+    Result = F.begin(Shape.DSV, Case.Samples);
+  if (FAILED(Result))
+    return Result;
+  F.List->RSSetScissorRects(1, &Case.Scissor);
+  if (Case.DepthTarget)
+    F.clearDepth({{{0, 0, LONG(Size), LONG(Size)}, 0.125f, 0}});
+  CrTriangle T;
+  for (UINT I = 0; I < 3; ++I) {
+    T.X[I] = Case.V[I][0];
+    T.Y[I] = Case.V[I][1];
+  }
+  std::int64_t Det = crDeterminant(T);
+  bool Degenerate = Det == 0;
+  // COLOR.z tags a degenerate triangle's vertices.
+  std::vector<Vertex> Vertices;
+  for (UINT I = 0; I < 3; ++I) {
+    float X = T.X[I] / 256.0f, Y = T.Y[I] / 256.0f;
+    Vertices.push_back(
+        {X, Y, Case.Z[I], {X, Y, Degenerate ? float(I) : 0.0f, 0}});
+  }
+  Result = F.draw(Pipeline.Get(), Vertices);
+  Plane Target, Counter, Coverage, DepthPlane;
+  if (SUCCEEDED(Result))
+    Result = Case.Samples > 1 ? F.readResolved(Target) : F.readAll(Target);
+  if (SUCCEEDED(Result) && Case.DepthTarget) {
+    F.transition(F.Depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                 D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Result = F.read(F.Depth.Get(), 0, DepthPlane);
+  }
+  if (SUCCEEDED(Result))
+    Result = F.readBuffer(F.UAV.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                          Counter);
+  if (SUCCEEDED(Result)) {
+    F.transition(F.TextureUAV.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Result = F.read(F.TextureUAV.Get(), 0, Coverage);
+  }
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  if (FAILED(Result))
+    return Result;
+
+  bool Front = !Degenerate && (Case.FrontCCW ? Det < 0 : Det > 0);
+  bool Culled = (Case.Cull == D3D12_CULL_MODE_BACK && !Front) ||
+                (Case.Cull == D3D12_CULL_MODE_FRONT && Front);
+  D3D12_RECT Clip = Case.Scissor;
+  CrCoverage Cover;
+  if (!Culled) {
+    // Multisampling covers every sample of each pixel that any sample's
+    // shifted copy of the triangle covers.
+    Cover.Top = 0;
+    Cover.Bottom = Size;
+    Cover.Rows.assign(Size, {int(Size), 0});
+    for (auto P : samplePositions(Case.Samples)) {
+      CrCoverage C =
+          crCoverage(T, Clip, Case.Samples > 1, P[0] * 16, P[1] * 16);
+      for (int Row = std::max(C.Top, 0); Row < std::min(C.Bottom, int(Size));
+           ++Row) {
+        auto Span = C.Rows[Row - C.Top];
+        if (Span[0] >= Span[1])
+          continue;
+        Cover.Rows[Row][0] = std::min(Cover.Rows[Row][0], Span[0]);
+        Cover.Rows[Row][1] = std::max(Cover.Rows[Row][1], Span[1]);
+      }
+    }
+    for (auto &Span : Cover.Rows)
+      if (Span[0] >= Span[1])
+        Span = {0, 0};
+    D3D12_RECT Band = crTileBand(T, crTiles(Size, Size));
+    for (int Row = Cover.Top; Row < Cover.Bottom; ++Row) {
+      auto &Span = Cover.Rows[Row - Cover.Top];
+      if (Row < Band.top || Row >= Band.bottom) {
+        Span = {0, 0};
+        continue;
+      }
+      Span[0] = std::max(Span[0], int(Band.left));
+      Span[1] = std::max(Span[0], std::min(Span[1], int(Band.right)));
+    }
+  }
+  CrInner Inner{};
+  bool HasInner = crInner(T, Inner);
+  // A degenerate triangle shades with the attributes and z of its first
+  // vertex.
+  const UINT First = 0;
+  std::array<float, 3> FX, FY;
+  for (UINT I = 0; I < 3; ++I) {
+    FX[I] = T.X[I] / 256.0f;
+    FY[I] = T.Y[I] / 256.0f;
+  }
+  float Area =
+      (FX[1] - FX[0]) * (FY[2] - FY[0]) - (FX[2] - FX[0]) * (FY[1] - FY[0]);
+  auto interpolate = [&](const std::array<float, 3> &Value, float X, float Y) {
+    if (Degenerate)
+      return Value[First];
+    float B1 =
+        ((X - FX[0]) * (FY[2] - FY[0]) - (FX[2] - FX[0]) * (Y - FY[0])) / Area;
+    float B2 =
+        ((FX[1] - FX[0]) * (Y - FY[0]) - (X - FX[0]) * (FY[1] - FY[0])) / Area;
+    return Value[0] + B1 * (Value[1] - Value[0]) + B2 * (Value[2] - Value[0]);
+  };
+  std::uint32_t WantCount = 0;
+  UINT AllSamples = (1u << Case.Samples) - 1;
+  for (int Y = 0; Y < int(Size); ++Y)
+    for (int X = 0; X < int(Size); ++X) {
+      bool Covered = Cover.covers(X, Y) && X >= Clip.left && X < Clip.right &&
+                     Y >= Clip.top && Y < Clip.bottom;
+      WantCount += Covered;
+      float CX = X + 0.5f, CY = Y + 0.5f;
+      Color G = Target.color(X, Y);
+      std::uint32_t GotMask = Coverage.at<std::uint32_t>(X, Y);
+      std::uint32_t WantMask = 0;
+      if (Covered)
+        WantMask =
+            Case.Inner ? (HasInner && Inner.inner(X, Y)) << 8 | 1 : AllSamples;
+      if (GotMask != WantMask)
+        Check.fail("coverage (%d,%d) got 0x%x expected 0x%x", X, Y, GotMask,
+                   WantMask);
+      if (!Covered) {
+        if (G != Black)
+          Check.fail("color (%d,%d) got (%g %g %g %g) expected nothing", X, Y,
+                     G[0], G[1], G[2], G[3]);
+        continue;
+      }
+      float WantW = (Front ? 1.0f : 2.0f) + (Degenerate ? 4.0f * First : 0.0f);
+      float WantX = interpolate(FX, CX, CY), WantY = interpolate(FY, CX, CY);
+      float WantZ = interpolate(Case.Z, CX, CY);
+      if (G[3] != WantW || std::fabs(G[0] - WantX) > 0.02f ||
+          std::fabs(G[1] - WantY) > 0.02f || std::fabs(G[2] - WantZ) > 1e-3f)
+        Check.fail("color (%d,%d) got (%g %g %g %g) expected (%g %g %g %g)", X,
+                   Y, G[0], G[1], G[2], G[3], WantX, WantY, WantZ, WantW);
+      if (Case.DepthTarget) {
+        float Got = asFloat(DepthPlane.depth(DepthKind::D32, X, Y));
+        float Want = std::clamp(WantZ, 0.0f, 1.0f);
+        if (std::fabs(Got - Want) > 1e-3f)
+          Check.fail("depth (%d,%d) got %g expected %g", X, Y, Got, Want);
+      }
+    }
+  std::uint32_t GotCount = Counter.at<std::uint32_t>(0, 0);
+  if (GotCount != WantCount)
+    Check.fail("invocations got %u expected %u", GotCount, WantCount);
+  return Check.result();
+}
+
+HRESULT exerciseConservative(Context &Ctx) {
+  D3D12_FEATURE_DATA_D3D12_OPTIONS Options{};
+  HRESULT Status =
+      check("Query options",
+            Ctx.Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS,
+                                            &Options, sizeof(Options)));
+  if (SUCCEEDED(Status) && Options.ConservativeRasterizationTier !=
+                               D3D12_CONSERVATIVE_RASTERIZATION_TIER_3)
+    Status = check("ConservativeRasterizationTier", E_FAIL);
+  if (FAILED(Status))
+    return Status;
+  for (const CrCase &Case : crCases())
+    if (FAILED(crCase(Ctx, Case)))
+      Status = E_FAIL;
+  return Status;
+}
+
 struct ModeEntry {
   const wchar_t *Name;
   HRESULT (*Run)(Context &);
 };
 
 constexpr ModeEntry Modes[] = {
+    {L"conservative", exerciseConservative},
     {L"depth-bounds", exerciseDepthBounds},
     {L"rov", exerciseRov},
     {L"stencil-ref", exerciseStencilRef},

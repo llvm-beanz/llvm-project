@@ -2910,10 +2910,13 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   // Depth and stencil state and bias only matter with a depth-stencil target.
   if ((!HasDepth && (Depth->Desc.DepthEnable || Depth->Desc.StencilEnable ||
                      Raster->Desc.DepthBias || Raster->Desc.DepthBiasClamp ||
-                     Raster->Desc.SlopeScaledDepthBias)) ||
-      Raster->Desc.ConservativeRasterizationMode !=
-          D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_OFF)
+                     Raster->Desc.SlopeScaledDepthBias)))
     return E_NOTIMPL;
+  if (Raster->Desc.ConservativeRasterizationMode !=
+          D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_OFF &&
+      Raster->Desc.ConservativeRasterizationMode !=
+          D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_ON)
+    return E_INVALIDARG;
   // The executor takes one stencil mask pair and an integral depth bias.
   if ((Depth->Desc.StencilEnable &&
        (Depth->Desc.BackFaceStencilReadMask !=
@@ -2988,6 +2991,8 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   Desc.CenterPattern =
       Args->SampleDesc.Quality == feme::probe::WarpCenterSamplePattern;
   Desc.ForcedSampleCount = Raster->Desc.ForcedSampleCount;
+  Desc.Conservative = Raster->Desc.ConservativeRasterizationMode ==
+                      D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_ON;
   Stage = Vertex;
   // Each stage must find its bindings among the parameters visible to it.
   auto View = rootView(*Root);

@@ -103,6 +103,8 @@ feme::SignatureSystemValue getSystemValue(DXILSemanticKind Kind) {
     return feme::SignatureSystemValue::IsFrontFace;
   case DXILSemanticKind::Coverage:
     return feme::SignatureSystemValue::Coverage;
+  case DXILSemanticKind::InnerCoverage:
+    return feme::SignatureSystemValue::InnerCoverage;
   // `DepthLessEqual`/`DepthGreaterEqual` are conservative-depth variants of
   // plain `Depth`; FeMe does not yet distinguish them (see
   // `SignatureSystemValue`), so all three collapse onto `Depth`.
@@ -123,7 +125,6 @@ feme::SignatureSystemValue getSystemValue(DXILSemanticKind Kind) {
   case DXILSemanticKind::Barycentrics:
     return feme::SignatureSystemValue::Barycentrics;
   case DXILSemanticKind::Arbitrary:
-  case DXILSemanticKind::InnerCoverage:
   case DXILSemanticKind::Target:
   case DXILSemanticKind::ShadingRate:
   case DXILSemanticKind::CullPrimitive:

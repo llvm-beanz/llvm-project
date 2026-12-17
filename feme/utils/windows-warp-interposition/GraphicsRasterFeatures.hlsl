@@ -1,7 +1,7 @@
 // Raster-feature fixtures for the --graphics-pipeline depth-bounds, rov,
-// stencil-ref, view-instancing, vrs and conservative-raster modes. Positions are target
-// pixel coordinates of a 32x32 viewport plus a clip-space z; colors pass
-// through.
+// stencil-ref, view-instancing, vrs and conservative modes. Positions are
+// target pixel coordinates of a 32x32 viewport plus a clip-space z; colors
+// pass through.
 
 struct VSIn {
   float3 Pos : POSITION;
@@ -156,4 +156,25 @@ float4 VrsDepthPS(VSOut In, uint Coverage : SV_Coverage,
                   out float Depth : SV_Depth) : SV_Target {
   Depth = In.Pos.z;
   return vrsShade(In, Coverage);
+}
+
+// conservative: each invocation counts itself in VrsCount and ORs its
+// coverage, or 1 plus its inner coverage in bit 8, into the texel at its
+// position. It returns COLOR.xy, the position's z and 1 when front-facing or
+// 2 otherwise, plus 4 * COLOR.z.
+float4 conservativeShade(VSOut In, bool Front, uint Coverage) {
+  uint Old;
+  VrsCount.InterlockedAdd(0, 1, Old);
+  InterlockedOr(VrsCoverage[uint2(In.Pos.xy)], Coverage, Old);
+  return float4(In.C.xy, In.Pos.z, (Front ? 1 : 2) + 4 * In.C.z);
+}
+
+float4 ConservativePS(VSOut In, bool Front : SV_IsFrontFace,
+                      uint Coverage : SV_Coverage) : SV_Target {
+  return conservativeShade(In, Front, Coverage);
+}
+
+float4 InnerCoveragePS(VSOut In, bool Front : SV_IsFrontFace,
+                       uint Inner : SV_InnerCoverage) : SV_Target {
+  return conservativeShade(In, Front, 1 | (Inner & 1) << 8);
 }

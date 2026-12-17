@@ -792,6 +792,13 @@ public:
   /// every target sample of a pixel when any rasterized sample is covered.
   void setForcedSampleCount(uint32_t Count) { ForcedSampleCount = Count; }
   uint32_t getForcedSampleCount() const { return ForcedSampleCount; }
+
+  /// Direct3D conservative rasterization (tier 3), modelled on stock WARP:
+  /// a filled triangle covers every sample of each pixel its grown outline
+  /// reaches, degenerate triangles rasterize as back-facing slivers, and
+  /// the fragment stage can read `SV_InnerCoverage`.
+  void setDirect3DConservative(bool Enable) { Direct3DConservative = Enable; }
+  bool getDirect3DConservative() const { return Direct3DConservative; }
   /// Attaches the three compiled stages a tessellation-enabled pipeline
   /// runs between its vertex stage and rasterization -- a hull shader's
   /// control-point phase and patch-constant phase, and a domain shader --
@@ -957,6 +964,7 @@ private:
   bool Direct3DMultisample = false;
   bool CenterSamplePattern = false;
   uint32_t ForcedSampleCount = 0;
+  bool Direct3DConservative = false;
 };
 
 } // namespace feme::graphics

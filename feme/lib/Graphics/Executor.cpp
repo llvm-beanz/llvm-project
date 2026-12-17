@@ -101,6 +101,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <numeric>
@@ -849,6 +850,21 @@ bool isCulledByCullDistance(ArrayRef<RasterVertex> Vertices,
   return false;
 }
 
+/// Direct3D conservative rasterization (tier 3) of one triangle, modelled
+/// on stock WARP's observable coverage. Coordinates are 16.8 fixed-point
+/// pixels in the stage's vertex order; the result lists each row's covered
+/// pixels [Left, Right) from row Top.
+struct ConservativeCoverage {
+  int32_t Top = 0;
+  std::vector<std::array<int32_t, 2>> Rows;
+};
+
+/// The rectangle a conservative triangle may cover: the viewport and
+/// scissor intersection, in pixels.
+struct ConservativeClip {
+  int32_t Left, Top, Right, Bottom;
+};
+
 /// One clipped, culled, viewport-transformed triangle ready for rasterization.
 struct ScreenTriangle {
   std::array<std::array<float, 2>, 3> Pos; // pixel-space x/y
@@ -914,6 +930,23 @@ struct ScreenTriangle {
   /// line/real-triangle synthetic triangle, meaningless there.
   std::array<float, 3> PointCoordS{0.0f, 0.0f, 0.0f};
   std::array<float, 3> PointCoordT{0.0f, 0.0f, 0.0f};
+  /// (W4 slice 3) Direct3D conservative rasterization: `Cover` replaces
+  /// the sample tests, covering every sample of its pixels, and
+  /// `CoverBounds` the bounding box. A degenerate triangle shades with its
+  /// first vertex's attributes (`ConstantAttributes`). `InnerPlanes` holds
+  /// `SV_InnerCoverage`'s test when `HasInner`.
+  bool Conservative = false;
+  bool ConstantAttributes = false;
+  bool HasInner = false;
+  ConservativeCoverage Cover;
+  ConservativeClip CoverBounds{0, 0, 0, 0};
+  std::array<float, 6> InnerPlanes{};
+  bool covers(int32_t PX, int32_t PY) const {
+    if (PY < Cover.Top || PY >= Cover.Top + int32_t(Cover.Rows.size()))
+      return false;
+    const auto &Row = Cover.Rows[PY - Cover.Top];
+    return PX >= Row[0] && PX < Row[1];
+  }
 };
 
 } // namespace
@@ -954,6 +987,318 @@ bool isTopLeftEdge(std::array<float, 2> A, std::array<float, 2> B) {
   float Dy = B[1] - A[1];
   float Dx = B[0] - A[0];
   return (Dy == 0.0f && Dx < 0.0f) || Dy > 0.0f;
+}
+
+int64_t conservativeDeterminant(const std::array<int32_t, 3> &X,
+                                const std::array<int32_t, 3> &Y) {
+  return int64_t(X[1] - X[0]) * (Y[2] - Y[0]) -
+         int64_t(X[2] - X[0]) * (Y[1] - Y[0]);
+}
+
+/// The first pixel of row `SampleY` (16.8, at the row's pixel centers) whose
+/// center is at or right of the edge from (TopX, TopY) down to (BottomX,
+/// BottomY), stepped with a 22.42 fixed-point slope like stock's edge
+/// iterator.
+int32_t conservativeEdgeX(int32_t TopX, int32_t TopY, int32_t BottomX,
+                          int32_t BottomY, int32_t SampleY) {
+  uint32_t DeltaY = uint32_t(BottomY - TopY);
+  uint64_t Tangent;
+  if (TopX <= BottomX)
+    Tangent = (uint64_t(uint32_t(BottomX - TopX)) << 42) / DeltaY;
+  else
+    Tangent =
+        0 - ((uint64_t(uint32_t(TopX - BottomX)) << 42) + DeltaY) / DeltaY;
+  uint64_t Offset = Tangent * uint64_t(int64_t(SampleY - TopY));
+  uint64_t One = uint64_t(1) << 50;
+  uint64_t X =
+      (uint64_t(int64_t(TopX)) << 42) + Offset + (One - 1 - (One >> 1));
+  return int32_t(int64_t(X) >> 50);
+}
+
+int32_t conservativeRow(int32_t Y) { return (Y + 127) >> 8; }
+
+/// One sample's conservative coverage: each edge moves 129/256 of a pixel
+/// outward along its nearest diagonal, the moved corners round to 16.8 and
+/// that triangle scan converts at pixel centers inside the bounding box
+/// grown by about a pixel (one more downward when multisampled). A
+/// degenerate triangle becomes a parallelogram around its segment. The
+/// triangle shifts by -Offset for a sample away from the pixel center;
+/// the bounding box does not.
+ConservativeCoverage
+conservativeSampleCoverage(std::array<int32_t, 3> X, std::array<int32_t, 3> Y,
+                           const ConservativeClip &Clip, bool Multisample,
+                           int32_t OffsetX, int32_t OffsetY) {
+  // Start at the leftmost vertex, the topmost of those on a tie, keeping
+  // the winding.
+  unsigned First = 0;
+  for (unsigned I = 1; I != 3; ++I)
+    if (X[I] < X[First] || (X[I] == X[First] && Y[I] < Y[First]))
+      First = I;
+  std::rotate(X.begin(), X.begin() + First, X.end());
+  std::rotate(Y.begin(), Y.begin() + First, Y.end());
+  int64_t Det = conservativeDeterminant(X, Y);
+  bool Positive = Det >= 0, Degenerate = Det == 0;
+  int32_t MinX = (std::min({X[0], X[1], X[2]}) - 1) >> 8;
+  int32_t MaxX = (std::max({X[0], X[1], X[2]}) + 256) >> 8;
+  int32_t MinY = std::min({Y[0], Y[1], Y[2]}) - 1;
+  int32_t MaxY = std::max({Y[0], Y[1], Y[2]}) + (Multisample ? 512 : 256);
+  for (unsigned I = 0; I != 3; ++I) {
+    X[I] -= OffsetX;
+    Y[I] -= OffsetY;
+  }
+  if (!Degenerate) {
+    std::array<float, 3> FX, FY;
+    for (unsigned I = 0; I != 3; ++I) {
+      FX[I] = float(X[I]);
+      FY[I] = float(Y[I]);
+    }
+    float Radius = Positive ? -129.0f : 129.0f;
+    // Plane P is the edge into vertex P from the vertex before it. Every
+    // product rounds to float separately, as stock's does.
+    std::array<std::array<float, 3>, 3> Planes;
+    for (unsigned P = 0; P != 3; ++P) {
+      unsigned A = P, B = (P + 2) % 3;
+      float PX = FY[A] - FY[B];
+      float PY = FX[B] - FX[A];
+      float Cross = FX[A] * FY[B];
+      Cross -= FY[A] * FX[B];
+      float Grow = std::fabs(PX) + std::fabs(PY);
+      Grow *= Radius;
+      Planes[P] = {PX, PY, Cross + Grow};
+    }
+    for (unsigned I = 0; I != 3; ++I) {
+      const auto &P0 = Planes[I], &P1 = Planes[(I + 1) % 3];
+      float A = P0[1] * P1[2], B = P1[1] * P0[2];
+      float PX = A - B;
+      A = P0[2] * P1[0];
+      B = P1[2] * P0[0];
+      float PY = A - B;
+      A = P0[0] * P1[1];
+      B = P1[0] * P0[1];
+      float PW = A - B;
+      X[I] = int32_t(std::nearbyint(PX / PW));
+      Y[I] = int32_t(std::nearbyint(PY / PW));
+    }
+  }
+  unsigned TopIndex = 0;
+  for (unsigned I = 1; I != 3; ++I)
+    if (Y[I] < Y[TopIndex] || (Y[I] == Y[TopIndex] && X[I] < X[TopIndex]))
+      TopIndex = I;
+  unsigned LeftIndex = (TopIndex + (Positive ? 2 : 1)) % 3;
+  unsigned RightIndex = (TopIndex + (Positive ? 1 : 2)) % 3;
+  int32_t TopX = X[TopIndex], TopY = Y[TopIndex];
+  int32_t LeftX = X[LeftIndex], LeftY = Y[LeftIndex];
+  int32_t RightX = X[RightIndex], RightY = Y[RightIndex];
+  int32_t LeftTopX = TopX, RightTopX = TopX;
+  if (Degenerate) {
+    int32_t BottomX, BottomY;
+    bool Horizontal = false;
+    if (LeftY > RightY) {
+      BottomX = LeftX;
+      BottomY = LeftY;
+    } else if (LeftY < RightY) {
+      BottomX = RightX;
+      BottomY = RightY;
+    } else {
+      Horizontal = true;
+      if (LeftX > RightX) {
+        TopX = std::min(TopX, RightX);
+        BottomX = LeftX;
+      } else {
+        TopX = std::min(TopX, LeftX);
+        BottomX = RightX;
+      }
+      BottomY = LeftY;
+    }
+    TopY -= 129;
+    LeftY = RightY = BottomY + 129;
+    if (Horizontal) {
+      LeftTopX = LeftX = TopX - 129;
+      RightTopX = RightX = BottomX + 129;
+    } else {
+      int32_t Shift = (BottomX - TopX) * 258 / (LeftY - TopY);
+      if (TopX < BottomX) {
+        LeftTopX = TopX - 129 - Shift;
+        RightTopX = TopX + 129;
+        LeftX = BottomX - 129;
+        RightX = BottomX + 129 + Shift;
+      } else {
+        LeftTopX = TopX - 129;
+        RightTopX = TopX + 129 - Shift;
+        LeftX = BottomX - 129 + Shift;
+        RightX = BottomX + 129;
+      }
+    }
+  }
+  int32_t MiddleY = std::min(LeftY, RightY);
+  int32_t BottomY = std::max(LeftY, RightY);
+  ConservativeCoverage Out;
+  Out.Top = std::max({conservativeRow(TopY), Clip.Top, MinY >> 8});
+  int32_t Bottom = std::min({conservativeRow(BottomY), Clip.Bottom, MaxY >> 8});
+  if (Out.Top >= Bottom)
+    return Out;
+  int32_t Middle =
+      Degenerate ? Bottom
+                 : std::clamp(conservativeRow(MiddleY), Clip.Top, Clip.Bottom);
+  int32_t ClipLeft = std::max(Clip.Left, MinX);
+  int32_t ClipRight = std::min(Clip.Right, MaxX);
+  // Stock clamps the spans only when a vertex lies outside the clip.
+  bool Clamp = false;
+  for (int32_t V : {TopX, LeftX, RightX})
+    Clamp |= V < ClipLeft * 256 || V > ClipRight * 256;
+  for (int32_t Row = Out.Top; Row < Bottom; ++Row) {
+    int32_t SampleY = Row * 256 + 128;
+    int32_t L, R;
+    if (Degenerate) {
+      L = conservativeEdgeX(LeftTopX, TopY, LeftX, LeftY, SampleY);
+      R = conservativeEdgeX(RightTopX, TopY, RightX, RightY, SampleY);
+    } else if (Row < Middle) {
+      L = conservativeEdgeX(TopX, TopY, LeftX, LeftY, SampleY);
+      R = conservativeEdgeX(TopX, TopY, RightX, RightY, SampleY);
+    } else if (LeftY < RightY) {
+      L = conservativeEdgeX(LeftX, LeftY, RightX, RightY, SampleY);
+      R = conservativeEdgeX(TopX, TopY, RightX, RightY, SampleY);
+    } else {
+      L = conservativeEdgeX(TopX, TopY, LeftX, LeftY, SampleY);
+      R = conservativeEdgeX(RightX, RightY, LeftX, LeftY, SampleY);
+    }
+    if (Clamp) {
+      L = std::clamp(L, ClipLeft, ClipRight);
+      R = std::clamp(R, ClipLeft, ClipRight);
+    }
+    Out.Rows.push_back({L, R});
+  }
+  return Out;
+}
+
+/// Stock WARP bins each primitive into the screen tiles its unexpanded
+/// bounding box touches and rasterizes it only inside them, which clips a
+/// conservative triangle's grown coverage at those tiles' edges. The grid
+/// follows the target size and the host's processor count. Returns the
+/// pixel rectangle of the tiles the triangle touches.
+ConservativeClip conservativeTileBand(const std::array<int32_t, 3> &X,
+                                      const std::array<int32_t, 3> &Y,
+                                      int32_t Width, int32_t Height) {
+  int32_t Cores = static_cast<int32_t>(std::thread::hardware_concurrency());
+  int32_t SizeX = Width, SizeY = Height, CountX = 1, CountY = 1;
+  if (Cores > 1) {
+    SizeX = std::max(Width, 16);
+    SizeY = std::max(Height / std::min(Cores * 8, 63), 8);
+    if (SizeY >= Height) {
+      if (Height / Cores >= 2)
+        SizeY = Height / Cores;
+      else if (SizeX > 16)
+        SizeX = std::max(Width / Cores, 16);
+    }
+    SizeX = (SizeX + 7) & ~7;
+    SizeY = (SizeY + 7) & ~7;
+    for (;;) {
+      CountX = (Width + SizeX - 1) / SizeX;
+      CountY = (Height + SizeY - 1) / SizeY;
+      if (CountX * CountY <= 64)
+        break;
+      if (Width > Height && SizeX <= Width)
+        SizeX *= 2;
+      else
+        SizeY *= 2;
+    }
+  }
+  auto floorDiv = [](int32_t A, int32_t B) {
+    return A >= 0 ? A / B : -((B - 1 - A) / B);
+  };
+  auto band = [&](int32_t Lo, int32_t Hi, int32_t Size, int32_t Count,
+                  int32_t &BandLo, int32_t &BandHi) {
+    BandLo = 0;
+    BandHi = Size * Count;
+    if (Count <= 1)
+      return;
+    BandLo = std::max(floorDiv(Lo, Size), 0) * Size;
+    BandHi = std::clamp(floorDiv(Hi + Size - 1, Size), 0, Count) * Size;
+  };
+  ConservativeClip Band;
+  band(std::min({X[0], X[1], X[2]}) >> 8,
+       (std::max({X[0], X[1], X[2]}) + 255) >> 8, SizeX, CountX, Band.Left,
+       Band.Right);
+  band(std::min({Y[0], Y[1], Y[2]}) >> 8,
+       (std::max({Y[0], Y[1], Y[2]}) + 255) >> 8, SizeY, CountY, Band.Top,
+       Band.Bottom);
+  return Band;
+}
+
+/// Stock WARP's inner coverage: each edge, in the stage's vertex order,
+/// moves half a pixel along its nearest diagonal toward the opposite
+/// vertex, and a pixel is inner when its center lies strictly inside the
+/// moved edges. Stock leaves the test unset, so no pixel is inner, when an
+/// edge lies within half a pixel of the opposite vertex. On success
+/// `Out` holds the plane equations `s = Out[0] x + Out[1] y + Out[2]` and
+/// `t = Out[3] x + Out[4] y + Out[5]` over 16.8 pixel centers.
+bool conservativeInner(const std::array<int32_t, 3> &X,
+                       const std::array<int32_t, 3> &Y,
+                       std::array<float, 6> &Out) {
+  std::array<float, 3> EX, EY, EW;
+  for (unsigned I0 = 0; I0 != 3; ++I0) {
+    unsigned I1 = (I0 + 1) % 3, I2 = (I0 + 2) % 3;
+    EX[I0] = float(Y[I1]) - float(Y[I2]);
+    EY[I0] = float(X[I2]) - float(X[I1]);
+    float A = EX[I0] * float(X[I1]), B = EY[I0] * float(Y[I1]);
+    EW[I0] = A + B;
+    A = EX[I0] * float(X[I0]);
+    B = EY[I0] * float(Y[I0]);
+    float Dist = A + B;
+    Dist -= EW[I0];
+    float Shift = std::fabs(EX[I0]) + std::fabs(EY[I0]);
+    Shift *= 128.0f;
+    if (!((Dist > 0 && Dist > Shift) || (Dist < 0 && Dist < Shift)))
+      return false;
+    EW[I0] += Shift;
+  }
+  std::array<float, 3> FX, FY;
+  for (unsigned I0 = 0; I0 != 3; ++I0) {
+    unsigned I1 = (I0 + 1) % 3, I2 = (I0 + 2) % 3;
+    float A = EY[I1] * EW[I2], B = EY[I2] * EW[I1];
+    float PX = A - B;
+    A = EW[I1] * EX[I2];
+    B = EW[I2] * EX[I1];
+    float PY = A - B;
+    A = EX[I2] * EY[I1];
+    B = EX[I1] * EY[I2];
+    float PW = A - B;
+    FX[I0] = PX / PW;
+    FY[I0] = PY / PW;
+  }
+  float A = FX[1] * FY[2], B = FY[1] * FX[2];
+  float Area = A - B;
+  A = FX[2] - FX[1];
+  A *= FY[0];
+  Area += A;
+  A = FY[1] - FY[2];
+  A *= FX[0];
+  Area += A;
+  Out[0] = (FY[2] - FY[0]) / Area;
+  Out[1] = (FX[0] - FX[2]) / Area;
+  A = FY[0] * FX[2];
+  B = FX[0] * FY[2];
+  Out[2] = (A - B) / Area;
+  Out[3] = (FY[0] - FY[1]) / Area;
+  Out[4] = (FX[1] - FX[0]) / Area;
+  A = FX[0] * FY[1];
+  B = FY[0] * FX[1];
+  Out[5] = (A - B) / Area;
+  return true;
+}
+
+bool conservativeInnerCovers(const std::array<float, 6> &E, int32_t PX,
+                             int32_t PY) {
+  float X = float(PX * 256 + 128), Y = float(PY * 256 + 128);
+  float A = E[0] * X, B = E[1] * Y;
+  float S = A + B;
+  S += E[2];
+  A = E[3] * X;
+  B = E[4] * Y;
+  float T = A + B;
+  T += E[5];
+  float R = 1.0f - (S + T);
+  return S > 0 && T > 0 && R > 0;
 }
 
 /// WARP's alpha-to-coverage dither, indexed by [(y >> 1) & 3][(x >> 1) & 3]
@@ -4185,11 +4530,28 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         // hand-derived against the *old*, buggy `projectVertex` Y
         // formula this same roadmap row's fix replaces.
         float SArea = edgeFn(Screen[0], Screen[1], Screen[2]);
-        if (SArea == 0.0f)
+        // (W4 slice 3) Direct3D conservative rasterization works on the
+        // 16.8 snapped vertices and, like stock WARP, keeps a degenerate
+        // triangle, which faces backward.
+        const bool Conservative =
+            D3DRaster && Pipeline.getDirect3DConservative() &&
+            Pipeline.getRasterState().Polygon == PolygonMode::Fill;
+        std::array<int32_t, 3> FixedX{}, FixedY{};
+        int64_t FixedDet = 0;
+        if (Conservative) {
+          for (unsigned K = 0; K != 3; ++K) {
+            FixedX[K] = int32_t(std::nearbyint(Screen[K][0] * 256.0f));
+            FixedY[K] = int32_t(std::nearbyint(Screen[K][1] * 256.0f));
+          }
+          FixedDet = conservativeDeterminant(FixedX, FixedY);
+        } else if (SArea == 0.0f) {
           continue;
-        bool IsCCW = SArea > 0.0f;
+        }
+        bool IsCCW = Conservative ? FixedDet < 0 : SArea > 0.0f;
         bool FrontFacing = (Pipeline.getRasterState().Front ==
                             FrontFace::CounterClockwise) == IsCCW;
+        if (Conservative && FixedDet == 0)
+          FrontFacing = false;
         CullMode Cull = Pipeline.getRasterState().Cull;
         if (Cull == CullMode::FrontAndBack ||
             (Cull == CullMode::Front && FrontFacing) ||
@@ -4276,6 +4638,76 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           continue;
         }
 
+        ScreenTriangle ST;
+        if (Conservative) {
+          ST.Conservative = true;
+          ST.ConstantAttributes = FixedDet == 0 || SArea == 0.0f;
+          const ViewportState &VP = *Primitive->Viewport;
+          ConservativeClip Clip{
+              std::max<int32_t>(
+                  std::max<int32_t>(0, Primitive->Scissor->X),
+                  int32_t(std::floor(std::min(VP.X, VP.X + VP.Width)))),
+              std::max<int32_t>(
+                  std::max<int32_t>(0, Primitive->Scissor->Y),
+                  int32_t(std::floor(std::min(VP.Y, VP.Y + VP.Height)))),
+              std::min<int32_t>(
+                  std::min<int32_t>(
+                      ExtentWidth,
+                      Primitive->Scissor->X +
+                          static_cast<int32_t>(Primitive->Scissor->Width)),
+                  int32_t(std::ceil(std::max(VP.X, VP.X + VP.Width)))),
+              std::min<int32_t>(
+                  std::min<int32_t>(
+                      ExtentHeight,
+                      Primitive->Scissor->Y +
+                          static_cast<int32_t>(Primitive->Scissor->Height)),
+                  int32_t(std::ceil(std::max(VP.Y, VP.Y + VP.Height))))};
+          // A pixel is covered when any sample's conservative triangle
+          // covers it.
+          std::map<int32_t, std::array<int32_t, 2>> Rows;
+          for (uint32_t S = 0; S != RasterSampleCount; ++S) {
+            const auto &Pos = SampleGrid[0][S];
+            int32_t OffsetX = int32_t(std::nearbyint((Pos[0] - 0.5f) * 256));
+            int32_t OffsetY = int32_t(std::nearbyint((Pos[1] - 0.5f) * 256));
+            ConservativeCoverage One = conservativeSampleCoverage(
+                FixedX, FixedY, Clip, RasterSampleCount > 1, OffsetX, OffsetY);
+            for (size_t R = 0; R != One.Rows.size(); ++R) {
+              auto Span = One.Rows[R];
+              if (Span[0] >= Span[1])
+                continue;
+              auto [It, New] = Rows.try_emplace(One.Top + int32_t(R), Span);
+              if (!New)
+                It->second = {std::min(It->second[0], Span[0]),
+                              std::max(It->second[1], Span[1])};
+            }
+          }
+          ConservativeClip Band = conservativeTileBand(
+              FixedX, FixedY, int32_t(ExtentWidth), int32_t(ExtentHeight));
+          ConservativeClip &B = ST.CoverBounds;
+          B = {INT32_MAX, INT32_MAX, INT32_MIN, INT32_MIN};
+          bool Any = false;
+          for (auto &[Row, Span] : Rows) {
+            if (Row < Band.Top || Row >= Band.Bottom)
+              continue;
+            int32_t L = std::max(Span[0], Band.Left);
+            int32_t R = std::min(Span[1], Band.Right);
+            if (L >= R)
+              continue;
+            if (!Any)
+              ST.Cover.Top = Row;
+            while (ST.Cover.Top + int32_t(ST.Cover.Rows.size()) < Row)
+              ST.Cover.Rows.push_back({0, 0});
+            ST.Cover.Rows.push_back({L, R});
+            B = {std::min(B.Left, L), std::min(B.Top, Row),
+                 std::max(B.Right, R), std::max(B.Bottom, Row + 1)};
+            Any = true;
+          }
+          if (!Any)
+            continue;
+          ST.HasInner = FixedDet != 0 &&
+                        conservativeInner(FixedX, FixedY, ST.InnerPlanes);
+        }
+
         if (SArea < 0.0f) {
           std::swap(Screen[1], Screen[2]);
           std::swap(InvW[1], InvW[2]);
@@ -4288,7 +4720,6 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           VaryingBits->append(Poly[K]->Varyings.begin(),
                               Poly[K]->Varyings.end());
 
-        ScreenTriangle ST;
         ST.Pos = Screen;
         ST.InvW = InvW;
         ST.Depth = Depth;
@@ -4430,6 +4861,12 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           std::max(Tri.ScissorMinY, static_cast<int32_t>(std::floor(BBMinYf)));
       int32_t BBMaxY =
           std::min(Tri.ScissorMaxY, static_cast<int32_t>(std::ceil(BBMaxYf)));
+      if (Tri.Conservative) {
+        BBMinX = std::max(MinX, Tri.CoverBounds.Left);
+        BBMaxX = std::min(MaxX, Tri.CoverBounds.Right);
+        BBMinY = std::max(MinY, Tri.CoverBounds.Top);
+        BBMaxY = std::min(MaxY, Tri.CoverBounds.Bottom);
+      }
       if (BBMinX >= BBMaxX || BBMinY >= BBMaxY)
         continue;
       int32_t TX0 = (BBMinX - MinX) / TileSize;
@@ -4544,6 +4981,10 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         float B0 = edgeFn(Tri.Pos[1], Tri.Pos[2], P) / Area;
         float B1 = edgeFn(Tri.Pos[2], Tri.Pos[0], P) / Area;
         float B2 = edgeFn(Tri.Pos[0], Tri.Pos[1], P) / Area;
+        if (Tri.ConstantAttributes) {
+          B0 = 1.0f;
+          B1 = B2 = 0.0f;
+        }
         float Depth = B0 * Tri.Depth[0] + B1 * Tri.Depth[1] +
                       B2 * Tri.Depth[2] + Tri.DepthBiasOffset;
         return std::clamp(Depth, Tri.DepthClampLo, Tri.DepthClampHi);
@@ -4567,6 +5008,12 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                                  static_cast<int32_t>(std::floor(BBMinYf)));
         int32_t QMaxY = std::min(std::min(TileMaxY, Tri.ScissorMaxY),
                                  static_cast<int32_t>(std::ceil(BBMaxYf)));
+        if (Tri.Conservative) {
+          QMinX = std::max(TileMinX, Tri.CoverBounds.Left);
+          QMaxX = std::min(TileMaxX, Tri.CoverBounds.Right);
+          QMinY = std::max(TileMinY, Tri.CoverBounds.Top);
+          QMaxY = std::min(TileMaxY, Tri.CoverBounds.Bottom);
+        }
         if (QMinX >= QMaxX || QMinY >= QMaxY)
           continue;
         // Align the 2x2 quad grid globally so adjacent tiles/primitives
@@ -4642,7 +5089,10 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                 // offsets" above); with one sample this is exactly the
                 // pixel-center test the single-sample path always used.
                 uint32_t FineSamples = 0;
-                if (InBounds) {
+                if (Tri.Conservative) {
+                  if (Tri.covers(FinePX, FinePY))
+                    FineSamples = (1u << RasterSampleCount) - 1;
+                } else if (InBounds) {
                   for (uint32_t S = 0; S != RasterSampleCount; ++S) {
                     const std::array<float, 2> &Offset =
                         samplePosition(S, FinePX, FinePY);
@@ -4745,6 +5195,10 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               Quad.Bary0[Lane] = edgeFn(Tri.Pos[1], Tri.Pos[2], Center) / Area;
               Quad.Bary1[Lane] = edgeFn(Tri.Pos[2], Tri.Pos[0], Center) / Area;
               Quad.Bary2[Lane] = edgeFn(Tri.Pos[0], Tri.Pos[1], Center) / Area;
+              if (Tri.ConstantAttributes) {
+                Quad.Bary0[Lane] = 1.0f;
+                Quad.Bary1[Lane] = Quad.Bary2[Lane] = 0.0f;
+              }
               // (roadmap F5) `RectangularSmooth`'s antialiasing coverage:
               // the pixel-center perpendicular distance from the line's
               // centerline (interpolated the same way `Depth` is), turned
@@ -4808,6 +5262,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               // (roadmap H7d) `depthClampEnable`'s single choke point:
               // clamps the *interpolated* per-fragment depth, not any
               // per-vertex value -- see `projectVertex`'s comment.
+              float UnclampedDepth = Depth;
               if (Pipeline.getRasterState().DepthClampEnable)
                 Depth = std::clamp(Depth, Tri.DepthClampLo, Tri.DepthClampHi);
               // (roadmap L378(a)) `gl_FragCoord`'s quad-filling helper
@@ -4846,7 +5301,9 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               }
               Inv.Position[Lane][0] = PosX;
               Inv.Position[Lane][1] = PosY;
-              Inv.Position[Lane][2] = Depth;
+              // Stock WARP hands a conservative triangle's shader its
+              // extrapolated, unclamped depth; only the test clamps it.
+              Inv.Position[Lane][2] = Tri.Conservative ? UnclampedDepth : Depth;
               Inv.Position[Lane][3] = D3DRaster ? 1.0f / InvW : InvW;
               Inv.PrimitiveID[Lane] = Tri.PrimitiveID;
               Inv.SampleIndex[Lane] = 0;
@@ -4967,6 +5424,11 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             }
             Inv.LiveMask = 0xF;
             Inv.SideEffectMask = Quad.Coverage;
+            if (Tri.HasInner)
+              for (unsigned Lane = 0; Lane != 4; ++Lane)
+                if (conservativeInnerCovers(Tri.InnerPlanes, Quad.PixelX[Lane],
+                                            Quad.PixelY[Lane]))
+                  Inv.InnerCoverageMask |= 1u << Lane;
             if (Quad.Coverage == 0)
               continue;
             if (D3DRaster && Draw.Stats && Pipeline.hasFragmentStage() &&
@@ -5241,6 +5703,10 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                 CentroidB1 = edgeFn(Tri.Pos[2], Tri.Pos[0], P) / Area;
                 CentroidB2 = edgeFn(Tri.Pos[0], Tri.Pos[1], P) / Area;
               }
+            }
+            if (Tri.ConstantAttributes) {
+              SampleB0 = CentroidB0 = 1.0f;
+              SampleB1 = SampleB2 = CentroidB1 = CentroidB2 = 0.0f;
             }
             uint32_t Invocation = Q * 4 + Lane;
             size_t Idx = 0;
@@ -5623,12 +6089,12 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                   // shader legitimately executed at (and marked as executed
                   // via its own separate marker-image write) ended up with a
                   // stored depth the CTS's own reference never matched.
-                  if (Pipeline.getRasterState().DepthClampEnable) {
-                    const ScreenTriangle &ClampTri = ScreenTris[Quad.TriIdx];
-                    FragDepth = std::clamp(FragDepth, ClampTri.DepthClampLo,
-                                           ClampTri.DepthClampHi);
-                  }
                 }
+                const ScreenTriangle &ClampTri = ScreenTris[Quad.TriIdx];
+                if ((FSDepthOut || ClampTri.Conservative) &&
+                    Pipeline.getRasterState().DepthClampEnable)
+                  FragDepth = std::clamp(FragDepth, ClampTri.DepthClampLo,
+                                         ClampTri.DepthClampHi);
                 std::optional<uint8_t> RefOverride;
                 if (FSStencilRefOut)
                   RefOverride = static_cast<uint8_t>(FSOutput->readRaw(

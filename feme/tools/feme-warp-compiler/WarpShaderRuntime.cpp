@@ -1684,6 +1684,7 @@ struct GraphicsPipelineObject {
   std::uint32_t SampleCount = 1;
   bool CenterPattern = false;
   std::uint32_t ForcedSampleCount = 0;
+  bool Conservative = false;
   // Formats of targets 0 through TargetCount - 1; zero leaves a slot unbound.
   std::array<std::uint32_t, FeMeWarpMaxRenderTargets> TargetFormats{};
   std::uint32_t TargetCount = 0;
@@ -2295,7 +2296,7 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
       Desc->Raster.FrontCounterClockwise > 1 || Desc->Raster.Wireframe > 1 ||
       Desc->Raster.DepthClamp > 1 || Desc->Raster.LineMode > 2 ||
       !llvm::is_contained({1u, 2u, 4u, 8u, 16u}, Desc->Raster.SampleCount) ||
-      Desc->Raster.CenterPattern > 1 ||
+      Desc->Raster.CenterPattern > 1 || Desc->Raster.Conservative > 1 ||
       !llvm::is_contained({0u, 1u, 2u, 4u, 8u, 16u},
                           Desc->Raster.ForcedSampleCount) ||
       Desc->StripCut > 2 || Desc->ElementCount > FeMeWarpMaxInputElements ||
@@ -2499,6 +2500,7 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   Object->SampleCount = Desc->Raster.SampleCount;
   Object->CenterPattern = Desc->Raster.CenterPattern != 0;
   Object->ForcedSampleCount = Desc->Raster.ForcedSampleCount;
+  Object->Conservative = Desc->Raster.Conservative != 0;
   Object->TargetCount = TargetCount;
   if (auto Result = graphicsOutputMerger(*Object, *Desc))
     return Result;
@@ -2850,6 +2852,7 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   Graphics.setDirect3DMultisample(true);
   Graphics.setCenterSamplePattern(Object.CenterPattern);
   Graphics.setForcedSampleCount(Object.ForcedSampleCount);
+  Graphics.setDirect3DConservative(Object.Conservative);
   if (Object.Hull) {
     TessellationState Tessellation = Object.Tessellation;
     Tessellation.InputControlPointCount = Desc->Topology - 32;

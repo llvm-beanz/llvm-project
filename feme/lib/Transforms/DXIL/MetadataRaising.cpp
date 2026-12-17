@@ -409,6 +409,8 @@ void appendUnpackedFragmentInputs(const Module &M, feme::EntrySignature &Sig) {
          feme::SignatureSystemValue::SampleIndex);
   Append("dx.op.coverage.i32", "SV_Coverage",
          feme::SignatureSystemValue::Coverage);
+  Append("dx.op.innerCoverage.i32", "SV_InnerCoverage",
+         feme::SignatureSystemValue::InnerCoverage);
 }
 
 /// The geometry-stage counterpart: SV_PrimitiveID and SV_GSInstanceID are

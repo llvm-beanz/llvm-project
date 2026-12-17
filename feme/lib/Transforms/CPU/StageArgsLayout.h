@@ -108,7 +108,8 @@ enum FragmentInvocationField : unsigned {
   FragmentInvocationFieldPointCoord = 10,
   FragmentInvocationFieldLiveMask = 11,
   FragmentInvocationFieldSideEffectMask = 12,
-  FragmentInvocationFieldReserved = 13,
+  FragmentInvocationFieldInnerCoverageMask = 13,
+  FragmentInvocationFieldReserved = 14,
 };
 
 enum FragmentResultField : unsigned {
@@ -291,10 +292,10 @@ inline llvm::StructType *getFragmentInvocationType(llvm::LLVMContext &Ctx) {
   // `[Lane][2]` shape).
   llvm::Type *PointCoordTy =
       llvm::ArrayType::get(llvm::ArrayType::get(F32Ty, 2), 4);
-  return llvm::StructType::get(Ctx, {PositionTy, I32x4, I32x4, I32x4, I32x4,
-                                     I32x4, I32x4, I32x4, I32Ty,
-                                     SamplePositionTy, PointCoordTy, I32Ty,
-                                     I32Ty, llvm::ArrayType::get(I32Ty, 3)});
+  return llvm::StructType::get(
+      Ctx, {PositionTy, I32x4, I32x4, I32x4, I32x4, I32x4, I32x4, I32x4, I32Ty,
+            SamplePositionTy, PointCoordTy, I32Ty, I32Ty, I32Ty,
+            llvm::ArrayType::get(I32Ty, 2)});
 }
 
 inline llvm::StructType *getFragmentResultType(llvm::LLVMContext &Ctx) {

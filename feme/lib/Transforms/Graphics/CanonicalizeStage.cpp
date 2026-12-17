@@ -309,6 +309,9 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig,
   Changed |= forEachDXOpCall(F, 91, [&](CallInst &CI) { // Coverage
     return raiseSystemValueInput(CI, SignatureSystemValue::Coverage);
   });
+  Changed |= forEachDXOpCall(F, 92, [&](CallInst &CI) { // InnerCoverage
+    return raiseSystemValueInput(CI, SignatureSystemValue::InnerCoverage);
+  });
   // MetadataRaising appended an unpacked SV_ViewID input for the op.
   Changed |= forEachDXOpCall(F, 138, [&](CallInst &CI) { // ViewID
     return raiseSystemValueInput(CI, SignatureSystemValue::ViewIndex);

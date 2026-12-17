@@ -1218,10 +1218,14 @@ struct FemeFragmentInvocation {
   uint32_t LiveMask;
   /// Lanes allowed to perform side effects.
   uint32_t SideEffectMask;
+  /// Direct3D's `SV_InnerCoverage` under conservative rasterization: bit
+  /// `Lane` is set when that lane's pixel lies entirely inside its
+  /// primitive.
+  uint32_t InnerCoverageMask;
   /// ABI headroom for later fragment-stage invocation metadata. Was
-  /// `Reserved[4]` before roadmap H73 consumed one slot for
-  /// `RenderTargetArrayIndex` above.
-  uint32_t Reserved[3];
+  /// `Reserved[4]` before roadmap H73 and `InnerCoverageMask` each consumed
+  /// one slot.
+  uint32_t Reserved[2];
 };
 
 /// One fragment-stage quad's post-shader status. Color/depth/stencil/coverage
