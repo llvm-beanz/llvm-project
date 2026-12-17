@@ -1478,10 +1478,14 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     }
     // Mesh and amplification shaders. Like stock WARP, MSPrimitives counts
     // only the primitives that survive SV_CullPrimitive, and mesh shaders do
-    // not write a per-primitive shading rate.
-    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0073))
-      static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0073 *>(Args->pData)
-          ->MeshShaderTier = D3D12DDI_MESH_SHADER_TIER_1;
+    // not write a per-primitive shading rate. Sampler feedback tier 1.0, as
+    // stock WARP reports.
+    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0073)) {
+      auto *Options73 =
+          static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0073 *>(Args->pData);
+      Options73->MeshShaderTier = D3D12DDI_MESH_SHADER_TIER_1;
+      Options73->SamplerFeedbackTier = D3D12DDI_SAMPLER_FEEDBACK_TIER_1_0;
+    }
     if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0081))
       static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0081 *>(Args->pData)
           ->MeshShaderSupportsFullRangeRenderTargetArrayIndex = TRUE;

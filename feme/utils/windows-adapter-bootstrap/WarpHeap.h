@@ -56,6 +56,24 @@ inline constexpr UINT WarpCenterSamplePattern = 0xfffffffeu;
 bool warpTextureCopyFormatsCompatible(DXGI_FORMAT Source,
                                       DXGI_FORMAT Destination);
 
+/// The two opaque sampler feedback map formats.
+inline bool isWarpFeedbackFormat(DXGI_FORMAT Format) {
+  return Format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE ||
+         Format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE;
+}
+/// The legacy description keeps a feedback map's mip region in its otherwise
+/// unused sample quality: the width in the low and the height in the high
+/// half.
+inline UINT warpFeedbackQuality(UINT RegionW, UINT RegionH) {
+  return RegionW | RegionH << 16;
+}
+inline bool warpFeedbackRegion(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                               UINT &RegionW, UINT &RegionH) {
+  RegionW = Desc.SampleDesc.Quality & 0xffff;
+  RegionH = Desc.SampleDesc.Quality >> 16;
+  return isWarpFeedbackFormat(Desc.Format) && RegionW && RegionH;
+}
+
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 /// Stock's D3D12_FORMAT_SUPPORT2_TILED formats: 64KB-tiled and reserved
 /// textures accept exactly these.

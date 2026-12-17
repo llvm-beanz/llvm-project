@@ -275,9 +275,8 @@ struct OwnedOption {
   std::uint64_t Value;
 };
 const OwnedOption OwnedOptions[] = {
-    // Sampler feedback (W4 rows F1-F5) and mesh and amplification shader
-    // derivatives (W6, deferred from W4 row B10).
-    {"OPTIONS7.SamplerFeedbackTier", 0},
+    // Mesh and amplification shader derivatives (W6, deferred from W4 row
+    // B10).
     {"OPTIONS9.DerivativesInMeshAndAmplificationShadersSupported", 0},
     // DDI 0110 options FeMe answers as unsupported (OPTIONS_0091 and
     // _0093, W7; W6 for SM 6.7 writeable MSAA textures).
@@ -285,7 +284,8 @@ const OwnedOption OwnedOptions[] = {
     {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 0},
     {"OPTIONS14.WriteableMSAATexturesSupported", 0},
 };
-const FormatCaps OwnedFormats[] = {
+// Empty while every format answer matches stock.
+const std::vector<FormatCaps> OwnedFormats = {
 #include "GraphicsCapsOwnedFormats.inc"
 };
 
@@ -374,12 +374,13 @@ const DDICap DDICaps[] = {
      D3D_SHADER_MODEL_6_5},
     {"ROOT_SIGNATURE.HighestVersion", D3D_ROOT_SIGNATURE_VERSION_1_2,
      D3D_ROOT_SIGNATURE_VERSION_1_2},
-    // Mesh and amplification shaders (W4 E rows) match stock; sampler
-    // feedback (W4 F rows), enhanced barriers (W4 B rows) and work graphs
-    // (W4 G rows) do not yet.
+    // Mesh and amplification shaders (W4 E rows) and sampler feedback (W4 F
+    // rows) match stock; enhanced barriers (W4 B rows) and work graphs (W4 G
+    // rows) do not yet.
     {"OPTIONS7.MeshShaderTier", D3D12_MESH_SHADER_TIER_1,
      D3D12_MESH_SHADER_TIER_1},
-    {"OPTIONS7.SamplerFeedbackTier", D3D12_SAMPLER_FEEDBACK_TIER_1_0, 0},
+    {"OPTIONS7.SamplerFeedbackTier", D3D12_SAMPLER_FEEDBACK_TIER_1_0,
+     D3D12_SAMPLER_FEEDBACK_TIER_1_0},
     {"OPTIONS12.EnhancedBarriersSupported", 1, 0},
     {"OPTIONS21.WorkGraphsTier", D3D12_WORK_GRAPHS_TIER_1_0, 0},
     // OPTIONS_0090: castable formats (W4 row G7).

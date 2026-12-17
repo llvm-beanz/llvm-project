@@ -1430,7 +1430,9 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
   if (FAILED(StateResult))
     return StateResult;
   UINT Samples = Args->SampleDesc.Count;
-  if (!Args->Width || !Samples || (Samples == 1 && Args->SampleDesc.Quality))
+  if (!Args->Width || !Samples ||
+      (Samples == 1 && Args->SampleDesc.Quality &&
+       !isWarpFeedbackFormat(Args->Format)))
     return E_INVALIDARG;
   if (Samples > 1) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
@@ -1450,6 +1452,36 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
 #endif
   }
   ResourceGeometry Result;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (isWarpFeedbackFormat(Args->Format)) {
+    // Stock stores one 32-bit mask per mip region of the top level, tightly
+    // packed, and every mip subresource names that one grid. Like stock,
+    // allocation info sizes row-major descriptions, which the runtime refuses
+    // to create.
+    UINT RegionW = 0, RegionH = 0;
+    if (!warpFeedbackRegion(*Args, RegionW, RegionH) || Reserved ||
+        Args->ResourceType != D3D12DDI_RT_TEXTURE2D ||
+        (Args->Layout != D3D12DDI_TL_UNDEFINED &&
+         Args->Layout != D3D12DDI_TL_ROW_MAJOR) ||
+        Samples != 1 || !Args->Height || !Args->DepthOrArraySize ||
+        !Args->MipLevels || Args->Width > 16384 || Args->Height > 16384 ||
+        Args->DepthOrArraySize > 2048 || Args->MipLevels > Result.Mips.size() ||
+        (Args->Flags & (D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET |
+                        D3D12DDI_RESOURCE_FLAG_0003_DEPTH_STENCIL)))
+      return E_INVALIDARG;
+    UINT64 Row = ((Args->Width + RegionW - 1) / RegionW) * 4;
+    UINT64 Slice = Row * ((Args->Height + RegionH - 1) / RegionH);
+    Result.MipCount = Args->MipLevels;
+    for (UINT Mip = 0; Mip < Args->MipLevels; ++Mip)
+      Result.Mips[Mip] = {0, Row, Slice, 4};
+    Result.ByteSize = Slice * Args->DepthOrArraySize;
+    Size =
+        (Result.ByteSize + BufferAlignment - 1) & ~UINT64(BufferAlignment - 1);
+    if (Geometry)
+      *Geometry = std::move(Result);
+    return S_OK;
+  }
+#endif
   if (Args->ResourceType == D3D12DDI_RT_BUFFER) {
     if (Args->Layout != D3D12DDI_TL_ROW_MAJOR || Args->pRowMajorLayout)
       return E_NOTIMPL;
@@ -1641,7 +1673,7 @@ UINT64 smallTextureSize(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
                         const ResourceGeometry &Geometry) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   if (Desc.ResourceType == D3D12DDI_RT_TEXTURE2D && !Desc.pRowMajorLayout &&
-      !isTiledLayout(Desc.Layout) &&
+      !isTiledLayout(Desc.Layout) && !isWarpFeedbackFormat(Desc.Format) &&
       planeStorageFormat(Desc.Format, 0) == DXGI_FORMAT_UNKNOWN &&
       Geometry.Mips.front().SlicePitch <= BufferAlignment)
     return (Geometry.ByteSize + SmallTextureAlignment - 1) &
@@ -1869,7 +1901,10 @@ HRESULT allocateHeap(HeapState *State,
   PrivateInfo.MipLevels = 1;
   PrivateInfo.SampleDesc.Count = 1;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  if (Resource && Resource->ResourceType != D3D12DDI_RT_BUFFER) {
+  // Feedback maps are opaque, unshareable storage, which the KMD sees as a
+  // buffer.
+  if (Resource && Resource->ResourceType != D3D12DDI_RT_BUFFER &&
+      !isWarpFeedbackFormat(Resource->Format)) {
     PrivateInfo.ResourceDimension =
         static_cast<D3D10DDIRESOURCE_TYPE>(Resource->ResourceType);
     PrivateInfo.Format = Resource->Format;
@@ -1912,7 +1947,8 @@ HRESULT allocateHeap(HeapState *State,
   // Tiled storage is fully described by the resource and its layout bits.
   const bool LayoutStorage = Resource && needsSharedTextureLayout(*Resource)
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-                             && !isTiledTexture(*Resource)
+                             && !isTiledTexture(*Resource) &&
+                             !isWarpFeedbackFormat(Resource->Format)
 #endif
       ;
   if (LayoutStorage) {
@@ -4084,14 +4120,19 @@ HRESULT getWarpBufferAddress(WarpDeviceState *Owner, UINT64 Address,
 }
 
 // Translate a 0109 resource description to the legacy one the resource code
-// keeps. Castable formats, sampler feedback and creation at a chosen virtual
-// address are not implemented, and no cap advertises them.
+// keeps. Castable formats and creation at a chosen virtual address are not
+// implemented, and no cap advertises them. Sampler feedback maps keep their
+// mip region in the sample quality; the runtime has validated it.
 HRESULT legacyResource(const D3D12DDIARG_CREATERESOURCE_0109 &Args,
                        D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
-  if (Args.NumCastableFormats || Args.SamplerFeedbackMipRegion.Width ||
-      Args.SamplerFeedbackMipRegion.Height ||
-      Args.SamplerFeedbackMipRegion.Depth || Args.CreateAtVirtualAddress)
+  if (Args.NumCastableFormats || Args.CreateAtVirtualAddress)
     return E_NOTIMPL;
+  const auto &Region = Args.SamplerFeedbackMipRegion;
+  bool Feedback = isWarpFeedbackFormat(Args.Format);
+  if (Feedback != (Region.Width || Region.Height || Region.Depth) ||
+      (Feedback && (!Region.Width || !Region.Height || Region.Width > 0xffff ||
+                    Region.Height > 0xffff)))
+    return E_INVALIDARG;
   Desc = {Args.ReuseBufferGPUVA,
           Args.ResourceType,
           Args.Width,
@@ -4104,6 +4145,8 @@ HRESULT legacyResource(const D3D12DDIARG_CREATERESOURCE_0109 &Args,
           Args.Flags,
           UnknownResourceState,
           Args.pRowMajorLayout};
+  if (Feedback)
+    Desc.SampleDesc.Quality = warpFeedbackQuality(Region.Width, Region.Height);
   switch (Args.InitialBarrierLayout) {
   case D3D12DDI_BARRIER_LAYOUT_COMMON:
   case D3D12DDI_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON:
