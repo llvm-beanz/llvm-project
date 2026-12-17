@@ -1723,8 +1723,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_pipeline_sm60-int64-double_entries WideCS)
     set(graphics_pipeline_sm64-dot_entries HalfDotCS)
     set(graphics_pipeline_sm65-wave-match_entries WaveCS)
-    set(graphics_pipeline_sm65-refusals_entries RayQueryCS BaryVS FeedbackPS
-      RayLIB)
+    set(graphics_pipeline_sm65-refusals_entries RayQueryCS RayLIB)
     foreach(sm_mode IN LISTS graphics_shader_model_modes)
       set(graphics_pipeline_${sm_mode}_source GraphicsShaderModel.hlsl)
       set(graphics_pipeline_${sm_mode}_model 6_5)
@@ -1776,7 +1775,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     endforeach()
     # The feedback modes check group F of the W4 acceptance list.
     set(graphics_feedback_modes feedback-caps feedback-resources
-      feedback-resolve feedback-clear)
+      feedback-write feedback-resolve feedback-clear)
     set(graphics_feedback_shaders LevelCS GradCS GradClampCS ArrayLevelCS
       ArrayGradCS LevelVS QuadVS ImplicitPS ClampPS BiasPS ArrayPS)
     set(graphics_pipeline_feedback-write_entries ${graphics_feedback_shaders})

@@ -278,6 +278,8 @@ StringRef feme::cpu::getImageCallName(ImageCallKind Kind) {
     return "feme.cpu.image.querysamples.i32";
   case ImageCallKind::QuerySamplePattern:
     return "feme.cpu.image.querysamplepattern.i32";
+  case ImageCallKind::WriteFeedback:
+    return "feme.cpu.image.writefeedback";
   case ImageCallKind::IsMapped:
     return "feme.cpu.image.is_mapped.i1";
   case ImageCallKind::GatherCmp2D:
@@ -1116,6 +1118,14 @@ Function *feme::cpu::getOrInsertImageCall(Module &M, ImageCallKind Kind) {
     // `QuerySamples` above -- see `ImageCallKind::IsMapped`'s own doc.
     FTy = FunctionType::get(I1Ty, {PtrTy, I32Ty, I32Ty}, /*isVarArg=*/false);
     break;
+  case ImageCallKind::WriteFeedback:
+    // See `ImageCallKind::WriteFeedback`'s own doc.
+    FTy = FunctionType::get(Type::getVoidTy(M.getContext()),
+                            {PtrTy, I32Ty, PtrTy, I32Ty, I32Ty, I32Ty, I32Ty,
+                             F32Ty, F32Ty, F32Ty, I32Ty, F32Ty, F32Ty, F32Ty,
+                             F32Ty, F32Ty, F32Ty, I1Ty},
+                            /*isVarArg=*/false);
+    break;
   case ImageCallKind::GatherCmp2D:
     // (image_heap, image_heap_count, sampler_heap, sampler_heap_count,
     //  image_index, sampler_index, u, v, dref, offset_x, offset_y, mask)
@@ -1531,6 +1541,8 @@ Function *feme::cpu::getOrInsertImageCall(Module &M, ImageCallKind Kind) {
         Kind == ImageCallKind::AtomicUMin2DArrayMS ||
         Kind == ImageCallKind::AtomicExchange2DArrayMS ||
         Kind == ImageCallKind::AtomicCompareExchange2DArrayMS;
+    // A feedback write ORs into the map.
+    IsAtomic |= Kind == ImageCallKind::WriteFeedback;
     F->setMemoryEffects(
         IsAtomic ? MemoryEffects::argMemOnly(ModRefInfo::ModRef)
                  : MemoryEffects::argMemOnly(IsStore ? ModRefInfo::Mod
@@ -2568,6 +2580,19 @@ CallInst *feme::cpu::createQuerySamplePattern(IRBuilderBase &Builder,
   Function *F = getOrInsertImageCall(*M, ImageCallKind::QuerySamplePattern);
   return Builder.CreateCall(F, {Env.ImageHeap, Env.ImageHeapCount, ImageIndex},
                             Name);
+}
+
+CallInst *feme::cpu::createWriteFeedback(
+    IRBuilderBase &Builder, const ImageCallEnv &Env, Value *MapIndex,
+    Value *SamplerIndex, Value *TextureIndex, Value *U, Value *V, Value *Slice,
+    Value *Flags, Value *Lod, Value *Bias, Value *DUdX, Value *DUdY,
+    Value *DVdX, Value *DVdY, Value *Mask) {
+  Module *M = Builder.GetInsertBlock()->getModule();
+  Function *F = getOrInsertImageCall(*M, ImageCallKind::WriteFeedback);
+  return Builder.CreateCall(F, {Env.ImageHeap, Env.ImageHeapCount,
+                                Env.SamplerHeap, Env.SamplerHeapCount, MapIndex,
+                                SamplerIndex, TextureIndex, U, V, Slice, Flags,
+                                Lod, Bias, DUdX, DUdY, DVdX, DVdY, Mask});
 }
 
 CallInst *feme::cpu::createIsMapped(IRBuilderBase &Builder,
@@ -3670,7 +3695,8 @@ std::optional<MatchedImageCall> feme::cpu::matchImageCall(const CallInst &CI) {
       ImageCallKind::Sample2DArrayI32, ImageCallKind::Sample3DI32,
       ImageCallKind::SampleCubeI32, ImageCallKind::SampleCubeArrayI32,
       ImageCallKind::GatherCubeArray, ImageCallKind::GatherCubeArrayI32,
-      ImageCallKind::GatherCmpCubeArray, ImageCallKind::QuerySamplePattern};
+      ImageCallKind::GatherCmpCubeArray, ImageCallKind::QuerySamplePattern,
+      ImageCallKind::WriteFeedback};
 
   ImageCallKind Kind;
   bool Found = false;
@@ -4551,6 +4577,20 @@ std::optional<MatchedImageCall> feme::cpu::matchImageCall(const CallInst &CI) {
     Result.Env.ImageHeap = CI.getArgOperand(0);
     Result.Env.ImageHeapCount = CI.getArgOperand(1);
     Result.ImageIndex = CI.getArgOperand(2);
+    break;
+  case ImageCallKind::WriteFeedback:
+    if (CI.arg_size() != 18)
+      return std::nullopt;
+    Result.Env.ImageHeap = CI.getArgOperand(0);
+    Result.Env.ImageHeapCount = CI.getArgOperand(1);
+    Result.Env.SamplerHeap = CI.getArgOperand(2);
+    Result.Env.SamplerHeapCount = CI.getArgOperand(3);
+    Result.ImageIndex = CI.getArgOperand(4);
+    Result.SamplerIndex = CI.getArgOperand(5);
+    Result.U = CI.getArgOperand(7);
+    Result.V = CI.getArgOperand(8);
+    Result.AtomicValue = CI.getArgOperand(7);
+    Result.Mask = CI.getArgOperand(17);
     break;
   case ImageCallKind::GatherCmp2D:
     if (CI.arg_size() != 12)

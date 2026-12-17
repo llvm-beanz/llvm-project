@@ -607,21 +607,17 @@ std::int32_t feme::warp::compileDXILProgram(
         << "FeMe WARP DXIL compiler: program/metadata stage mismatch\n";
     return InvalidArgument;
   }
-  // Sampler feedback, inline ray tracing and ray-tracing operations belong to
-  // later milestones. Refuse them before they reach the CPU target so that
-  // pipeline creation fails cleanly.
+  // Inline ray tracing and ray-tracing operations belong to later milestones.
+  // Refuse them before they reach the CPU target so that pipeline creation
+  // fails cleanly.
   for (const llvm::Function &F : Module->getLLVMModule()) {
     llvm::StringRef Name = F.getName();
     if (!Name.consume_front("dx.op."))
       continue;
-    constexpr llvm::StringLiteral Refused[] = {"writeSamplerFeedback",
-                                               "allocateRayQuery",
-                                               "rayQuery_",
-                                               "traceRay",
-                                               "reportHit",
-                                               "callShader",
-                                               "acceptHitAndEndSearch",
-                                               "ignoreHit"};
+    constexpr llvm::StringLiteral Refused[] = {
+        "allocateRayQuery", "rayQuery_",  "traceRay",
+        "reportHit",        "callShader", "acceptHitAndEndSearch",
+        "ignoreHit"};
     if (llvm::any_of(Refused, [&](llvm::StringRef Prefix) {
           return Name.starts_with(Prefix);
         })) {

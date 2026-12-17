@@ -1176,8 +1176,8 @@ unsigned inferTypedBufferWidth(const CallInst &HandleCI, bool IsTexture) {
 }
 
 /// Builds the `target("dx.")` handle type for \p Binding, or returns nullptr
-/// for resource kinds this pass doesn't yet reconstruct (feedback textures,
-/// and the norm/packed typed buffer/texture
+/// for resource kinds this pass doesn't yet reconstruct (the norm/packed
+/// typed buffer/texture
 /// element formats -- see `getElementLLVMType`). \p VectorWidth is the typed
 /// buffer/texture element vector width recovered by `inferTypedBufferWidth`
 /// (legacy `!dx.resources` metadata records a texture's component *type* the
@@ -1235,6 +1235,13 @@ TargetExtType *buildHandleType(LLVMContext &Ctx, const ResourceBinding &Binding,
   case dxil::ResourceKind::CBuffer:
     return TargetExtType::get(
         Ctx, "dx.CBuffer", {getOpaqueSizedType(Ctx, Binding.StrideOrSize, 0)});
+  case dxil::ResourceKind::FeedbackTexture2D:
+  case dxil::ResourceKind::FeedbackTexture2DArray:
+    if (!IsUAV || Binding.FeedbackType > 1)
+      return nullptr;
+    return TargetExtType::get(
+        Ctx, "dx.FeedbackTexture", {},
+        {Binding.FeedbackType, static_cast<unsigned>(Binding.Kind)});
   default:
     return nullptr;
   }
@@ -2160,6 +2167,83 @@ bool raiseGetDimensions(CallInst &CI) {
   return true;
 }
 
+/// Raises a `dx.op.writeSamplerFeedback{,Bias,Level,Grad}` call (opcodes
+/// 174-177) into `feme.dx.resource.writefeedback`, which ResourceLowering
+/// lowers to `feme.cpu.image.writefeedback`. Its operands are the feedback,
+/// texture and sampler handles, then U, V, the array slice, flags (bit 0
+/// arrayed, bit 1 explicit level, bit 2 implicit derivatives), the level,
+/// the bias and dU/dx, dU/dy, dV/dx, dV/dy. The clamp operand is dropped:
+/// stock WARP ignores it.
+bool raiseWriteSamplerFeedback(CallInst &CI, unsigned Opcode) {
+  unsigned ExpectedArgs = Opcode == 177 ? 15 : Opcode == 175 ? 10 : 9;
+  if (CI.arg_size() != ExpectedArgs)
+    return false;
+  Value *Feedback = lookThroughCastHandle(CI.getArgOperand(1));
+  auto *FeedbackTy =
+      Feedback ? dyn_cast<dxil::FeedbackTextureExtType>(Feedback->getType())
+               : nullptr;
+  Value *Texture = lookThroughCastHandle(CI.getArgOperand(2));
+  auto *TextureTy =
+      Texture ? dyn_cast<dxil::TextureExtType>(Texture->getType()) : nullptr;
+  Value *Sampler = lookThroughCastHandle(CI.getArgOperand(3));
+  if (!FeedbackTy || !TextureTy || !Sampler ||
+      !isa<dxil::SamplerExtType>(Sampler->getType()))
+    return false;
+  bool IsArray =
+      FeedbackTy->getDimension() == dxil::ResourceKind::FeedbackTexture2DArray;
+  if (TextureTy->getDimension() != (IsArray ? dxil::ResourceKind::Texture2DArray
+                                            : dxil::ResourceKind::Texture2D))
+    return false;
+
+  IRBuilder<> Builder(&CI);
+  Value *Zero = ConstantFP::get(Builder.getFloatTy(), 0.0);
+  auto Operand = [&](unsigned I) -> Value * {
+    Value *V = CI.getArgOperand(I);
+    return isa<UndefValue>(V) ? Zero : V;
+  };
+  unsigned Flags = IsArray ? 1 : 0;
+  Value *Lod = Zero, *Bias = Zero;
+  std::array<Value *, 4> Derivatives = {Zero, Zero, Zero, Zero};
+  switch (Opcode) {
+  case 174:
+    Flags |= 4;
+    break;
+  case 175:
+    Flags |= 4;
+    Bias = Operand(8);
+    break;
+  case 176:
+    Flags |= 2;
+    Lod = Operand(8);
+    break;
+  case 177:
+    Derivatives = {Operand(8), Operand(11), Operand(9), Operand(12)};
+    break;
+  }
+  Value *Slice = IsArray ? Operand(6) : Zero;
+  SmallVector<Value *, 13> Args = {Feedback,
+                                   Texture,
+                                   Sampler,
+                                   Operand(4),
+                                   Operand(5),
+                                   Slice,
+                                   Builder.getInt32(Flags),
+                                   Lod,
+                                   Bias};
+  Args.append(Derivatives.begin(), Derivatives.end());
+  SmallVector<Type *, 13> Types;
+  for (Value *Arg : Args)
+    Types.push_back(Arg->getType());
+  std::string Name = "feme.dx.resource.writefeedback.";
+  raw_string_ostream(Name) << *Feedback->getType() << "."
+                           << *Texture->getType();
+  FunctionCallee WriteFn = CI.getModule()->getOrInsertFunction(
+      Name, FunctionType::get(Builder.getVoidTy(), Types, false));
+  Builder.CreateCall(WriteFn, Args);
+  CI.eraseFromParent();
+  return true;
+}
+
 /// Raises a `dx.op.texture2DMSGetSamplePosition` (opcode 75) call: the
 /// standard Direct3D position of sample \p S for the resource's sample count,
 /// read through `getdimensions.samples`, or (0, 0) for an index past the
@@ -2809,6 +2893,10 @@ bool raiseResourceOps(Module &M) {
   Changed |= forEachDXOpCall(79, [](CallInst &CI) { // AtomicCompareExchange
     return raiseAtomicCompareExchange(CI);
   });
+  for (unsigned Opcode = 174; Opcode <= 177; ++Opcode) // WriteSamplerFeedback*
+    Changed |= forEachDXOpCall(Opcode, [Opcode](CallInst &CI) {
+      return raiseWriteSamplerFeedback(CI, Opcode);
+    });
 
   for (Function &F : llvm::make_early_inc_range(M.functions())) {
     if (F.getIntrinsicID() != Intrinsic::dx_resource_casthandle)

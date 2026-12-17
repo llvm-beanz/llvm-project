@@ -46,6 +46,9 @@ void applyExtProps(const MDNode *Props, ResourceBinding &Binding) {
     case llvm::dxil::ExtPropTags::StructuredBufferStride:
       Binding.StrideOrSize = static_cast<uint32_t>(*Value);
       break;
+    case llvm::dxil::ExtPropTags::SamplerFeedbackKind:
+      Binding.FeedbackType = static_cast<uint32_t>(*Value);
+      break;
     default:
       break;
     }

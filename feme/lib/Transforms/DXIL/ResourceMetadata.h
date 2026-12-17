@@ -52,6 +52,9 @@ struct ResourceBinding {
   uint32_t SampleCount = 0;
   /// Valid only for sampler-class bindings.
   llvm::dxil::SamplerType SamplerMode = llvm::dxil::SamplerType::Default;
+  /// A feedback texture's `SamplerFeedbackType` (0 MinMip, 1 MipRegionUsed),
+  /// from its `SamplerFeedbackKind` extended property.
+  uint32_t FeedbackType = 0;
   bool IsROV = false;
 };
 

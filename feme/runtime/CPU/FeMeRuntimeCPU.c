@@ -7548,6 +7548,260 @@ __attribute__((always_inline)) int32_t femeCpuImageQuerySamplePatternI32(
   return Img.Data && (Img.Flags & 256u) ? 1 : 0; // FEME_IMAGE_CENTER_SAMPLES.
 }
 
+// An accurate log2 for the sampler-feedback LOD, whose quantization to 1/256
+// must agree with stock WARP's.
+__attribute__((always_inline)) static float femeRTFeedbackLog2(float X) {
+  if (!(X > 0.0f))
+    return X == 0.0f ? -__builtin_inff() : __builtin_nanf("");
+  if (X == __builtin_inff())
+    return X;
+  uint32_t Bits;
+  __builtin_memcpy(&Bits, &X, sizeof(Bits));
+  int32_t Exp = (int32_t)(Bits >> 23) - 127;
+  if (Exp == -127)
+    return -126.0f - 23.0f;
+  uint32_t MantissaBits = (Bits & 0x007FFFFFu) | (127u << 23);
+  float M;
+  __builtin_memcpy(&M, &MantissaBits, sizeof(M));
+  if (M > 1.41421356f) {
+    M *= 0.5f;
+    ++Exp;
+  }
+  double S = ((double)M - 1.0) / ((double)M + 1.0);
+  double S2 = S * S;
+  double Series =
+      S * (1.0 + S2 * (1.0 / 3 + S2 * (1.0 / 5 + S2 * (1.0 / 7 + S2 / 9))));
+  return (float)((double)Exp + Series * 2.8853900817779268);
+}
+
+// Applies a D3D address mode (`FemeRTSamplerDescriptor::AddressU` encoding)
+// to integer texel coordinate \p C of an axis of \p Size texels. A border
+// tap that falls outside the axis sets \p Outside.
+__attribute__((always_inline)) static int32_t
+femeRTFeedbackAddress(int32_t C, int32_t Size, uint32_t Mode, _Bool *Outside) {
+  switch (Mode) {
+  case 0: { // Wrap.
+    int32_t R = C % Size;
+    return R < 0 ? R + Size : R;
+  }
+  case 1: { // Mirror.
+    int32_t Period = 2 * Size;
+    int32_t R = C % Period;
+    if (R < 0)
+      R += Period;
+    return R < Size ? R : Period - 1 - R;
+  }
+  case 4: // Mirror once.
+    if (C < 0)
+      C = -C - 1;
+    break;
+  case 3: // Border.
+    if (C < 0 || C >= Size)
+      *Outside = 1;
+    break;
+  default:
+    break;
+  }
+  return C < 0 ? 0 : C >= Size ? Size - 1 : C;
+}
+
+__attribute__((always_inline)) static float femeRTFeedbackScale(float X) {
+  if (X != X)
+    return 0.0f;
+  return X < -8388608.0f ? -8388608.0f : X > 8388608.0f ? 8388608.0f : X;
+}
+
+// Marks the feedback-map regions one point or bilinear sample at (U, V)
+// touches with \p Bit.
+__attribute__((always_inline)) static void
+femeRTFeedbackSample(const FemeRTImageDescriptor *Map,
+                     const FemeRTSamplerDescriptor *Samp, float U, float V,
+                     uint32_t Layer, _Bool IsArray, _Bool Linear,
+                     uint32_t Bit) {
+  int32_t Width = (int32_t)Map->Width, Height = (int32_t)Map->Height;
+  int32_t X[2], Y[2];
+  uint32_t Taps = Linear ? 2 : 1;
+  if (Linear) {
+    // The low tap is the floor of the 16.8 fixed-point coordinate less half
+    // a region.
+    X[0] = (int32_t)__builtin_floorf(
+        __builtin_rintf(femeRTFeedbackScale(U * (float)Width - 0.5f) * 256.0f) /
+        256.0f);
+    Y[0] = (int32_t)__builtin_floorf(
+        __builtin_rintf(femeRTFeedbackScale(V * (float)Height - 0.5f) *
+                        256.0f) /
+        256.0f);
+    X[1] = X[0] + 1;
+    Y[1] = Y[0] + 1;
+  } else {
+    X[0] = (int32_t)__builtin_floorf(femeRTFeedbackScale(U * (float)Width));
+    Y[0] = (int32_t)__builtin_floorf(femeRTFeedbackScale(V * (float)Height));
+  }
+  for (uint32_t J = 0; J != Taps; ++J) {
+    for (uint32_t I = 0; I != Taps; ++I) {
+      _Bool Outside = 0;
+      int32_t TX = femeRTFeedbackAddress(X[I], Width, Samp->AddressU, &Outside);
+      int32_t TY =
+          femeRTFeedbackAddress(Y[J], Height, Samp->AddressV, &Outside);
+      if (Outside)
+        continue;
+      int32_t *Word = IsArray
+                          ? femeRTAtomicTexelAddress2DArray(Map, TX, TY, Layer)
+                          : femeRTAtomicTexelAddress2D(Map, TX, TY);
+      if (Word)
+        __atomic_fetch_or((uint32_t *)Word, Bit, __ATOMIC_RELAXED);
+    }
+  }
+}
+
+// `feme.cpu.image.writefeedback`: WriteSamplerFeedback{,Bias,Level,Grad}
+// (DXIL 174-177) into the R32_UINT feedback map `MapIndex` paired with
+// texture `TextureIndex`. Each region a sample of the texture would read
+// gets the bit of each mip it would read ORed in; the decode resolve turns
+// these words into MinMip or MipRegionUsed data. Matches stock WARP:
+//  * the LOD is the explicit level, or log2 of the longest texel-space
+//    derivative (the anisotropic minor length when the sampler filters
+//    anisotropically), plus the sampler and shader biases, clamped to the
+//    sampler's LOD range and then the view's ResourceMinLODClamp; the
+//    shader's own clamp operand is ignored;
+//  * a linear mip filter marks both levels around the LOD, even on an
+//    integer LOD, and a point mip filter the nearest;
+//  * taps are placed in the feedback map's region grid, not the texture's
+//    texel grid, including the anisotropic tap spacing.
+// `Flags` bit 0 selects an array map and bit 1 an explicit-level write.
+void femeCpuImageWriteFeedback(const FemeRTImageDescriptor *ImageHeap,
+                               uint32_t ImageHeapCount,
+                               const FemeRTSamplerDescriptor *SamplerHeap,
+                               uint32_t SamplerHeapCount, uint32_t MapIndex,
+                               uint32_t SamplerIndex, uint32_t TextureIndex,
+                               float U, float V, float Slice, uint32_t Flags,
+                               float Lod, float Bias, float DUdX, float DUdY,
+                               float DVdX, float DVdY,
+                               _Bool Mask) asm("feme.cpu.image.writefeedback");
+
+__attribute__((always_inline)) void femeCpuImageWriteFeedback(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t MapIndex, uint32_t SamplerIndex, uint32_t TextureIndex, float U,
+    float V, float Slice, uint32_t Flags, float Lod, float Bias, float DUdX,
+    float DUdY, float DVdX, float DVdY, _Bool Mask) {
+  if (!Mask)
+    return;
+  FemeRTImageDescriptor Map =
+      femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, MapIndex);
+  FemeRTImageDescriptor Tex =
+      femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, TextureIndex);
+  if (!Map.Data || !Tex.Data || !Map.Width || !Map.Height)
+    return;
+  FemeRTSamplerDescriptor Samp =
+      femeRTLoadSamplerDescriptor(SamplerHeap, SamplerHeapCount, SamplerIndex);
+  _Bool IsArray = (Flags & 1u) != 0;
+  _Bool IsLevel = (Flags & 2u) != 0;
+  _Bool Aniso =
+      !IsLevel && (Samp.Flags & 2u); // FEME_SAMPLER_ANISOTROPY_ENABLE.
+
+  float Ratio = 1.0f, LineX = 0.0f, LineY = 0.0f;
+  float L;
+  if (IsLevel) {
+    L = Lod + Samp.LodBias;
+  } else {
+    float AX = DUdX * (float)Tex.Width, AY = DVdX * (float)Tex.Height;
+    float BX = DUdY * (float)Tex.Width, BY = DVdY * (float)Tex.Height;
+    float SqX = AX * AX + AY * AY, SqY = BX * BX + BY * BY;
+    if (Aniso) {
+      float Det = __builtin_fabsf(AX * BY - AY * BX);
+      _Bool XMajor = SqX > SqY;
+      float Major = __builtin_sqrtf(XMajor ? SqX : SqY);
+      LineX = (XMajor ? AX : BX) / Major;
+      LineY = (XMajor ? AY : BY) / Major;
+      Ratio = Major * Major / Det;
+      float MaxAniso = Samp.MaxAnisotropy;
+      float MaxLength;
+      if (Ratio > MaxAniso) {
+        Ratio = MaxAniso;
+        MaxLength = Major / Ratio;
+      } else {
+        MaxLength = Det / Major;
+      }
+      if (MaxLength < 1.0f) {
+        Ratio = Ratio * MaxLength;
+        if (!(Ratio > 1.0f))
+          Ratio = 1.0f;
+        MaxLength = 1.0f;
+      }
+      if (Ratio != Ratio)
+        Ratio = 1.0f;
+      if (LineX != LineX || LineY != LineY)
+        LineX = LineY = 0.0f;
+      L = femeRTFeedbackLog2(MaxLength) + Samp.LodBias;
+    } else {
+      float Longest = SqX > SqY ? SqX : SqY;
+      L = 0.5f * femeRTFeedbackLog2(Longest) + Samp.LodBias;
+    }
+    L += Bias;
+  }
+  if (L != L)
+    L = 0.0f;
+  if (L < Samp.MinLod)
+    L = Samp.MinLod;
+  if (L > Samp.MaxLod)
+    L = Samp.MaxLod;
+  float ViewMinLod = (float)(Tex.Flags >> 16) * (1.0f / 256.0f);
+  if (L < ViewMinLod)
+    L = ViewMinLod;
+
+  uint32_t LastMip = Tex.MipLevels ? Tex.MipLevels - 1 : 0;
+  uint32_t Mips[2];
+  uint32_t MipCount;
+  if (Samp.MipFilter) {
+    float Fixed = __builtin_rintf(femeRTFeedbackScale(L) * 256.0f);
+    uint32_t Low = Fixed > 0.0f ? (uint32_t)Fixed >> 8 : 0;
+    Mips[0] = Low < LastMip ? Low : LastMip;
+    Mips[1] = Mips[0] + 1 < LastMip ? Mips[0] + 1 : LastMip;
+    MipCount = 2;
+  } else {
+    float Fixed = __builtin_rintf(femeRTFeedbackScale(L + 0.5f) * 256.0f);
+    uint32_t Level = Fixed > 0.0f ? (uint32_t)Fixed >> 8 : 0;
+    Mips[0] = Level < LastMip ? Level : LastMip;
+    MipCount = 1;
+  }
+  _Bool Linear = L > 0.0f ? Samp.MinFilter != 0 : Samp.MagFilter != 0;
+
+  uint32_t Layer = 0;
+  if (IsArray) {
+    float R = __builtin_rintf(femeRTFeedbackScale(Slice));
+    uint32_t Last = Map.ArrayLayers ? Map.ArrayLayers - 1 : 0;
+    Layer = R < 0.0f ? 0 : (uint32_t)R > Last ? Last : (uint32_t)R;
+  }
+
+  // Anisotropic taps step along the major axis in units of the feedback
+  // map's regions.
+  float StepU = LineX / (float)Map.Width, StepV = LineY / (float)Map.Height;
+  for (uint32_t M = 0; M != MipCount; ++M) {
+    uint32_t Bit = 1u << Mips[M];
+    if (!Aniso || Ratio <= 1.0f) {
+      femeRTFeedbackSample(&Map, &Samp, U, V, Layer, IsArray, Linear, Bit);
+    } else if (Ratio <= 2.0f) {
+      float Offset = (Ratio - 1.0f) * 0.5f;
+      femeRTFeedbackSample(&Map, &Samp, U - Offset * StepU, V - Offset * StepV,
+                           Layer, IsArray, Linear, Bit);
+      femeRTFeedbackSample(&Map, &Samp, U + Offset * StepU, V + Offset * StepV,
+                           Layer, IsArray, Linear, Bit);
+    } else {
+      uint32_t Taps = (uint32_t)Samp.MaxAnisotropy;
+      if (Taps < 1)
+        Taps = 1;
+      if (Taps > 16)
+        Taps = 16;
+      float Step = Ratio / (float)(Taps + 1);
+      float Offset = -0.5f * Ratio + Step;
+      for (uint32_t T = 0; T != Taps; ++T, Offset += Step)
+        femeRTFeedbackSample(&Map, &Samp, U + Offset * StepU,
+                             V + Offset * StepV, Layer, IsArray, Linear, Bit);
+    }
+  }
+}
+
 // `feme.cpu.image.is_mapped.i1` (roadmap ENV6(b)(1)): whether `ImageIndex`
 // names a real, bound descriptor rather than an out-of-range index or an
 // unwritten/zero-initialized heap slot -- structurally identical to

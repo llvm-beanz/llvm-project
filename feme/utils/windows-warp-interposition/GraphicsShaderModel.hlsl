@@ -203,8 +203,9 @@ void denormBody() {
 }
 
 //===----------------------------------------------------------------------===//
-// sm65-refusals: DXR, inline ray tracing and sampler feedback, which stock
-// WARP accepts and FeMe refuses until W4 slice 6 and W5.
+// sm65-refusals: DXR and inline ray tracing, which stock WARP accepts and
+// FeMe refuses until W5. Sampler feedback is accepted since W4 slice 6
+// (graphics-pipeline-feedback-write).
 //===----------------------------------------------------------------------===//
 
 RaytracingAccelerationStructure Scene : register(t0);
@@ -215,15 +216,6 @@ RaytracingAccelerationStructure Scene : register(t0);
   Query.TraceRayInline(Scene, RAY_FLAG_NONE, 0xff, Ray);
   Query.Proceed();
   Out.Store(0, Query.CommittedStatus());
-}
-
-FeedbackTexture2D<SAMPLER_FEEDBACK_MIN_MIP> Feedback : register(u1);
-Texture2D<float4> FeedbackSource : register(t1);
-SamplerState FeedbackSampler : register(s0);
-
-void FeedbackPS(float4 P : SV_Position) {
-  Feedback.WriteSamplerFeedback(FeedbackSource, FeedbackSampler,
-                                float2(0.5, 0.5));
 }
 
 #else

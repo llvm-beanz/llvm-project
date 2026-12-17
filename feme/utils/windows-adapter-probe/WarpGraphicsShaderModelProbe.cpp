@@ -12,8 +12,8 @@
 // denorm modes, 64-bit integers and doubles, dot4add and dot2add, WaveMatch
 // and WaveMultiPrefix. The shaders in GraphicsShaderModel.hlsl write their
 // results to a raw buffer and the expected values come from an analytic
-// model. The refusal mode checks that FeMe refuses DXR, inline ray tracing and
-// sampler feedback cleanly, which stock accepts.
+// model. The refusal mode checks that FeMe refuses DXR and inline ray tracing
+// cleanly, which stock accepts.
 //
 //===----------------------------------------------------------------------===//
 
@@ -856,43 +856,6 @@ HRESULT rayQueryRefusal(Context &Ctx) {
       Ctx.Device->CreateComputePipelineState(&Desc, IID_PPV_ARGS(&Pipeline)));
 }
 
-HRESULT feedbackRefusal(Context &Ctx) {
-  D3D12_DESCRIPTOR_RANGE Ranges[2] = {
-      {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 1, 0, 0},
-      {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 0, 0}};
-  D3D12_ROOT_PARAMETER Params[2]{};
-  for (UINT K = 0; K < 2; ++K) {
-    Params[K].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-    Params[K].DescriptorTable = {1, &Ranges[K]};
-  }
-  D3D12_STATIC_SAMPLER_DESC Sampler{};
-  Sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
-  Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
-      D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-  Sampler.MaxLOD = D3D12_FLOAT32_MAX;
-  Sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-  D3D12_ROOT_SIGNATURE_DESC RootDesc{2, Params, 1, &Sampler};
-  ComPtr<ID3D12RootSignature> Root;
-  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc{};
-  HRESULT Result = Ctx.root(RootDesc, Root);
-  if (SUCCEEDED(Result))
-    Result = Ctx.shader(L"BaryVS", Desc.VS);
-  if (SUCCEEDED(Result))
-    Result = Ctx.shader(L"FeedbackPS", Desc.PS);
-  if (FAILED(Result))
-    return Result;
-  Desc.pRootSignature = Root.Get();
-  Desc.SampleMask = UINT_MAX;
-  Desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-  Desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-  Desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-  Desc.SampleDesc.Count = 1;
-  ComPtr<ID3D12PipelineState> Pipeline;
-  return refusal(
-      Ctx, "sampler feedback",
-      Ctx.Device->CreateGraphicsPipelineState(&Desc, IID_PPV_ARGS(&Pipeline)));
-}
-
 HRESULT libraryRefusal(Context &Ctx) {
   ComPtr<ID3D12Device5> Device5;
   HRESULT Result = check("ID3D12Device5",
@@ -919,8 +882,7 @@ HRESULT libraryRefusal(Context &Ctx) {
 
 HRESULT exerciseRefusals(Context &Ctx) {
   HRESULT Result = S_OK;
-  for (HRESULT Case :
-       {rayQueryRefusal(Ctx), feedbackRefusal(Ctx), libraryRefusal(Ctx)})
+  for (HRESULT Case : {rayQueryRefusal(Ctx), libraryRefusal(Ctx)})
     if (FAILED(Case))
       Result = E_FAIL;
   return Result;

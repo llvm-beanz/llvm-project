@@ -961,6 +961,40 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
     Intrinsic::ID ID = getIntrinsicID(CI);
     if (Function *Callee = CI->getCalledFunction();
         Callee &&
+        Callee->getName().starts_with("feme.dx.resource.writefeedback.")) {
+      auto *Map = dyn_cast<CallInst>(CI->getArgOperand(0));
+      auto *Image = dyn_cast<CallInst>(CI->getArgOperand(1));
+      auto Sampler = classifySamplerHandle(CI->getArgOperand(2));
+      if (!Map ||
+          getIntrinsicID(Map) != Intrinsic::dx_resource_handlefromheap ||
+          !Image ||
+          getIntrinsicID(Image) != Intrinsic::dx_resource_handlefromheap ||
+          !Sampler)
+        continue;
+      IRBuilder<> Builder(CI);
+      unsigned Flags = cast<ConstantInt>(CI->getArgOperand(6))->getZExtValue();
+      Value *U = CI->getArgOperand(3);
+      Value *V = CI->getArgOperand(4);
+      SampleDerivatives D{CI->getArgOperand(9), CI->getArgOperand(10),
+                          CI->getArgOperand(11), CI->getArgOperand(12)};
+      if (Flags & 4)
+        D = getOrSynthesizeSample2DDerivatives(Builder, F, U, V);
+      createWriteFeedback(Builder, Env, Map->getArgOperand(0),
+                          (*Sampler)->getArgOperand(0), Image->getArgOperand(0),
+                          U, V, CI->getArgOperand(5),
+                          Builder.getInt32(Flags & 3), CI->getArgOperand(7),
+                          CI->getArgOperand(8), D.DUdX, D.DUdY, D.DVdX, D.DVdY,
+                          Builder.getTrue());
+      CI->eraseFromParent();
+      SampleHandles.insert(Map);
+      SampleHandles.insert(Image);
+      SampleHandles.insert(*Sampler);
+      UsesSamplerHeap = true;
+      Changed = true;
+      continue;
+    }
+    if (Function *Callee = CI->getCalledFunction();
+        Callee &&
         Callee->getName().starts_with("feme.dx.resource.samplepattern.")) {
       auto *Image = dyn_cast<CallInst>(CI->getArgOperand(0));
       if (!Image ||
@@ -1668,6 +1702,20 @@ bool hasImageAccesses(const Function &F) {
     if (!CI)
       continue;
     Intrinsic::ID ID = getIntrinsicID(CI);
+    if (const Function *Callee = CI->getCalledFunction();
+        Callee &&
+        Callee->getName().starts_with("feme.dx.resource.writefeedback.")) {
+      auto IsHeapHandle = [](const Value *V) {
+        const auto *Handle = dyn_cast<CallInst>(V);
+        return Handle &&
+               getIntrinsicID(Handle) == Intrinsic::dx_resource_handlefromheap;
+      };
+      if (IsHeapHandle(CI->getArgOperand(0)) &&
+          IsHeapHandle(CI->getArgOperand(1)) &&
+          classifySamplerHandle(const_cast<Value *>(CI->getArgOperand(2))))
+        return true;
+      continue;
+    }
     if (isSupportedDXILImageAtomic(*CI) || isSupportedDXILGetDimensions(*CI) ||
         isSupportedDXILLoad(*CI) || isSupportedDXILStore(*CI) ||
         isSupportedDXILSampleLevel(*CI) || isSupportedDXILSample(*CI))

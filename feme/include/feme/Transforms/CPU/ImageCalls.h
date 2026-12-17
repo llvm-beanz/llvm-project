@@ -1163,6 +1163,14 @@ enum class ImageCallKind : uint8_t {
   /// pattern, `FEME_IMAGE_CENTER_SAMPLES`), else 0. Same operand list as
   /// `QuerySamples`.
   QuerySamplePattern,
+  /// `feme.cpu.image.writefeedback`: a D3D12 WriteSamplerFeedback* write
+  /// (image_heap, image_heap_count, sampler_heap, sampler_heap_count,
+  /// map_index, sampler_index, texture_index, u, v, slice, flags, lod,
+  /// bias, dudx, dudy, dvdx, dvdy, mask) -> void. `flags` bit 0 selects an
+  /// arrayed map and bit 1 an explicit-level write. The call ORs mip bits
+  /// into the feedback map, so it is matched as an atomic (`AtomicValue`
+  /// is the `u` operand).
+  WriteFeedback,
 };
 
 /// The image/sampler heap operands every `feme.cpu.image.*` call carries.
@@ -2323,6 +2331,16 @@ llvm::CallInst *createQuerySamplePattern(llvm::IRBuilderBase &Builder,
                                          const ImageCallEnv &Env,
                                          llvm::Value *ImageIndex,
                                          const llvm::Twine &Name = "");
+
+/// Builds a `feme.cpu.image.writefeedback` call: see
+/// `ImageCallKind::WriteFeedback`'s own doc.
+llvm::CallInst *
+createWriteFeedback(llvm::IRBuilderBase &Builder, const ImageCallEnv &Env,
+                    llvm::Value *MapIndex, llvm::Value *SamplerIndex,
+                    llvm::Value *TextureIndex, llvm::Value *U, llvm::Value *V,
+                    llvm::Value *Slice, llvm::Value *Flags, llvm::Value *Lod,
+                    llvm::Value *Bias, llvm::Value *DUdX, llvm::Value *DUdY,
+                    llvm::Value *DVdX, llvm::Value *DVdY, llvm::Value *Mask);
 
 llvm::CallInst *createQuerySamples(llvm::IRBuilderBase &Builder,
                                    const ImageCallEnv &Env,

@@ -1987,6 +1987,9 @@ struct DescriptorSlot {
   UINT64 CounterOffset = 0;
   UINT Shader4ComponentMapping = FeMeWarpDefaultComponentMapping;
   bool Image = false;
+  // A sampler feedback map's paired UAV, which binds only to feedback texture
+  // shader resources.
+  bool Feedback = false;
   // Render-target and depth-stencil views: the selected subresource's texel
   // extent.
   UINT TargetWidth = 0;
@@ -2024,8 +2027,13 @@ struct DescriptorHeap {
 bool imageKindMatches(UINT Kind, const DescriptorSlot &Slot) {
   UINT Dimension = Slot.Namespace == 2 ? Slot.UAVImageView.ResourceDimension
                                        : Slot.ImageView.ResourceDimension;
+  if (Slot.Feedback != (Kind == 17 || Kind == 18))
+    return false;
   // The DDI erases singleton arrayness, but not a view's layer/cube count.
   switch (Kind) {
+  case 17:
+  case 18:
+    return Kind == 18 || Slot.UAVImageView.Tex2D.ArraySize == 1;
   case 1:
   case 6:
     return Dimension == D3D12DDI_RD_TEXTURE1D &&
@@ -2439,6 +2447,7 @@ void APIENTRY createFeedbackUAV(D3D12DDI_HDEVICE Device,
   }
   DescriptorSlot Value;
   Value.Image = true;
+  Value.Feedback = true;
   Value.UAVImageView = View;
   Value.Namespace = 2;
   DescriptorAccess Access;
@@ -7742,11 +7751,13 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
     }
     if (Valid && Binding.TableDescriptor && Class == 1)
       Valid = imageKindMatches(Binding.ImageKind, *Slot) &&
-              Binding.ComponentType != 0 &&
-              Binding.ComponentType == feme::probe::warpFormatComponentType(
-                                           Slot->Namespace == 2
-                                               ? Slot->UAVImageView.Format
-                                               : Slot->ImageView.Format);
+              (Slot->Feedback ? Binding.ComponentType == 0
+                              : Binding.ComponentType != 0 &&
+                                    Binding.ComponentType ==
+                                        feme::probe::warpFormatComponentType(
+                                            Slot->Namespace == 2
+                                                ? Slot->UAVImageView.Format
+                                                : Slot->ImageView.Format));
     if (Valid && Binding.TableDescriptor && Class == 2)
       Valid = Binding.SamplerMode <= 1 &&
               Binding.SamplerMode ==

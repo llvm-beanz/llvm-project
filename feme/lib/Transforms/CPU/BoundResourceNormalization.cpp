@@ -56,7 +56,15 @@ namespace {
 /// canonicalizes a bound handle belongs to; needed
 /// here only to reject a conflicting re-declaration of the same binding,
 /// never surfaced beyond that.
-enum class Family { Typed, Raw, Constant, Image, MultisampleImage, Sampler };
+enum class Family {
+  Typed,
+  Raw,
+  Constant,
+  Image,
+  MultisampleImage,
+  Feedback,
+  Sampler
+};
 
 BoundResourceClass resourceClass(Family Kind) {
   switch (Kind) {
@@ -66,6 +74,7 @@ BoundResourceClass resourceClass(Family Kind) {
     return BoundResourceClass::Buffer;
   case Family::Image:
   case Family::MultisampleImage:
+  case Family::Feedback:
     return BoundResourceClass::Image;
   case Family::Sampler:
     return BoundResourceClass::Sampler;
@@ -128,6 +137,12 @@ std::optional<Family> classifyFamily(const CallInst &Handle) {
       HandleTy->getNumIntParameters() == 4 && HandleTy->getIntParameter(0) <= 1)
     return isa<dxil::TextureExtType>(HandleTy) ? Family::Image
                                                : Family::MultisampleImage;
+  // A feedback texture's first integer parameter is its feedback type: it is
+  // always a UAV.
+  if (isa<dxil::FeedbackTextureExtType>(HandleTy) &&
+      HandleTy->getNumTypeParameters() == 0 &&
+      HandleTy->getNumIntParameters() == 2 && HandleTy->getIntParameter(0) <= 1)
+    return Family::Feedback;
   if (isa<dxil::SamplerExtType>(HandleTy) &&
       HandleTy->getNumTypeParameters() == 0 &&
       HandleTy->getNumIntParameters() == 1 && HandleTy->getIntParameter(0) <= 1)
@@ -175,8 +190,9 @@ void collectBoundHandles(Module &M, SmallVectorImpl<BoundHandle> &Handles,
                    *Kind == Family::Constant ? BoundResourceNamespace::CBV
                    : *Kind == Family::Sampler
                        ? BoundResourceNamespace::Unspecified
-                   : Ty->getIntParameter(0) ? BoundResourceNamespace::UAV
-                                            : BoundResourceNamespace::SRV};
+                   : *Kind == Family::Feedback || Ty->getIntParameter(0)
+                       ? BoundResourceNamespace::UAV
+                       : BoundResourceNamespace::SRV};
       uint32_t RangeSize = static_cast<uint32_t>(RangeSizeC->getZExtValue());
       bool Unbounded = hasRuntimeBoundResourceIndexing(M) &&
                        (RangeSize == 0 || RangeSize == UINT32_MAX);
