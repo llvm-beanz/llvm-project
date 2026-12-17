@@ -5660,7 +5660,7 @@ flag, sample pattern and forced sample count. Tests:
   half-up, as stock does, and sRGB averages in linear space. `CopyResource`
   between MS resources is also covered; `CopyTextureRegion` of MS
   subresources is not checked yet. Sampler-feedback ENCODE and DECODE are
-  W4.
+  W4 ([W4 sampler feedback](#w4-sampler-feedback)).
 - **Forced sample count and lines (A6).** UAV-only rendering with
   `ForcedSampleCount` 2, 4 and 8, and 16 at feature level 11_1. Coverage
   follows the forced pattern and the shader runs once per covered pixel.
@@ -6473,7 +6473,8 @@ W5/W6.
   error it passes back cleanly is E_OUTOFMEMORY, so `pfnCreateShader`
   reports E_OUTOFMEMORY for a refused feature and the device stays healthy.
   Stock accepts all five; they are owned deviations until slices 5 and 6
-  and W5.
+  and W5. Slices 5 and 6 removed the mesh, amplification and
+  sampler-feedback refusals; RayQuery and DXR stay refused until W5.
 - **Inactive-lane division.** Descriptor validation scalarizes resource
   loads per lane, and lanes outside the entry mask read 0. A vector
   integer divide or remainder on such a value faulted with
@@ -6496,7 +6497,7 @@ stock:
 | `sm60-int64-double` | WideCS | 19 int64 and double results |
 | `sm64-dot` | HalfDotCS | Both packed dot4add ops and dot2add over four threads |
 | `sm65-wave-match` | WaveCS | Match masks, every MultiPrefix op and the bit count over divergent partitions |
-| `sm65-refusals` | MeshMS, PayloadMS, AmpAS, RayQueryCS, FeedbackPS, RayLIB | Stock creates each PSO; FeMe refuses with a failure HRESULT and a healthy device |
+| `sm65-refusals` | RayQueryCS, RayLIB | Stock creates each PSO; FeMe refuses with a failure HRESULT and a healthy device. The mesh and sampler-feedback cases were removed when slices 5 and 6 implemented them |
 
 The SM 6.5 corpus aliases `graphics-pipeline-{corpus,bindings,topologies,cached-pso}-sm65`
 recompile the existing graphics corpora at `*_6_5`. The native suite also
@@ -6905,9 +6906,143 @@ public-exports and reference forwarding).
 
 Remaining work: derivatives in mesh and amplification shaders (W6).
 
+### W4 sampler feedback
+
+W4 slice 6 closes group F of the
+[W4 finite acceptance list](#w4-finite-acceptance-list-from-stock-warp).
+FeMe now reports `SamplerFeedbackTier` 1.0 (100), the value stock
+reports, and the support bits stock reports for
+SAMPLER_FEEDBACK_MIN_MIP_OPAQUE (189) and MIP_REGION_USED_OPAQUE (190):
+Support1 0x1020, Support2 0x8000, one plane, and one quality level at one
+sample and none at 2 or 4. The owned deviations for the tier and both
+formats in `WarpGraphicsCorpusProbe.cpp` and
+`GraphicsCapsOwnedFormats.inc` are gone. `WarpGraphicsFeedbackProbe.cpp`
+embeds the reports measured from stock; its six modes run as
+`os-routed-warp-compiler-{owned,reference}-graphics-feedback-*` twins,
+and each owned report must equal stock's byte for byte. The stock source
+only guided where to look.
+
+**Design.**
+
+- **Maps (F2).** `CreateCommittedResource2` and `CreatePlacedResource1`
+  accept the 0109 descriptor's `SamplerFeedbackMipRegion` on the two
+  feedback formats. The 0109 translation keeps the region in the legacy
+  descriptor's sample quality, and refuses a region on any other format
+  or a feedback format without one. The runtime validates the region:
+  stock accepts power-of-two widths and heights from 4 up to half the
+  texture, with depth 0 or 1. Allocation info and creation refuse what
+  stock refuses (no UAV flag, render target, row-major, 64KB swizzle,
+  MSAA, 1D, 3D and reserved maps). A map stores one 32-bit word per mip
+  region of the top level, tightly packed by row and then slice, and every
+  mip subresource names that one grid. The allocation size is that
+  storage rounded to 64 KiB, as on stock. The footprints the runtime
+  reports come from the texture description, as on stock, and do not
+  describe the storage. The KMD sees a map as an unshareable buffer.
+- **UAVs.** `CreateSamplerFeedbackUnorderedAccessView` (0109 device table)
+  writes an R32_UINT image descriptor over the region grid, records the
+  paired texture, and marks the slot as feedback. The descriptor kinds
+  are 17 (FeedbackTexture2D) and 18 (FeedbackTexture2DArray) with
+  component type 0; the shim's binding validation requires a feedback
+  slot for those kinds, and kind 17 requires one slice. Descriptor copies
+  are ordinary heap copies.
+- **Write ops (F3).** DXIL raising reads the feedback type from the
+  resource's extended properties, builds `dx.FeedbackTexture` handles for
+  legacy `createHandle`, and raises ops 174-177 to
+  `feme.dx.resource.writefeedback` with flags for arrays, explicit levels
+  and implicit derivatives. Bound-resource normalization puts feedback
+  handles in the UAV namespace. Resource lowering synthesizes pixel-shader
+  derivatives for the implicit forms and calls the CPU runtime's
+  `femeCpuImageWriteFeedback`, which ORs the mip bits into the map's words
+  atomically. Slice 2's compiler refusal is gone. The rules, all measured
+  on stock:
+  - the LOD is the explicit level, or log2 of the longest texel-space
+    derivative (the anisotropic minor length when the sampler is
+    anisotropic), plus the sampler and shader biases, clamped to the
+    sampler's LOD range and then the view's `ResourceMinLODClamp`. The
+    shader's clamp operand is ignored;
+  - a linear mip filter marks both levels around the LOD, even at an
+    integer LOD; a point mip filter marks the nearest level. The view's
+    `MostDetailedMip` adds no offset;
+  - taps are placed in the map's region grid, not the texture's texel
+    grid. A linear filter marks the 2x2 regions around the 16.8
+    fixed-point coordinate less half a region, and anisotropic taps step
+    along the major axis in units of regions. Address modes wrap, mirror
+    and clamp in the grid, and border taps mark nothing;
+  - writes are the same in compute, vertex and pixel shaders.
+- **Resolves (F4).** `ResolveSubresourceRegion` with
+  DECODE_SAMPLER_FEEDBACK and ENCODE_SAMPLER_FEEDBACK requires R8_UINT
+  and runs one transcode per subresource of the decoded resource. MinMip
+  decodes to a single-mip R8_UINT texture per slice, or to a buffer for a
+  single-slice map. Each byte is the lowest set bit of the region's word,
+  or 0xff for an empty word, and encoding writes `1 << (b & 31)`, or 0 for
+  0xff. MipRegionUsed decodes to a mip chain. A decoded texel is 0xff
+  when any region it covers has that mip's bit, scaled between the region
+  grid and the decoded mip, and encoding sets or clears that bit.
+  Rectangles and destination offsets apply as on stock. Stock walks past a
+  row without bounds; FeMe matches inside the storage and clips at its
+  end. Tiled decoded storage returns E_NOTIMPL at record time, because it
+  is not implemented.
+- **Clears and copies.** `ClearUnorderedAccessViewUint` on a feedback UAV
+  empties the whole map, whatever the value or rectangles, as stock does;
+  the float clear shares that path. `CopyResource` and `CopyTextureRegion` between maps copy
+  only the first 16 bytes of each map row, as stock does.
+- **Tiled resources.** A map paired with a reserved texture records
+  writes whatever the texture's tile mappings are, including unmapped
+  tiles and packed mips, as on stock. Reserved maps are refused like
+  stock. Placed maps store stock's byte layout, which the probe reads
+  back through an aliasing buffer.
+- **Memory admission.** No new storage escapes W2's contract: map storage
+  goes through the admitted resource path, resolve, clear and copy
+  commands through the charged command-node allocator ("FeMe WARP command
+  node admission failed"), and feedback writes and transcodes allocate
+  nothing at execution time. Shaders with feedback writes use the
+  existing pipeline admission.
+
+**Tests.** The six modes are:
+- `caps`: the tier, format support, format info and quality levels;
+- `resources`: creation, allocation info, footprints and refusals for
+  regions, sizes, arrays, mip counts, placed maps and invalid
+  descriptions;
+- `write`: 52 cases of the four ops for both map types in CS, VS and PS,
+  covering explicit and implicit LODs, biases, gradients, clamps,
+  anisotropy, address modes, sampler and view LOD clamps, arrays and a
+  40x24 map whose regions do not divide the texture;
+- `resolve`: encode and decode round trips of valid and out-of-range
+  MinMip bytes, and decode and encode of both types by subresource,
+  slice, rectangle and destination offset;
+- `clear`: clears, `CopyResource` and `CopyTextureRegion`;
+- `tiled`: reserved paired textures and placed-map layouts.
+
+The probe places its MipRegionUsed results at 512-byte-aligned offsets
+and binds each map pair before clearing it, so both twins record the same
+commands. The native lit test
+`feme/test/Transforms/DXIL/dxil-raise-write-sampler-feedback.ll` covers
+raising of all four ops.
+
+**Deliberate breaks** (each failed as expected and was reverted):
+
+- reporting `SamplerFeedbackTier` 0.9 failed `feedback-caps` (90 against
+  stock's 100);
+- decoding MinMip to the lowest set bit plus one failed `feedback-resolve`;
+- dropping the half-level rounding of a point mip filter's LOD in the
+  runtime failed `feedback-write`.
+
+Results: `check-feme` 4643 passed, 0 failed (the new raise test is
+the one added); the native warp-compiler lit suite 25/25; the package
+filter `admission|quota|dispatch|graphics|caps|reserved|64kb|mesh|feedback`
+217/217, including the 12 `graphics-feedback` twins. The full package lit
+passes 11271 tests; the only failures are the three known shim-link
+failures (private-ordinal, public-exports and reference forwarding) and
+the two known stride-2048 record-counter timeouts.
+
+Remaining work: tiled decoded storage for resolves (E_NOTIMPL, untested
+against stock). The probe does not check MinMip decodes to buffers, float
+clears, wrap in a grid that is not a power of two, or array views with a
+nonzero `FirstArraySlice`.
+
 ### W4 finite acceptance list (from stock WARP)
 
-**W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. Slice 2 ([W4 shader model 6.5](#w4-shader-model-65)) closes group B except the deferred B4, B9 and B10. Slice 3 ([W4 raster features](#w4-raster-features)) closes group C. Slice 4 ([W4 tiled resources](#w4-tiled-resources)) closes group D and A4. Slice 5 ([W4 mesh and amplification shaders](#w4-mesh-and-amplification-shaders)) closes group E except E7, which stock does not support. This
+**W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. Slice 2 ([W4 shader model 6.5](#w4-shader-model-65)) closes group B except the deferred B4, B9 and B10. Slice 3 ([W4 raster features](#w4-raster-features)) closes group C. Slice 4 ([W4 tiled resources](#w4-tiled-resources)) closes group D and A4. Slice 5 ([W4 mesh and amplification shaders](#w4-mesh-and-amplification-shaders)) closes group E except E7, which stock does not support. Slice 6 ([W4 sampler feedback](#w4-sampler-feedback)) closes group F. This
 list bounds W4 by what stock WARP reports and executes for the feature
 level 12_2 advanced graphics and resource features, under the rule that
 FeMe matches stock WARP behavior. Citations are file:line in
@@ -7107,7 +7242,7 @@ the runtime and stock.
 | B3 | SM 6.2: native 16-bit ops, `Native16BitOps` (Adapter.cpp:3280, 3311), and minimum precision 10 and 16 bit (3270) | Covered (slice 2). `-graphics-pipeline-sm62-native16`, `-sm62-min-precision` and `-sm62-denorm`. FeMe reports `Native16BitShaderOpsSupported` 1 and `MinPrecisionSupport` 3 like stock, computing minimum precision at 32 bits |
 | B4 | SM 6.3: DXR library targets only | Deferred: W5 (DXR). Stock creates lib_6_3 ray-generation libraries; the runtime refuses them on FeMe, which reports RaytracingTier 0 (`-graphics-pipeline-sm65-refusals`). At SM 6.3 only DXR state objects consume library targets |
 | B5 | SM 6.4: `Dot2AddHalf`, `Dot4AddI8Packed` and `Dot4AddU8Packed` (ops 162-164, ShaderInstructions.cpp:5559-5561) | Covered (slice 2). `-graphics-pipeline-sm64-dot`. SV_ShadingRate belongs to C5 |
-| B6 | SM 6.5: `WaveMatch`, `WaveMultiPrefixOp` and `WaveMultiPrefixBitCount` (ops 165-167, ShaderInstructions.cpp:5564-5566) | Covered (slice 2). `-graphics-pipeline-sm65-wave-match`. The mesh ops are E2, `WriteSamplerFeedback*` are F3, and `RayQuery` is W5; `-sm65-refusals` checks that each is refused without device removal |
+| B6 | SM 6.5: `WaveMatch`, `WaveMultiPrefixOp` and `WaveMultiPrefixBitCount` (ops 165-167, ShaderInstructions.cpp:5564-5566) | Covered (slice 2). `-graphics-pipeline-sm65-wave-match`. The mesh ops are E2 (slice 5), `WriteSamplerFeedback*` are F3 (slice 6), and `RayQuery` is W5; `-sm65-refusals` checks that RayQuery and DXR libraries are refused without device removal |
 | B7 | Wave ops, which FL 12_2 requires (`WaveOps`, Adapter.cpp:3275-3278): the installed binary reports 4 to 4 lanes and 256 total lanes | Covered (slice 2). FeMe reports `WaveOps` 1 with 4-lane waves and four lanes per logical processor in total, matching stock (`-graphics-caps`) |
 | B8 | 64-bit integer ops, which FL 12_2 requires (`Int64Ops`, Adapter.cpp:3279), and double-precision ops (`Doubles`, 3271) | Covered (slice 2). `-graphics-pipeline-sm60-int64-double`; both caps match stock (`-graphics-caps`) |
 | B9 | 64-bit atomics on typed resources, groupshared and the descriptor heap (Adapter.cpp:3281-3285; OPTIONS9 and OPTIONS11) | Deferred: W6. These are SM 6.6 ops (W2 b7) |
@@ -7133,11 +7268,11 @@ the runtime and stock.
 | E5 | PIPELINE_STATISTICS1: AS and MS invocations and MS primitives (Query.cpp:1125-1135; Context.cpp:8711); `MeshShaderPipelineStatsSupported` 1; `MSPrimitivesPipelineStatisticIncludesCulledPrimitives` FALSE (Adapter.cpp:3790) | Covered (slice 5): `-graphics-mesh-statistics` compares every PIPELINE_STATISTICS1 counter and the legacy query for plain, amplified, culled and empty mesh draws |
 | E6 | `MeshShaderSupportsFullRangeRenderTargetArrayIndex` TRUE (Adapter.cpp:3775) | Covered (slice 5): FeMe reports TRUE, and `-graphics-mesh-attributes` routes per-primitive RT array indices to slice 1 |
 | E7 | Per-primitive shading rate from mesh shaders and the VRS sum combiner: the installed binary reports 0 for both (OPTIONS10), although the source sets them (Adapter.cpp:3781-3789) | Stock does not support; FeMe matches |
-| F1 | The SAMPLER_FEEDBACK_MIN_MIP_OPAQUE and MIP_REGION_USED_OPAQUE formats (warp10\Inc\FormatLib.h:215-216) report Support1 0x1020 and Support2 0x8000 (SAMPLER_FEEDBACK) | Gap. FeMe's format query fails with E_FAIL (`GraphicsCapsOwnedFormats.inc` notes the gap) |
-| F2 | Feedback textures with a mip region through the 0109 resource descriptor, and `CreateSamplerFeedbackUnorderedAccessView` (Device.cpp:5879-5900) | Gap |
-| F3 | `WriteSamplerFeedback`, `-Bias`, `-Level` and `-Grad` (ops 174-177, warp10\JIT\ShaderInstructions.cpp:5573-5576, 12341-12370; warp10\JIT\SamplerJIT.cpp:3484) | Gap |
-| F4 | Encode and decode resolves: `ResolveSubresourceRegion` with ENCODE_SAMPLER_FEEDBACK and DECODE_SAMPLER_FEEDBACK (CommandList.cpp:930-955, 3405-3420) | Gap |
-| F5 | `SamplerFeedbackTier` 1.0 (Adapter.cpp:3763), above FL 12_2's 0.9 | Gap, closed by F1 to F4 |
+| F1 | The SAMPLER_FEEDBACK_MIN_MIP_OPAQUE and MIP_REGION_USED_OPAQUE formats (warp10\Inc\FormatLib.h:215-216) report Support1 0x1020 and Support2 0x8000 (SAMPLER_FEEDBACK) | Covered (slice 6, ([W4 sampler feedback](#w4-sampler-feedback))): FeMe reports stock's support bits, one plane and one quality level at one sample (`-graphics-feedback-caps`); the owned format deviations are gone, so `-graphics-caps` requires stock's values |
+| F2 | Feedback textures with a mip region through the 0109 resource descriptor, and `CreateSamplerFeedbackUnorderedAccessView` (Device.cpp:5879-5900) | Covered (slice 6): committed and placed maps with stock's mip-region validation, allocation sizes, footprints and refusals (`-graphics-feedback-resources`); the paired UAV binds the map in shaders (`-graphics-feedback-write`) |
+| F3 | `WriteSamplerFeedback`, `-Bias`, `-Level` and `-Grad` (ops 174-177, warp10\JIT\ShaderInstructions.cpp:5573-5576, 12341-12370; warp10\JIT\SamplerJIT.cpp:3484) | Covered (slice 6): all four ops in compute, vertex and pixel shaders, for MinMip and MipRegionUsed maps, single and array; 52 cases match stock's maps exactly (`-graphics-feedback-write`) |
+| F4 | Encode and decode resolves: `ResolveSubresourceRegion` with ENCODE_SAMPLER_FEEDBACK and DECODE_SAMPLER_FEEDBACK (CommandList.cpp:930-955, 3405-3420) | Covered (slice 6): decode and encode to and from R8_UINT textures and buffers, whole resources, single subresources, rectangles and offsets, byte for byte (`-graphics-feedback-resolve`); clears and copies of maps match stock (`-graphics-feedback-clear`) |
+| F5 | `SamplerFeedbackTier` 1.0 (Adapter.cpp:3763), above FL 12_2's 0.9 | Covered (slice 6): FeMe reports 1.0 (100) like stock; feedback paired with reserved textures and placed-map layouts match stock (`-graphics-feedback-tiled`) |
 | G1 | Resource binding tier 3, which FL 12_2 requires | Covered (W2 a-rows; W3 cleanup part A unbounded tables). Both drivers report 3. Rechecked at 0110 by A7 |
 | G2 | Root signature 1.1 | Covered (W2). Both drivers report public highest version 1.2 |
 | G3 | `WriteBufferImmediate` on 3D, compute and copy queues (Adapter.cpp:2926-2940) | Covered (W2 c6). Both drivers report public flags 0xf (direct, bundle, compute, copy), which meets FL 12_2 |
@@ -7173,7 +7308,8 @@ Row IDs G10 to G14 are unused.
 5. **Mesh and amplification** (E1-E6): shaders, PSOs, DispatchMesh,
    indirect mesh dispatch and PIPELINE_STATISTICS1. Done
    ([W4 mesh and amplification shaders](#w4-mesh-and-amplification-shaders)).
-6. **Sampler feedback** (F1-F5).
+6. **Sampler feedback** (F1-F5). Done
+   ([W4 sampler feedback](#w4-sampler-feedback)).
 7. **Binding and misc caps** (G7, G9): relaxed casting and cross-driver
    MS sharing; recheck G1 to G8.
 8. **Caps, gap report and close** (H3, H4): the generated gap report, the
