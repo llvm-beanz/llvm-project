@@ -1474,9 +1474,9 @@ Stock exports and imports cross-adapter row-major textures, MSAA render
 targets and depth buffers, and 64KB undefined/standard-swizzle textures. FeMe
 now opens the cross-adapter textures
 ([cross-adapter imports](#w2-cross-adapter-row-major-texture-imports)). MSAA
-imports depend on W3 multisampling. The 64KB layouts and reserved resources
-placed on imported heaps depend on W4 tiled resources: stock stores them as
-64KB tiles, so addressing them needs tile-aware copies and shader access.
+imports depend on W3 multisampling. W4 slice 4 opens the 64KB undefined and
+standard-swizzle textures in both directions
+([W4 tiled resources](#w4-tiled-resources)).
 
 ### W2 cross-adapter row-major texture imports
 
@@ -1512,7 +1512,9 @@ With the old flag test the native test fails.
 The probe also accepts `rgba8-64kb-undefined` and `rgba8-64kb-standard`.
 Stock exports them with layout fields 3 (linear 64KB tiles) and 6 (standard
 swizzle), and the runtime calls `CheckResourceAllocationInfo` with the
-corresponding tiled layout, which FeMe refuses. They are not yet gated.
+corresponding tiled layout. FeMe opens both since W4 slice 4
+([W4 tiled resources](#w4-tiled-resources)), and both are gated in every
+route.
 
 ### W2 worker job-bounded memory (routing A)
 
@@ -2206,7 +2208,7 @@ The remaining closure work is not narrowed by these regression repairs:
 |---|---|
 | Compiler admission and production routing | Done under routing decision A: the standalone package defaults to the runtime-only DLL and one persistent job-limited worker per process, with the worker's memory bounded by its job limit and parent transport/results charged. See [default service compiler routing](#w2-default-service-compiler-routing). |
 | Public quota acceptance on x64 | Checkpoint300 satisfies the bounded eleven-phase scenario, including null outputs, device health, recovery and runtime-owned residency/fence operations, without perturbing later groupshared/workspace cases. Preserve those phase-specific controls during production compiler isolation; they do not establish full construction accounting. |
-| Unknown foreign layouts | Decided: match stock WARP import behavior. Single-plane RT/DS textures ([stock share-import parity](#w2-stock-render-target-and-depth-stencil-share-imports)) and interleaved D24S8/D32S8X24 ([interleaved depth-stencil imports](#w2-interleaved-depth-stencil-share-imports)) are done. Opened heaps map like stock. Stock refuses P208/V208/V408, custom CPU-visible heaps and cross-adapter buffers/heaps ([refused variants](#w2-imported-share-mapping-and-refused-variants)). Cross-adapter row-major textures are done ([cross-adapter imports](#w2-cross-adapter-row-major-texture-imports)). The remaining stock-accepted variants need resource features FeMe does not create yet, so their imports move with those features. MSAA moved to W3 slice 5: FeMe-exported MS render targets open like stock ([W3 multisampling](#w3-multisampling)), and stock MS exports are refused without device removal. 64KB undefined/standard-swizzle textures and reserved resources on imported heaps to W4 tiled resources. Until then FeMe refuses to open them. |
+| Unknown foreign layouts | Decided: match stock WARP import behavior. Single-plane RT/DS textures ([stock share-import parity](#w2-stock-render-target-and-depth-stencil-share-imports)) and interleaved D24S8/D32S8X24 ([interleaved depth-stencil imports](#w2-interleaved-depth-stencil-share-imports)) are done. Opened heaps map like stock. Stock refuses P208/V208/V408, custom CPU-visible heaps and cross-adapter buffers/heaps ([refused variants](#w2-imported-share-mapping-and-refused-variants)). Cross-adapter row-major textures are done ([cross-adapter imports](#w2-cross-adapter-row-major-texture-imports)). The remaining stock-accepted variants need resource features FeMe does not create yet, so their imports move with those features. MSAA moved to W3 slice 5: FeMe-exported MS render targets open like stock ([W3 multisampling](#w3-multisampling)), and stock MS exports are refused without device removal. 64KB undefined/standard-swizzle textures are done in W4 slice 4 ([W4 tiled resources](#w4-tiled-resources)); reserved resources may map tiles of any heap the runtime opens. |
 | Remaining admitted operations | Complete the W2(a-d) binding/view/counter, resource/format/plane/sampling/footprint, state/query/indirect and cross-queue/removal matrices listed in the closure tables below, with owned public execution and independent controls. |
 
 W2 remains incomplete. The static-sampler filter-mode decision remains the
@@ -5089,6 +5091,10 @@ It is not a valid-operation clean-refusal failure or a new exception.
 Previously observed static-root execution does not override this queried
 capability or establish supported public MIN/MAX sampling.
 
+W4 slice 4 implements tiled resources and reports tier 3, so the runtime now
+admits MIN/MAX samplers; the `tiled-shader` probe matches stock's
+reductions ([W4 tiled resources](#w4-tiled-resources)).
+
 Both stock Tier3 controls create all samplers without removal, but still
 fail the proposed scalar footprint oracle. Preserve that independent
 numerical limitation; do not copy stock results into expected values.
@@ -5232,7 +5238,8 @@ Scoping rules applied:
 - Graphics stages, render/depth targets, MSAA, resolve, occlusion,
   pipeline/stream-output statistics and draw/mesh indirect arguments are W3/W4.
 - Tiled/reserved resources, 64KB swizzle layouts, `CopyTiles` and
-  `UpdateTileMappings` are W4.
+  `UpdateTileMappings` are W4 (done in W4 slice 4,
+  [W4 tiled resources](#w4-tiled-resources)).
 - Acceleration-structure SRVs, `LOCAL_ROOT_SIGNATURE` and ray dispatch are W5.
 - Enhanced barriers, SM 6.1+ shader options (wave ops, 64-bit atomics,
   directly indexed heaps from SM 6.6, native 16-bit) and work graphs are W6.
@@ -5279,7 +5286,7 @@ Scoping rules applied:
 | c11 | Shared resources: stock-created exports open per the slice 7/8 contract | Covered |
 | c12 | `MakeResident` returns the paging-fence value (Device.cpp:9258-9290); evict/priority | Covered: per the 2026-12-07 decision ([conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract)), W2 proves bounded admission plus correct stock-runtime/KMD residency protocol, not priority ordering under global pressure; no isolated-host or shared-host pressure tests. Checkpoint300 passed the eleven quota phases plus runtime-owned fence and residency operations at the metadata limit, and routing decision A moves compiler construction into the job-limited worker. The [CPU dispatch heap quota boundary](#w2-cpu-dispatch-heap-quota-boundary) repair makes `os-routed-warp-compiler-owned-memory-admission` (service and in-process packages) and `os-routed-warp-compiler-owned-service-dispatch-admission` reach a genuine clean CPU dispatch heap denial with recovery |
 | c13 | MSAA resources, `ResolveSubresource(Region)` | Covered in W3 slice 5 ([W3 multisampling](#w3-multisampling)) |
-| c14 | 64KB swizzle, reserved resources, `CopyTiles`, tile mappings | Deferred: W4 |
+| c14 | 64KB swizzle, reserved resources, `CopyTiles`, tile mappings | Covered (W4 slice 4, [W4 tiled resources](#w4-tiled-resources)) |
 | d1 | Transition, aliasing and UAV barriers, plus split begin/end pairs, order and flush work; ranged barriers order everything (CommandList.cpp:680-780) | Covered (ordered copies/dispatch, ranged cache barriers) |
 | d2 | Enhanced barriers (CommandList.cpp:2980-3033) | Deferred: W6 |
 | d3 | DIRECT, COMPUTE, COPY and compute-only BUNDLE lists; Reset/Close (Device.cpp:7560-7606; CommandList.cpp:12-48) | Covered |
@@ -6217,7 +6224,7 @@ therefore compares against golden tables captured from stock WARP with the
     FeMe's answers.
   - Deferred to W4: conservative rasterization, depth bounds, ROVs, VRS,
     view instancing, standard 64KB swizzle, 64KB-aligned MSAA textures, the
-    TILED bit on 84 formats and the sampler-feedback formats.
+    TILED bit on 86 formats and the sampler-feedback formats.
   - Deferred to W6: `MinPrecisionSupport` and barycentrics. W4-D2 moved them to W4; slice 2 matches stock ([W4 shader model 6.5](#w4-shader-model-65)).
 - **Corpus (G1).** `os-routed-warp-compiler-{owned,reference}-graphics-corpus`
   renders eight 64x64 scenes. Each combines several features:
@@ -6405,7 +6412,8 @@ W0 filter 11/11; `feme-warp-table-tests` and `feme-warp-heap-tests` pass; the
 full package lit shows only the three known shim-link failures
 (private-ordinal, public-exports and reference forwarding).
 
-Remaining in group A: A4 (tile mappings, with D3) and the new rows A8 to A13.
+Remaining in group A: the new rows A8 to A13. A4 is covered by slice 4
+([W4 tiled resources](#w4-tiled-resources)).
 
 ### W4 shader model 6.5
 
@@ -6656,12 +6664,128 @@ Deviations and gaps:
 - The tile band depends on the host's processor count, as on stock, so
   the owned and reference twins must run on the same machine.
 - `MSAA64KBAlignedTextureSupported` and `StandardSwizzle64KBSupported`
-  are group D rows (D6, D7), not raster features; they stay owned
-  deviations until the tiled-resources slice.
+  are group D rows (D6, D7), not raster features. Slice 4 removes their
+  owned deviations ([W4 tiled resources](#w4-tiled-resources)).
+
+### W4 tiled resources
+
+W4 slice 4 closes group D and row A4 of the
+[W4 finite acceptance list](#w4-finite-acceptance-list-from-stock-warp).
+FeMe now reports `TiledResourcesTier` 3, `StandardSwizzle64KBSupported` 1,
+`MSAA64KBAlignedTextureSupported` 1 and `SRVOnlyTiledResourceTier3` 1, the
+values stock reports at DDI 0110. The owned-deviation entries for these
+caps are gone from `WarpGraphicsCorpusProbe.cpp`, and the caps table now
+compares `TiledResourcesTier` and `SRVOnlyTiledResourceTier3`, so
+`-graphics-caps` requires all four to match stock. Every rule below was
+measured on stock WARP with the reference twins of
+`os-routed-warp-compiler-{owned,reference}-graphics-tiled-*`; the stock
+source only guided where to look.
+
+**Design.**
+
+- **Storage.** A tiled resource (reserved, or committed or placed with a
+  64KB layout) keeps a linear shadow in FeMe's usual geometry and a table
+  of 64KB tile references. Each tile names a heap and an offset, or is
+  null. Before a batch reads the resource, FeMe gathers the mapped tiles
+  into the shadow, and null tiles read as zero. After the batch, FeMe
+  scatters the changed runs back to their tiles, and writes to null tiles
+  are dropped. Batches are serialised while any tiled resource exists, so
+  heap retirement cannot race a gather or scatter.
+- **Tile order and layouts.** Tiles follow stock's order: subresource
+  index, then x, y and z within each subresource, with whole tiles for
+  every mip and no packed mips, as stock reports. Inside a tile, the 64KB
+  undefined swizzle is row-major, which is stock's deterministic undefined
+  swizzle. The standard swizzle interleaves address bits per element size
+  for 1D, 2D and 3D, as measured on stock. Reserved multisample textures
+  store stock's sample-interleaved layout. Allocation info reports
+  stock's layout names, including the device-dependent swizzle chosen by
+  element size, and stock's alignments: 64KB for 64KB layouts and
+  reserved MSAA. `CheckSubresourceInfo` reports tile offsets and strides
+  for tiled textures.
+- **Queue DDIs (A4, D3).** `UpdateTileMappings` and `CopyTileMappings`
+  are filled in `_CORE_0001` on direct, compute and copy queues. They run
+  in queue order with each queue's work and accept NULL, SKIP and
+  REUSE_SINGLE_TILE ranges and box regions. Under the W2 admission
+  contract, heaps backing tiles are already admitted, the tile tables are
+  charged when the resource is created, and an allocation failure in a
+  mapping operation is reported through the device error callback
+  without removing the device.
+- **`CopyTiles` (D4)** copies whole tiles verbatim in region order, in
+  both directions, as stock does. Null source tiles read zero, and
+  writes to null destination tiles are discarded.
+- **Formats (D6).** The runtime derives the public TILED bit itself.
+  FeMe's creation checks admit exactly stock's 86 tiled formats (the list
+  said 84; the measured count is 86, including A4B4G4R4). Stock's driver
+  never sets the DDI TILED bit, and FeMe no longer does either.
+- **Shaders (D5, D9).** `CheckAccessFullyMapped` and the status
+  out-parameter of texture and buffer reads lower to a constant
+  fully-mapped status. `SampleClamp` and the view's
+  `ResourceMinLODClamp` clamp the LOD. As on stock, the view clamp is
+  relative to the resource's mip 0, not the view's most detailed mip.
+  At tier 3 the runtime admits MINIMUM and MAXIMUM reduction samplers,
+  and FeMe's reductions match stock's.
+- **64KB shares.** This settles the decision W2 deferred: FeMe implements
+  the imports. Stock records a texture's storage layout in bits 12-15 of
+  the private allocation flags, with 3 for its 64KB tiles and 6 for the
+  standard swizzle. FeMe exports single-sample 64KB textures the same
+  way. It opens such allocations, from either driver, as committed tiled
+  textures over the opened heap. Multisample 64KB shares are refused, as
+  for other stock multisample exports. `rgba8-64kb-undefined` and
+  `rgba8-64kb-standard` run in all four process routes. A process that
+  imports the undefined swizzle sees the runtime make four extra layout
+  cap queries, and the probe expects them. Reserved resources may map
+  tiles from any heap the runtime has opened.
+
+**Deviations, all documented in the probe:**
+
+- `CheckAccessFullyMapped` and the status out-parameters always report
+  fully mapped. Per-texel residency feedback needs the runtime to look up
+  tiles during sampling, and is remaining work. The probe records status
+  only for accesses whose tiles are all mapped.
+- A shader that writes to a null tile and then reads it in the same
+  dispatch sees its own write (stock reads zero).
+- When aliased tiles are written in the same batch, the last changed run
+  wins.
+- A heap destroyed while still mapped turns its tiles into null tiles.
+  D3D12 leaves this undefined, and stock reads stale memory.
+- Box regions reject coordinates outside the tile grid, where stock
+  skips them.
+- Placed multisample textures with an UNKNOWN layout keep FeMe's own
+  byte layout, which differs from stock's. Only reserved MSAA layouts
+  are visible through aliasing and compared.
+- Zero-element null buffer views are still rejected (pre-existing).
+
+**Deliberate breaks** (each failed as expected and was reverted):
+
+- a wrong bit in the 2D standard-swizzle table failed `tiled-swizzle`
+  and `tiled-layout`;
+- filling null tiles with 0xCD failed `tiled-copy-tiles` and
+  `tiled-mappings`;
+- admitting R32G32B32 as tiled, or removing the BC formats, failed
+  `tiled-resources`;
+- reporting tier 2 failed `-graphics-caps` ("got 2, expected 3");
+- a zero fully-mapped status failed `tiled-shader`;
+- ignoring the view's MinLOD clamp in the CPU runtime failed the clamp
+  rows of `tiled-shader`.
+
+Results: `check-feme` 4641 passed, 0 failed (the two SampleClamp import
+tests now expect the raised clamp); the native warp-compiler lit suite
+24/24 (the DDI tests now expect stock's format bits and accept a valid
+`ResourceMinLODClamp`); the package filter
+`admission|quota|dispatch|graphics|caps|reserved|64kb` 190/190, including
+the 16 `graphics-tiled` twins and the 8 64KB share routes;
+`feme-warp-table-tests` and `feme-warp-heap-tests` pass. The full package
+lit passes 11246 tests, and the only failures are the three known
+shim-link failures (private-ordinal, public-exports and reference
+forwarding).
+
+Remaining work: per-texel residency feedback for `CheckAccessFullyMapped`,
+stock's byte layout for placed multisample textures, multisample 64KB
+shares, and zero-element null buffer views.
 
 ### W4 finite acceptance list (from stock WARP)
 
-**W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. Slice 2 ([W4 shader model 6.5](#w4-shader-model-65)) closes group B except the deferred B4, B9 and B10. Slice 3 ([W4 raster features](#w4-raster-features)) closes group C. This
+**W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. Slice 2 ([W4 shader model 6.5](#w4-shader-model-65)) closes group B except the deferred B4, B9 and B10. Slice 3 ([W4 raster features](#w4-raster-features)) closes group C. Slice 4 ([W4 tiled resources](#w4-tiled-resources)) closes group D and A4. This
 list bounds W4 by what stock WARP reports and executes for the feature
 level 12_2 advanced graphics and resource features, under the rule that
 FeMe matches stock WARP behavior. Citations are file:line in
@@ -6846,7 +6970,7 @@ the runtime and stock.
 | A1 | Negotiate DDI 0110: `GetSupportedVersions` lists 0110 as the highest version, and the runtime creates the device at 0110 (Adapter.cpp:1451-1555) | Covered (slice 1, [W4 DDI migration](#w4-ddi-migration)). The three WARP package shims pin `D3D12DDI_SUPPORTED_0110`, so `getSupportedVersions` lists 0110 last. `os-routed-warp-compiler-owned-graphics-ddi-caps` reads the bootstrap audit and requires that the runtime created the device at `D3D12DDI_SUPPORTED_0110` (interface `0x000c0050`, build 110); the W0 prototype probe requires the same |
 | A2 | Device core table at 0110, stock's 0109 table (Adapter.cpp:386-726): the 12 changed signatures and 7 new entries listed under the DDI findings | Covered (slice 1). FeMe fills `D3D12DDI_DEVICE_FUNCS_CORE_0109` (`WarpTables.cpp`, `WarpHeap.cpp` `populateWarpHeapDDIs`, `WarpTableEntries.def`). The resource entries that take `D3D12DDIARG_CREATERESOURCE_0109` translate it to the legacy descriptor: castable-format lists, sampler feedback and creation at a chosen virtual address return E_NOTIMPL, and the initial barrier layout maps to the matching legacy state, or to an internal any-state value for layouts that name no single state (buffers' undefined layout and the read layouts). The 0096 sampler descriptor's new flags are refused (A12). Mesh, amplification and sampler-feedback UAV entries refuse cleanly until E1 and F2; `GetProgramIdentifier` and `GetWorkGraphMemoryRequirements` refuse until W6; `ImplicitShaderCacheControl` is null like stock. Tests: `feme-warp-table-tests`, `feme-warp-heap-tests` (0109 layout scenarios), `feme-warp-compiler-test --ddi` and every package probe |
 | A3 | 3D command-list table at 0108, direct and bundle (Adapter.cpp:735-990): the 8 new entries listed under the DDI findings | Covered (slice 1). FeMe fills `_FUNCS_3D_0108` for direct lists and bundles. `DispatchMesh` and `Barrier`, which stock implements, record E_NOTIMPL and make Close fail without device removal until E3 and the enhanced-barrier rows implement them; `SetProgram` and `DispatchGraph` do the same until W6 (`feme-warp-compiler-test --ddi`, `testRefusedListWork`). `OmSetFrontAndBackStencilRef` sets the reference when both faces match and records E_NOTIMPL otherwise (A8). `RSSetDepthBias` and `IASetIndexBufferStripCutValue` are no-ops; the runtime calls them while initializing every list, and they only affect pipelines with the dynamic flags, which creation refuses (A10). `OmSetAlphaBlendFactor` is null, like stock's entry |
-| A4 | Command-queue table `_CORE_0001` with `UpdateTileMappings` and `CopyTileMappings` (CommandQueue.cpp:156-205) | Gap, with D3. The table layout does not change at 0110; slice 1 keeps `_CORE_0001`, whose tile-mapping entries still refuse cleanly |
+| A4 | Command-queue table `_CORE_0001` with `UpdateTileMappings` and `CopyTileMappings` (CommandQueue.cpp:156-205) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): `UpdateTileMappings` and `CopyTileMappings` in `_CORE_0001` on direct, compute and copy queues, ordered with each queue's work (`tiled-mappings`) |
 | A5 | 0096 extended-features table, type 27 (32 bytes) | Covered (slice 1). `FillDDITable` returns the 32-byte type-27 `D3D12DDI_EXTENDED_FEATURES_FUNCS_0096` table and refuses the 0020 type-8 request with E_NOTIMPL (`feme-warp-table-tests`) |
 | A6 | Every cap the runtime queries at 0110 (listed under the DDI findings): the 0089-sized `D3D12_OPTIONS` (Adapter.cpp:3702-3800), SHADER at 0084 (3268-3358), OPTIONS_0090 to _0110 (3377-3469), OPTIONS1_0103 (4130-4146), SM6_8_OPTIONS_0110 (4375) | Covered (slice 1). `getCaps` answers OPTIONS_0090, _0091, _0093, _0102, _0109, _0110, OPTIONS1_0103 and SM6_8_OPTIONS_0110 with FeMe's real values: zero for unimplemented features; 4000 sampler, 4000 static-sampler and 1,000,000 view descriptors (W2 a7); `SupportedSampleCountsWithNoOutputs` 1; `ExecuteIndirectTier` 1.0 (E4). Like stock, OPTIONS_0098, OPTIONS_0101, mis-sized options and a mis-sized 3DPIPELINESUPPORT1 return E_UNEXPECTED. `os-routed-warp-compiler-{owned,reference}-graphics-ddi-caps` checks 32 public answers against each driver's expected value, requires for the owned driver that the runtime queried each option and FeMe answered it, creates the largest reported sampler heap and checks that one more is refused, and creates a root signature 1.2. `-graphics-caps` stays green (42 options, 118 formats). The runtime queries SM6_8_OPTIONS_0110 only from SM 6.8 drivers, so no public probe reaches it. The runtime reports nine OPTIONS14 to 19 fields for every 0110 driver, whatever the driver says; they become rows A8 to A13. Matching stock on the rest stays with E, F and G10 |
 | A7 | W1 to W3 behaviour unchanged at 0110 | Covered (slice 1). At 0110: `check-feme` 4641 passed, 0 failed; the native warp-compiler lit suite 24/24; the package filter `admission\|quota\|dispatch\|graphics` 126/126 with the new twins; the full package lit with only the three known shim-link failures; the W0 filter 11/11. The W0 probes' 0072 expectations changed deliberately ([W0 note](W0WindowsIntegrationProbe.md)) |
@@ -6871,15 +6995,15 @@ the runtime and stock.
 | C3 | Rasterizer-ordered views (`ROVs`, Adapter.cpp:3274, 3333) | Covered (slice 3). FeMe reports `ROVsSupported` 1, which needs feature level 11_1 (W4-D3), and shades each tile's primitives in order. An order-dependent read-modify-write passes for textures, raw and typed buffers in DXIL and DXBC (`-graphics-pipeline-rov`, `-stencil-ref`) |
 | C4 | View instancing tier 1 (Adapter.cpp:3745): `SetViewInstanceMask` (CommandList.cpp:574-590), PSO view-instance locations and SV_ViewID (B2) | Covered (slice 3). FeMe reports tier 1; SV_ViewID reaches every stage, the view locations offset viewports and render-target slices, and the mask is queue state as in stock (`-graphics-pipeline-view-instancing`) |
 | C5 | VRS: the installed binary reports tier 1 with `AdditionalShadingRatesSupported` 1, `PerPrimitiveShadingRateSupportedWithViewportIndexing` 0 and tile size 0. `RSSetShadingRate` with combiners (CommandList.cpp:4904-4935) feeds real coarse pixel shading in the pixel JIT (warp10\HW\pixelunit.cpp:455-463), clamped per sample count (warp10\HW\misc.cpp:142-190) | Covered for tier 1 (slice 3): FeMe reports tier 1 and `AdditionalShadingRatesSupported` 1 and shades coarsely like stock, with every rate, the sample-count clamps, ignored combiners and stock's coarse depth and coverage quirks (`-graphics-pipeline-vrs`). Stock does not support; FeMe matches for tier 2 (`RSSetShadingRateImage`, CommandList.cpp:4937-4955; SV_ShadingRate; the sum combiner), which FL 12_2 requires. The newer source reports tier 2 (Adapter.cpp:3758-3761) |
-| D1 | Tiled resources tier 3: `gTiledResourcesTier` defaults to 5 (Libraries\Platform\win32\PlatformWin32.cpp:108, 575) and is limited to 3 below DDI 0117 (Adapter.cpp:3723-3733) | Gap. FeMe reports tier 0. Tiers 4 and 5 need DDI 0117 and 0126, above the runtime's 0110: stock does not support; FeMe matches |
-| D2 | Reserved resources: `CreateHeapAndResource` with no heap, tile pools as heaps, and the standard tile shapes from the texture-layout caps (Adapter.cpp:3018, 3085-3129) | Gap (W2 c14) |
-| D3 | `UpdateTileMappings` and `CopyTileMappings` on every queue type (CommandQueue.cpp:156-205) | Gap. FeMe's queue table reports both unavailable |
-| D4 | `CopyTiles` in both directions between a tiled resource and a linear buffer (CommandList.cpp:981-1000) | Gap (W2 c14) |
-| D5 | Null and unmapped tiles read as zero through a shared zero page (warp10\HW\shaderunit.cpp:1761; Libraries\PixelJIT10\be\ProcessorGPFunctions.cpp:1311, 1500); `CheckAccessFullyMapped` (warp10\JIT\ShaderInstructions.cpp:4836); writes to null tiles are discarded | Gap. The slice also probes stock's write and residency-feedback behaviour |
-| D6 | Standard 64KB swizzle (`StandardSwizzle64KBSupported` 1, Device.cpp:8772-9051), `Deterministic64KBUndefinedSwizzle` (Adapter.cpp:3748), and the TILED support bit on 84 formats | Gap (W3 F1, W2 c14). This also covers imported 64KB undefined and standard-swizzle cross-adapter layouts ([W2 shares](#w2-cross-adapter-row-major-texture-imports)) |
-| D7 | 64KB-aligned MSAA (`ReservedBufferPlacementSupported`, which is the public `MSAA64KBAlignedTextureSupported`, Adapter.cpp:3747) and MSAA reserved textures | Gap (W3 F1) |
-| D8 | Volume tiled resources (tier 3) and `SRVOnlyTiledResourceTier3` (Adapter.cpp:3749) | Gap |
-| D9 | MINIMUM and MAXIMUM reduction filters, which the runtime exposes only at tiled tier 2 or above (warp10\JIT\SamplerJIT.cpp:488-871) | Gap (deferred from W2 c9) |
+| D1 | Tiled resources tier 3: `gTiledResourcesTier` defaults to 5 (Libraries\Platform\win32\PlatformWin32.cpp:108, 575) and is limited to 3 below DDI 0117 (Adapter.cpp:3723-3733) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): FeMe reports tier 3 and `-graphics-caps` requires it. Tiers 4 and 5 need DDI 0117 and 0126, above the runtime's 0110: stock does not support; FeMe matches |
+| D2 | Reserved resources: `CreateHeapAndResource` with no heap, tile pools as heaps, and the standard tile shapes from the texture-layout caps (Adapter.cpp:3018, 3085-3129) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): reserved buffers, 1D, 2D, arrays, mips, volumes and MSAA, with tiling, packed-mip info and allocation info equal to stock's (`tiled-resources`) |
+| D3 | `UpdateTileMappings` and `CopyTileMappings` on every queue type (CommandQueue.cpp:156-205) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): NULL, SKIP and REUSE_SINGLE_TILE ranges, box regions, aliasing, `CopyTileMappings` and heap lifetime (`tiled-mappings`) |
+| D4 | `CopyTiles` in both directions between a tiled resource and a linear buffer (CommandList.cpp:981-1000) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): both directions, boxes and null tiles; tiles copy verbatim like stock (`tiled-copy-tiles`) |
+| D5 | Null and unmapped tiles read as zero through a shared zero page (warp10\HW\shaderunit.cpp:1761; Libraries\PixelJIT10\be\ProcessorGPFunctions.cpp:1311, 1500); `CheckAccessFullyMapped` (warp10\JIT\ShaderInstructions.cpp:4836); writes to null tiles are discarded | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): null tiles read zero and discard writes in copies and shaders. Deviation: `CheckAccessFullyMapped` always reports fully mapped (`tiled-shader`) |
+| D6 | Standard 64KB swizzle (`StandardSwizzle64KBSupported` 1, Device.cpp:8772-9051), `Deterministic64KBUndefinedSwizzle` (Adapter.cpp:3748), and the TILED support bit on 86 formats | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): the standard swizzle for 1D, 2D and 3D at every element size, stock's deterministic undefined swizzle, `WriteToSubresource`/`ReadFromSubresource`, the TILED bit on stock's 86 formats, and 64KB shares in both directions (`tiled-layout`, `tiled-swizzle`) |
+| D7 | 64KB-aligned MSAA (`ReservedBufferPlacementSupported`, which is the public `MSAA64KBAlignedTextureSupported`, Adapter.cpp:3747) and MSAA reserved textures | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): `MSAA64KBAlignedTextureSupported` 1, 64KB-aligned MSAA allocation info, and reserved MSAA textures storing stock's layout (`tiled-msaa`) |
+| D8 | Volume tiled resources (tier 3) and `SRVOnlyTiledResourceTier3` (Adapter.cpp:3749) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): volume tiles and `SRVOnlyTiledResourceTier3` 1 (`tiled-resources`, `tiled-shader`) |
+| D9 | MINIMUM and MAXIMUM reduction filters, which the runtime exposes only at tiled tier 2 or above (warp10\JIT\SamplerJIT.cpp:488-871) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): the runtime admits them at tier 3; reductions match stock (`tiled-shader`) |
 | E1 | Mesh and amplification shaders: `CreateMeshShader` and `CreateAmplificationShader` (Device.cpp:9856-9910; DeviceDDITables12.cpp:3420-3421), AS/MS/PS PSOs through the 0099 PSO descriptor, `MeshShaderTier` 1 (Adapter.cpp:3764) | Gap |
 | E2 | The mesh DXIL ops `SetMeshOutputCounts`, `EmitIndices`, `GetMeshPayload`, `StoreVertexOutput`, `StorePrimitiveOutput` and `DispatchMesh` (ops 168-173, warp10\JIT\ShaderInstructions.cpp:5567-5572) | Gap. FeMe has Vulkan-side mesh and task wrappers and no DXIL raising |
 | E3 | `DispatchMesh` (CommandList.cpp:2665-2690) within the mesh limits: 128 threads per group, 256 vertices and 256 primitives, the payload and output size limits, and the group-count limits | Gap |
@@ -6922,7 +7046,8 @@ Row IDs G10 to G14 are unused.
    tier 3 with InnerCoverage, ROVs, view instancing and VRS tier 1.
 4. **Tiled resources** (D1-D9): reserved resources, tile mappings,
    CopyTiles, null tiles, the 64KB swizzle and TILED bits, MSAA and
-   volume tiles, and min/max reduction filters.
+   volume tiles, and min/max reduction filters. Done
+   ([W4 tiled resources](#w4-tiled-resources)).
 5. **Mesh and amplification** (E1-E6): shaders, PSOs, DispatchMesh,
    indirect mesh dispatch and PIPELINE_STATISTICS1.
 6. **Sampler feedback** (F1-F5).
