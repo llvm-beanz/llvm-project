@@ -1613,7 +1613,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       PositionsCS TargetPositionPS TargetCenterPS UintPS SintPS)
     set(graphics_msaa_modes msaa-coverage msaa-shading msaa-resolve msaa-depth
       msaa-forced sample-positions sample-positions-programmable
-      msaa-format-support msaa-share msaa-views msaa-target-positions
+      msaa-format-support msaa-share msaa-share-to-owned msaa-share-to-reference
+      msaa-views msaa-target-positions
       msaa-resolve-modes msaa-copies video-render-targets)
     # Stock WARP miscovers and removes the device for most programmable
     # sample patterns, so only FeMe runs the exhaustive pattern checks.

@@ -2225,7 +2225,249 @@ HRESULT exerciseShare(Context &Ctx) {
   }
   return pass("msaa shared render target import", Result);
 }
-// Sample positions and counts read through multisample views, and
+
+// msaa-share-to-{owned,reference} export shared multisample render targets
+// and open them by name in a child process on the named driver, which runs
+// msaa-share-import. Both sides check every sample against the coverage
+// oracle, so the bytes must use the layout both drivers agree on.
+struct ShareCase {
+  DXGI_FORMAT Format;
+  UINT Samples;
+  D3D12_TEXTURE_LAYOUT Layout;
+  const char *Name;
+  // Two-slice arrays draw into slice 1 and clear slice 0 to ShareSlice0.
+  UINT Layers = 1;
+};
+
+constexpr float ShareSlice0 = 0.25f;
+
+constexpr ShareCase ShareCases[] = {
+    {DXGI_FORMAT_R32G32B32A32_FLOAT, 2, D3D12_TEXTURE_LAYOUT_UNKNOWN,
+     "rgba32f 2x"},
+    {DXGI_FORMAT_R32G32B32A32_FLOAT, 4, D3D12_TEXTURE_LAYOUT_UNKNOWN,
+     "rgba32f 4x"},
+    {DXGI_FORMAT_R32G32B32A32_FLOAT, 8, D3D12_TEXTURE_LAYOUT_UNKNOWN,
+     "rgba32f 8x"},
+    {DXGI_FORMAT_R32G32B32A32_FLOAT, 16, D3D12_TEXTURE_LAYOUT_UNKNOWN,
+     "rgba32f 16x"},
+    {DXGI_FORMAT_R8G8B8A8_UNORM, 4, D3D12_TEXTURE_LAYOUT_UNKNOWN, "rgba8 4x"},
+    {DXGI_FORMAT_R32_FLOAT, 8, D3D12_TEXTURE_LAYOUT_UNKNOWN, "r32f 8x"},
+    {DXGI_FORMAT_R8_UNORM, 2, D3D12_TEXTURE_LAYOUT_UNKNOWN, "r8 2x"},
+    {DXGI_FORMAT_R32G32B32A32_FLOAT, 4,
+     D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE, "rgba32f 4x 64kb"},
+    {DXGI_FORMAT_R32G32B32A32_FLOAT, 4, D3D12_TEXTURE_LAYOUT_UNKNOWN,
+     "rgba32f 4x array", 2},
+};
+
+std::vector<Vertex> shareTriangles(UINT Case) {
+  std::mt19937 Rng(Case * 7919 + 13);
+  return randomTriangles(Rng, 12);
+}
+
+SampleOracle shareOracle(const ShareCase &C, UINT Case) {
+  auto Count =
+      countOracle(shareTriangles(Case), Positions(standardPattern(C.Samples)));
+  bool Unorm = C.Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
+               C.Format == DXGI_FORMAT_R8_UNORM;
+  bool Red =
+      C.Format == DXGI_FORMAT_R32_FLOAT || C.Format == DXGI_FORMAT_R8_UNORM;
+  return [=](UINT X, UINT Y, UINT E) -> std::optional<Color> {
+    if (C.Layers > 1 && E < C.Samples)
+      return Color{ShareSlice0, ShareSlice0, ShareSlice0, ShareSlice0};
+    float N = (*Count(X, Y, E % C.Samples))[0];
+    if (Unorm)
+      N = std::min(N, 1.0f);
+    if (Red)
+      return Color{N, 0, 0, 1};
+    return Color{N, N, N, N};
+  };
+}
+
+std::wstring shareName(const std::wstring &Base, UINT Case) {
+  return Base + L"-" + std::to_wstring(Case);
+}
+
+HRESULT dumpShared(Context &Ctx, ID3D12Resource *Resource, const ShareCase &C,
+                   D3D12_RESOURCE_STATES State, Samples &Out) {
+  Frame F(Ctx);
+  HRESULT Result = F.begin();
+  if (SUCCEEDED(Result)) {
+    if (State != D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
+      F.barrier(Resource, State,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    Result = C.Layers > 1 ? F.dump(Resource, C.Format, 2 * C.Samples, Out,
+                                   L"DumpArrayCS", 2)
+                          : F.dump(Resource, C.Format, C.Samples, Out);
+  }
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+HRESULT exerciseShareProcess(Context &Ctx, bool ReferenceChild) {
+  wchar_t Base[96];
+  swprintf_s(Base, L"Local\\FeMeWarpMSAAShare-%lu-%llu", GetCurrentProcessId(),
+             GetTickCount64());
+  std::vector<ComPtr<ID3D12Resource>> Exports;
+  std::vector<HANDLE> Handles;
+  HRESULT Result = S_OK;
+  for (UINT I = 0; SUCCEEDED(Result) && I < std::size(ShareCases); ++I) {
+    const ShareCase &C = ShareCases[I];
+    Shape S;
+    S.Format = C.Format;
+    S.Samples = C.Samples;
+    S.Additive = true;
+    ComPtr<ID3D12PipelineState> Pipeline;
+    Result = createPipeline(Ctx, S, Pipeline);
+    D3D12_HEAP_PROPERTIES Default{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC Desc{};
+    Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    Desc.Width = Desc.Height = Size;
+    Desc.DepthOrArraySize = static_cast<UINT16>(C.Layers);
+    Desc.MipLevels = 1;
+    Desc.Format = C.Format;
+    Desc.SampleDesc.Count = C.Samples;
+    Desc.Layout = C.Layout;
+    Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    ComPtr<ID3D12Resource> Exported;
+    if (SUCCEEDED(Result))
+      Result = check("Create shared multisample export",
+                     Ctx.Device->CreateCommittedResource(
+                         &Default, D3D12_HEAP_FLAG_SHARED, &Desc,
+                         D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
+                         IID_PPV_ARGS(&Exported)));
+    Frame F(Ctx);
+    if (SUCCEEDED(Result))
+      Result = F.begin();
+    if (SUCCEEDED(Result)) {
+      D3D12_CPU_DESCRIPTOR_HANDLE RTV;
+      Color Clear{0, 0, 0, 0};
+      if (C.Layers > 1) {
+        UINT Increment = Ctx.Device->GetDescriptorHandleIncrementSize(
+            D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+        D3D12_RENDER_TARGET_VIEW_DESC View{};
+        View.Format = C.Format;
+        View.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DMSARRAY;
+        View.Texture2DMSArray.ArraySize = 1;
+        D3D12_CPU_DESCRIPTOR_HANDLE Slice0 =
+            F.RTVs->GetCPUDescriptorHandleForHeapStart();
+        RTV = Slice0;
+        RTV.ptr += Increment;
+        Ctx.Device->CreateRenderTargetView(Exported.Get(), &View, Slice0);
+        View.Texture2DMSArray.FirstArraySlice = 1;
+        Ctx.Device->CreateRenderTargetView(Exported.Get(), &View, RTV);
+        Color Fill{ShareSlice0, ShareSlice0, ShareSlice0, ShareSlice0};
+        F.List->ClearRenderTargetView(Slice0, Fill.data(), 0, nullptr);
+      } else {
+        RTV = F.rtv(Exported.Get(), C.Format, C.Samples);
+      }
+      F.List->ClearRenderTargetView(RTV, Clear.data(), 0, nullptr);
+      F.List->OMSetRenderTargets(1, &RTV, FALSE, nullptr);
+      Result = F.draw(Pipeline.Get(), shareTriangles(I));
+    }
+    if (SUCCEEDED(Result)) {
+      F.barrier(Exported.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+                D3D12_RESOURCE_STATE_COMMON);
+      Result = F.submit();
+    }
+    Samples Before;
+    if (SUCCEEDED(Result))
+      Result = dumpShared(Ctx, Exported.Get(), C, D3D12_RESOURCE_STATE_COMMON,
+                          Before);
+    if (SUCCEEDED(Result))
+      Result = compareSamples(std::string("share exporter ") + C.Name, Before,
+                              shareOracle(C, I));
+    HANDLE Handle = nullptr;
+    if (SUCCEEDED(Result))
+      Result = check(
+          "Create named multisample handle",
+          Ctx.Device->CreateSharedHandle(Exported.Get(), nullptr, GENERIC_ALL,
+                                         shareName(Base, I).c_str(), &Handle));
+    if (SUCCEEDED(Result)) {
+      Exports.push_back(Exported);
+      Handles.push_back(Handle);
+    }
+  }
+  if (SUCCEEDED(Result) &&
+      !SetEnvironmentVariableW(L"FEME_WARP_MSAA_SHARE_NAME", Base))
+    Result =
+        check("Name multisample shares", HRESULT_FROM_WIN32(GetLastError()));
+  wchar_t Path[32768];
+  DWORD Length = GetModuleFileNameW(nullptr, Path, ARRAYSIZE(Path));
+  if (SUCCEEDED(Result) && (!Length || Length >= ARRAYSIZE(Path)))
+    Result = check("Locate multisample share child", E_FAIL);
+  if (SUCCEEDED(Result)) {
+    std::wstring Command = L"\"" + std::wstring(Path, Length) + L"\" --" +
+                           (ReferenceChild ? L"reference-" : L"") +
+                           L"graphics-pipeline msaa-share-import \"" +
+                           Ctx.Prefix + L"\"";
+    STARTUPINFOW Startup{};
+    Startup.cb = sizeof(Startup);
+    PROCESS_INFORMATION Info{};
+    if (!CreateProcessW(Path, Command.data(), nullptr, nullptr, FALSE, 0,
+                        nullptr, nullptr, &Startup, &Info)) {
+      Result = check("Launch multisample share child",
+                     HRESULT_FROM_WIN32(GetLastError()));
+    } else {
+      DWORD Exit = 1;
+      if (WaitForSingleObject(Info.hProcess, 120000) != WAIT_OBJECT_0 ||
+          !GetExitCodeProcess(Info.hProcess, &Exit) || Exit != 0)
+        Result = check("Multisample share child", E_FAIL);
+      CloseHandle(Info.hThread);
+      CloseHandle(Info.hProcess);
+    }
+  }
+  for (HANDLE Handle : Handles)
+    CloseHandle(Handle);
+  return pass(ReferenceChild ? "msaa shares opened by stock WARP"
+                             : "msaa shares opened by FeMe",
+              Result);
+}
+
+HRESULT exerciseShareImport(Context &Ctx) {
+  wchar_t Base[96];
+  DWORD Length =
+      GetEnvironmentVariableW(L"FEME_WARP_MSAA_SHARE_NAME", Base, 96);
+  if (!Length || Length >= 96)
+    return check("Read multisample share name", E_INVALIDARG);
+  HRESULT Result = S_OK;
+  for (UINT I = 0; SUCCEEDED(Result) && I < std::size(ShareCases); ++I) {
+    const ShareCase &C = ShareCases[I];
+    HANDLE Handle = nullptr;
+    Result = check("Open multisample share by name",
+                   Ctx.Device->OpenSharedHandleByName(
+                       shareName(Base, I).c_str(), GENERIC_ALL, &Handle));
+    ComPtr<ID3D12Resource> Imported;
+    if (SUCCEEDED(Result)) {
+      Result = Ctx.Device->OpenSharedHandle(Handle, IID_PPV_ARGS(&Imported));
+      CloseHandle(Handle);
+      if (FAILED(Result)) {
+        std::fprintf(
+            stderr, "Import %s failed: 0x%08lx (device 0x%08lx)\n", C.Name,
+            static_cast<unsigned long>(Result),
+            static_cast<unsigned long>(Ctx.Device->GetDeviceRemovedReason()));
+        return Result;
+      }
+    }
+    if (SUCCEEDED(Result)) {
+      D3D12_RESOURCE_DESC Got = Imported->GetDesc();
+      std::printf("Imported %s: layout %d samples %u flags 0x%x\n", C.Name,
+                  int(Got.Layout), Got.SampleDesc.Count, UINT(Got.Flags));
+      if (Got.SampleDesc.Count != C.Samples || Got.Format != C.Format ||
+          Got.Width != Size || Got.Height != Size ||
+          Got.DepthOrArraySize != C.Layers)
+        Result = check("Imported multisample share description", E_FAIL);
+    }
+    Samples After;
+    if (SUCCEEDED(Result))
+      Result = dumpShared(Ctx, Imported.Get(), C, D3D12_RESOURCE_STATE_COMMON,
+                          After);
+    if (SUCCEEDED(Result))
+      Result = compareSamples(std::string("share import ") + C.Name, After,
+                              shareOracle(C, I));
+  }
+  return pass("msaa share import", Result);
+} // Sample positions and counts read through multisample views, and
 // multisample array views.
 HRESULT exerciseViews(Context &Ctx) {
   HRESULT Result = S_OK;
@@ -2875,6 +3117,11 @@ constexpr ModeEntry Modes[] = {
      [](Context &Ctx) { return exerciseSamplePositions(Ctx, true); }},
     {L"msaa-format-support", exerciseFormatSupport},
     {L"msaa-share", exerciseShare},
+    {L"msaa-share-to-owned",
+     [](Context &Ctx) { return exerciseShareProcess(Ctx, false); }},
+    {L"msaa-share-to-reference",
+     [](Context &Ctx) { return exerciseShareProcess(Ctx, true); }},
+    {L"msaa-share-import", exerciseShareImport},
     {L"msaa-views", exerciseViews},
     {L"msaa-target-positions", exerciseTargetPositions},
     {L"msaa-resolve-modes", exerciseResolveModes},

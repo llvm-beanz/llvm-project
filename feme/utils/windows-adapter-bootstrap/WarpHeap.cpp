@@ -2035,9 +2035,16 @@ HRESULT allocateHeap(HeapState *State,
                                 : Resource->DepthOrArraySize;
     PrivateInfo.MipLevels = Resource->MipLevels;
     PrivateInfo.Pitch = static_cast<UINT32>(Geometry.Mips[0].RowPitch);
-    // Like stock, 64KB-tiled exports record their layout and the row pitch
-    // inside a tile.
-    if (isTiledTexture(*Resource)) {
+    // Like stock, multisample exports record the quad layout and the pitch
+    // of a row of quads, and 64KB-tiled exports record their layout and the
+    // row pitch inside a tile.
+    if (Resource->SampleDesc.Count > 1) {
+      PrivateInfo.Pitch = static_cast<UINT32>(
+          (Resource->Width + 1) / 2 * 4 * Resource->SampleDesc.Count *
+          warpTextureElementSize(Resource->Format));
+      PrivateInfo.Flags = WarpAllocationLayoutMultisampleQuads
+                          << WarpAllocationLayoutShift;
+    } else if (isTiledTexture(*Resource)) {
       TiledState Shape(nullptr);
       describeTileShape(*Resource, Shape);
       PrivateInfo.Pitch =
@@ -2062,10 +2069,24 @@ HRESULT allocateHeap(HeapState *State,
         ((Resource->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)
              ? D3D11_DDI_BIND_UNORDERED_ACCESS
              : 0);
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  // Stock multisample exports permit sampling, UAV and output binding.
+  if (Resource && Resource->ResourceType != D3D12DDI_RT_BUFFER &&
+      Resource->SampleDesc.Count > 1)
+    PrivateInfo.BindFlags =
+        D3D10_DDI_BIND_SHADER_RESOURCE | D3D11_DDI_BIND_UNORDERED_ACCESS |
+        ((Resource->Flags & D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET)
+             ? D3D10_DDI_BIND_RENDER_TARGET
+             : 0) |
+        ((Resource->Flags & D3D12DDI_RESOURCE_FLAG_0003_DEPTH_STENCIL)
+             ? D3D10_DDI_BIND_DEPTH_STENCIL
+             : 0);
+#endif
   // Tiled storage is fully described by the resource and its layout bits.
   const bool LayoutStorage = Resource && needsSharedTextureLayout(*Resource)
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
                              && !isTiledTexture(*Resource) &&
+                             Resource->SampleDesc.Count == 1 &&
                              !isWarpFeedbackFormat(Resource->Format)
 #endif
       ;
@@ -2350,7 +2371,10 @@ HRESULT APIENTRY createHeapAndResource(
   Result = allocateHeap(State, ResourceArgs, Geometry, History);
   std::unique_ptr<TiledState> Tiled;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  if (SUCCEEDED(Result) && ResourceArgs && isTiledTexture(*ResourceArgs))
+  // Committed multisample textures keep stock's quad layout in their
+  // allocation, which other processes and drivers may open.
+  if (SUCCEEDED(Result) && ResourceArgs &&
+      (isTiledTexture(*ResourceArgs) || ResourceArgs->SampleDesc.Count > 1))
     Result =
         makeTiledState(Owner, *ResourceArgs, Geometry, false, State, 0, Tiled);
 #endif
@@ -2528,12 +2552,17 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
       (Info.Flags & ~WarpAllocationLayoutMask) == RequiredFlags &&
       (StorageLayout == WarpAllocationLayout64KBTiles ||
        StorageLayout == WarpAllocationLayout64KBStandardSwizzle);
+  // Both drivers export committed multisample textures, with either layout,
+  // in the quad layout.
+  const bool Quads =
+      (Info.Flags & ~WarpAllocationLayoutMask) == RequiredFlags &&
+      StorageLayout == WarpAllocationLayoutMultisampleQuads;
   // Stock D3D12 exports record only render-target/depth-stencil permission.
   // FeMe has no output-merger views, so those bits grant nothing here.
   constexpr UINT32 AllowedBindings =
       D3D10_DDI_BIND_SHADER_RESOURCE | D3D11_DDI_BIND_UNORDERED_ACCESS |
       D3D10_DDI_BIND_RENDER_TARGET | D3D10_DDI_BIND_DEPTH_STENCIL;
-  if ((Info.Flags != RequiredFlags && !CrossAdapter && !Tiled) ||
+  if ((Info.Flags != RequiredFlags && !CrossAdapter && !Tiled && !Quads) ||
       !Info.TotalSize || Info.TotalSize % BufferAlignment || Info.Usage ||
       Info.Depth > 2048 || Info.ArraySize > 2048 ||
       Info.MipLevels > WarpSharedTextureLayout::MaxMips ||
@@ -2541,12 +2570,13 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
       (Info.SampleDesc.Count == 1 && Info.SampleDesc.Quality) ||
       (Info.BindFlags & ~AllowedBindings))
     return E_INVALIDARG;
-  // FeMe exports record their true sample count and storage layout. Stock
-  // multisample exports, which carry output bind permission, use a storage
-  // layout FeMe has not measured, so FeMe refuses them.
-  if (Info.SampleDesc.Count > 1 &&
-      (Info.BindFlags &
-       (D3D10_DDI_BIND_RENDER_TARGET | D3D10_DDI_BIND_DEPTH_STENCIL)))
+  // Multisample exports record the pitch of a row of quads.
+  if ((Info.SampleDesc.Count > 1) != Quads ||
+      (Quads &&
+       (Info.ResourceDimension != D3D10DDIRESOURCE_TEXTURE2D ||
+        Info.MipLevels != 1 ||
+        Info.Pitch != (UINT64(Info.Width) + 1) / 2 * 4 * Info.SampleDesc.Count *
+                          warpTextureElementSize(Info.Format))))
     return E_INVALIDARG;
   Desc.ResourceType =
       static_cast<D3D12DDI_RESOURCE_TYPE>(Info.ResourceDimension);
@@ -2568,8 +2598,10 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
     Desc.Layout = StorageLayout == WarpAllocationLayout64KBStandardSwizzle
                       ? D3D12DDI_TL_64KB_TILE_STANDARD_SWIZZLE
                       : D3D12DDI_TL_64KB_TILE_UNDEFINED_SWIZZLE;
+  if (Quads)
+    Desc.Layout = D3D12DDI_TL_UNDEFINED;
 #else
-  if (Tiled)
+  if (Tiled || Quads)
     return E_NOTIMPL;
 #endif
   Desc.InitialResourceState = Args->InitialResourceState;
@@ -2586,7 +2618,7 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   if (warpTextureBlockExtent(Desc.Format) > 1 ||
       planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN ||
       isInterleavedDepthStencil(Desc.Format) ||
-      isSampledOnlyFormat(Desc.Format))
+      isSampledOnlyFormat(Desc.Format) || Quads)
     Desc.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(
         Desc.Flags & ~D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS);
   if ((Desc.ResourceType == D3D12DDI_RT_TEXTURE3D && Info.ArraySize != 1) ||
@@ -2630,6 +2662,10 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   // The tiles start at the allocation and follow the resource's tile order.
   if (Tiled)
     return Size <= Info.TotalSize ? S_OK : E_INVALIDARG;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (Quads)
+    return multisampleQuadBytes(Desc) <= Info.TotalSize ? S_OK : E_INVALIDARG;
+#endif
   if (Info.BindFlags &
       (D3D10_DDI_BIND_RENDER_TARGET | D3D10_DDI_BIND_DEPTH_STENCIL))
     padOutputGeometry(Desc, Geometry);
@@ -2811,7 +2847,7 @@ HRESULT APIENTRY openHeapAndResource(
     Result = validateHeapMapping(*State);
   std::unique_ptr<TiledState> Tiled;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  if (SUCCEEDED(Result) && isTiledTexture(Desc))
+  if (SUCCEEDED(Result) && (isTiledTexture(Desc) || Desc.SampleDesc.Count > 1))
     Result = makeTiledState(Owner, Desc, Geometry, false, State, 0, Tiled);
   else
 #endif
