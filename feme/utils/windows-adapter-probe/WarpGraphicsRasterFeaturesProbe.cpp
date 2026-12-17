@@ -1734,6 +1734,10 @@ enum class VrsDraw {
   DepthTest,
   // DepthTest with an SV_Depth pixel shader.
   DepthOutputTest,
+  // A triangle reaching x + y = 96, which both drivers clip at the viewport
+  // and split into two triangles along x + y = 32, so the coarse pixels on
+  // that diagonal shade twice.
+  Clipped,
 };
 
 constexpr std::array<UINT, 2> VrsPoints[] = {
@@ -1784,6 +1788,8 @@ std::vector<VrsCase> vrsCases() {
   add("2x4", D3D12_SHADING_RATE_2X4);
   add("4x2", D3D12_SHADING_RATE_4X2);
   add("4x4", D3D12_SHADING_RATE_4X4);
+  add("viewport clipped 2x2", D3D12_SHADING_RATE_2X2).Draw = VrsDraw::Clipped;
+  add("viewport clipped 4x4", D3D12_SHADING_RATE_4X4).Draw = VrsDraw::Clipped;
   add("partial 1x2", D3D12_SHADING_RATE_1X2).Draw = VrsDraw::Partial;
   add("partial 2x2", D3D12_SHADING_RATE_2X2).Draw = VrsDraw::Partial;
   add("partial 2x4", D3D12_SHADING_RATE_2X4).Draw = VrsDraw::Partial;
@@ -1935,6 +1941,12 @@ HRESULT vrsCase(Context &Ctx, const VrsCase &Case) {
     vertex(0, 31.3f);
     Triangles.push_back(
         [](float X, float Y) { return X + Y < 8013.0f / 256.0f; });
+  } else if (Case.Draw == VrsDraw::Clipped) {
+    vertex(0, 0);
+    vertex(96, 0);
+    vertex(0, 96);
+    Triangles.push_back([](float X, float Y) { return X + Y < 32; });
+    Triangles.push_back([](float X, float Y) { return X + Y >= 32; });
   } else if (Case.Draw == VrsDraw::Flipped) {
     // The hypotenuse snaps to 32.69922, a left edge.
     vertex(32, 0.7f);
