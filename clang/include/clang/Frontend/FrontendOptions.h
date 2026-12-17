@@ -467,6 +467,9 @@ public:
   /// The output file, if any.
   std::string OutputFile;
 
+  /// Cache directory for an implicitly generated HLSL default-header PCH.
+  std::string HLSLPCHCachePath;
+
   /// If given, the new suffix for fix-it rewritten files.
   std::string FixItSuffix;
 

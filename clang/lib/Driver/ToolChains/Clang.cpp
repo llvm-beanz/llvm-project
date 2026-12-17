@@ -4130,6 +4130,8 @@ static void RenderHLSLOptions(const Driver &D, const ArgList &Args,
       !Args.hasArg(options::OPT_nostdinc))
     CmdArgs.push_back("-finclude-default-header");
 
+  Args.AddLastArg(CmdArgs, options::OPT_fhlsl_pch_cache_path_EQ);
+
   if (Args.hasArg(options::OPT_dxc_Zss)) {
     if (Args.hasArg(options::OPT_dxc_Zsb))
       D.Diag(diag::err_drv_dxc_invalid_shader_hash);

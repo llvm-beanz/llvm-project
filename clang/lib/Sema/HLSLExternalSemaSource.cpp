@@ -89,6 +89,8 @@ void HLSLExternalSemaSource::InitializeSema(Sema &S) {
 
 void HLSLExternalSemaSource::defineHLSLVectorAlias() {
   ASTContext &AST = SemaPtr->getASTContext();
+  if (!HLSLNamespace->lookup(&AST.Idents.get("vector")).empty())
+    return;
 
   llvm::SmallVector<NamedDecl *> TemplateParams;
 
@@ -143,6 +145,8 @@ void HLSLExternalSemaSource::defineHLSLVectorAlias() {
 
 void HLSLExternalSemaSource::defineHLSLMatrixAlias() {
   ASTContext &AST = SemaPtr->getASTContext();
+  if (!HLSLNamespace->lookup(&AST.Idents.get("matrix")).empty())
+    return;
   llvm::SmallVector<NamedDecl *> TemplateParams;
 
   auto *TypeParam = TemplateTypeParmDecl::Create(
@@ -666,6 +670,9 @@ static ConceptDecl *constructBufferConceptDecl(Sema &S, NamespaceDecl *NSD,
     break;
   }
 
+  if (auto Existing = DC->lookup(DeclName); !Existing.empty())
+    return cast<ConceptDecl>(Existing.front());
+
   // Create a ConceptDecl
   ConceptDecl *CD =
       ConceptDecl::Create(Context, NSD->getDeclContext(), DeclLoc, DeclName,
@@ -1029,6 +1036,11 @@ static void defineHLSLInterlockedCompareFuncFloat(Sema &S, NamespaceDecl *NS,
 }
 
 void HLSLExternalSemaSource::defineHLSLAtomicIntrinsics() {
+  if (!HLSLNamespace
+           ->lookup(&SemaPtr->getASTContext().Idents.get("InterlockedAdd"))
+           .empty())
+    return;
+
   defineHLSLInterlockedFunc(*SemaPtr, HLSLNamespace, "InterlockedAdd",
                             "__builtin_hlsl_interlocked_add");
   defineHLSLInterlockedFunc(*SemaPtr, HLSLNamespace, "InterlockedAnd",

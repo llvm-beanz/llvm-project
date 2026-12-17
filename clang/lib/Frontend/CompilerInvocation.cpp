@@ -5579,6 +5579,7 @@ void CowCompilerInvocation::visitMutPaths(
   RETURN_IF(PPOpts, PPOpts->ImplicitPCHInclude);
 
   // Frontend options.
+  RETURN_IF(FrontendOpts, FrontendOpts->HLSLPCHCachePath);
   for (auto &Input : FrontendOpts->Inputs) {
     if (Input.isBuffer())
       continue;

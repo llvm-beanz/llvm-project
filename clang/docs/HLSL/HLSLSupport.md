@@ -132,6 +132,21 @@ library functions.
 HLSL's implicit headers also define some of HLSL's typedefs. This is consistent
 with how the AVX vector header is implemented.
 
+Pass `-fhlsl-pch-cache-path=<directory>` to Clang or `clang-dxc` to build and
+reuse a precompiled default header. The first compilation for a configuration
+builds the PCH; subsequent compilations reuse it after validating its inputs.
+Compiler version, target, language options, macros, and header search settings
+separate incompatible configurations. Changed header inputs cause a rebuild.
+Cache writes are atomic and concurrent compilations coordinate through a lock.
+The directory is created as needed and can be removed to clear the cache.
+
+Caching is opt-in. Omitting the option preserves textual inclusion, allowing
+cold/warm PCH timings to be compared with the existing behavior. Preprocessing,
+explicit PCH generation, compilations with modules, and compilations already
+using a PCH or precompiled preamble do not use this cache. Disabling the default
+header also disables its cache. Time traces include `BuildHLSLHeaderPCH` and
+`ValidateHLSLHeaderPCH` scopes.
+
 Concerns have been expressed that this approach may result in slower compile
 times than the approach DXC uses where library functions are treated more like
 Clang `__builtin*` intrinsics. No real world use cases have been identified

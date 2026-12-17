@@ -235,6 +235,9 @@ public:
   /// @name High-Level Operations
   /// @{
 
+  /// Build or reuse the HLSL default-header PCH requested by the invocation.
+  bool prepareHLSLDefaultHeaderPCH();
+
   // FIXME: Add a static InitializeProcess() method to consolidate process-level
   // setup that is currently scattered across tool entry points (cc1_main,
   // clang-repl, libclang, etc.). This would include things like AsmParsers and

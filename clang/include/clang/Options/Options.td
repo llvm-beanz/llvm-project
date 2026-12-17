@@ -3776,6 +3776,11 @@ def fmodules_cache_path : Joined<["-"], "fmodules-cache-path=">, Group<i_Group>,
   MetaVarName<"<directory>">,
   HelpText<"Specify the module cache path">,
   MarshallingInfoString<HeaderSearchOpts<"ModuleCachePath">>;
+def fhlsl_pch_cache_path_EQ : Joined<["-"], "fhlsl-pch-cache-path=">,
+  Group<hlsl_Group>, Visibility<[ClangOption, DXCOption, CC1Option]>,
+  MetaVarName<"<directory>">,
+  HelpText<"Cache and reuse a precompiled HLSL default header in this directory">,
+  MarshallingInfoString<FrontendOpts<"HLSLPCHCachePath">>;
 def fmodules_user_build_path : Separate<["-"], "fmodules-user-build-path">, Group<i_Group>,
   Flags<[]>, Visibility<[ClangOption, CC1Option]>,
   MetaVarName<"<directory>">,
