@@ -3374,25 +3374,24 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                              "single-component signed or unsigned integer");
 
   // (Roadmap E5/H3) The extent used to clamp each selected scissor rect
-  // below: the first bound (non-unused) color attachment, or else the
-  // depth/stencil attachment, since attachment 0 itself may be an unused
-  // `VK_NULL_HANDLE` slot with no extent of its own.
+  // below, from the bound (non-unused) attachments only, since attachment 0
+  // itself may be an unused `VK_NULL_HANDLE` slot with no extent of its own.
+  // Bound attachments may differ in size (D3D12 MismatchingOutputDimensions;
+  // a Vulkan framebuffer may be smaller than its attachments): like stock
+  // WARP, draw only within the extent every bound attachment shares.
   uint32_t ExtentWidth = 0, ExtentHeight = 0;
+  bool HaveExtent = false;
+  auto ShareExtent = [&](const AttachmentView &A) {
+    if (A.Data.empty())
+      return;
+    ExtentWidth = HaveExtent ? std::min(ExtentWidth, A.Width) : A.Width;
+    ExtentHeight = HaveExtent ? std::min(ExtentHeight, A.Height) : A.Height;
+    HaveExtent = true;
+  };
   for (const AttachmentView &A : Draw.Attachments)
-    if (!A.Data.empty()) {
-      ExtentWidth = A.Width;
-      ExtentHeight = A.Height;
-      break;
-    }
-  if (ExtentWidth == 0 && ExtentHeight == 0) {
-    if (!Draw.DepthStencil.Depth.Data.empty()) {
-      ExtentWidth = Draw.DepthStencil.Depth.Width;
-      ExtentHeight = Draw.DepthStencil.Depth.Height;
-    } else if (!Draw.DepthStencil.Stencil.Data.empty()) {
-      ExtentWidth = Draw.DepthStencil.Stencil.Width;
-      ExtentHeight = Draw.DepthStencil.Stencil.Height;
-    }
-  }
+    ShareExtent(A);
+  ShareExtent(Draw.DepthStencil.Depth);
+  ShareExtent(Draw.DepthStencil.Stencil);
   // (roadmap H29k) A subpass with *no* attachments at all -- neither color
   // nor depth/stencil (e.g. a fragment stage kept alive purely for its
   // descriptor side effects, as `dEQP-VK.pipeline.pipeline_library.

@@ -543,7 +543,7 @@ enum FeMeWarpSamplerFlags : std::uint32_t {
 /// bridge.
 inline bool FeMeWarpValidSampler(const FeMeWarpSamplerBinding &Sampler) {
   if ((Sampler.Filter & ~0x1d5u) ||
-      ((Sampler.Filter & 0x40) && (Sampler.Filter & 0x15) != 0x15) ||
+      ((Sampler.Filter & 0x40) && (Sampler.Filter & 0x14) != 0x14) ||
       Sampler.AddressU < 1 || Sampler.AddressU > 5 || Sampler.AddressV < 1 ||
       Sampler.AddressV > 5 || Sampler.AddressW < 1 || Sampler.AddressW > 5 ||
       Sampler.ComparisonFunc < 1 || Sampler.ComparisonFunc > 8 ||

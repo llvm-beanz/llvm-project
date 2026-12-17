@@ -3819,6 +3819,16 @@ HRESULT mismatchCase(Context &Ctx, bool DepthMip) {
       if (GD != WD)
         Check.fail("depth (%u,%u) got 0x%08x expected 0x%08x", X, Y, GD, WD);
     }
+  // Stock draws only within the extent every bound output shares, leaving
+  // the larger first target cleared outside it.
+  for (UINT Y = 0; Y < Size; ++Y)
+    for (UINT X = 0; X < Size; ++X)
+      if (X >= Common || Y >= Common) {
+        Color G = Image.color(X, Y);
+        if (G != Color{0, 0, 0, 0})
+          Check.fail("outside shared extent (%u,%u) got (%g %g %g %g)", X, Y,
+                     G[0], G[1], G[2], G[3]);
+      }
   return Check.result();
 }
 

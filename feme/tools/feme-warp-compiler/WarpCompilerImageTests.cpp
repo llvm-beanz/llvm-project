@@ -938,6 +938,13 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
     Samplers[0].Flags = 4;
     Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
     Samplers[0] = SavedSampler;
+    // Anisotropic minification and magnification with a point mip filter is
+    // valid; anisotropy with point minification is not.
+    Samplers[0].Filter = 0x54;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == 0;
+    Samplers[0].Filter = 0x50;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
+    Samplers[0] = SavedSampler;
   }
   Good &= testDeniedImageAccess(Pipeline, Desc);
   ImageAccessPolicy Policy;
