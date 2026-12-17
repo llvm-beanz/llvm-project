@@ -6720,8 +6720,9 @@ source only guided where to look.
   said 84; the measured count is 86, including A4B4G4R4). Stock's driver
   never sets the DDI TILED bit, and FeMe no longer does either.
 - **Shaders (D5, D9).** `CheckAccessFullyMapped` and the status
-  out-parameter of texture and buffer reads lower to a constant
-  fully-mapped status. `SampleClamp` and the view's
+  out-parameter of texture and buffer reads lowered to a constant
+  fully-mapped status here; slice 7b reports real residency (see
+  [W4 tile residency status](#w4-tile-residency-status)). `SampleClamp` and the view's
   `ResourceMinLODClamp` clamp the LOD. As on stock, the view clamp is
   relative to the resource's mip 0, not the view's most detailed mip.
   At tier 3 the runtime admits MINIMUM and MAXIMUM reduction samplers,
@@ -6742,9 +6743,9 @@ source only guided where to look.
 **Deviations, all documented in the probe:**
 
 - `CheckAccessFullyMapped` and the status out-parameters always report
-  fully mapped. Per-texel residency feedback needs the runtime to look up
-  tiles during sampling, and is remaining work. The probe records status
-  only for accesses whose tiles are all mapped.
+  fully mapped. The probe records status only for accesses whose tiles
+  are all mapped. (Fixed in slice 7b; `tiled-residency` checks statuses
+  that touch null tiles.)
 - A shader that writes to a null tile and then reads it in the same
   dispatch sees its own write (stock reads zero).
 - When aliased tiles are written in the same batch, the last changed run
@@ -6782,9 +6783,10 @@ lit passes 11246 tests, and the only failures are the three known
 shim-link failures (private-ordinal, public-exports and reference
 forwarding).
 
-Remaining work: per-texel residency feedback for `CheckAccessFullyMapped`,
-stock's byte layout for placed multisample textures, multisample 64KB
-shares, and zero-element null buffer views.
+Remaining work: zero-element null buffer views. Slice 7 implemented
+stock's byte layout for placed multisample textures and multisample 64KB
+shares, and slice 7b per-texel residency feedback for
+`CheckAccessFullyMapped`.
 
 ### W4 mesh and amplification shaders
 
@@ -7130,7 +7132,8 @@ on). The two gaps close:
 - Placed multisample textures use stock's quad layout, and
   `-graphics-tiled-msaa` reads it through an aliased buffer for every
   format, sample count and layout.
-- **Decision: per-texel residency stays remaining work.**
+- **Decision: per-texel residency stays remaining work.** (Done in
+  slice 7b; see [W4 tile residency status](#w4-tile-residency-status).)
   `CheckAccessFullyMapped` and the status out-parameters still report
   fully mapped. Matching stock needs:
   - the image and buffer descriptors to carry a live tile-residency map
@@ -7174,14 +7177,89 @@ record-counter timeouts.
 
 Remaining work:
 
-- per-texel residency feedback (above);
 - zero-element null buffer views;
 - executing A12 sampler flags once FeMe reports shader model 6.7;
 - G7 relaxed casting once enhanced barriers land (W6).
 
+### W4 tile residency status
+
+W4 slice 7b removes the last D5 deviation of the
+[W4 finite acceptance list](#w4-finite-acceptance-list-from-stock-warp):
+`CheckAccessFullyMapped` and the status out-parameters of `Sample*`,
+`Gather*`, `Load` and typed buffer loads now report the real tile
+residency of what the access touches, matching stock WARP for DXIL and
+DXBC. Every rule below was measured on stock with the reference twins.
+
+**Design.**
+
+- **UMD (bridge 41, artifact ABI 21).** Image and buffer bindings carry a
+  `FeMeWarpTileResidency` that points at the resource's live tile table
+  and per-subresource tile grid, so `UpdateTileMappings` and
+  `CopyTileMappings` are seen by later dispatches without re-recording.
+  Views of non-reserved resources carry a null table and are always fully
+  mapped.
+- **Compiler.** `OpRaising` leaves a `feme.residency.status` marker only
+  when a status is used. `ResourceLowering` resolves each marker to the
+  access's `.status` runtime entry, or to a typed-buffer residency call,
+  with the same operands.
+- **Runtime.** The `.status` entries run the same inlined sample, gather
+  and load code with a residency context and AND together the residency
+  of every texel in the footprint. Plain entries pass a null context, so
+  every residency check folds away. Comparing the optimized runtime
+  bitcode before and after this slice, 233 of the 234 plain image and
+  resource entries have the same instructions (allowing for the 8 bytes
+  added to the descriptor size). `sample.3d.v4f32` has the same loads,
+  calls and floating-point operations, with a slightly different branch
+  structure.
+
+**Stock footprint rules** (the runtime matches each one):
+
+- A bilinear tap is in the footprint only if its weight, truncated to
+  8 bits, is nonzero. Gather and comparison taps follow the same rule.
+- The two trilinear levels use the weight rounded to 8 bits, ties to
+  even. The lower level counts unless the weight rounds to 1, and the
+  upper level counts unless it rounds to 0.
+- An out-of-range level, layer or texel coordinate checks index 0
+  instead, so `Load` past the edge of mip 0 reports tile (0, 0).
+- Typed buffer loads check the tile holding the element's first byte,
+  and out-of-range elements check the view's first tile. Raw and
+  structured buffer loads always report fully mapped.
+
+**Tests.** `os-routed-warp-compiler-{owned,reference}-graphics-tiled-residency`
+(DXIL, SM 6.5) and `-tiled-residency-dxbc` (cs_5_0) map a 256x256 R32F
+texture with 9 mips, leaving tile (1, 0) of mip 0 and all of mip 2
+null, and a 4-tile buffer with tiles 1 and 3 null. They check 201
+cases against stock: point, linear and bilinear sampling at edges,
+corners, clamps and LODs; subtexel and mip-level weights from 1/4096 to
+4095/4096; offsets; anisotropic gradients; gather; comparison sample and
+gather; `Load` with offsets and out-of-range coordinates; raw, raw4,
+typed and structured buffer loads; a buffer view starting at a null
+tile; and committed resources. The probe caches each compute pipeline
+so the owned twins finish in about 7 seconds. New lit tests
+`dxil-raise-residency-status.ll` and
+`dxil-resource-lowering-residency-status.ll` cover the compiler passes.
+
+**Deliberate break** (failed as expected, then reverted): leaving the
+X1 bilinear tap out of the footprint failed both owned twins on the
+`corner` cases.
+
+Results: `check-feme` 4645 of 4645 (4643 plus the two new compiler
+tests; the artifact ABI unit test, which still expected 20, was fixed
+and rerun); the native
+warp-compiler lit suite 25/25; the package filter
+`admission|quota|dispatch|graphics|caps|reserved|64kb|mesh|feedback|residency`
+245/245, including the four new residency twins. The full package lit
+passes 11293 of 11298 tests. The only failures are the three known
+shim-link failures (private-ordinal, public-exports and reference
+forwarding) and the two known stride-2048 record-counter timeouts.
+
+Remaining work: none for D5. W4 slice 7's other remaining items
+(zero-element null buffer views, A12 sampler flags at shader model 6.7
+and G7 relaxed casting with W6) are unchanged.
+
 ### W4 finite acceptance list (from stock WARP)
 
-**W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. Slice 2 ([W4 shader model 6.5](#w4-shader-model-65)) closes group B except the deferred B4, B9 and B10. Slice 3 ([W4 raster features](#w4-raster-features)) closes group C. Slice 4 ([W4 tiled resources](#w4-tiled-resources)) closes group D and A4. Slice 5 ([W4 mesh and amplification shaders](#w4-mesh-and-amplification-shaders)) closes group E except E7, which stock does not support. Slice 6 ([W4 sampler feedback](#w4-sampler-feedback)) closes group F. This
+**W4 in progress (opened 2026-12-17).** Slice 1 ([W4 DDI migration](#w4-ddi-migration)) closes group A except A4. Slice 2 ([W4 shader model 6.5](#w4-shader-model-65)) closes group B except the deferred B4, B9 and B10. Slice 3 ([W4 raster features](#w4-raster-features)) closes group C. Slice 4 ([W4 tiled resources](#w4-tiled-resources)) closes group D and A4. Slice 5 ([W4 mesh and amplification shaders](#w4-mesh-and-amplification-shaders)) closes group E except E7, which stock does not support. Slice 6 ([W4 sampler feedback](#w4-sampler-feedback)) closes group F. Slice 7b ([W4 tile residency status](#w4-tile-residency-status)) removes the D5 residency deviation. This
 list bounds W4 by what stock WARP reports and executes for the feature
 level 12_2 advanced graphics and resource features, under the rule that
 FeMe matches stock WARP behavior. Citations are file:line in
@@ -7395,7 +7473,7 @@ the runtime and stock.
 | D2 | Reserved resources: `CreateHeapAndResource` with no heap, tile pools as heaps, and the standard tile shapes from the texture-layout caps (Adapter.cpp:3018, 3085-3129) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): reserved buffers, 1D, 2D, arrays, mips, volumes and MSAA, with tiling, packed-mip info and allocation info equal to stock's (`tiled-resources`) |
 | D3 | `UpdateTileMappings` and `CopyTileMappings` on every queue type (CommandQueue.cpp:156-205) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): NULL, SKIP and REUSE_SINGLE_TILE ranges, box regions, aliasing, `CopyTileMappings` and heap lifetime (`tiled-mappings`) |
 | D4 | `CopyTiles` in both directions between a tiled resource and a linear buffer (CommandList.cpp:981-1000) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): both directions, boxes and null tiles; tiles copy verbatim like stock (`tiled-copy-tiles`) |
-| D5 | Null and unmapped tiles read as zero through a shared zero page (warp10\HW\shaderunit.cpp:1761; Libraries\PixelJIT10\be\ProcessorGPFunctions.cpp:1311, 1500); `CheckAccessFullyMapped` (warp10\JIT\ShaderInstructions.cpp:4836); writes to null tiles are discarded | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): null tiles read zero and discard writes in copies and shaders. Deviation: `CheckAccessFullyMapped` always reports fully mapped (`tiled-shader`); slice 7 records why per-texel residency stays remaining work ([W4 binding and misc caps](#w4-binding-and-misc-caps)) |
+| D5 | Null and unmapped tiles read as zero through a shared zero page (warp10\HW\shaderunit.cpp:1761; Libraries\PixelJIT10\be\ProcessorGPFunctions.cpp:1311, 1500); `CheckAccessFullyMapped` (warp10\JIT\ShaderInstructions.cpp:4836); writes to null tiles are discarded | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): null tiles read zero and discard writes in copies and shaders (`tiled-shader`). Slice 7b ([W4 tile residency status](#w4-tile-residency-status)) makes `CheckAccessFullyMapped` and every status out-parameter report per-texel residency over stock's footprint for DXIL and DXBC (`os-routed-warp-compiler-{owned,reference}-graphics-tiled-residency`, `-tiled-residency-dxbc`) |
 | D6 | Standard 64KB swizzle (`StandardSwizzle64KBSupported` 1, Device.cpp:8772-9051), `Deterministic64KBUndefinedSwizzle` (Adapter.cpp:3748), and the TILED support bit on 86 formats | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): the standard swizzle for 1D, 2D and 3D at every element size, stock's deterministic undefined swizzle, `WriteToSubresource`/`ReadFromSubresource`, the TILED bit on stock's 86 formats, and 64KB shares in both directions (`tiled-layout`, `tiled-swizzle`) |
 | D7 | 64KB-aligned MSAA (`ReservedBufferPlacementSupported`, which is the public `MSAA64KBAlignedTextureSupported`, Adapter.cpp:3747) and MSAA reserved textures | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): `MSAA64KBAlignedTextureSupported` 1, 64KB-aligned MSAA allocation info, and reserved MSAA textures storing stock's layout (`tiled-msaa`) |
 | D8 | Volume tiled resources (tier 3) and `SRVOnlyTiledResourceTier3` (Adapter.cpp:3749) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): volume tiles and `SRVOnlyTiledResourceTier3` 1 (`tiled-resources`, `tiled-shader`) |

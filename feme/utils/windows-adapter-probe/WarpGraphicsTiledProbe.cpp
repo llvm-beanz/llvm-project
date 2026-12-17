@@ -28,6 +28,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <map>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -1523,9 +1524,9 @@ HRESULT exerciseMsaa(Context &Ctx) {
 // samplers through shaders reading and writing reserved resources.
 //===----------------------------------------------------------------------===//
 
-// FeMe always reports raised accesses as fully mapped (see "W4 tiled
-// resources" in WARPRoadmap.md), so the report records the status only for
-// accesses whose tiles are all mapped; values are recorded everywhere.
+// The report records the status only for accesses whose tiles are all mapped;
+// values are recorded everywhere. tiled-residency checks statuses that touch
+// null tiles.
 const char *ShaderReport = R"(buffer fill+read:
   tile0: values=6e8388ac23108783 mapped=16384/16384
   tile1: values=fe72814514a90383
@@ -1573,6 +1574,7 @@ struct Shaders {
   ComPtr<ID3D12RootSignature> Root;
   ComPtr<ID3D12DescriptorHeap> Views, Samplers;
   ComPtr<ID3D12Resource> Out;
+  std::map<std::wstring, ComPtr<ID3D12PipelineState>> Pipelines;
   UINT ViewSize = 0;
   static constexpr UINT64 OutBytes = 1 << 20;
 
@@ -1781,6 +1783,12 @@ struct Shaders {
   }
 
   HRESULT compute(const wchar_t *Entry, ComPtr<ID3D12PipelineState> &State) {
+    // Each entry compiles once; every dispatch shares the root signature.
+    auto Cached = Pipelines.find(Entry);
+    if (Cached != Pipelines.end()) {
+      State = Cached->second;
+      return S_OK;
+    }
     D3D12_COMPUTE_PIPELINE_STATE_DESC Desc{};
     Desc.pRootSignature = Root.Get();
     HRESULT Result = shader(Entry, Desc.CS);
@@ -1788,6 +1796,8 @@ struct Shaders {
       Result = check(
           "Create tiled compute pipeline",
           Ctx.Device->CreateComputePipelineState(&Desc, IID_PPV_ARGS(&State)));
+    if (SUCCEEDED(Result))
+      Pipelines.emplace(Entry, State);
     return Result;
   }
 
