@@ -1722,6 +1722,11 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_pipeline_corpus_entries MeshVS MeshPS ColorVS ColorPS FlatPS
       TintPS FullVS PointVS SpriteGS SpritePS PatchVS QuadHS QuadDS WirePS
       InstanceVS GBufferVS GBufferPS LightPS)
+    # corpus-w4 renders the W4 scenes with shader model 6.5 fixtures.
+    set(graphics_pipeline_corpus-w4_source GraphicsCorpusW4.hlsl)
+    set(graphics_pipeline_corpus-w4_entries FlatVS FlatPS PlacePS InnerPS
+      FullVS ViewVS RovPS SamplesPS TiledPS CellAS CellMS CellPS)
+    set(graphics_pipeline_corpus-w4_model 6_5)
     # The shader-model modes compile GraphicsShaderModel.hlsl at shader model
     # 6.5 and compare each operation family with an analytic model.
     set(graphics_shader_model_modes sm61-view-id sm61-barycentrics
@@ -1841,6 +1846,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         ${graphics_geometry_modes} ${graphics_tessellation_modes}
         ${graphics_query_modes} ${graphics_indirect_modes}
         ${graphics_cache_modes} ${graphics_input_modes} caps ddi-caps corpus
+        corpus-w4
         ${graphics_shader_model_modes} ${graphics_sm65_modes}
         ${graphics_raster_feature_modes} ${graphics_tiled_modes}
         ${graphics_mesh_modes} ${graphics_feedback_modes})

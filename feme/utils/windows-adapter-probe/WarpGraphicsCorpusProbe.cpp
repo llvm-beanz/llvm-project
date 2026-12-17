@@ -22,6 +22,10 @@
 //    Setting FEME_GAP_REPORT_WRITE to a path writes the generated report.
 //  - corpus renders scenes that each combine several pipeline features and
 //    compares a hash of every output with the hash captured from stock WARP.
+//    A PREFIX ending in corpus-w4 selects the W4 scenes: mesh and
+//    amplification, coarse shading, conservative rasterization, view
+//    instancing, rasterizer-ordered views, depth bounds, null tiles, and
+//    their combinations.
 //    Setting FEME_GRAPHICS_CORPUS_DUMP to a directory also writes each
 //    output there as raw bytes.
 //
@@ -42,6 +46,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -1038,7 +1043,7 @@ HRESULT exerciseGapReport(ID3D12Device *Device, const wchar_t *Path) {
 
 constexpr UINT Size = 64;
 
-enum : UINT { ConstantsParam, SceneParam, TableParam };
+enum : UINT { ConstantsParam, SceneParam, TableParam, UAVParam };
 
 struct Output {
   std::string Name;
@@ -1049,6 +1054,8 @@ struct Context {
   ID3D12Device *Device = nullptr;
   ID3D12CommandQueue *Queue = nullptr;
   std::wstring Prefix;
+  // The W4 scenes' root adds a UAV table for u0.
+  bool W4 = false;
   ComPtr<ID3D12RootSignature> Root;
   std::deque<std::vector<unsigned char>> Blobs;
 
@@ -1074,7 +1081,9 @@ struct Context {
 
   HRESULT init() {
     D3D12_DESCRIPTOR_RANGE Range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0};
-    D3D12_ROOT_PARAMETER Params[3] = {};
+    D3D12_DESCRIPTOR_RANGE UAVRange{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0,
+                                    0};
+    D3D12_ROOT_PARAMETER Params[4] = {};
     Params[ConstantsParam].ParameterType =
         D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     Params[ConstantsParam].Constants = {0, 0, 4};
@@ -1083,6 +1092,8 @@ struct Context {
     Params[TableParam].ParameterType =
         D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     Params[TableParam].DescriptorTable = {1, &Range};
+    Params[UAVParam].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    Params[UAVParam].DescriptorTable = {1, &UAVRange};
     D3D12_STATIC_SAMPLER_DESC Sampler{};
     Sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
     Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
@@ -1090,9 +1101,10 @@ struct Context {
     Sampler.MaxLOD = D3D12_FLOAT32_MAX;
     Sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     D3D12_ROOT_SIGNATURE_DESC Desc{
-        UINT(std::size(Params)), Params, 1, &Sampler,
-        D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT |
-            D3D12_ROOT_SIGNATURE_FLAG_ALLOW_STREAM_OUTPUT};
+        W4 ? 4u : 3u, Params, 1, &Sampler,
+        W4 ? D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
+           : D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT |
+                 D3D12_ROOT_SIGNATURE_FLAG_ALLOW_STREAM_OUTPUT};
     ComPtr<ID3DBlob> Blob, Error;
     HRESULT Result =
         check("Serialize corpus root",
@@ -1135,6 +1147,86 @@ struct Context {
     return check("Create corpus pipeline", Device->CreateGraphicsPipelineState(
                                                &Desc, IID_PPV_ARGS(&Out)));
   }
+
+  /// \p Desc as a pipeline state stream, optionally with amplification and
+  /// mesh shaders in place of the vertex stages, view instancing and the
+  /// depth-bounds test.
+  HRESULT pipeline(const D3D12_GRAPHICS_PIPELINE_STATE_DESC &Desc,
+                   ComPtr<ID3D12PipelineState> &Out,
+                   const D3D12_SHADER_BYTECODE *AS,
+                   const D3D12_SHADER_BYTECODE *MS,
+                   const D3D12_VIEW_INSTANCING_DESC *Views = nullptr,
+                   bool DepthBounds = false) {
+    Stream S;
+    S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE,
+          Desc.pRootSignature);
+    if (AS)
+      S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_AS, *AS);
+    if (MS)
+      S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MS, *MS);
+    else
+      S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VS, Desc.VS);
+    if (Desc.PS.pShaderBytecode)
+      S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, Desc.PS);
+    if (Views)
+      S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VIEW_INSTANCING, *Views);
+    S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND, Desc.BlendState);
+    S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, Desc.SampleMask);
+    S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER, Desc.RasterizerState);
+    const D3D12_DEPTH_STENCIL_DESC &D = Desc.DepthStencilState;
+    D3D12_DEPTH_STENCIL_DESC1 Depth{
+        D.DepthEnable,   D.DepthWriteMask,  D.DepthFunc,
+        D.StencilEnable, D.StencilReadMask, D.StencilWriteMask,
+        D.FrontFace,     D.BackFace,        BOOL(DepthBounds)};
+    S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL1, Depth);
+    if (!MS)
+      S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_INPUT_LAYOUT, Desc.InputLayout);
+    S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY,
+          Desc.PrimitiveTopologyType);
+    D3D12_RT_FORMAT_ARRAY Formats{};
+    Formats.NumRenderTargets = Desc.NumRenderTargets;
+    std::copy(std::begin(Desc.RTVFormats), std::end(Desc.RTVFormats),
+              Formats.RTFormats);
+    S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS, Formats);
+    S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT,
+          Desc.DSVFormat);
+    S.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC, Desc.SampleDesc);
+    ComPtr<ID3D12Device2> Device2;
+    HRESULT Result = check("Query ID3D12Device2",
+                           Device->QueryInterface(IID_PPV_ARGS(&Device2)));
+    D3D12_PIPELINE_STATE_STREAM_DESC StreamDesc = S.desc();
+    if (SUCCEEDED(Result))
+      Result =
+          check("Create corpus stream pipeline",
+                Device2->CreatePipelineState(&StreamDesc, IID_PPV_ARGS(&Out)));
+    return Result;
+  }
+
+private:
+  // A pipeline state stream; each subobject is pointer aligned, like
+  // CD3DX12_PIPELINE_STATE_STREAM_SUBOBJECT.
+  class Stream {
+  public:
+    template <typename T>
+    void add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type, const T &Value) {
+      size_t Start = Bytes.size();
+      size_t Offset =
+          (Start + sizeof(Type) + alignof(T) - 1) & ~(alignof(T) - 1);
+      size_t End = (Offset + sizeof(T) + 7) & ~size_t(7);
+      Bytes.resize(End);
+      std::memcpy(Bytes.data() + Start, &Type, sizeof(Type));
+      std::memcpy(Bytes.data() + Offset, &Value, sizeof(T));
+    }
+    D3D12_PIPELINE_STATE_STREAM_DESC desc() {
+      Storage.assign((Bytes.size() + 7) / 8, 0);
+      std::memcpy(Storage.data(), Bytes.data(), Bytes.size());
+      return {Bytes.size(), Storage.data()};
+    }
+
+  private:
+    std::vector<unsigned char> Bytes;
+    std::vector<std::uint64_t> Storage;
+  };
 };
 
 /// One direct command list with descriptor heaps, kept-alive resources and
@@ -1146,6 +1238,12 @@ public:
 
   ID3D12GraphicsCommandList *operator->() const { return List.Get(); }
   ID3D12GraphicsCommandList *list() const { return List.Get(); }
+
+  /// The list as a newer command list interface.
+  template <typename T> HRESULT as(ComPtr<T> &Out) const {
+    return check("Query command list interface",
+                 List->QueryInterface(IID_PPV_ARGS(&Out)));
+  }
 
   HRESULT begin() {
     ID3D12Device *Device = Ctx.Device;
@@ -1161,7 +1259,7 @@ public:
     D3D12_DESCRIPTOR_HEAP_DESC RTVDesc{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 8};
     D3D12_DESCRIPTOR_HEAP_DESC DSVDesc{D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1};
     D3D12_DESCRIPTOR_HEAP_DESC SRVDesc{
-        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3,
+        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4,
         D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
     if (SUCCEEDED(Result))
       Result =
@@ -1190,6 +1288,14 @@ public:
                                             Scene->GetGPUVirtualAddress());
     List->SetGraphicsRootDescriptorTable(
         TableParam, SRVs->GetGPUDescriptorHandleForHeapStart());
+    if (Ctx.W4) {
+      uav(nullptr, DXGI_FORMAT_R32_UINT);
+      D3D12_GPU_DESCRIPTOR_HANDLE UAVs =
+          SRVs->GetGPUDescriptorHandleForHeapStart();
+      UAVs.ptr += 3 * Ctx.Device->GetDescriptorHandleIncrementSize(
+                          D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+      List->SetGraphicsRootDescriptorTable(UAVParam, UAVs);
+    }
     constants(0);
     D3D12_VIEWPORT VP{0, 0, Size, Size, 0, 1};
     D3D12_RECT Scissor{0, 0, LONG(Size), LONG(Size)};
@@ -1214,16 +1320,24 @@ public:
     return DSVs->GetCPUDescriptorHandleForHeapStart();
   }
 
-  void srv(UINT Index, ID3D12Resource *Resource, DXGI_FORMAT Format) {
+  void srv(UINT Index, ID3D12Resource *Resource, DXGI_FORMAT Format,
+           bool Multisampled = false) {
     D3D12_SHADER_RESOURCE_VIEW_DESC View{};
     View.Format = Format;
-    View.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    View.ViewDimension = Multisampled ? D3D12_SRV_DIMENSION_TEXTURE2DMS
+                                      : D3D12_SRV_DIMENSION_TEXTURE2D;
     View.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    View.Texture2D.MipLevels = 1;
-    D3D12_CPU_DESCRIPTOR_HANDLE H = SRVs->GetCPUDescriptorHandleForHeapStart();
-    H.ptr += SIZE_T(Index) * Ctx.Device->GetDescriptorHandleIncrementSize(
-                                 D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    Ctx.Device->CreateShaderResourceView(Resource, &View, H);
+    if (!Multisampled)
+      View.Texture2D.MipLevels = 1;
+    Ctx.Device->CreateShaderResourceView(Resource, &View, view(Index));
+  }
+
+  /// The u0 view of the W4 root, a 2D texture.
+  void uav(ID3D12Resource *Resource, DXGI_FORMAT Format) {
+    D3D12_UNORDERED_ACCESS_VIEW_DESC View{};
+    View.Format = Format;
+    View.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+    Ctx.Device->CreateUnorderedAccessView(Resource, nullptr, &View, view(3));
   }
 
   HRESULT buffer(UINT64 Bytes, D3D12_HEAP_TYPE Heap,
@@ -1284,13 +1398,13 @@ public:
 
   HRESULT texture(DXGI_FORMAT Format, UINT Width, UINT Height, UINT Samples,
                   D3D12_RESOURCE_FLAGS Flags, D3D12_RESOURCE_STATES State,
-                  ID3D12Resource *&Out) {
+                  ID3D12Resource *&Out, UINT16 Slices = 1) {
     D3D12_HEAP_PROPERTIES Default{D3D12_HEAP_TYPE_DEFAULT};
     D3D12_RESOURCE_DESC Desc{};
     Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     Desc.Width = Width;
     Desc.Height = Height;
-    Desc.DepthOrArraySize = 1;
+    Desc.DepthOrArraySize = Slices;
     Desc.MipLevels = 1;
     Desc.Format = Format;
     Desc.SampleDesc.Count = Samples;
@@ -1320,15 +1434,21 @@ public:
     return S_OK;
   }
 
-  /// A depth-stencil target cleared to depth 1 and \p Stencil.
+  /// A depth-stencil target cleared to depth 1 and \p Stencil. A typeless
+  /// \p Format is viewed as \p View.
   HRESULT depth(DXGI_FORMAT Format, ID3D12Resource *&Out, UINT Samples = 1,
-                UINT8 Stencil = 0) {
+                UINT8 Stencil = 0, DXGI_FORMAT View = DXGI_FORMAT_UNKNOWN) {
     HRESULT Result = texture(Format, Size, Size, Samples,
                              D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
                              D3D12_RESOURCE_STATE_DEPTH_WRITE, Out);
     if (FAILED(Result))
       return Result;
-    Ctx.Device->CreateDepthStencilView(Out, nullptr, dsv());
+    D3D12_DEPTH_STENCIL_VIEW_DESC DSV{};
+    DSV.Format = View;
+    DSV.ViewDimension = Samples > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS
+                                    : D3D12_DSV_DIMENSION_TEXTURE2D;
+    Ctx.Device->CreateDepthStencilView(
+        Out, View == DXGI_FORMAT_UNKNOWN ? nullptr : &DSV, dsv());
     D3D12_CLEAR_FLAGS Flags = D3D12_CLEAR_FLAG_DEPTH;
     if (Format == DXGI_FORMAT_D24_UNORM_S8_UINT)
       Flags |= D3D12_CLEAR_FLAG_STENCIL;
@@ -1365,6 +1485,18 @@ public:
     List->CopyTextureRegion(&Dst, 0, 0, 0, &Src, nullptr);
     transition(Texture, D3D12_RESOURCE_STATE_COPY_DEST, State);
     return S_OK;
+  }
+
+  D3D12_CPU_DESCRIPTOR_HANDLE view(UINT Index) const {
+    D3D12_CPU_DESCRIPTOR_HANDLE H = SRVs->GetCPUDescriptorHandleForHeapStart();
+    H.ptr += SIZE_T(Index) * Ctx.Device->GetDescriptorHandleIncrementSize(
+                                 D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    return H;
+  }
+
+  /// Keeps \p Resource alive until the frame ends.
+  void keep(ComPtr<ID3D12Resource> Resource) {
+    Keep.push_back(std::move(Resource));
   }
 
   void transition(ID3D12Resource *Resource, D3D12_RESOURCE_STATES Before,
@@ -2172,6 +2304,605 @@ HRESULT indirectDraw(Context &Ctx, std::vector<Output> &Outputs) {
   return Result;
 }
 
+//===----------------------------------------------------------------------===//
+// W4 scenes, built from GraphicsCorpusW4.hlsl with the W4 root.
+//===----------------------------------------------------------------------===//
+
+/// A triangle pipeline from \p VS and \p PS over ColorVertex input.
+HRESULT w4Desc(Context &Ctx, const wchar_t *VS, const wchar_t *PS,
+               D3D12_GRAPHICS_PIPELINE_STATE_DESC &Desc) {
+  Desc = Ctx.baseDesc();
+  Desc.InputLayout = {ColorElements, UINT(std::size(ColorElements))};
+  HRESULT Result = Ctx.shader(VS, Desc.VS);
+  if (SUCCEEDED(Result) && PS)
+    Result = Ctx.shader(PS, Desc.PS);
+  return Result;
+}
+
+/// A ColorVertex triangle list, one flat color per triangle.
+struct Tri {
+  float P[3][2];
+  std::uint32_t Color;
+  float Z[3] = {0.5f, 0.5f, 0.5f};
+};
+
+HRESULT triangles(Frame &F, const std::vector<Tri> &Tris,
+                  D3D12_VERTEX_BUFFER_VIEW &View) {
+  std::vector<ColorVertex> V;
+  for (const Tri &T : Tris)
+    for (int I = 0; I < 3; ++I)
+      V.push_back({T.P[I][0], T.P[I][1], T.Z[I], T.Color});
+  return vertices(F, V, View);
+}
+
+/// Begins \p F with an RGBA8 target as RTV 0 and binds it.
+HRESULT colorFrame(Frame &F, ID3D12Resource *&Target) {
+  HRESULT Result = F.begin();
+  if (SUCCEEDED(Result))
+    Result = F.target(DXGI_FORMAT_R8G8B8A8_UNORM, 0, Clear, Target);
+  if (SUCCEEDED(Result)) {
+    D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0);
+    F->OMSetRenderTargets(1, &RTV, FALSE, nullptr);
+  }
+  return Result;
+}
+
+// mesh-amplification: two amplification groups each launch two mesh groups
+// through a payload; every mesh group draws a skewed quad with
+// per-primitive colors.
+HRESULT meshAmplification(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc = Ctx.baseDesc();
+  D3D12_SHADER_BYTECODE AS{}, MS{};
+  HRESULT Result = Ctx.shader(L"CellAS", AS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"CellMS", MS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"CellPS", Desc.PS);
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline, &AS, &MS);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Target = nullptr;
+  ComPtr<ID3D12GraphicsCommandList6> List6;
+  if (SUCCEEDED(Result))
+    Result = colorFrame(F, Target);
+  if (SUCCEEDED(Result))
+    Result = F.as(List6);
+  if (FAILED(Result))
+    return Result;
+  F->SetPipelineState(Pipeline.Get());
+  List6->DispatchMesh(2, 1, 1);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+/// Draws \p Tris one at a time, setting each draw's shading rate from
+/// \p Rates (cycled) through \p List5.
+void shadedDraws(Frame &F, ID3D12GraphicsCommandList5 *List5,
+                 const std::vector<D3D12_SHADING_RATE> &Rates, UINT Draws,
+                 UINT VerticesPerDraw) {
+  for (UINT I = 0; I < Draws; ++I) {
+    List5->RSSetShadingRate(Rates[I % Rates.size()], nullptr);
+    F->DrawInstanced(VerticesPerDraw, 1, I * VerticesPerDraw, 0);
+  }
+}
+
+// A triangle that crosses the right and top edges of the viewport, which
+// stock WARP clips at the viewport into a fan.
+const Tri Crossing = {{{30, 34}, {130, 60}, {52, -70}}, rgba(0, 0, 200)};
+
+// vrs-coarse: triangles at 2x2, 4x4, 1x2, 2x1 and 2x4 coarse shading,
+// colored by where each coarse pixel was shaded, and one crossing the
+// viewport at 2x2.
+HRESULT vrsCoarse(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc;
+  HRESULT Result = w4Desc(Ctx, L"FlatVS", L"PlacePS", Desc);
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Target = nullptr;
+  ComPtr<ID3D12GraphicsCommandList5> List5;
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  std::vector<Tri> Tris = {{{{3, 3}, {40, 6}, {8, 30}}, rgba(0, 0, 40)},
+                           {{{4, 36}, {28, 62}, {2, 60}}, rgba(0, 0, 80)},
+                           {{{44, 2}, {62, 4}, {50, 26}}, rgba(0, 0, 120)},
+                           {{{10, 40}, {26, 34}, {20, 50}}, rgba(0, 0, 160)},
+                           {{{36, 44}, {60, 62}, {34, 62}}, rgba(0, 0, 220)},
+                           Crossing};
+  if (SUCCEEDED(Result))
+    Result = colorFrame(F, Target);
+  if (SUCCEEDED(Result))
+    Result = F.as(List5);
+  if (SUCCEEDED(Result))
+    Result = triangles(F, Tris, VB);
+  if (FAILED(Result))
+    return Result;
+  F->SetPipelineState(Pipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  shadedDraws(F, List5.Get(),
+              {D3D12_SHADING_RATE_2X2, D3D12_SHADING_RATE_4X4,
+               D3D12_SHADING_RATE_1X2, D3D12_SHADING_RATE_2X1,
+               D3D12_SHADING_RATE_2X4, D3D12_SHADING_RATE_2X2},
+              UINT(Tris.size()), 3);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// Thin, subpixel and viewport-crossing triangles for conservative
+// rasterization.
+const std::vector<Tri> ConservativeTris = {
+    {{{2, 2}, {60, 5}, {2, 3}}, rgba(255, 64, 64)},
+    {{{40.2f, 40.1f}, {40.8f, 40.3f}, {40.4f, 40.9f}}, rgba(64, 255, 64)},
+    {{{5, 10}, {30, 20}, {12, 40}}, rgba(64, 64, 255)},
+    {{{50.5f, 8.25f}, {51.25f, 30}, {50.75f, 30}}, rgba(255, 255, 64)},
+    {{{8.5f, 50.5f}, {24.5f, 44.5f}, {9.5f, 60.5f}}, rgba(255, 64, 255)},
+    Crossing};
+
+// conservative: tier 3 conservative rasterization with SV_InnerCoverage.
+HRESULT conservative(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc;
+  HRESULT Result = w4Desc(Ctx, L"FlatVS", L"InnerPS", Desc);
+  Desc.RasterizerState.ConservativeRaster =
+      D3D12_CONSERVATIVE_RASTERIZATION_MODE_ON;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Target = nullptr;
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  if (SUCCEEDED(Result))
+    Result = colorFrame(F, Target);
+  if (SUCCEEDED(Result))
+    Result = triangles(F, ConservativeTris, VB);
+  if (FAILED(Result))
+    return Result;
+  F->SetPipelineState(Pipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  F->DrawInstanced(UINT(ConservativeTris.size() * 3), 1, 0, 0);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// view-instancing: two views into the slices of a 2-slice array target,
+// each view moving the geometry and swapping its colors.
+HRESULT viewInstancing(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc;
+  HRESULT Result = w4Desc(Ctx, L"ViewVS", L"FlatPS", Desc);
+  D3D12_VIEW_INSTANCE_LOCATION Locations[2] = {{0, 0}, {0, 1}};
+  D3D12_VIEW_INSTANCING_DESC Views{2, Locations,
+                                   D3D12_VIEW_INSTANCING_FLAG_NONE};
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline, nullptr, nullptr, &Views);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Target = nullptr;
+  ComPtr<ID3D12GraphicsCommandList1> List1;
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  if (SUCCEEDED(Result))
+    Result = F.texture(DXGI_FORMAT_R8G8B8A8_UNORM, Size, Size, 1,
+                       D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                       D3D12_RESOURCE_STATE_RENDER_TARGET, Target, 2);
+  if (SUCCEEDED(Result))
+    Result = F.as(List1);
+  if (SUCCEEDED(Result))
+    Result = triangles(F,
+                       {{{{4, 4}, {40, 10}, {10, 44}}, rgba(255, 128, 0)},
+                        {{{30, 30}, {56, 36}, {36, 60}}, rgba(0, 200, 255)},
+                        {{{2, 50}, {20, 62}, {2, 62}}, rgba(128, 255, 64)}},
+                       VB);
+  if (FAILED(Result))
+    return Result;
+  D3D12_RENDER_TARGET_VIEW_DESC RTVDesc{};
+  RTVDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  RTVDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+  RTVDesc.Texture2DArray.ArraySize = 2;
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0);
+  Ctx.Device->CreateRenderTargetView(Target, &RTVDesc, RTV);
+  F->ClearRenderTargetView(RTV, Clear, 0, nullptr);
+  F->OMSetRenderTargets(1, &RTV, FALSE, nullptr);
+  F->SetPipelineState(Pipeline.Get());
+  List1->SetViewInstanceMask(3);
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  F->DrawInstanced(9, 1, 0, 0);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "view0");
+  if (SUCCEEDED(Result))
+    Result =
+        F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "view1", 1);
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// rov-order: overlapping triangles, in one draw and across draws, fold
+// their ids into a rasterizer-ordered texture with a non-commutative hash.
+HRESULT rovOrder(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc;
+  HRESULT Result = w4Desc(Ctx, L"FlatVS", L"RovPS", Desc);
+  Desc.NumRenderTargets = 0;
+  Desc.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Order = nullptr;
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  std::vector<Tri> Tris;
+  for (std::uint32_t I = 0; I < 8; ++I) {
+    float X = 4.0f + I * 5, Y = 2.0f + I * 3;
+    Tris.push_back(
+        {{{X, Y}, {X + 30, Y + 8}, {X + 6, Y + 34}}, rgba(I + 1, 0, 0)});
+  }
+  std::vector<std::uint32_t> Zero(Size * Size, 0);
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  if (SUCCEEDED(Result))
+    Result = F.texture(DXGI_FORMAT_R32_UINT, Size, Size, 1,
+                       D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                       D3D12_RESOURCE_STATE_COPY_DEST, Order);
+  if (SUCCEEDED(Result))
+    Result =
+        F.fill(Order, Zero.data(), 4, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  if (SUCCEEDED(Result))
+    Result = triangles(F, Tris, VB);
+  if (FAILED(Result))
+    return Result;
+  F.uav(Order, DXGI_FORMAT_R32_UINT);
+  F->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+  F->SetPipelineState(Pipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  F->DrawInstanced(15, 1, 0, 0);
+  F->DrawInstanced(9, 1, 15, 0);
+  Result = F.readTexture(Order, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "order");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// depth-bounds: triangles with sloped depth, then a full-target quad that
+// only lands where the stored depth lies within [0.25, 0.6].
+HRESULT depthBounds(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc, Quad;
+  HRESULT Result = w4Desc(Ctx, L"FlatVS", L"FlatPS", Desc);
+  if (SUCCEEDED(Result))
+    Result = w4Desc(Ctx, L"FullVS", L"FlatPS", Quad);
+  Desc.DSVFormat = Quad.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+  Desc.DepthStencilState.DepthEnable = TRUE;
+  Quad.InputLayout = {};
+  Quad.DepthStencilState.DepthEnable = TRUE;
+  Quad.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+  Quad.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+  ComPtr<ID3D12PipelineState> Pipeline, QuadPipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Quad, QuadPipeline, nullptr, nullptr, nullptr, true);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Target = nullptr, *Depth = nullptr;
+  ComPtr<ID3D12GraphicsCommandList1> List1;
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  std::vector<Tri> Tris = {
+      {{{2, 2}, {62, 2}, {2, 62}}, rgba(200, 0, 0), {0.0f, 0.5f, 1.0f}},
+      {{{62, 8}, {62, 62}, {8, 62}}, rgba(0, 200, 0), {0.1f, 0.9f, 0.4f}},
+      {{{20, 20}, {44, 24}, {28, 44}}, rgba(0, 0, 200), {0.3f, 0.3f, 0.3f}}};
+  if (SUCCEEDED(Result))
+    Result = colorFrame(F, Target);
+  if (SUCCEEDED(Result))
+    Result = F.depth(DXGI_FORMAT_D32_FLOAT, Depth);
+  if (SUCCEEDED(Result))
+    Result = F.as(List1);
+  if (SUCCEEDED(Result))
+    Result = triangles(F, Tris, VB);
+  if (FAILED(Result))
+    return Result;
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0), DSV = F.dsv();
+  F->OMSetRenderTargets(1, &RTV, FALSE, &DSV);
+  F->SetPipelineState(Pipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  F->DrawInstanced(9, 1, 0, 0);
+  F->SetPipelineState(QuadPipeline.Get());
+  List1->OMSetDepthBounds(0.25f, 0.6f);
+  F.constants(rgba(255, 255, 0));
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+  F->DrawInstanced(4, 1, 0, 0);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// tiled-null-tiles: a reserved 256x128 texture with only its first 64 KiB
+// tile mapped, filled through a copy that also covers the unmapped tile,
+// then sampled across both tiles.
+HRESULT tiledNullTiles(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc;
+  HRESULT Result = w4Desc(Ctx, L"FullVS", L"TiledPS", Desc);
+  Desc.InputLayout = {};
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  D3D12_RESOURCE_DESC TexDesc{};
+  TexDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  TexDesc.Width = 256;
+  TexDesc.Height = 128;
+  TexDesc.DepthOrArraySize = 1;
+  TexDesc.MipLevels = 1;
+  TexDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  TexDesc.SampleDesc.Count = 1;
+  TexDesc.Layout = D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE;
+  ComPtr<ID3D12Resource> Tiled;
+  ComPtr<ID3D12Heap> Heap;
+  D3D12_HEAP_DESC HeapDesc{D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES,
+                           {D3D12_HEAP_TYPE_DEFAULT},
+                           D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT,
+                           D3D12_HEAP_FLAG_DENY_BUFFERS |
+                               D3D12_HEAP_FLAG_DENY_RT_DS_TEXTURES};
+  if (SUCCEEDED(Result))
+    Result = check("Create reserved texture",
+                   Ctx.Device->CreateReservedResource(
+                       &TexDesc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                       IID_PPV_ARGS(&Tiled)));
+  if (SUCCEEDED(Result))
+    Result = check("Create tile heap",
+                   Ctx.Device->CreateHeap(&HeapDesc, IID_PPV_ARGS(&Heap)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_TILED_RESOURCE_COORDINATE Coord{0, 0, 0, 0};
+  D3D12_TILE_REGION_SIZE Region{1, FALSE, 0, 0, 0};
+  UINT Offset = 0, Count = 1;
+  D3D12_TILE_RANGE_FLAGS Flags = D3D12_TILE_RANGE_FLAG_NONE;
+  Ctx.Queue->UpdateTileMappings(Tiled.Get(), 1, &Coord, &Region, Heap.Get(), 1,
+                                &Flags, &Offset, &Count,
+                                D3D12_TILE_MAPPING_FLAG_NONE);
+  std::vector<std::uint32_t> Texels(256 * 128);
+  for (UINT Y = 0; Y < 128; ++Y)
+    for (UINT X = 0; X < 256; ++X)
+      Texels[Y * 256 + X] = rgba((X * 7) & 255, (Y * 13) & 255, (X ^ Y) & 255);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Target = nullptr;
+  Result = colorFrame(F, Target);
+  if (SUCCEEDED(Result))
+    Result = F.fill(Tiled.Get(), Texels.data(), 4,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+  if (FAILED(Result))
+    return Result;
+  F.srv(0, Tiled.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
+  F->SetPipelineState(Pipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+  F->DrawInstanced(4, 1, 0, 0);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// conservative-vrs: the conservative triangles shaded at 2x2 and 4x4.
+HRESULT conservativeVrs(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc;
+  HRESULT Result = w4Desc(Ctx, L"FlatVS", L"PlacePS", Desc);
+  Desc.RasterizerState.ConservativeRaster =
+      D3D12_CONSERVATIVE_RASTERIZATION_MODE_ON;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Target = nullptr;
+  ComPtr<ID3D12GraphicsCommandList5> List5;
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  if (SUCCEEDED(Result))
+    Result = colorFrame(F, Target);
+  if (SUCCEEDED(Result))
+    Result = F.as(List5);
+  if (SUCCEEDED(Result))
+    Result = triangles(F, ConservativeTris, VB);
+  if (FAILED(Result))
+    return Result;
+  F->SetPipelineState(Pipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  shadedDraws(F, List5.Get(), {D3D12_SHADING_RATE_2X2, D3D12_SHADING_RATE_4X4},
+              UINT(ConservativeTris.size()), 3);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// conservative-msaa-depth: overlapping conservative triangles, each at its
+// own depth, into a 4x depth buffer, whose samples a second pass reads into
+// a float target. The depths are flat because FeMe interpolates sloped
+// depth barycentrically where stock evaluates a plane equation, so sloped
+// sample depths differ in their last bits (deferred to W7).
+HRESULT conservativeMsaaDepth(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc, Read;
+  HRESULT Result = w4Desc(Ctx, L"FlatVS", nullptr, Desc);
+  if (SUCCEEDED(Result))
+    Result = w4Desc(Ctx, L"FullVS", L"SamplesPS", Read);
+  Desc.RasterizerState.ConservativeRaster =
+      D3D12_CONSERVATIVE_RASTERIZATION_MODE_ON;
+  Desc.NumRenderTargets = 0;
+  Desc.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+  Desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+  Desc.DepthStencilState.DepthEnable = TRUE;
+  Desc.SampleDesc.Count = 4;
+  Read.InputLayout = {};
+  Read.RTVFormats[0] = DXGI_FORMAT_R32G32B32A32_FLOAT;
+  ComPtr<ID3D12PipelineState> Pipeline, ReadPipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Read, ReadPipeline);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Target = nullptr, *Depth = nullptr;
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  std::vector<Tri> Tris = ConservativeTris;
+  for (size_t I = 0; I < Tris.size(); ++I)
+    for (float &Z : Tris[I].Z)
+      Z = 0.7f - 0.1f * float(I);
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  if (SUCCEEDED(Result))
+    Result = F.target(DXGI_FORMAT_R32G32B32A32_FLOAT, 0, Black, Target);
+  if (SUCCEEDED(Result))
+    Result =
+        F.depth(DXGI_FORMAT_R32_TYPELESS, Depth, 4, 0, DXGI_FORMAT_D32_FLOAT);
+  if (SUCCEEDED(Result))
+    Result = triangles(F, Tris, VB);
+  if (FAILED(Result))
+    return Result;
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0), DSV = F.dsv();
+  F->OMSetRenderTargets(0, nullptr, FALSE, &DSV);
+  F->SetPipelineState(Pipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  F->DrawInstanced(UINT(Tris.size() * 3), 1, 0, 0);
+  F.transition(Depth, D3D12_RESOURCE_STATE_DEPTH_WRITE,
+               D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+  F.srv(1, Depth, DXGI_FORMAT_R32_FLOAT, true);
+  F->OMSetRenderTargets(1, &RTV, FALSE, nullptr);
+  F->SetPipelineState(ReadPipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+  F->DrawInstanced(4, 1, 0, 0);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "samples");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// lines-vrs: lines at several angles, one leaving the viewport, shaded at
+// 2x2 and 4x4.
+HRESULT linesVrs(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc;
+  HRESULT Result = w4Desc(Ctx, L"FlatVS", L"PlacePS", Desc);
+  Desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Target = nullptr;
+  ComPtr<ID3D12GraphicsCommandList5> List5;
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  const float Lines[][4] = {
+      {2.5f, 3.5f, 60.5f, 9.5f},      {4.5f, 6.5f, 12.5f, 60.5f},
+      {8.25f, 30.75f, 55.5f, 52.25f}, {60, 40, 20, 62},
+      {32.5f, 2.5f, 32.5f, 28.5f},    {40, 30, 120, -20}};
+  std::vector<ColorVertex> V;
+  std::uint32_t Blue = 30;
+  for (const auto &L : Lines) {
+    V.push_back({L[0], L[1], 0.5f, rgba(0, 0, Blue)});
+    V.push_back({L[2], L[3], 0.5f, rgba(0, 0, Blue)});
+    Blue += 35;
+  }
+  if (SUCCEEDED(Result))
+    Result = colorFrame(F, Target);
+  if (SUCCEEDED(Result))
+    Result = F.as(List5);
+  if (SUCCEEDED(Result))
+    Result = vertices(F, V, VB);
+  if (FAILED(Result))
+    return Result;
+  F->SetPipelineState(Pipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  shadedDraws(F, List5.Get(), {D3D12_SHADING_RATE_2X2, D3D12_SHADING_RATE_4X4},
+              UINT(std::size(Lines)), 2);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// stencil-coarse: over a stencil cleared to 1, overlapping triangles
+// increment the stencil, two at full rate and two under 2x2 coarse
+// shading. Full-target quads at full rate then test for stencils of 3 and
+// 0, and a last quad at 2x2, scissored to the right quarter, for 2.
+HRESULT stencilCoarse(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc, Quad;
+  HRESULT Result = w4Desc(Ctx, L"FlatVS", L"PlacePS", Desc);
+  if (SUCCEEDED(Result))
+    Result = w4Desc(Ctx, L"FullVS", L"FlatPS", Quad);
+  Desc.DSVFormat = Quad.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
+  D3D12_DEPTH_STENCIL_DESC &S = Desc.DepthStencilState;
+  S.StencilEnable = TRUE;
+  S.StencilReadMask = S.StencilWriteMask = 0xff;
+  S.FrontFace =
+      S.BackFace = {D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP,
+                    D3D12_STENCIL_OP_INCR_SAT, D3D12_COMPARISON_FUNC_ALWAYS};
+  Quad.InputLayout = {};
+  Quad.DepthStencilState = S;
+  Quad.DepthStencilState.FrontFace = Quad.DepthStencilState.BackFace = {
+      D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP,
+      D3D12_COMPARISON_FUNC_EQUAL};
+  ComPtr<ID3D12PipelineState> Pipeline, QuadPipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Quad, QuadPipeline);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Target = nullptr, *Depth = nullptr;
+  ComPtr<ID3D12GraphicsCommandList5> List5;
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  std::vector<Tri> Tris = {
+      {{{3, 3}, {50, 9}, {9, 50}}, rgba(0, 0, 60)},
+      {{{60, 5}, {57, 61}, {13, 21}}, rgba(0, 0, 120)},
+      {{{5, 61}, {33, 7}, {61, 57}}, rgba(0, 0, 180)},
+      {{{20.5f, 20.5f}, {43.5f, 22.5f}, {30.5f, 45.5f}}, rgba(0, 0, 240)}};
+  if (SUCCEEDED(Result))
+    Result = colorFrame(F, Target);
+  if (SUCCEEDED(Result))
+    Result = F.depth(DXGI_FORMAT_D24_UNORM_S8_UINT, Depth, 1, 1);
+  if (SUCCEEDED(Result))
+    Result = F.as(List5);
+  if (SUCCEEDED(Result))
+    Result = triangles(F, Tris, VB);
+  if (FAILED(Result))
+    return Result;
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0), DSV = F.dsv();
+  F->OMSetRenderTargets(1, &RTV, FALSE, &DSV);
+  F->SetPipelineState(Pipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  shadedDraws(F, List5.Get(), {D3D12_SHADING_RATE_1X1}, 1, 6);
+  List5->RSSetShadingRate(D3D12_SHADING_RATE_2X2, nullptr);
+  F->DrawInstanced(6, 1, 6, 0);
+  F->SetPipelineState(QuadPipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+  List5->RSSetShadingRate(D3D12_SHADING_RATE_1X1, nullptr);
+  const std::pair<UINT, std::uint32_t> Passes[] = {{3, rgba(200, 0, 255)},
+                                                   {0, rgba(0, 255, 160)}};
+  for (auto [Ref, Color] : Passes) {
+    F->OMSetStencilRef(Ref);
+    F.constants(Color);
+    F->DrawInstanced(4, 1, 0, 0);
+  }
+  D3D12_RECT Right{48, 0, LONG(Size), LONG(Size)};
+  F->RSSetScissorRects(1, &Right);
+  List5->RSSetShadingRate(D3D12_SHADING_RATE_2X2, nullptr);
+  F->OMSetStencilRef(2);
+  F.constants(rgba(255, 220, 0));
+  F->DrawInstanced(4, 1, 0, 0);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result =
+        F.readTexture(Depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, "stencil", 1);
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
 std::uint64_t fnv1a(const std::vector<std::uint8_t> &Bytes) {
   std::uint64_t Hash = 0xcbf29ce484222325ull;
   for (std::uint8_t B : Bytes)
@@ -2220,6 +2951,40 @@ const Golden Goldens[] = {
     {"indirect-draw", "color", 0x59552d082eb506cdull},
 };
 
+// The W4 scenes (corpus-w4), each combining W4 features with the W3 ones.
+// view-instancing runs last: after a pipeline with view instancing, stock
+// WARP keeps replaying every later draw on the device once per view, even
+// in new command lists whose pipelines have no view instancing, which
+// would double the ROV and stencil updates of the scenes after it.
+const Scene W4Scenes[] = {{"mesh-amplification", meshAmplification, 8},
+                          {"vrs-coarse", vrsCoarse, 8},
+                          {"conservative", conservative, 8},
+                          {"rov-order", rovOrder, 8},
+                          {"depth-bounds", depthBounds, 4},
+                          {"tiled-null-tiles", tiledNullTiles, 64},
+                          {"conservative-vrs", conservativeVrs, 8},
+                          {"conservative-msaa-depth", conservativeMsaaDepth, 6},
+                          {"lines-vrs", linesVrs, 8},
+                          {"stencil-coarse", stencilCoarse, 3},
+                          {"view-instancing", viewInstancing, 4}};
+
+// Hashes captured from stock WARP with --reference-graphics-corpus.
+const Golden W4Goldens[] = {
+    {"mesh-amplification", "color", 0x536cdfab6605d42eull},
+    {"vrs-coarse", "color", 0x49298a7c82e85c14ull},
+    {"conservative", "color", 0xe94d7be50ce0656eull},
+    {"rov-order", "order", 0x6bbb19195ade1ca4ull},
+    {"depth-bounds", "color", 0xcab8b853221b8d26ull},
+    {"tiled-null-tiles", "color", 0xe9edac69d2a52e25ull},
+    {"conservative-vrs", "color", 0xe170770a83436a0dull},
+    {"conservative-msaa-depth", "samples", 0xf2a295fb4ea08c75ull},
+    {"lines-vrs", "color", 0xe5e8aa19c1f5b5c6ull},
+    {"stencil-coarse", "color", 0x41b709e3710d73c3ull},
+    {"stencil-coarse", "stencil", 0x44c9efa9a1525b17ull},
+    {"view-instancing", "view0", 0x60e99cb52a1e9725ull},
+    {"view-instancing", "view1", 0xbfea47f455174993ull},
+};
+
 size_t distinctWords(const std::vector<std::uint8_t> &Bytes) {
   std::set<std::uint32_t> Words;
   for (size_t I = 0; I + 4 <= Bytes.size(); I += 4) {
@@ -2250,13 +3015,21 @@ void dump(const char *Scene, const Output &Out) {
   std::fclose(File);
 }
 
+template <typename T, size_t N>
+std::pair<const T *, const T *> range(const T (&Array)[N]) {
+  return {Array, Array + N};
+}
+
 HRESULT exerciseCorpus(Context &Ctx) {
   HRESULT Result = Ctx.init();
   if (FAILED(Result))
     return Result;
+  auto [SceneBegin, SceneEnd] = Ctx.W4 ? range(W4Scenes) : range(Scenes);
+  auto [GoldenBegin, GoldenEnd] = Ctx.W4 ? range(W4Goldens) : range(Goldens);
   UINT Passed = 0, Compared = 0;
-  for (const Scene &S : Scenes) {
+  for (const Scene &S : std::vector<Scene>(SceneBegin, SceneEnd)) {
     std::vector<Output> Outputs;
+
     HRESULT SceneResult = S.Render(Ctx, Outputs);
     if (SUCCEEDED(SceneResult))
       SceneResult =
@@ -2269,9 +3042,9 @@ HRESULT exerciseCorpus(Context &Ctx) {
       dump(S.Name, Out);
       std::uint64_t Hash = fnv1a(Out.Bytes);
       const Golden *Want = nullptr;
-      for (const Golden &G : Goldens)
-        if (std::strcmp(G.Scene, S.Name) == 0 && Out.Name == G.Output)
-          Want = &G;
+      for (const Golden *G = GoldenBegin; G != GoldenEnd; ++G)
+        if (std::strcmp(G->Scene, S.Name) == 0 && Out.Name == G->Output)
+          Want = G;
       bool Image = Out.Name != "stream" && Out.Name != "filled";
       size_t Distinct = distinctWords(Out.Bytes);
       if (Image && Distinct < S.MinDistinct) {
@@ -2329,5 +3102,7 @@ HRESULT exerciseGraphicsCorpus(ID3D12Device *Device, ID3D12CommandQueue *Queue,
   Ctx.Device = Device;
   Ctx.Queue = Queue;
   Ctx.Prefix = Prefix;
+  std::wstring_view Name(Prefix);
+  Ctx.W4 = Name.size() >= 9 && Name.substr(Name.size() - 9) == L"corpus-w4";
   return exerciseCorpus(Ctx);
 }

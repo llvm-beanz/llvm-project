@@ -4521,6 +4521,28 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       if (Draw.Stats && Clipped.size() >= 3 &&
           CountsAsClipped({&V[0], &V[1], &V[2]}))
         Draw.Stats->ClippingPrimitives += Clipped.size() - 2;
+      // (W4 slice 8) Stock WARP derives the inner-coverage test from the
+      // unclipped triangle's snapped vertices and applies it to every piece
+      // of the clipped fan; it has no screen position for a vertex behind
+      // the eye, where each piece keeps its own test.
+      bool WholeInnerValid = false, WholeInner = false;
+      std::array<float, 6> WholeInnerPlanes{};
+      if (D3DRaster && Pipeline.getDirect3DConservative() &&
+          Pipeline.getRasterState().Polygon == PolygonMode::Fill &&
+          Clipped.size() >= 3 && V[0].Clip[3] > 0.0f && V[1].Clip[3] > 0.0f &&
+          V[2].Clip[3] > 0.0f) {
+        std::array<int32_t, 3> WholeX, WholeY;
+        for (unsigned K = 0; K != 3; ++K) {
+          std::array<float, 2> S;
+          float W, D;
+          projectVertex(V[K], *Primitive->Viewport, S, W, D);
+          WholeX[K] = int32_t(std::nearbyint(S[0] * 256.0f));
+          WholeY[K] = int32_t(std::nearbyint(S[1] * 256.0f));
+        }
+        WholeInnerValid = true;
+        WholeInner = conservativeDeterminant(WholeX, WholeY) != 0 &&
+                     conservativeInner(WholeX, WholeY, WholeInnerPlanes);
+      }
       for (size_t I = 1; I + 1 < Clipped.size(); ++I) {
         std::array<const RasterVertex *, 3> Poly = {&Clipped[0], &Clipped[I],
                                                     &Clipped[I + 1]};
@@ -4730,8 +4752,13 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           }
           if (!Any)
             continue;
-          ST.HasInner = FixedDet != 0 &&
-                        conservativeInner(FixedX, FixedY, ST.InnerPlanes);
+          if (WholeInnerValid) {
+            ST.HasInner = WholeInner;
+            ST.InnerPlanes = WholeInnerPlanes;
+          } else {
+            ST.HasInner = FixedDet != 0 &&
+                          conservativeInner(FixedX, FixedY, ST.InnerPlanes);
+          }
         }
 
         if (SArea < 0.0f) {
@@ -4949,9 +4976,20 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
     }
     // Stock's coarse depth path passes every sample whatever the comparison
     // and stores 0, except that an SV_Depth shader under an ALWAYS test
-    // stores its depth. It leaves stencil untouched.
+    // stores its depth. (W4 slice 8) With the stencil test enabled it also
+    // passes every sample and stores a stencil of 0, whatever the ops and
+    // masks.
     DepthState CoarseDepth = PipelineDepth;
     CoarseDepth.Compare = CompareOp::Always;
+    StencilState CoarseStencil = PipelineStencil;
+    for (StencilFaceState *Face : {&CoarseStencil.Front, &CoarseStencil.Back})
+      *Face = {CompareOp::Always,
+               StencilOp::Zero,
+               StencilOp::Zero,
+               StencilOp::Zero,
+               0xFF,
+               0xFF,
+               Face->Reference};
     const bool CoarseShaderDepth =
         FSDepthOut && PipelineDepth.Compare == CompareOp::Always;
 
@@ -5454,7 +5492,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                     if (!((Quad.FineMask[Lane] >> Bit) & 1u))
                       continue;
                     Expected<bool> Pass = testDepthStencil(
-                        CoarseDepth, PipelineStencil, DepthAttachment,
+                        CoarseDepth, CoarseStencil, DepthAttachment,
                         StencilAttachment, SampleCount, Tri.FrontFacing,
                         Quad.PixelX[Lane] + Fine % LaneW,
                         Quad.PixelY[Lane] + Fine / LaneW, S, 0.0f);
@@ -6185,9 +6223,9 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                     continue;
                   Expected<bool> Pass = testDepthStencil(
                       Quad.Coarse ? CoarseDepth : PipelineDepth,
-                      PipelineStencil, DepthAttachment, StencilAttachment,
-                      SampleCount, PassInvocations[Q].IsFrontFace[Lane] != 0,
-                      PX, PY, S,
+                      Quad.Coarse ? CoarseStencil : PipelineStencil,
+                      DepthAttachment, StencilAttachment, SampleCount,
+                      PassInvocations[Q].IsFrontFace[Lane] != 0, PX, PY, S,
                       Quad.Coarse ? (CoarseShaderDepth ? FragDepth : 0.0f)
                       : PerSampleDepth && !FSDepthOut
                           ? sampleDepth(ScreenTris[Quad.TriIdx], PX, PY, S)
