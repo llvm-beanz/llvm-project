@@ -1,5 +1,7 @@
 // Raster-feature fixtures for the --graphics-pipeline depth-bounds, rov,
-// stencil-ref, view-instancing, vrs and conservative modes. Positions are
+// stencil-ref, view-instancing, vrs and conservative modes, and the W4 A8 to
+// A13 and G7 modes (stencil-faces, triangle-fan, dynamic-state,
+// narrow-lines, sampler-flags, guarantees and castable-formats). Positions are
 // target pixel coordinates of a 32x32 viewport plus a clip-space z; colors
 // pass through.
 
@@ -177,4 +179,84 @@ float4 ConservativePS(VSOut In, bool Front : SV_IsFrontFace,
 float4 InnerCoveragePS(VSOut In, bool Front : SV_IsFrontFace,
                        uint Inner : SV_InnerCoverage) : SV_Target {
   return conservativeShade(In, Front, 1 | (Inner & 1) << 8);
+}
+
+// triangle-fan and dynamic-state: every pixel takes the provoking vertex's
+// color.
+struct FlatOut {
+  float4 Pos : SV_Position;
+  nointerpolation float4 C : COLOR;
+};
+
+FlatOut FlatVS(VSIn In) {
+  FlatOut Out;
+  Out.Pos = float4(In.Pos.x / 16.0 - 1.0, 1.0 - In.Pos.y / 16.0, In.Pos.z, 1.0);
+  Out.C = In.C;
+  return Out;
+}
+
+float4 FlatPS(FlatOut In) : SV_Target { return In.C; }
+
+// guarantees: two render targets; the second takes twice the color.
+struct TwoTargets {
+  float4 A : SV_Target0;
+  float4 B : SV_Target1;
+};
+
+TwoTargets TwoTargetPS(VSOut In) {
+  TwoTargets Out;
+  Out.A = In.C;
+  Out.B = In.C * 2;
+  return Out;
+}
+
+// sampler-flags, guarantees and castable-formats compute fixtures. Results
+// go to VrsCount (u0); Coords holds the coordinates or gradients.
+Texture2D<float> FloatTex : register(t0);
+Texture2D<uint4> UintTex : register(t1);
+Texture2D<float> MipTex : register(t2);
+ByteAddressBuffer Coords : register(t3);
+Texture2D<float> CastSRV : register(t4);
+SamplerState S0 : register(s0);
+SamplerState S1 : register(s1);
+SamplerState S2 : register(s2);
+
+// Eight coordinates through S0 and S1, then four out-of-range gathers and an
+// in-range gather through S2.
+[numthreads(1, 1, 1)] void SamplerCS() {
+  for (uint I = 0; I < 8; ++I) {
+    float2 C = asfloat(Coords.Load2(I * 8));
+    VrsCount.Store(I * 4, asuint(FloatTex.SampleLevel(S0, C, 0)));
+    VrsCount.Store(32 + I * 4, asuint(FloatTex.SampleLevel(S1, C, 0)));
+  }
+  VrsCount.Store4(64, UintTex.GatherRed(S2, float2(2.5, 2.5)));
+  VrsCount.Store4(80, UintTex.GatherGreen(S2, float2(-1.5, 0.5)));
+  VrsCount.Store4(96, UintTex.GatherBlue(S2, float2(0.5, 3.5)));
+  VrsCount.Store4(112, UintTex.GatherAlpha(S2, float2(2.5, -2.5)));
+  VrsCount.Store4(128, UintTex.GatherRed(S2, float2(0.5, 0.5)));
+}
+
+// One point sample through S0 per thread.
+[numthreads(64, 1, 1)] void PointCS(uint I : SV_DispatchThreadID) {
+  float2 C = asfloat(Coords.Load2(I * 8));
+  VrsCount.Store(I * 4, asuint(FloatTex.SampleLevel(S0, C, 0)));
+}
+
+// Eight gradient samples of MipTex through S0.
+[numthreads(1, 1, 1)] void AnisoCS() {
+  for (uint I = 0; I < 8; ++I) {
+    float4 G = asfloat(Coords.Load4(I * 16));
+    VrsCount.Store(I * 4,
+                   asuint(MipTex.SampleGrad(S0, float2(0.5, 0.5), G.xy, G.zw)));
+  }
+}
+
+// castable-formats: writes through an R32_UINT cast of the texture and reads
+// back through an R32_FLOAT cast.
+[numthreads(4, 4, 1)] void CastWriteCS(uint2 P : SV_DispatchThreadID) {
+  VrsCoverage[P] = 0x40000000u + (P.y * 4 + P.x) * 0x00012345u;
+}
+
+[numthreads(4, 4, 1)] void CastReadCS(uint2 P : SV_DispatchThreadID) {
+  VrsCount.Store((P.y * 4 + P.x) * 4, asuint(CastSRV[P]));
 }

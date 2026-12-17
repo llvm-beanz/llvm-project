@@ -1730,7 +1730,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     endforeach()
     # The raster-feature modes check group C of the W4 acceptance list.
     set(graphics_raster_feature_modes conservative depth-bounds rov
-      stencil-ref view-instancing vrs)
+      stencil-ref view-instancing vrs stencil-faces triangle-fan dynamic-state
+      narrow-lines sampler-flags guarantees castable-formats)
     foreach(feature_mode IN LISTS graphics_raster_feature_modes)
       set(graphics_pipeline_${feature_mode}_source GraphicsRasterFeatures.hlsl)
       set(graphics_pipeline_${feature_mode}_model 6_5)
@@ -1743,6 +1744,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_pipeline_view-instancing_entries ViewVS ViewPS ViewIndexVS
       ViewIndexPS ViewGS ViewHS ViewDS)
     set(graphics_pipeline_vrs_entries DepthVS VrsPS VrsDepthPS)
+    set(graphics_pipeline_stencil-faces_entries DepthVS ColorPS)
+    set(graphics_pipeline_triangle-fan_entries FlatVS FlatPS)
+    set(graphics_pipeline_dynamic-state_entries DepthVS ColorPS)
+    set(graphics_pipeline_narrow-lines_entries DepthVS ColorPS)
+    set(graphics_pipeline_sampler-flags_entries SamplerCS)
+    set(graphics_pipeline_guarantees_entries DepthVS TwoTargetPS PointCS
+      AnisoCS)
+    set(graphics_pipeline_castable-formats_entries CastWriteCS CastReadCS)
     # The tiled modes check group D of the W4 acceptance list.
     set(graphics_tiled_modes tiled-caps tiled-resources tiled-layout
       tiled-mappings tiled-copy-tiles tiled-swizzle tiled-msaa tiled-shader)
