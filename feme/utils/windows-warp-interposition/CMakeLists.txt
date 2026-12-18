@@ -1758,7 +1758,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     # 6.5 and compare each operation family with an analytic model.
     set(graphics_shader_model_modes sm61-view-id sm61-barycentrics
       sm62-native16 sm62-min-precision sm62-denorm sm60-int64-double sm64-dot
-      sm65-wave-match sm65-refusals)
+      sm65-wave-match sm65-refusals sm65-rays-rt)
     set(graphics_pipeline_sm61-view-id_entries ViewVS ViewPS)
     set(graphics_pipeline_sm61-barycentrics_entries BaryVS BaryPS
       BaryLinearPS)
@@ -1769,6 +1769,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_pipeline_sm64-dot_entries HalfDotCS)
     set(graphics_pipeline_sm65-wave-match_entries WaveCS)
     set(graphics_pipeline_sm65-refusals_entries RayQueryCS RayLIB)
+    # Under the W5 gate FeMe accepts what sm65-refusals refuses (row A2).
+    set(graphics_pipeline_sm65-rays-rt_entries RayQueryCS RayLIB)
     foreach(sm_mode IN LISTS graphics_shader_model_modes)
       set(graphics_pipeline_${sm_mode}_source GraphicsShaderModel.hlsl)
       set(graphics_pipeline_${sm_mode}_model 6_5)
@@ -1917,15 +1919,23 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     # and *-rt modes. rt-as-traverse reads FeMe's built bytes back (white
     # box), and the -rt caps modes check the gated answers against stock.
     # The rt-query modes run RayTracingQuery.hlsl's inline queries (rows F1
-    # to F6) over the same scenes and every RayQuery getter.
+    # to F6) over the same scenes and every RayQuery getter. The rt-pipeline
+    # modes run RayTracingPipeline.hlsl's libraries (lib_6_5, lib_6_3 and a
+    # PAQ-annotated lib_6_7) through state objects and DispatchRays (rows C,
+    # D, E and G).
     set(graphics_raytracing_modes rt-as-build rt-as-update rt-as-copy
-      rt-as-views rt-as-traverse rt-query-traverse rt-query-fields caps-rt
-      ddi-caps-rt)
+      rt-as-views rt-as-traverse rt-query-traverse rt-query-fields
+      rt-pipeline-trace rt-pipeline-objects caps-rt ddi-caps-rt)
     list(APPEND graphics_owned_only_modes rt-as-traverse)
     foreach(rt_mode IN ITEMS rt-query-traverse rt-query-fields)
       set(graphics_pipeline_${rt_mode}_source RayTracingQuery.hlsl)
       set(graphics_pipeline_${rt_mode}_entries TraceCS TraceCullCS)
       set(graphics_pipeline_${rt_mode}_model 6_5)
+    endforeach()
+    foreach(rt_mode IN ITEMS rt-pipeline-trace rt-pipeline-objects)
+      set(graphics_pipeline_${rt_mode}_source RayTracingPipeline.hlsl)
+      set(graphics_pipeline_${rt_mode}_entries Pipeline65LIB Pipeline63LIB
+        Paq67LIB)
     endforeach()
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
@@ -1989,6 +1999,16 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           set(profile ms_${model})
         elseif(entry MATCHES "AS$")
           set(profile as_${model})
+        elseif(entry MATCHES "([0-9])([0-9])LIB$")
+          # NAME<major><minor>LIB compiles a library at that model; Paq
+          # libraries annotate their payloads with access qualifiers.
+          set(profile lib_${CMAKE_MATCH_1}_${CMAKE_MATCH_2})
+          set(entry_args)
+          if(entry MATCHES "^Paq")
+            list(APPEND entry_args -DPAQ -enable-payload-qualifiers
+              -Wno-payload-access-perf -Wno-payload-access-shader
+              -Wno-payload-access-trace)
+          endif()
         elseif(entry MATCHES "LIB$")
           # Ray-tracing libraries start at lib_6_3 and export every shader.
           set(profile lib_6_3)

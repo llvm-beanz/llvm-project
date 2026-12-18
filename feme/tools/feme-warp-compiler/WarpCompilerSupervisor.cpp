@@ -289,7 +289,7 @@ struct Exchange {
                         validCompilerStageInfo(
                             M.Info, feme::cpu::ArtifactAbiVersion, 4, *Stage);
       if (ValidReply && Config.TransportCode)
-        ValidReply = M.Reflection.Stage == unsigned(*Stage) &&
+        ValidReply = M.Reflection.Stage == M.Info.Stage &&
                      !M.Reflection.RequiresInvocationMutex &&
                      (*Stage != feme::ShaderStage::Compute ||
                       std::equal(std::begin(M.Info.GroupSize),

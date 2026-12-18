@@ -140,8 +140,12 @@ inline bool stageHasBindings(ShaderStage Stage) {
   return Stage == ShaderStage::Compute || Stage == ShaderStage::Vertex ||
          Stage == ShaderStage::Hull || Stage == ShaderStage::Domain ||
          Stage == ShaderStage::Geometry || Stage == ShaderStage::Fragment ||
-         Stage == ShaderStage::Mesh || Stage == ShaderStage::Amplification;
+         Stage == ShaderStage::Mesh || Stage == ShaderStage::Amplification ||
+         (Stage != ShaderStage::Library && isRayTracingStage(Stage));
 }
+
+/// A linked ray tracing pipeline's exports and shader groups.
+struct RayPipelineState;
 
 struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
   CompilerMemoryLease Charge;
@@ -151,6 +155,9 @@ struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
   std::optional<ComputeBindingRequirementsView> ImportedBindings;
   bool HasBindings;
   bool UsesNativeImageOrSamplerHeap = false;
+  /// Set for FeMeWarpCreateRayPipeline objects: Stage is the first export's
+  /// and the bindings are the union of the exports'.
+  std::shared_ptr<RayPipelineState> Ray;
   SharedShader(CompilerMemoryLease &&Charge,
                feme::dxil::ShaderBindingRequirements &&Bindings,
                bool HasBindings, bool NativeImageHeap)

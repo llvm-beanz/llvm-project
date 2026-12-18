@@ -34,6 +34,7 @@
 #include <memory>
 #include <new>
 #include <optional>
+#include <string>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -3417,6 +3418,614 @@ void APIENTRY destroyPipeline(D3D12DDI_HDEVICE Device,
   releaseCompiledPipeline(Compiled, Compute, Graphics);
 }
 
+// DXR state objects (experimental ray tracing gate). A collection or ray
+// tracing pipeline owns its compiled library exports and hit groups; a
+// pipeline also links them into a runtime ray pipeline for DispatchRays.
+
+// Compiles one DXIL program (a shader or a library export by ordinal).
+HRESULT compileDXILProgram(const UINT *Words, UINT Phase, void **Compiled,
+                           FeMeWarpCompiledShaderInfo &Info) {
+  *Compiled = nullptr;
+  if (!Words || Words[1] < 2)
+    return E_INVALIDARG;
+  Info.Memory = &feme::probe::getWarpCompilerMemoryCallbacks();
+  Info.Phase = Phase;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
+  feme::probe::WarpMemoryReservation PathCharge;
+  FeMeWarpBindingStorage<wchar_t> WorkerPath;
+  constexpr UINT PathCapacity = 32768;
+  HRESULT Result = S_OK;
+  if (!WorkerPath.allocate(PathCapacity, [&](SIZE_T Bytes) {
+        Result = PathCharge.reserve(Bytes);
+        return SUCCEEDED(Result);
+      }))
+    return FAILED(Result) ? Result : E_OUTOFMEMORY;
+  Result = FeMeWarpGetCompilerWorkerPath(WorkerPath.data(), PathCapacity);
+  if (FAILED(Result))
+    return Result;
+  FeMeWarpCompilerRequest Request;
+  Request.Words = Words;
+  Request.Count = Words[1];
+  Request.Flags = FeMeWarpCompilerInputDXIL;
+  Request.WorkerPath = WorkerPath.data();
+  Request.Transfer = feme::probe::transferWarpMemory;
+  return HRESULT(FeMeWarpCompileShaderWorker(&Request, Compiled, &Info));
+#else
+  return HRESULT(FeMeWarpCompileDXILProgram(Words, Words[1], Compiled, &Info));
+#endif
+}
+
+constexpr UINT RayStageRayGeneration = 9, RayStageIntersection = 10,
+               RayStageAnyHit = 11, RayStageClosestHit = 12, RayStageMiss = 13,
+               RayStageCallable = 14;
+
+struct RayExportCode {
+  void *Compiled = nullptr;
+  UINT Stage = 0;
+  RayExportCode() = default;
+  RayExportCode(const RayExportCode &) = delete;
+  RayExportCode &operator=(const RayExportCode &) = delete;
+  ~RayExportCode() {
+    if (Compiled)
+      FeMeWarpDestroyCompiledShader(Compiled);
+  }
+};
+
+using RayIdentifier = std::array<UINT8, D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES>;
+
+// Identifiers name a shader or hit group wherever it is included, so a
+// collection's exports keep theirs in every pipeline and child built on it.
+std::atomic<UINT64> NextRayIdentifier{1};
+
+RayIdentifier newRayIdentifier() {
+  RayIdentifier Identifier{};
+  UINT64 Key = NextRayIdentifier.fetch_add(1);
+  std::memcpy(Identifier.data(), &Key, sizeof(Key));
+  std::memcpy(Identifier.data() + sizeof(Key), "FeMe", 4);
+  return Identifier;
+}
+
+UINT64 rayIdentifierKey(const RayIdentifier &Identifier) {
+  UINT64 Key;
+  std::memcpy(&Key, Identifier.data(), sizeof(Key));
+  return Key;
+}
+
+struct StateObjectShader {
+  std::wstring Name;
+  std::shared_ptr<RayExportCode> Code;
+  RayIdentifier Identifier{};
+};
+
+struct StateObjectHitGroup {
+  std::wstring Name;
+  UINT Type = 0;
+  // Closest-hit, any-hit and intersection imports; empty when absent.
+  std::array<std::wstring, 3> Imports;
+  // The imports' code once resolved, which an importer of just this group
+  // keeps even when it does not import the shaders themselves.
+  std::array<std::shared_ptr<RayExportCode>, 3> Code;
+  RayIdentifier Identifier{};
+};
+
+struct StateObject {
+  StateObject *Next = nullptr;
+  feme::probe::WarpDeviceState *Owner = nullptr;
+  D3D12DDI_STATE_OBJECT_TYPE Type = D3D12DDI_STATE_OBJECT_TYPE_COLLECTION;
+  UINT Flags = 0;
+  std::vector<StateObjectShader> Shaders;
+  std::vector<StateObjectHitGroup> HitGroups;
+  bool HasShaderConfig = false, HasPipelineConfig = false;
+  UINT MaxPayloadSize = 0, MaxAttributeSize = 0;
+  UINT MaxRecursionDepth = 0, PipelineFlags = 0;
+  // The linked runtime ray pipeline of a RAYTRACING_PIPELINE.
+  void *Pipeline = nullptr;
+  std::atomic<UINT> StackSize{0};
+  feme::probe::WarpMemoryReservation Charge{};
+
+  ~StateObject() {
+    if (Pipeline)
+      FeMeWarpDestroyComputePipeline(Pipeline);
+  }
+};
+
+StateObject *StateObjects = nullptr;
+
+// The caller holds CommandObjectLock.
+StateObject *findStateObject(const void *Handle) {
+  return Handle ? *findCommandObject(StateObjects, Handle) : nullptr;
+}
+
+// The unmangled form of an export name: "\x01?Name@@..." and "?Name@@..."
+// name the function Name.
+std::wstring unmangledExportName(LPCWSTR Name) {
+  std::wstring Result = Name ? Name : L"";
+  if (!Result.empty() && Result[0] == L'\x01')
+    Result.erase(0, 1);
+  if (!Result.empty() && Result[0] == L'?') {
+    auto End = Result.find(L'@');
+    Result = Result.substr(1, End == std::wstring::npos ? End : End - 1);
+  }
+  return Result;
+}
+
+// Applies an export list: with none every export is kept; otherwise each
+// entry keeps the export ExportToRename (or Name) names, renamed to Name.
+// Entries that name no shader or hit group are plain functions.
+template <typename Entry>
+std::vector<Entry> selectExports(const std::vector<Entry> &All, UINT Count,
+                                 const D3D12DDI_EXPORT_DESC_0054 *Exports) {
+  if (!Count)
+    return All;
+  std::vector<Entry> Selected;
+  for (UINT I = 0; I < Count; ++I) {
+    auto Source = unmangledExportName(Exports[I].ExportToRename
+                                          ? Exports[I].ExportToRename
+                                          : Exports[I].Name);
+    for (const auto &Candidate : All)
+      if (Candidate.Name == Source) {
+        Selected.push_back(Candidate);
+        Selected.back().Name = unmangledExportName(Exports[I].Name);
+      }
+  }
+  return Selected;
+}
+
+HRESULT addLibraryExports(const D3D12DDI_DXIL_LIBRARY_DESC_0054 &Library,
+                          StateObject &Out) {
+  if (!Library.pDXILLibrary || (Library.NumExports && !Library.pExports))
+    return E_INVALIDARG;
+  std::vector<StateObjectShader> All;
+  UINT Count = 1;
+  for (UINT Phase = 0; Phase < Count; ++Phase) {
+    auto Code = std::make_shared<RayExportCode>();
+    FeMeWarpCompiledShaderInfo Info{};
+    HRESULT Result =
+        compileDXILProgram(Library.pDXILLibrary, Phase, &Code->Compiled, Info);
+    if (FAILED(Result)) {
+      std::fprintf(stderr,
+                   "FeMe WARP state object: library export %u failed to "
+                   "compile: 0x%08x\n",
+                   Phase, unsigned(Result));
+      return Result == DXGI_ERROR_UNSUPPORTED ? E_OUTOFMEMORY : Result;
+    }
+    Count = Info.ExportCount;
+    Code->Stage = Info.Stage;
+    StateObjectShader Shader;
+    for (const char *Name = Info.ExportName; *Name; ++Name)
+      Shader.Name.push_back(static_cast<wchar_t>(*Name));
+    Shader.Code = std::move(Code);
+    Shader.Identifier = newRayIdentifier();
+    All.push_back(std::move(Shader));
+  }
+  for (auto &Shader : selectExports(All, Library.NumExports, Library.pExports))
+    Out.Shaders.push_back(std::move(Shader));
+  return S_OK;
+}
+
+void mergeConfig(StateObject &Out, const StateObject &From) {
+  if (!Out.HasShaderConfig && From.HasShaderConfig) {
+    Out.HasShaderConfig = true;
+    Out.MaxPayloadSize = From.MaxPayloadSize;
+    Out.MaxAttributeSize = From.MaxAttributeSize;
+  }
+  if (!Out.HasPipelineConfig && From.HasPipelineConfig) {
+    Out.HasPipelineConfig = true;
+    Out.MaxRecursionDepth = From.MaxRecursionDepth;
+    Out.PipelineFlags = From.PipelineFlags;
+  }
+  Out.Flags |= From.Flags;
+}
+
+const StateObjectShader *findRayShader(const StateObject &Object,
+                                       const std::wstring &Name) {
+  for (const auto &Shader : Object.Shaders)
+    if (Shader.Name == Name)
+      return &Shader;
+  return nullptr;
+}
+
+constexpr UINT HitGroupImportStages[] = {RayStageClosestHit, RayStageAnyHit,
+                                         RayStageIntersection};
+
+// Resolves hit group imports against the object's shaders; a collection
+// may leave some for the pipeline that includes it.
+HRESULT resolveHitGroups(StateObject &Object, bool Complete) {
+  for (auto &HitGroup : Object.HitGroups)
+    for (UINT I = 0; I < 3; ++I) {
+      if (HitGroup.Imports[I].empty() || HitGroup.Code[I])
+        continue;
+      const auto *Shader = findRayShader(Object, HitGroup.Imports[I]);
+      if (Shader && Shader->Code->Stage == HitGroupImportStages[I]) {
+        HitGroup.Code[I] = Shader->Code;
+        continue;
+      }
+      if (!Shader && !Complete)
+        continue;
+      std::fprintf(stderr,
+                   "FeMe WARP state object: hit group %ls import %ls is "
+                   "missing or of the wrong kind\n",
+                   HitGroup.Name.c_str(), HitGroup.Imports[I].c_str());
+      return E_INVALIDARG;
+    }
+  return S_OK;
+}
+
+// Links a RAYTRACING_PIPELINE's ray generation, miss and callable shaders
+// and its hit groups into a runtime ray pipeline.
+HRESULT linkRayPipeline(StateObject &Object) {
+  std::vector<FeMeWarpRayGroupDesc> Groups;
+  auto Add = [&](const FeMeWarpRayGroupDesc &Group) {
+    for (const auto &Existing : Groups)
+      if (Existing.Identifier == Group.Identifier)
+        return;
+    Groups.push_back(Group);
+  };
+  for (const auto &Shader : Object.Shaders) {
+    UINT Stage = Shader.Code->Stage;
+    if (Stage != RayStageRayGeneration && Stage != RayStageMiss &&
+        Stage != RayStageCallable)
+      continue;
+    FeMeWarpRayGroupDesc Group;
+    Group.Identifier = rayIdentifierKey(Shader.Identifier);
+    Group.General = Shader.Code->Compiled;
+    Add(Group);
+  }
+  for (const auto &HitGroup : Object.HitGroups) {
+    FeMeWarpRayGroupDesc Group;
+    Group.Identifier = rayIdentifierKey(HitGroup.Identifier);
+    void **Slots[] = {&Group.ClosestHit, &Group.AnyHit, &Group.Intersection};
+    for (UINT I = 0; I < 3; ++I)
+      if (HitGroup.Code[I])
+        *Slots[I] = HitGroup.Code[I]->Compiled;
+    bool Procedural =
+        HitGroup.Type == D3D12DDI_HIT_GROUP_TYPE_PROCEDURAL_PRIMITIVE;
+    if (Procedural != bool(Group.Intersection))
+      return E_INVALIDARG;
+    // A hit group with no shaders still names a valid (empty) record.
+    if (!Group.ClosestHit && !Group.AnyHit && !Group.Intersection)
+      continue;
+    Add(Group);
+  }
+  if (Groups.empty())
+    return S_OK;
+  FeMeWarpRayPipelineDesc Desc;
+  Desc.GroupCount = static_cast<std::uint32_t>(Groups.size());
+  Desc.Groups = Groups.data();
+  // Like stock, the declared recursion depth is not enforced: the runtime
+  // allows the API maximum and its native-stack budget guards deeper calls.
+  Desc.MaxRecursionDepth =
+      D3D12_RAYTRACING_MAX_DECLARABLE_TRACE_RECURSION_DEPTH;
+  Desc.MaxAttributeSize = D3D12_RAYTRACING_MAX_ATTRIBUTE_SIZE_IN_BYTES;
+  Desc.RayFlags =
+      Object.PipelineFlags &
+      (D3D12DDI_RAYTRACING_PIPELINE_FLAG_SKIP_TRIANGLES |
+       D3D12DDI_RAYTRACING_PIPELINE_FLAG_SKIP_PROCEDURAL_PRIMITIVES);
+  return HRESULT(FeMeWarpCreateRayPipeline(&Desc, &Object.Pipeline));
+}
+
+HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
+                         const D3D12DDI_STATE_SUBOBJECT_0054 *Subobjects,
+                         const StateObject *Parent, StateObject &Out) {
+  if (Type != D3D12DDI_STATE_OBJECT_TYPE_COLLECTION &&
+      Type != D3D12DDI_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE)
+    return E_NOTIMPL;
+  if (NumSubobjects && !Subobjects)
+    return E_INVALIDARG;
+  Out.Type = Type;
+  if (Parent) {
+    Out.Shaders = Parent->Shaders;
+    Out.HitGroups = Parent->HitGroups;
+    mergeConfig(Out, *Parent);
+  }
+  // Configuration first, so collections only fill what the object omits.
+  for (UINT I = 0; I < NumSubobjects; ++I) {
+    const auto &Subobject = Subobjects[I];
+    if (!Subobject.pDesc &&
+        Subobject.Type != D3D12DDI_STATE_SUBOBJECT_TYPE_SHADER_EXPORT_SUMMARY)
+      return E_INVALIDARG;
+    switch (Subobject.Type) {
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_STATE_OBJECT_CONFIG:
+      Out.Flags |= static_cast<UINT>(
+          static_cast<const D3D12DDI_STATE_OBJECT_CONFIG_0054 *>(
+              Subobject.pDesc)
+              ->Flags);
+      break;
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_RAYTRACING_SHADER_CONFIG: {
+      const auto &Config =
+          *static_cast<const D3D12DDI_RAYTRACING_SHADER_CONFIG_0054 *>(
+              Subobject.pDesc);
+      if (Config.MaxAttributeSizeInBytes >
+          D3D12_RAYTRACING_MAX_ATTRIBUTE_SIZE_IN_BYTES)
+        return E_INVALIDARG;
+      Out.HasShaderConfig = true;
+      Out.MaxPayloadSize = Config.MaxPayloadSizeInBytes;
+      Out.MaxAttributeSize = Config.MaxAttributeSizeInBytes;
+      break;
+    }
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_RAYTRACING_PIPELINE_CONFIG: {
+      const auto &Config =
+          *static_cast<const D3D12DDI_RAYTRACING_PIPELINE_CONFIG_0075 *>(
+              Subobject.pDesc);
+      if (Config.MaxTraceRecursionDepth >
+          D3D12_RAYTRACING_MAX_DECLARABLE_TRACE_RECURSION_DEPTH)
+        return E_INVALIDARG;
+      Out.HasPipelineConfig = true;
+      Out.MaxRecursionDepth = Config.MaxTraceRecursionDepth;
+      Out.PipelineFlags = static_cast<UINT>(Config.Flags);
+      break;
+    }
+    default:
+      break;
+    }
+  }
+  for (UINT I = 0; I < NumSubobjects; ++I) {
+    const auto &Subobject = Subobjects[I];
+    switch (Subobject.Type) {
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_STATE_OBJECT_CONFIG:
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_RAYTRACING_SHADER_CONFIG:
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_RAYTRACING_PIPELINE_CONFIG:
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE:
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_LOCAL_ROOT_SIGNATURE:
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_NODE_MASK:
+      break;
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_SHADER_EXPORT_SUMMARY: {
+      // Local root arguments are not implemented (W5 row C5): refuse an
+      // export associated with a local root signature that has parameters
+      // rather than run it with unbound arguments. Empty local root
+      // signatures are accepted.
+      const auto *Summary =
+          static_cast<const D3D12DDI_FUNCTION_SUMMARY_0054 *>(Subobject.pDesc);
+      if (!Summary || !Out.Owner)
+        break;
+      RegistryReadAccess Access(Out.Owner->RootSignatureLock);
+      for (UINT J = 0; J < Summary->NumExportedFunctions; ++J) {
+        const auto &Node = Summary->pSummaries[J];
+        for (UINT K = 0; K < Node.NumAssociatedSubobjects; ++K) {
+          const auto *Associated = Node.ppAssociatedSubobjects[K];
+          if (!Associated || !Associated->pDesc ||
+              Associated->Type !=
+                  D3D12DDI_STATE_SUBOBJECT_TYPE_LOCAL_ROOT_SIGNATURE)
+            continue;
+          const auto *Root =
+              findRoot(*Out.Owner,
+                       static_cast<const D3D12DDI_LOCAL_ROOT_SIGNATURE_0054 *>(
+                           Associated->pDesc)
+                           ->hLocalRootSignature);
+          if (Root && (Root->Count || Root->StaticSamplerCount)) {
+            std::fprintf(stderr,
+                         "FeMe WARP state object: export %ls uses local root "
+                         "arguments, which are not supported\n",
+                         Node.ExportNameUnmangled ? Node.ExportNameUnmangled
+                                                  : L"");
+            // The runtime removes the device for any other failure, so the
+            // refusal reports E_OUTOFMEMORY like unsupported shaders.
+            return E_OUTOFMEMORY;
+          }
+        }
+      }
+      break;
+    }
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY: {
+      HRESULT Result = addLibraryExports(
+          *static_cast<const D3D12DDI_DXIL_LIBRARY_DESC_0054 *>(
+              Subobject.pDesc),
+          Out);
+      if (FAILED(Result))
+        return Result;
+      break;
+    }
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_EXISTING_COLLECTION: {
+      const auto &Desc =
+          *static_cast<const D3D12DDI_EXISTING_COLLECTION_DESC_0054 *>(
+              Subobject.pDesc);
+      if (Desc.NumExports && !Desc.pExports)
+        return E_INVALIDARG;
+      const auto *Collection = static_cast<const StateObject *>(
+          Desc.hExistingCollection.pDrvPrivate);
+      // The caller holds CommandObjectLock, so the collection stays alive.
+      if (!Collection || findStateObject(Collection) != Collection ||
+          Collection->Type != D3D12DDI_STATE_OBJECT_TYPE_COLLECTION)
+        return E_INVALIDARG;
+      for (auto &Shader :
+           selectExports(Collection->Shaders, Desc.NumExports, Desc.pExports))
+        Out.Shaders.push_back(std::move(Shader));
+      for (auto &Group :
+           selectExports(Collection->HitGroups, Desc.NumExports, Desc.pExports))
+        Out.HitGroups.push_back(std::move(Group));
+      mergeConfig(Out, *Collection);
+      break;
+    }
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_HIT_GROUP: {
+      const auto &Desc =
+          *static_cast<const D3D12DDI_HIT_GROUP_DESC_0054 *>(Subobject.pDesc);
+      if (!Desc.HitGroupExport ||
+          Desc.Type > D3D12DDI_HIT_GROUP_TYPE_PROCEDURAL_PRIMITIVE)
+        return E_INVALIDARG;
+      StateObjectHitGroup Group;
+      Group.Name = unmangledExportName(Desc.HitGroupExport);
+      Group.Type = Desc.Type;
+      Group.Imports = {unmangledExportName(Desc.ClosestHitShaderImport),
+                       unmangledExportName(Desc.AnyHitShaderImport),
+                       unmangledExportName(Desc.IntersectionShaderImport)};
+      Group.Identifier = newRayIdentifier();
+      Out.HitGroups.push_back(std::move(Group));
+      break;
+    }
+    default:
+      std::fprintf(stderr,
+                   "FeMe WARP state object: unsupported subobject type %u\n",
+                   unsigned(Subobject.Type));
+      return E_NOTIMPL;
+    }
+  }
+  // Export names are unique across shaders and hit groups.
+  std::vector<const std::wstring *> Names;
+  for (const auto &Shader : Out.Shaders)
+    Names.push_back(&Shader.Name);
+  for (const auto &Group : Out.HitGroups)
+    Names.push_back(&Group.Name);
+  for (size_t I = 0; I < Names.size(); ++I)
+    for (size_t J = I + 1; J < Names.size(); ++J)
+      if (*Names[I] == *Names[J]) {
+        std::fprintf(stderr, "FeMe WARP state object: duplicate export %ls\n",
+                     Names[I]->c_str());
+        return E_INVALIDARG;
+      }
+  bool Pipeline = Type == D3D12DDI_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE;
+  if (HRESULT Result = resolveHitGroups(Out, Pipeline); FAILED(Result))
+    return Result;
+  return Pipeline ? linkRayPipeline(Out) : S_OK;
+}
+
+SIZE_T APIENTRY stateObjectSize(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATE_STATE_OBJECT_0054 *Args) {
+  if (!Args) {
+    reportError(Device, E_INVALIDARG);
+    return 0;
+  }
+  return sizeof(StateObject);
+}
+
+SIZE_T APIENTRY addToStateObjectSize(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_ADD_TO_STATE_OBJECT_0072 *Args) {
+  if (!Args) {
+    reportError(Device, E_INVALIDARG);
+    return 0;
+  }
+  return sizeof(StateObject);
+}
+
+HRESULT createStateObjectFrom(D3D12DDI_HDEVICE Device,
+                              D3D12DDI_STATE_OBJECT_TYPE Type,
+                              UINT NumSubobjects,
+                              const D3D12DDI_STATE_SUBOBJECT_0054 *Subobjects,
+                              const void *ParentHandle,
+                              D3D12DDI_HSTATEOBJECT_0054 Handle) {
+  auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  if (!Owner || !Handle.pDrvPrivate)
+    return E_INVALIDARG;
+  if (HRESULT Result = Owner->QueueRemovalResult.load(); FAILED(Result))
+    return Result;
+  feme::probe::WarpMemoryReservation Charge;
+  if (HRESULT Result = Charge.reserve(sizeof(StateObject)); FAILED(Result))
+    return Result;
+  auto Pending = std::make_unique<StateObject>();
+  Pending->Owner = Owner;
+  {
+    // Holding the lock keeps parents and collections alive while their
+    // exports are shared.
+    CommandObjectAccess Access;
+    if (findStateObject(Handle.pDrvPrivate))
+      return E_INVALIDARG;
+    const StateObject *Parent = nullptr;
+    if (ParentHandle) {
+      Parent = findStateObject(ParentHandle);
+      if (!Parent || Parent->Owner != Owner || Parent->Type != Type ||
+          !(Parent->Flags &
+            D3D12DDI_STATE_OBJECT_FLAG_ALLOW_STATE_OBJECT_ADDITIONS))
+        return E_INVALIDARG;
+    }
+    HRESULT Result =
+        buildStateObject(Type, NumSubobjects, Subobjects, Parent, *Pending);
+    if (FAILED(Result)) {
+      std::fprintf(stderr, "FeMe WARP state object creation failed: 0x%08x\n",
+                   unsigned(Result));
+      return Result;
+    }
+    auto *Object = new (Handle.pDrvPrivate) StateObject;
+    Object->Owner = Owner;
+    Object->Type = Pending->Type;
+    Object->Flags = Pending->Flags;
+    Object->Shaders = std::move(Pending->Shaders);
+    Object->HitGroups = std::move(Pending->HitGroups);
+    Object->HasShaderConfig = Pending->HasShaderConfig;
+    Object->HasPipelineConfig = Pending->HasPipelineConfig;
+    Object->MaxPayloadSize = Pending->MaxPayloadSize;
+    Object->MaxAttributeSize = Pending->MaxAttributeSize;
+    Object->MaxRecursionDepth = Pending->MaxRecursionDepth;
+    Object->PipelineFlags = Pending->PipelineFlags;
+    Object->Pipeline = std::exchange(Pending->Pipeline, nullptr);
+    Object->Charge.swap(Charge);
+    Object->Next = StateObjects;
+    StateObjects = Object;
+  }
+  ++Owner->LivePipelines;
+  return S_OK;
+}
+
+HRESULT APIENTRY createStateObject(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATE_STATE_OBJECT_0054 *Args,
+    D3D12DDI_HSTATEOBJECT_0054 Handle, D3D12DDI_HRTSTATEOBJECT_0054) {
+  if (!Args)
+    return E_INVALIDARG;
+  return createStateObjectFrom(Device, Args->Type, Args->NumSubobjects,
+                               Args->pSubobjects, nullptr, Handle);
+}
+
+HRESULT APIENTRY addToStateObject(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_ADD_TO_STATE_OBJECT_0072 *Args,
+    D3D12DDI_HSTATEOBJECT_0054 Handle, D3D12DDI_HRTSTATEOBJECT_0054) {
+  if (!Args || !Args->StateObjectToGrowFrom.pDrvPrivate)
+    return E_INVALIDARG;
+  return createStateObjectFrom(Device, Args->Type, Args->NumSubobjects,
+                               Args->pSubobjects,
+                               Args->StateObjectToGrowFrom.pDrvPrivate, Handle);
+}
+
+void APIENTRY destroyStateObject(D3D12DDI_HDEVICE Device,
+                                 D3D12DDI_HSTATEOBJECT_0054 Handle) {
+  auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  CommandObjectAccess Access;
+  auto **Entry = findCommandObject(StateObjects, Handle.pDrvPrivate);
+  auto *State = *Entry;
+  if (!Owner || !State || State->Owner != Owner) {
+    Access.unlock();
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
+  *Entry = State->Next;
+  // Recorded work retains the runtime pipeline, so destruction is safe
+  // while the object is still in flight.
+  State->~StateObject();
+  --Owner->LivePipelines;
+}
+
+void *APIENTRY getShaderIdentifier(D3D12DDI_HSTATEOBJECT_0054 Handle,
+                                   LPCWSTR Name) {
+  CommandObjectAccess Access;
+  auto *State = findStateObject(Handle.pDrvPrivate);
+  if (!State || !Name)
+    return nullptr;
+  auto Wanted = unmangledExportName(Name);
+  for (auto &Shader : State->Shaders)
+    if (Shader.Name == Wanted)
+      return Shader.Identifier.data();
+  for (auto &Group : State->HitGroups)
+    if (Group.Name == Wanted)
+      return Group.Identifier.data();
+  return nullptr;
+}
+
+// Like stock, FeMe needs no application-managed stack: shader stack sizes
+// are 0 and the pipeline stack size is whatever was last set.
+UINT APIENTRY getShaderStackSize(D3D12DDI_HSTATEOBJECT_0054, LPCWSTR) {
+  return 0;
+}
+
+UINT APIENTRY getPipelineStackSize(D3D12DDI_HSTATEOBJECT_0054 Handle) {
+  CommandObjectAccess Access;
+  auto *State = findStateObject(Handle.pDrvPrivate);
+  return State ? State->StackSize.load() : 0;
+}
+
+void APIENTRY setPipelineStackSize(D3D12DDI_HSTATEOBJECT_0054 Handle,
+                                   UINT Bytes) {
+  CommandObjectAccess Access;
+  if (auto *State = findStateObject(Handle.pDrvPrivate))
+    State->StackSize = Bytes;
+}
+
 SIZE_T APIENTRY
 pipelineLibrarySize(D3D12DDI_HDEVICE Device,
                     const D3D12DDIARG_CREATE_PIPELINE_LIBRARY_0010 *Args) {
@@ -4007,7 +4616,8 @@ struct RecordedCommandData {
     FeedbackTranscode,
     AccelerationStructureBuild,
     AccelerationStructurePostbuild,
-    AccelerationStructureCopy
+    AccelerationStructureCopy,
+    DispatchRays
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
   void *Pipeline = nullptr;
@@ -4058,6 +4668,8 @@ struct RecordedCommandData {
   UINT MaxCommandCount = 0;
   UINT ByteStride = 0;
   IndirectDispatchLayout IndirectLayout{};
+  // DispatchRays: the shader tables (GPU addresses) and launch size.
+  D3D12DDIARG_DISPATCH_RAYS_0054 Rays{};
   PredicationState Predicate{};
   QueryData *Queries = nullptr;
   UINT FirstQuery = 0;
@@ -4445,6 +5057,8 @@ struct CommandList {
   void *GraphicsPipeline = nullptr;
   bool GraphicsStreamOutput = false;
   bool GraphicsMesh = false;
+  // Pipeline is a ray tracing pipeline set by SetPipelineState1.
+  bool RayPipeline = false;
   GraphicsBindings Graphics{};
   UINT ActiveQueries = 0;
   RootBindingState ComputeRoot{}, GraphicsRoot{};
@@ -4469,6 +5083,7 @@ struct CommandList {
     GraphicsPipeline = nullptr;
     GraphicsStreamOutput = false;
     GraphicsMesh = false;
+    RayPipeline = false;
     Graphics = {};
     ThreadsPerGroup = 0;
     ActiveQueries = 0;
@@ -5349,6 +5964,7 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
   auto *State = recordingList(List);
   if (!State)
     return;
+  State->RayPipeline = false;
   CommandObjectAccess Access;
   auto *Object = *findCommandObject(Pipelines, Pipeline.pDrvPrivate);
   if (!Object || Object->Owner != State->Owner ||
@@ -5872,8 +6488,9 @@ HRESULT prepareBindings(const CommandList &List, const RootBindingState &Root,
 
 HRESULT prepareDispatch(CommandList *State,
                         std::unique_ptr<RecordedCommand> &Command,
-                        const IndirectDispatchLayout *Indirect = nullptr) {
-  if (!State->Pipeline)
+                        const IndirectDispatchLayout *Indirect = nullptr,
+                        bool Rays = false) {
+  if (!State->Pipeline || State->RayPipeline != Rays)
     return E_INVALIDARG;
   HRESULT Result = allocateRecordedCommand(Command);
   if (FAILED(Result))
@@ -5923,6 +6540,57 @@ void APIENTRY dispatch(D3D12DDI_HCOMMANDLIST List, UINT X, UINT Y, UINT Z) {
   Command->Dispatch.GroupCount[0] = X;
   Command->Dispatch.GroupCount[1] = Y;
   Command->Dispatch.GroupCount[2] = Z;
+  State->append(Command.release());
+}
+
+void APIENTRY setPipelineState1(D3D12DDI_HCOMMANDLIST List,
+                                D3D12DDI_HSTATEOBJECT_0054 Handle) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  CommandObjectAccess Access;
+  auto *Object = findStateObject(Handle.pDrvPrivate);
+  if (!Object || Object->Owner != State->Owner ||
+      Object->Type != D3D12DDI_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE ||
+      !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE)) {
+    Access.unlock();
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  void *Retained = nullptr;
+  HRESULT Result =
+      Object->Pipeline
+          ? FeMeWarpRetainComputePipeline(Object->Pipeline, &Retained)
+          : S_OK;
+  Access.unlock();
+  if (FAILED(Result)) {
+    reportObjectError(List, Result);
+    return;
+  }
+  if (State->Pipeline)
+    FeMeWarpDestroyComputePipeline(State->Pipeline);
+  State->Pipeline = Retained;
+  State->ThreadsPerGroup = 0;
+  State->RayPipeline = true;
+  if (State->GraphicsPipeline)
+    FeMeWarpDestroyGraphicsPipeline(State->GraphicsPipeline);
+  State->GraphicsPipeline = nullptr;
+}
+
+void APIENTRY dispatchRays(D3D12DDI_HCOMMANDLIST List,
+                           const D3D12DDIARG_DISPATCH_RAYS_0054 *Args) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  std::unique_ptr<RecordedCommand> Command;
+  HRESULT Result =
+      Args ? prepareDispatch(State, Command, nullptr, true) : E_INVALIDARG;
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
+    return;
+  }
+  Command->Type = RecordedCommand::Kind::DispatchRays;
+  Command->Rays = *Args;
   State->append(Command.release());
 }
 
@@ -9098,6 +9766,44 @@ std::int32_t readASMemory(void *Context, std::uint64_t Address, void *Out,
   return 1;
 }
 
+// Host views of DispatchRays' shader tables. A table runs to the end of its
+// resource at most; records past it, like records past SizeInBytes, are
+// skipped.
+HRESULT rayTables(feme::probe::WarpBufferAccess &Access,
+                  const D3D12DDIARG_DISPATCH_RAYS_0054 &Args,
+                  FeMeWarpDispatchRaysDesc &Out) {
+  Out = {};
+  auto Table = [&](UINT64 Address, UINT64 Size, UINT64 Stride,
+                   FeMeWarpRayTable &Table) {
+    Table = {};
+    if (!Address || !Size)
+      return S_OK;
+    void *Mapped = nullptr;
+    UINT64 Extent = 0;
+    HRESULT Result = Access.address(Address, Mapped, Extent);
+    if (FAILED(Result))
+      return Result;
+    Table.Base = static_cast<const std::uint8_t *>(Mapped);
+    Table.Size = std::min(Size, Extent);
+    Table.Stride = Stride;
+    return S_OK;
+  };
+  const auto &RayGen = Args.RayGenerationShaderRecord;
+  HRESULT Result = Table(RayGen.StartAddress, RayGen.SizeInBytes,
+                         RayGen.SizeInBytes, Out.RayGeneration);
+  for (auto [Range, Region] :
+       {std::pair{&Args.MissShaderTable, &Out.Miss},
+        std::pair{&Args.HitGroupTable, &Out.HitGroup},
+        std::pair{&Args.CallableShaderTable, &Out.Callable}})
+    if (SUCCEEDED(Result))
+      Result = Table(Range->StartAddress, Range->SizeInBytes,
+                     Range->StrideInBytes, *Region);
+  Out.Width = Args.Width;
+  Out.Height = Args.Height;
+  Out.Depth = Args.Depth;
+  return Result;
+}
+
 FeMeWarpRTResolver asResolver(feme::probe::WarpBufferAccess &Access) {
   FeMeWarpRTResolver Resolver;
   Resolver.Context = &Access;
@@ -10032,7 +10738,8 @@ HRESULT executeRecording(CommandQueue *State,
       continue;
     }
     if (Command->Type == RecordedCommand::Kind::Dispatch ||
-        Command->Type == RecordedCommand::Kind::IndirectDispatch) {
+        Command->Type == RecordedCommand::Kind::IndirectDispatch ||
+        Command->Type == RecordedCommand::Kind::DispatchRays) {
       DispatchWorkspaceAccess WorkspaceAccess(Command->Workspace);
       DispatchBindings Local;
       auto &Prepared =
@@ -10063,13 +10770,24 @@ HRESULT executeRecording(CommandQueue *State,
             if (Dimension > 65535)
               Result = E_INVALIDARG;
         }
+        FeMeWarpDispatchRaysDesc Rays;
+        Prepared.Dispatch.Rays = nullptr;
+        if (SUCCEEDED(Result) &&
+            Command->Type == RecordedCommand::Kind::DispatchRays) {
+          Result = rayTables(Access, Command->Rays, Rays);
+          Prepared.Dispatch.Rays = &Rays;
+        }
         if (SUCCEEDED(Result))
           Result = FeMeWarpDispatchComputeWithWorkspace(
               Command->Pipeline,
               Command->Workspace ? Command->Workspace->CompilerWorkspace
                                  : nullptr,
               &Prepared.Dispatch);
-        if (SUCCEEDED(Result)) {
+        Prepared.Dispatch.Rays = nullptr;
+        if (SUCCEEDED(Result) &&
+            Command->Type == RecordedCommand::Kind::DispatchRays) {
+          ++DispatchesExecuted;
+        } else if (SUCCEEDED(Result)) {
           UINT64 Invocations = Command->ThreadsPerGroup;
           for (UINT Dimension : Prepared.Dispatch.GroupCount)
             Invocations *= Dimension;
@@ -10694,6 +11412,23 @@ struct BundleLogged<Fn> {
   }
 };
 
+// Bundles log the dispatch by value and replay it into the calling list.
+void APIENTRY bundleDispatchRays(D3D12DDI_HCOMMANDLIST List,
+                                 const D3D12DDIARG_DISPATCH_RAYS_0054 *Args) {
+  if (!Args) {
+    if (auto *State = recordingList(List))
+      reportRecordingError(State, E_INVALIDARG);
+    return;
+  }
+  logBundleOp(
+      List,
+      [](D3D12DDI_HCOMMANDLIST Target, BundleReader &Reader) {
+        auto Value = Reader.value<D3D12DDIARG_DISPATCH_RAYS_0054>();
+        dispatchRays(Target, &Value);
+      },
+      [&](BundleWriter &Writer) { Writer.value(*Args); });
+}
+
 // The runtime initializes each bundle with a zero depth bias and no strip
 // cut; that initialization is not replayed into the calling list.
 void APIENTRY bundleSetDepthBias(D3D12DDI_HCOMMANDLIST List, FLOAT Bias,
@@ -10972,6 +11707,15 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     if (FeMeWarpExperimentalRayTracing()) {
       Table.pfnGetRaytracingAccelerationStructurePrebuildInfo = asPrebuildInfo;
       Table.pfnCheckDriverMatchingIdentifier = asCheckDriverMatchingIdentifier;
+      Table.pfnCalcPrivateStateObjectSize = stateObjectSize;
+      Table.pfnCreateStateObject = createStateObject;
+      Table.pfnDestroyStateObject = destroyStateObject;
+      Table.pfnGetShaderIdentifier = getShaderIdentifier;
+      Table.pfnGetShaderStackSize = getShaderStackSize;
+      Table.pfnGetPipelineStackSize = getPipelineStackSize;
+      Table.pfnSetPipelineStackSize = setPipelineStackSize;
+      Table.pfnCalcPrivateAddToStateObjectSize = addToStateObjectSize;
+      Table.pfnAddToStateObject = addToStateObject;
     }
 #endif
     return publish(Destination, Size, Table, 0);
@@ -11084,9 +11828,8 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnEmitRaytracingAccelerationStructurePostbuildInfo =
           asEmitPostbuildInfo;
       Table.pfnCopyRaytracingAccelerationStructure = asCopy;
-      // Ray-tracing pipelines arrive with the DispatchRays slice.
-      WARP_REFUSED_LIST_WORK(pfnSetPipelineState1)
-      WARP_REFUSED_LIST_WORK(pfnDispatchRays)
+      Table.pfnSetPipelineState1 = setPipelineState1;
+      Table.pfnDispatchRays = dispatchRays;
     }
     if (TableIndex == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
       // Bundles log their state and work for replay into the calling list;
@@ -11132,6 +11875,10 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnDrawIndexedInstanced = BundleLogged<drawIndexedInstanced>::call;
       Table.pfnDispatchMesh = BundleLogged<dispatchMesh>::call;
       Table.pfnExecuteIndirect = BundleLogged<executeIndirect>::call;
+      if (FeMeWarpExperimentalRayTracing()) {
+        Table.pfnSetPipelineState1 = BundleLogged<setPipelineState1>::call;
+        Table.pfnDispatchRays = bundleDispatchRays;
+      }
       Table.pfnSetDescriptorHeaps = bundleSetDescriptorHeaps;
       Table.pfnSetMarker = BundleLogged<setMarker>::call;
       Table.pfnClearRootArguments = BundleLogged<clearRootArguments>::call;

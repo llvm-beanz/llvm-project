@@ -1434,17 +1434,47 @@ TargetExtType *buildHandleType(LLVMContext &Ctx, const ResourceBinding &Binding,
   }
 }
 
+/// Replaces handle-producing \p CI with `llvm.dx.resource.handlefrombinding`
+/// for \p Binding, at the range-relative index \p MakeIndex builds before
+/// \p CI. The new handle is bridged back to `%dx.types.Handle` via
+/// `llvm.dx.resource.casthandle` so that any consumer this pass does not
+/// raise stays valid IR; `raiseTypedBufferAccess` looks back through that
+/// bridge, and dead bridges are cleaned up afterwards.
+template <typename IndexFn>
+bool replaceWithBindingHandle(CallInst &CI, const ResourceBinding &Binding,
+                              IndexFn MakeIndex) {
+  LLVMContext &Ctx = CI.getContext();
+  TargetExtType *HandleTy = buildHandleType(
+      Ctx, Binding,
+      inferTypedBufferWidth(CI, isPlainTextureKind(Binding.Kind)));
+  if (!HandleTy)
+    return false;
+
+  IRBuilder<> Builder(&CI);
+  Value *Index = MakeIndex(Builder);
+  Function *HandleFromBindingFn = Intrinsic::getOrInsertDeclaration(
+      CI.getModule(), Intrinsic::dx_resource_handlefrombinding, {HandleTy});
+  Value *NewHandle = Builder.CreateCall(
+      HandleFromBindingFn,
+      {Builder.getInt32(Binding.Space), Builder.getInt32(Binding.LowerBound),
+       Builder.getInt32(Binding.RangeSize), Index,
+       ConstantPointerNull::get(PointerType::getUnqual(Ctx))});
+
+  Function *CastFn = Intrinsic::getOrInsertDeclaration(
+      CI.getModule(), Intrinsic::dx_resource_casthandle,
+      {CI.getType(), HandleTy});
+  Value *CastBack = Builder.CreateCall(CastFn, {NewHandle}, CI.getName());
+  CI.replaceAllUsesWith(CastBack);
+  CI.eraseFromParent();
+  return true;
+}
+
 /// Raises a pre-SM6.6 `dx.op.createHandle` (opcode 57) call into a
 /// `llvm.dx.resource.handlefrombinding` intrinsic call. Unlike the newer
 /// `CreateHandleFromBinding`/`AnnotateHandle` pair (see
 /// `raiseResourceHandleFromBinding`), this op carries no binding information
 /// inline: it names its resource indirectly, by (resource class, range ID),
 /// which is why \p MD -- the module's `!dx.resources` metadata -- is needed.
-///
-/// The reconstructed handle is bridged back to `%dx.types.Handle` via
-/// `llvm.dx.resource.casthandle` so that any consumer this pass does not
-/// raise stays valid IR; `raiseTypedBufferAccess` looks back through that
-/// bridge, and dead bridges are cleaned up afterwards.
 bool raiseLegacyCreateHandle(CallInst &CI, const ResourceMetadata &MD) {
   if (CI.arg_size() != 5)
     return false;
@@ -1461,35 +1491,48 @@ bool raiseLegacyCreateHandle(CallInst &CI, const ResourceMetadata &MD) {
   if (!Binding)
     return false;
 
-  LLVMContext &Ctx = CI.getContext();
-  TargetExtType *HandleTy = buildHandleType(
-      Ctx, *Binding,
-      inferTypedBufferWidth(CI, isPlainTextureKind(Binding->Kind)));
-  if (!HandleTy)
-    return false;
-
-  IRBuilder<> Builder(&CI);
   // `CreateHandle`'s index operand is the resource's absolute register index,
   // while `llvm.dx.resource.handlefrombinding`'s is relative to the binding's
   // lower bound; rebase it rather than pattern-matching whatever computed it.
-  Value *Index = CI.getArgOperand(3);
-  if (Binding->LowerBound != 0)
-    Index = Builder.CreateSub(Index, Builder.getInt32(Binding->LowerBound));
+  return replaceWithBindingHandle(CI, *Binding, [&](IRBuilder<> &Builder) {
+    Value *Index = CI.getArgOperand(3);
+    if (Binding->LowerBound != 0)
+      Index = Builder.CreateSub(Index, Builder.getInt32(Binding->LowerBound));
+    return Index;
+  });
+}
 
-  Function *HandleFromBindingFn = Intrinsic::getOrInsertDeclaration(
-      CI.getModule(), Intrinsic::dx_resource_handlefrombinding, {HandleTy});
-  Value *NewHandle = Builder.CreateCall(
-      HandleFromBindingFn,
-      {Builder.getInt32(Binding->Space), Builder.getInt32(Binding->LowerBound),
-       Builder.getInt32(Binding->RangeSize), Index,
-       ConstantPointerNull::get(PointerType::getUnqual(Ctx))});
-
-  Function *CastFn = Intrinsic::getOrInsertDeclaration(
-      CI.getModule(), Intrinsic::dx_resource_casthandle,
-      {CI.getType(), HandleTy});
-  Value *CastBack = Builder.CreateCall(CastFn, {NewHandle}, CI.getName());
-  CI.replaceAllUsesWith(CastBack);
-  CI.eraseFromParent();
+/// Raises a library shader's `dx.op.createHandleForLib` (opcode 160), whose
+/// operand is a load of the resource's global, or of one element of a
+/// resource array global, through that global's `!dx.resources` entry.
+bool raiseLibCreateHandle(CallInst &CI, const ResourceMetadata &MD) {
+  if (CI.arg_size() != 2)
+    return false;
+  auto *Load = dyn_cast<LoadInst>(CI.getArgOperand(1));
+  if (!Load)
+    return false;
+  Value *Ptr = Load->getPointerOperand();
+  Value *ElementIndex = nullptr;
+  if (auto *GEP = dyn_cast<GEPOperator>(Ptr)) {
+    // `getelementptr [N x %T], ptr @G, i32 0, i32 %index`.
+    auto *Zero = dyn_cast<ConstantInt>(GEP->getOperand(1));
+    if (GEP->getNumIndices() != 2 || !Zero || !Zero->isZero())
+      return false;
+    ElementIndex = GEP->getOperand(2);
+    Ptr = GEP->getPointerOperand();
+  }
+  auto *GV = dyn_cast<GlobalVariable>(Ptr->stripPointerCasts());
+  std::optional<ResourceBinding> Binding = GV ? MD.lookup(GV) : std::nullopt;
+  if (!Binding)
+    return false;
+  if (!replaceWithBindingHandle(CI, *Binding, [&](IRBuilder<> &Builder) {
+        return ElementIndex ? Builder.CreateZExtOrTrunc(ElementIndex,
+                                                        Builder.getInt32Ty())
+                            : Builder.getInt32(0);
+      }))
+    return false;
+  if (Load->use_empty())
+    Load->eraseFromParent();
   return true;
 }
 
@@ -3357,6 +3400,18 @@ bool raiseResourceOps(Module &M, bool ResidencyStatus) {
   });
   Changed |= forEachDXOpCall(57, [&MD](CallInst &CI) { // CreateHandle
     return raiseLegacyCreateHandle(CI, MD);
+  });
+  Changed |= forEachDXOpCall(160, [&MD](CallInst &CI) { // CreateHandleForLib
+    return raiseLibCreateHandle(CI, MD);
+  });
+  Changed |= forEachDXOpCall(216, [](CallInst &CI) { // AnnotateHandle
+    // SM 6.6+ libraries annotate CreateHandleForLib's handle, whose type the
+    // library's resource metadata has already reconstructed.
+    if (CI.arg_size() != 3 || !lookThroughCastHandle(CI.getArgOperand(1)))
+      return false;
+    CI.replaceAllUsesWith(CI.getArgOperand(1));
+    CI.eraseFromParent();
+    return true;
   });
   Changed |= forEachDXOpCall(69, [](CallInst &CI) { // BufferStore
     if (raiseTypedBufferStore(CI))

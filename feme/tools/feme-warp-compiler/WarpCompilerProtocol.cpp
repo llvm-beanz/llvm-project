@@ -11,6 +11,8 @@
 
 #include "feme/Core/ShaderStage.h"
 
+#include <cstring>
+
 std::int32_t feme::warp::transport::compilerExitResult(
     const Message &M, DWORD Exit, bool TimedOut, std::int32_t TransferResult) {
   if (M.Signature != Magic || M.Version != ProtocolVersion ||
@@ -65,6 +67,9 @@ feme::warp::transport::compilerProgramStage(std::uint32_t FirstWord,
     return feme::ShaderStage::Mesh;
   if (DXIL && Kind == 14)
     return feme::ShaderStage::Amplification;
+  // A library compiles the ray-tracing export its phase selects.
+  if (DXIL && Kind == 6)
+    return feme::ShaderStage::Library;
   if (Kind > 5)
     return std::nullopt;
   constexpr std::array Stages{
@@ -79,13 +84,29 @@ bool feme::warp::transport::validCompilerStageInfo(
     std::uint32_t WaveSize, feme::ShaderStage Expected) {
   if (Expected == feme::ShaderStage::Compute)
     return validCompilerComputeInfo(Info, ArtifactVersion, WaveSize);
-  if (unsigned(Expected) > unsigned(feme::ShaderStage::Mesh) ||
+  // A library export runs one ray per invocation and keeps the ordinal that
+  // selected it.
+  std::uint32_t Phase = 0;
+  if (Expected == feme::ShaderStage::Library) {
+    if (!compilerStageMatches(Info.Stage, Expected) || !Info.ExportCount ||
+        Info.Phase >= Info.ExportCount ||
+        !std::memchr(Info.ExportName, 0, sizeof(Info.ExportName)) ||
+        !Info.ExportName[0])
+      return false;
+    Expected = feme::ShaderStage(Info.Stage);
+    Phase = Info.Phase;
+    WaveSize = 1;
+  } else if (Info.ExportCount || Info.ExportName[0]) {
+    return false;
+  }
+  if ((unsigned(Expected) > unsigned(feme::ShaderStage::Mesh) &&
+       !compilerStageMatches(unsigned(Expected), feme::ShaderStage::Library)) ||
       Info.Size != sizeof(Info) ||
       Info.BridgeVersion != FeMeWarpCompilerBridgeVersion || !ArtifactVersion ||
       Info.ArtifactVersion != ArtifactVersion ||
       Info.Stage != unsigned(Expected) || !WaveSize ||
       Info.WaveSize != WaveSize || Info.HasNativeEntry != 1 || Info.Memory ||
-      Info.Phase)
+      Info.Phase != Phase)
     return false;
   for (auto Dimension : Info.GroupSize)
     if (Dimension)

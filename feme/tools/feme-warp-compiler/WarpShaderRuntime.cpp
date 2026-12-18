@@ -1314,7 +1314,9 @@ std::int32_t feme::warp::adoptShader(RuntimeShaderDesc Desc, void **Compiled,
   if (!Compiled || !Info || Info->Size != sizeof(*Info) ||
       Info->BridgeVersion != FeMeWarpCompilerBridgeVersion || !Info->Memory ||
       !Desc.Storage || !Desc.Storage.get_deleter() || !Desc.EntryFn ||
-      unsigned(Desc.Stage) > unsigned(ShaderStage::Mesh) || !Desc.WaveSize ||
+      (unsigned(Desc.Stage) > unsigned(ShaderStage::Mesh) &&
+       !stageHasBindings(Desc.Stage)) ||
+      !Desc.WaveSize ||
       (Compute &&
        (!Desc.GroupSize[0] || !Desc.GroupSize[1] || !Desc.GroupSize[2])) ||
       (!stageHasBindings(Desc.Stage) && Desc.Requirements.Count) ||
@@ -1377,6 +1379,8 @@ std::int32_t feme::warp::wrapShader(SharedShader *Storage,
   }
   Object->Retain();
   FeMeWarpCompiledShaderInfo Output;
+  Output.ExportCount = Info->ExportCount;
+  std::memcpy(Output.ExportName, Info->ExportName, sizeof(Output.ExportName));
   Output.ArtifactVersion = feme::cpu::ArtifactAbiVersion;
   Output.Stage = static_cast<std::uint32_t>(Storage->Stage->getStage());
   Output.WaveSize = Storage->Stage->getWaveSize();
@@ -3437,8 +3441,9 @@ std::int32_t FeMeWarpRetainComputePipeline(void *Pipeline, void **Retained) {
   if (Retained)
     *Retained = nullptr;
   if (!Pipeline || !Retained ||
-      static_cast<CompiledShader *>(Pipeline)->Storage->Stage->getStage() !=
-          feme::ShaderStage::Compute) {
+      (static_cast<CompiledShader *>(Pipeline)->Storage->Stage->getStage() !=
+           feme::ShaderStage::Compute &&
+       !static_cast<CompiledShader *>(Pipeline)->Storage->Ray)) {
     llvm::errs() << "FeMe WARP compiler: invalid compute retain input\n";
     return InvalidArgument;
   }
@@ -3496,6 +3501,9 @@ std::int32_t FeMeWarpCreateComputeDispatchWorkspace(
     llvm::errs() << "FeMe WARP compiler: invalid workspace descriptor or ABI\n";
     return InvalidArgument;
   }
+  // Ray pipelines prepare each export's bindings at dispatch.
+  if (static_cast<CompiledShader *>(Pipeline)->Storage->Ray)
+    return 0;
   CompilerDispatchWorkspaceOwner Pending;
   if (auto Result = createCompilerDispatchWorkspace(
           static_cast<CompiledShader *>(Pipeline), *Desc, Pending))
@@ -3804,6 +3812,259 @@ static std::int32_t prepareStageBindings(
   return 0;
 }
 
+struct feme::warp::RayPipelineState {
+  /// Each distinct export once; groups name exports by index.
+  std::vector<llvm::IntrusiveRefCntPtr<CompiledShader>> Exports;
+  std::vector<ComputeBindingRequirement> Bindings;
+  struct Group {
+    std::uint64_t Identifier;
+    std::array<std::int32_t, 4> Shaders; // General, ClosestHit, AnyHit, Is.
+  };
+  std::vector<Group> Groups;
+  feme::raytracing::RayPipelineLimits Limits;
+  std::uint32_t RayFlags = 0;
+};
+
+namespace {
+bool sameRequirement(const ComputeBindingRequirement &A,
+                     const ComputeBindingRequirement &B) {
+  return A.Root.Class == B.Root.Class && A.Root.Space == B.Root.Space &&
+         A.Root.Register == B.Root.Register && A.Root.Count == B.Root.Count &&
+         A.Root.RequiredRootFlags == B.Root.RequiredRootFlags &&
+         A.Root.IsRawBuffer == B.Root.IsRawBuffer &&
+         A.Root.SamplerMode == B.Root.SamplerMode &&
+         A.RootBufferAlignment == B.RootBufferAlignment &&
+         A.HeapClass == B.HeapClass && A.BufferKind == B.BufferKind &&
+         A.ImageKind == B.ImageKind && A.ComponentType == B.ComponentType;
+}
+
+class RayRecordResolver final : public feme::raytracing::ShaderRecordResolver {
+public:
+  explicit RayRecordResolver(const RayPipelineState &State) : State(State) {}
+  std::optional<std::uint32_t>
+  resolveShaderGroup(const std::uint8_t *Record) const override {
+    std::uint64_t Key;
+    std::memcpy(&Key, Record, sizeof(Key));
+    if (!Key)
+      return std::nullopt;
+    for (auto [Index, Group] : llvm::enumerate(State.Groups))
+      if (Group.Identifier == Key)
+        return static_cast<std::uint32_t>(Index);
+    return std::nullopt;
+  }
+
+private:
+  const RayPipelineState &State;
+};
+} // namespace
+
+std::int32_t FeMeWarpCreateRayPipeline(const FeMeWarpRayPipelineDesc *Desc,
+                                       void **Pipeline) {
+  if (Pipeline)
+    *Pipeline = nullptr;
+  if (!Desc || !Pipeline || Desc->Size != sizeof(*Desc) ||
+      Desc->Version != FeMeWarpCompilerBridgeVersion || !Desc->GroupCount ||
+      !Desc->Groups || !Desc->MaxAttributeSize || Desc->MaxAttributeSize > 32 ||
+      Desc->MaxRecursionDepth > 31) {
+    llvm::errs() << "FeMe WARP ray pipeline: invalid descriptor or ABI\n";
+    return InvalidArgument;
+  }
+  auto State = std::make_shared<RayPipelineState>();
+  State->Limits.MaxRecursionDepth = Desc->MaxRecursionDepth;
+  State->Limits.MaxAttributeSize = Desc->MaxAttributeSize;
+  State->RayFlags = Desc->RayFlags;
+  bool UsesNativeHeap = false;
+  auto AddExport =
+      [&](void *Shader,
+          std::initializer_list<feme::ShaderStage> Stages) -> std::int32_t {
+    if (!Shader)
+      return -1;
+    auto *Compiled = static_cast<CompiledShader *>(Shader);
+    if (!Compiled->Storage || Compiled->Storage->Ray ||
+        llvm::find(Stages, Compiled->Storage->Stage->getStage()) ==
+            Stages.end() ||
+        Compiled->Storage->Stage->getResourceInfo().RootConstantSize)
+      return -2;
+    for (auto [Index, Existing] : llvm::enumerate(State->Exports))
+      if (Existing->Storage == Compiled->Storage)
+        return static_cast<std::int32_t>(Index);
+    State->Exports.emplace_back(Compiled);
+    UsesNativeHeap |= Compiled->Storage->UsesNativeImageOrSamplerHeap;
+    auto Bindings = Compiled->Storage->getBindings();
+    for (std::size_t I = 0; I < Bindings.Count; ++I) {
+      auto Binding = Bindings.Get(Bindings.Context, I);
+      auto Same = [&](const ComputeBindingRequirement &Other) {
+        return Other.Root.Class == Binding.Root.Class &&
+               Other.Root.Space == Binding.Root.Space &&
+               Other.Root.Register == Binding.Root.Register;
+      };
+      auto Found = llvm::find_if(State->Bindings, Same);
+      if (Found == State->Bindings.end())
+        State->Bindings.push_back(Binding);
+      else if (!sameRequirement(*Found, Binding))
+        return -3;
+    }
+    return static_cast<std::int32_t>(State->Exports.size() - 1);
+  };
+  using feme::ShaderStage;
+  for (const auto &Group : llvm::ArrayRef(Desc->Groups, Desc->GroupCount)) {
+    RayPipelineState::Group Linked{
+        Group.Identifier,
+        {AddExport(Group.General, {ShaderStage::RayGeneration,
+                                   ShaderStage::Miss, ShaderStage::Callable}),
+         AddExport(Group.ClosestHit, {ShaderStage::ClosestHit}),
+         AddExport(Group.AnyHit, {ShaderStage::AnyHit}),
+         AddExport(Group.Intersection, {ShaderStage::Intersection})}};
+    bool General = Linked.Shaders[0] >= 0;
+    bool Hit = Linked.Shaders[1] >= 0 || Linked.Shaders[2] >= 0 ||
+               Linked.Shaders[3] >= 0;
+    if (!Group.Identifier || General == Hit ||
+        llvm::any_of(Linked.Shaders, [](auto I) { return I < -1; }) ||
+        llvm::any_of(State->Groups, [&](const auto &Other) {
+          return Other.Identifier == Group.Identifier;
+        })) {
+      llvm::errs() << "FeMe WARP ray pipeline: invalid shader group or "
+                      "conflicting export bindings\n";
+      return InvalidArgument;
+    }
+    State->Groups.push_back(Linked);
+  }
+  auto &First = *State->Exports.front()->Storage;
+  CompilerMemoryLease StorageCharge, ObjectCharge;
+  if (auto Admitted =
+          StorageCharge.reserve(First.Charge.callbacks(), sizeof(SharedShader)))
+    return Admitted;
+  if (auto Admitted = ObjectCharge.reserve(First.Charge.callbacks(),
+                                           sizeof(CompiledShader)))
+    return Admitted;
+  ComputeBindingRequirementsView View{
+      State->Bindings.size(), State.get(), [](const void *Context, size_t I) {
+        return static_cast<const RayPipelineState *>(Context)->Bindings[I];
+      }};
+  llvm::IntrusiveRefCntPtr<SharedShader> Shared(new (std::nothrow) SharedShader(
+      std::move(StorageCharge), View, UsesNativeHeap, First.Stage->getStage()));
+  if (!Shared)
+    return OutOfMemory;
+  Shared->Stage = First.Stage;
+  Shared->Ray = std::move(State);
+  auto Object = std::unique_ptr<CompiledShader>(
+      new (std::nothrow) CompiledShader(std::move(ObjectCharge), Shared.get()));
+  if (!Object)
+    return OutOfMemory;
+  Object->Retain();
+  *Pipeline = Object.release();
+  return 0;
+}
+
+static std::int32_t dispatchRays(const RayPipelineState &State,
+                                 const FeMeWarpDispatchDesc *Desc) {
+  const auto *Rays = Desc->Rays;
+  if (!Rays || Rays->Size != sizeof(*Rays) ||
+      Rays->Version != FeMeWarpCompilerBridgeVersion ||
+      std::uint64_t{Rays->Width} * Rays->Height * Rays->Depth > (1u << 30)) {
+    llvm::errs() << "FeMe WARP dispatch rays: invalid descriptor or ABI\n";
+    return InvalidArgument;
+  }
+  auto ExecutionStatus = [&] {
+    auto Result =
+        Desc->ValidateExecutionState
+            ? Desc->ValidateExecutionState(Desc->ExecutionStateContext)
+            : 0;
+    return Result > 0 ? Unexpected : Result;
+  };
+  if (auto Result = ExecutionStatus())
+    return Result;
+  auto Count = State.Exports.size();
+  std::vector<std::unique_ptr<CompilerDispatchWorkspace>> Storage(Count);
+  std::vector<std::vector<FeMeWarpRuntimeBindingExtent>> Extents(Count);
+  std::vector<FeMeWarpDispatchDesc> Descs(Count, *Desc);
+  std::vector<std::optional<feme::cpu::PreparedDispatch>> Prepared(Count);
+  std::vector<feme::cpu::FemeShaderResources> Resources(Count);
+  std::atomic<std::int32_t> AccessFailure{0};
+  feme::warp::BridgeResolver Resolver(Desc->RayResolver);
+  feme::raytracing::RayQueryContext RayQueries(&Resolver);
+  for (std::size_t I = 0; I < Count; ++I) {
+    const auto Info = State.Exports[I]->Storage->Stage->getResourceInfo();
+    // Each export receives the runtime extents of its own unbounded ranges.
+    for (const auto &Extent :
+         llvm::ArrayRef(Desc->RuntimeExtents, Desc->RuntimeExtentCount))
+      if (llvm::any_of(Info.BoundRanges, [&](const auto &Range) {
+            auto Namespace =
+                Range.Class == feme::cpu::BoundResourceClass::Sampler
+                    ? 4u
+                    : static_cast<unsigned>(Range.Namespace);
+            return Range.RangeSize == UINT32_MAX &&
+                   std::tuple{static_cast<unsigned>(Range.Class), Namespace,
+                              Range.Space, Range.BaseRegister} ==
+                       std::tuple{Extent.Class, Extent.Namespace, Extent.Space,
+                                  Extent.Register};
+          }))
+        Extents[I].push_back(Extent);
+    Descs[I].RuntimeExtents = Extents[I].data();
+    Descs[I].RuntimeExtentCount = static_cast<std::uint32_t>(Extents[I].size());
+    Storage[I] = std::make_unique<CompilerDispatchWorkspace>();
+    feme::cpu::DispatchResources Bound;
+    if (auto Result = prepareStageBindings(Info, &Descs[I], nullptr,
+                                           *Storage[I], AccessFailure, Bound))
+      return Result;
+    Bound.RayContext = RayQueries.get();
+    auto Dispatch =
+        feme::cpu::PreparedDispatch::createChecked(Info, Bound, {1, 1, 1});
+    if (!Dispatch)
+      return report(Dispatch.takeError());
+    Prepared[I].emplace(std::move(*Dispatch));
+    auto Args = Prepared[I]->argsFor({0, 0, 0}, {});
+    Resources[I] = Args.Resources;
+    Resources[I].BoundRanges = Args.BoundRanges;
+    Resources[I].BoundRangeCount = Args.BoundRangeCount;
+  }
+  if (!Rays->Width || !Rays->Height || !Rays->Depth)
+    return 0;
+  feme::raytracing::RayPipeline Pipeline;
+  Pipeline.Limits = State.Limits;
+  Pipeline.RayFlags = State.RayFlags;
+  for (const auto &Group : State.Groups) {
+    feme::raytracing::RayShaderGroup Linked;
+    std::array<feme::raytracing::RayStageEntryFn *, 4> Entries{
+        &Linked.General, &Linked.ClosestHit, &Linked.AnyHit,
+        &Linked.Intersection};
+    std::array<const feme::cpu::FemeShaderResources **, 4> Bound{
+        &Linked.GeneralResources, &Linked.ClosestHitResources,
+        &Linked.AnyHitResources, &Linked.IntersectionResources};
+    for (unsigned Slot = 0; Slot < 4; ++Slot)
+      if (auto Index = Group.Shaders[Slot]; Index >= 0) {
+        *Entries[Slot] = reinterpret_cast<feme::raytracing::RayStageEntryFn>(
+            State.Exports[Index]->Storage->Stage->EntryFn);
+        *Bound[Slot] = &Resources[Index];
+      }
+    Pipeline.Groups.push_back(Linked);
+  }
+  RayRecordResolver Records(State);
+  feme::raytracing::PreparedTrace Trace;
+  auto Region = [](const FeMeWarpRayTable &Table) {
+    return feme::raytracing::ShaderTableRegion{Table.Base, Table.Stride,
+                                               Table.Size};
+  };
+  Trace.RayGen = Region(Rays->RayGeneration);
+  Trace.Miss = Region(Rays->Miss);
+  Trace.HitGroup = Region(Rays->HitGroup);
+  Trace.Callable = Region(Rays->Callable);
+  Trace.RecordDataOffset = FeMeWarpRayIdentifierSize;
+  Trace.Records = &Records;
+  Trace.Resolver = &Resolver;
+  Trace.Resources = Resources.front();
+  Trace.LaunchSize = {Rays->Width, Rays->Height, Rays->Depth};
+  if (auto Error = feme::raytracing::dispatchRays(Pipeline, Trace))
+    return report(std::move(Error));
+  if (auto Result = AccessFailure.load()) {
+    llvm::errs() << "FeMe WARP dispatch rays: executed shader validation "
+                    "failed: "
+                 << Result << '\n';
+    return Result;
+  }
+  return ExecutionStatus();
+}
+
 static std::int32_t dispatchCompute(void *Pipeline,
                                     const FeMeWarpDispatchDesc *Desc,
                                     CompilerDispatchWorkspace *Workspace,
@@ -3814,6 +4075,8 @@ static std::int32_t dispatchCompute(void *Pipeline,
   }
   auto *PipelineObject = static_cast<CompiledShader *>(Pipeline);
   auto *Object = PipelineObject->Storage.get();
+  if (Object->Ray)
+    return dispatchRays(*Object->Ray, Desc);
   auto &Stage = *Object->Stage;
   const auto &Info = Stage.getResourceInfo();
   if (Stage.getStage() != feme::ShaderStage::Compute || Info.RootConstantSize) {

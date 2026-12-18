@@ -208,6 +208,7 @@ constexpr const char *CompilerExports[] = {
     "FeMeWarpResolveTexels",
     "FeMeWarpCreateComputePipeline",
     "FeMeWarpCreateComputeDispatchWorkspace",
+    "FeMeWarpCreateRayPipeline",
     "FeMeWarpGetComputeBindingRequirement",
     "FeMeWarpGetGraphicsBindingRequirement",
     "FeMeWarpValidateComputeRootBufferAddress",

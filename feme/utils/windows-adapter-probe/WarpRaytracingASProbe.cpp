@@ -41,6 +41,7 @@
 #include <functional>
 #include <limits>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -2053,6 +2054,1054 @@ void exerciseQueryFields(Probe &P) {
   expectWord(P, "candidates", R, QCandidates, 0);
 }
 
+//===----------------------------------------------------------------------===//
+// rt-pipeline-*: ray tracing pipelines (C, D, E and G rows) through
+// RayTracingPipeline.hlsl.
+//===----------------------------------------------------------------------===//
+
+// RayTracingPipeline.hlsl's record words and modes.
+enum PipelineField : UINT {
+  RTag = 0,
+  RAnyHits = 1,
+  RDepth = 2,
+  RCallable = 3,
+  RT = 4,
+  RInstanceId = 5,
+  RInstanceIndex = 6,
+  RPrimitive = 7,
+  RGeometry = 8,
+  RHitKind = 9,
+  RAttr = 10,
+  RRayFlags = 12,
+  RWorldOrigin = 13,
+  RWorldDir = 16,
+  RObjOrigin = 19,
+  RObjDir = 22,
+  RTMin = 25,
+  RObjectToWorld = 26,
+  RWorldToObject = 38,
+  RIndex = 50,
+  RDims = 53,
+  RObjectToWorld43 = 56,
+  RWorldToObject43 = 57,
+  RMissT = 58,
+  RMissFlags = 59,
+  RIntersections = 60,
+  RAnyHitT = 61,
+  RLocal = 62,
+  RGen = 63,
+  RecordWords = 64,
+};
+enum PipelineMode : UINT {
+  ModeIgnore = 1,
+  ModeAccept = 2,
+  ModeCallGen = 4,
+  ModeCallHit = 8,
+  ModeCallMiss = 16,
+  ModeCallCallable = 32,
+};
+enum : UINT {
+  ForceOpaque = 0x1,
+  SkipClosestHit = 0x8,
+  TagHit = 1,
+  TagHit2 = 2,
+  TagProcHit = 3,
+  TagMiss = 100,
+  TagMiss2 = 101,
+  HitKindBackFace = 0xFF,
+};
+constexpr UINT IdentifierSize = D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES;
+constexpr UINT RecordStride = 64;
+constexpr UINT MaxLaunch = 64;
+// Each table owns 1 KiB of the table buffer: ray generation, miss, hit
+// group, callable.
+constexpr UINT TableSpan = 1024;
+
+// RayTracingPipeline.hlsl's constant buffer b0.
+struct RayParams {
+  float X = 11.5f, Y = 0.75f, Step = 0;
+  UINT Mask = 0xFF, Flags = 0, Contribution = 0, Multiplier = 1, MissIndex = 0;
+  float TMin = 0, TMax = 100;
+  UINT Mode = 0, Depth = 0;
+};
+static_assert(sizeof(RayParams) == 48);
+
+// The subobjects of one state object; the list never reallocates, so
+// associations can point into it.
+struct Subobjects {
+  std::deque<Bytes> Storage;
+  std::deque<std::wstring> Names;
+  std::deque<std::vector<D3D12_EXPORT_DESC>> ExportLists;
+  std::deque<std::vector<LPCWSTR>> NameLists;
+  std::vector<D3D12_STATE_SUBOBJECT> List;
+  Subobjects() { List.reserve(64); }
+
+  template <typename T>
+  const D3D12_STATE_SUBOBJECT *add(D3D12_STATE_SUBOBJECT_TYPE Type,
+                                   const T &Value) {
+    if (List.size() == List.capacity())
+      return nullptr;
+    Storage.emplace_back(sizeof(T));
+    std::memcpy(Storage.back().data(), &Value, sizeof(T));
+    List.push_back({Type, Storage.back().data()});
+    return &List.back();
+  }
+  LPCWSTR name(const wchar_t *Name) {
+    if (!Name)
+      return nullptr;
+    Names.emplace_back(Name);
+    return Names.back().c_str();
+  }
+  // Exports as {name, renamed-from or null}.
+  using ExportList =
+      std::initializer_list<std::pair<const wchar_t *, const wchar_t *>>;
+  std::pair<UINT, D3D12_EXPORT_DESC *> exports(ExportList Exports) {
+    ExportLists.emplace_back();
+    for (auto [Name, From] : Exports)
+      ExportLists.back().push_back(
+          {name(Name), name(From), D3D12_EXPORT_FLAG_NONE});
+    return {UINT(ExportLists.back().size()),
+            ExportLists.back().empty() ? nullptr : ExportLists.back().data()};
+  }
+  void library(const D3D12_SHADER_BYTECODE &Code, ExportList Exports) {
+    auto [Count, Descs] = exports(Exports);
+    add(D3D12_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY,
+        D3D12_DXIL_LIBRARY_DESC{Code, Count, Descs});
+  }
+  void collection(ID3D12StateObject *Existing, ExportList Exports = {}) {
+    auto [Count, Descs] = exports(Exports);
+    add(D3D12_STATE_SUBOBJECT_TYPE_EXISTING_COLLECTION,
+        D3D12_EXISTING_COLLECTION_DESC{Existing, Count, Descs});
+  }
+  void hitGroup(const wchar_t *Name, D3D12_HIT_GROUP_TYPE Type,
+                const wchar_t *AnyHit, const wchar_t *ClosestHit,
+                const wchar_t *Intersection = nullptr) {
+    add(D3D12_STATE_SUBOBJECT_TYPE_HIT_GROUP,
+        D3D12_HIT_GROUP_DESC{name(Name), Type, name(AnyHit), name(ClosestHit),
+                             name(Intersection)});
+  }
+  void configs(UINT Payload, UINT Attributes, UINT Depth,
+               D3D12_RAYTRACING_PIPELINE_FLAGS Flags =
+                   D3D12_RAYTRACING_PIPELINE_FLAG_NONE,
+               bool Config1 = false) {
+    add(D3D12_STATE_SUBOBJECT_TYPE_RAYTRACING_SHADER_CONFIG,
+        D3D12_RAYTRACING_SHADER_CONFIG{Payload, Attributes});
+    if (Config1)
+      add(D3D12_STATE_SUBOBJECT_TYPE_RAYTRACING_PIPELINE_CONFIG1,
+          D3D12_RAYTRACING_PIPELINE_CONFIG1{Depth, Flags});
+    else
+      add(D3D12_STATE_SUBOBJECT_TYPE_RAYTRACING_PIPELINE_CONFIG,
+          D3D12_RAYTRACING_PIPELINE_CONFIG{Depth});
+  }
+  void global(ID3D12RootSignature *Root) {
+    add(D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE,
+        D3D12_GLOBAL_ROOT_SIGNATURE{Root});
+  }
+  void flags(D3D12_STATE_OBJECT_FLAGS Flags) {
+    add(D3D12_STATE_SUBOBJECT_TYPE_STATE_OBJECT_CONFIG,
+        D3D12_STATE_OBJECT_CONFIG{Flags});
+  }
+  const D3D12_STATE_SUBOBJECT *local(ID3D12RootSignature *Root) {
+    return add(D3D12_STATE_SUBOBJECT_TYPE_LOCAL_ROOT_SIGNATURE,
+               D3D12_LOCAL_ROOT_SIGNATURE{Root});
+  }
+  void associate(const D3D12_STATE_SUBOBJECT *Subobject,
+                 std::initializer_list<const wchar_t *> Exports) {
+    NameLists.emplace_back();
+    for (const wchar_t *Name : Exports)
+      NameLists.back().push_back(name(Name));
+    add(D3D12_STATE_SUBOBJECT_TYPE_SUBOBJECT_TO_EXPORTS_ASSOCIATION,
+        D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION{
+            Subobject, UINT(NameLists.back().size()), NameLists.back().data()});
+  }
+  D3D12_STATE_OBJECT_DESC desc(D3D12_STATE_OBJECT_TYPE Type) const {
+    return {Type, UINT(List.size()), List.data()};
+  }
+};
+
+// One shader table: records of Stride holding an identifier (null gives an
+// all-zero identifier) and optional local root arguments.
+struct ShaderTable {
+  std::vector<const void *> Ids;
+  UINT Stride = RecordStride;
+  std::vector<Bytes> Arguments;
+};
+struct ShaderTables {
+  const void *RayGen = nullptr;
+  Bytes RayGenArguments;
+  ShaderTable Miss, Hit, Callable;
+};
+
+enum class ListKind { Direct, Compute, Bundle };
+
+struct PipelineTracer {
+  Probe &P;
+  ComPtr<ID3D12Device7> Device7;
+  ComPtr<ID3D12RootSignature> Global, Local;
+  std::deque<Bytes> Blobs;
+  D3D12_SHADER_BYTECODE Lib{}, Lib63{}, Paq{};
+  ComPtr<ID3D12Resource> Output, Zero, Tables;
+  std::uint8_t *TableData = nullptr;
+  UINT64 TableVA = 0;
+  ComPtr<ID3D12CommandAllocator> BundleAllocator;
+  ComPtr<ID3D12GraphicsCommandList4> Bundle;
+  AS TLAS;
+  bool Ready = false;
+
+  bool shader(const wchar_t *Name, D3D12_SHADER_BYTECODE &Out) {
+    std::wstring Path = P.Prefix + L"-" + Name + L".dxil";
+    FILE *Input = nullptr;
+    if (_wfopen_s(&Input, Path.c_str(), L"rb") || !Input) {
+      P.fail("open %ls failed", Path.c_str());
+      return false;
+    }
+    Bytes Data;
+    unsigned char Chunk[4096];
+    size_t Read;
+    while ((Read = std::fread(Chunk, 1, sizeof(Chunk), Input)) != 0)
+      Data.insert(Data.end(), Chunk, Chunk + Read);
+    std::fclose(Input);
+    Blobs.push_back(std::move(Data));
+    Out = {Blobs.back().data(), Blobs.back().size()};
+    return !Blobs.back().empty();
+  }
+
+  bool rootSignature(const D3D12_ROOT_SIGNATURE_DESC &Desc,
+                     ComPtr<ID3D12RootSignature> &Out) {
+    ComPtr<ID3DBlob> Blob, Error;
+    return P.ok("D3D12SerializeRootSignature",
+                D3D12SerializeRootSignature(&Desc, D3D_ROOT_SIGNATURE_VERSION_1,
+                                            &Blob, &Error)) &&
+           P.ok("CreateRootSignature",
+                P.Device->CreateRootSignature(0, Blob->GetBufferPointer(),
+                                              Blob->GetBufferSize(),
+                                              IID_PPV_ARGS(&Out)));
+  }
+
+  // The query-fields scene: the AABB BLAS (boxes at x in [2, 3], [4, 5]
+  // and [6, 7]) as instance 0 (ID 11, contribution 0) and the two-quad BLAS
+  // (geometry 0 at z = 2, geometry 1 at z = 0) scaled by 2 in x and moved
+  // to x = 10 as instance 1 (ID 9, contribution 2).
+  explicit PipelineTracer(Probe &P) : P(P) {
+    P.Case = "pipeline setup";
+    if (!P.ok("ID3D12Device7", P.Device.As(&Device7)))
+      return;
+    D3D12_ROOT_PARAMETER Params[3]{};
+    Params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    Params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    Params[1].Constants.Num32BitValues = sizeof(RayParams) / 4;
+    Params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    D3D12_ROOT_PARAMETER LocalParams[2]{};
+    LocalParams[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    LocalParams[0].Constants.ShaderRegister = 1;
+    LocalParams[0].Constants.Num32BitValues = 1;
+    LocalParams[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    LocalParams[1].Descriptor.ShaderRegister = 1;
+    if (!rootSignature({3, Params}, Global) ||
+        !rootSignature({2, LocalParams, 0, nullptr,
+                        D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE},
+                       Local) ||
+        !shader(L"Pipeline65LIB", Lib) || !shader(L"Pipeline63LIB", Lib63) ||
+        !shader(L"Paq67LIB", Paq))
+      return;
+    if (!P.ok(
+            "CreateCommandAllocator (bundle)",
+            P.Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_BUNDLE,
+                                             IID_PPV_ARGS(&BundleAllocator))) ||
+        !P.ok("CreateCommandList (bundle)",
+              P.Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_BUNDLE,
+                                          BundleAllocator.Get(), nullptr,
+                                          IID_PPV_ARGS(&Bundle))) ||
+        !P.ok("Bundle close", Bundle->Close()))
+      return;
+    UINT64 OutputSize = MaxLaunch * RecordWords * 4;
+    Output = P.buffer(D3D12_HEAP_TYPE_DEFAULT, OutputSize,
+                      D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                      D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    Zero =
+        P.buffer(D3D12_HEAP_TYPE_UPLOAD, OutputSize, D3D12_RESOURCE_FLAG_NONE,
+                 D3D12_RESOURCE_STATE_GENERIC_READ);
+    Tables =
+        P.buffer(D3D12_HEAP_TYPE_UPLOAD, 4 * TableSpan,
+                 D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    void *Mapped = nullptr;
+    if (!Output || !Zero || !Tables ||
+        !P.ok("Map zeros", Zero->Map(0, nullptr, &Mapped)))
+      return;
+    std::memset(Mapped, 0, OutputSize);
+    Zero->Unmap(0, nullptr);
+    if (!P.ok("Map tables", Tables->Map(0, nullptr, &Mapped)))
+      return;
+    TableData = static_cast<std::uint8_t *>(Mapped);
+    TableVA = Tables->GetGPUVirtualAddress();
+
+    P.Case = "pipeline scene";
+    D3D12_RAYTRACING_GEOMETRY_DESC Quads[] = {liftedQuad(P, 2),
+                                              liftedQuad(P, 0)};
+    AS QuadBLAS = P.build(bottom(Quads, 2), 0);
+    auto Boxes = aabbs(P, 3, 32);
+    AS BoxBLAS = P.build(bottom(&Boxes, 1), 0);
+    D3D12_RAYTRACING_INSTANCE_DESC Instances[] = {instance(BoxBLAS.VA, 11, 0),
+                                                  instance(QuadBLAS.VA, 9, 10)};
+    Instances[1].Transform[0][0] = 2;
+    Instances[1].InstanceContributionToHitGroupIndex = 2;
+    TLAS = P.build(top(P.upload(Instances, sizeof(Instances)), 2), 2);
+    Ready = SUCCEEDED(P.Result);
+  }
+
+  ComPtr<ID3D12StateObject>
+  create(const Subobjects &S, D3D12_STATE_OBJECT_TYPE Type =
+                                  D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE) {
+    auto Desc = S.desc(Type);
+    ComPtr<ID3D12StateObject> Object;
+    P.ok("CreateStateObject",
+         Device7->CreateStateObject(&Desc, IID_PPV_ARGS(&Object)));
+    return Object;
+  }
+
+  // Every shader of the standard library but the Local* ones, with the
+  // four hit groups.
+  void standard(Subobjects &S, const D3D12_SHADER_BYTECODE &Code) {
+    S.library(Code, {{L"RayGen", nullptr},
+                     {L"Hit", nullptr},
+                     {L"Hit2", nullptr},
+                     {L"ProcHit", nullptr},
+                     {L"AnyCount", nullptr},
+                     {L"BoxAny", nullptr},
+                     {L"Box", nullptr},
+                     {L"Miss", nullptr},
+                     {L"Miss2", nullptr},
+                     {L"Callable", nullptr},
+                     {L"Callable2", nullptr}});
+    S.hitGroup(L"TriGroup", D3D12_HIT_GROUP_TYPE_TRIANGLES, L"AnyCount",
+               L"Hit");
+    S.hitGroup(L"TriGroup2", D3D12_HIT_GROUP_TYPE_TRIANGLES, nullptr, L"Hit2");
+    S.hitGroup(L"ProcGroup", D3D12_HIT_GROUP_TYPE_PROCEDURAL_PRIMITIVE,
+               L"BoxAny", L"ProcHit", L"Box");
+    S.hitGroup(L"ProcGroup2", D3D12_HIT_GROUP_TYPE_PROCEDURAL_PRIMITIVE,
+               nullptr, L"ProcHit", L"Box");
+  }
+
+  ComPtr<ID3D12StateObject>
+  standardPipeline(const D3D12_SHADER_BYTECODE &Code,
+                   D3D12_RAYTRACING_PIPELINE_FLAGS Flags =
+                       D3D12_RAYTRACING_PIPELINE_FLAG_NONE,
+                   bool Config1 = false) {
+    Subobjects S;
+    standard(S, Code);
+    S.configs(20, 8, 31, Flags, Config1);
+    S.global(Global.Get());
+    return create(S);
+  }
+
+  static const void *id(ID3D12StateObject *Object, const wchar_t *Name) {
+    ComPtr<ID3D12StateObjectProperties> Properties;
+    if (!Object || FAILED(Object->QueryInterface(IID_PPV_ARGS(&Properties))))
+      return nullptr;
+    return Properties->GetShaderIdentifier(Name);
+  }
+
+  // Ray generation RayGen; miss Miss, Miss2; hit groups ProcGroup,
+  // ProcGroup2, TriGroup, TriGroup2; callable Callable, Callable2.
+  static ShaderTables standardTables(ID3D12StateObject *Object) {
+    ShaderTables T;
+    T.RayGen = id(Object, L"RayGen");
+    T.Miss.Ids = {id(Object, L"Miss"), id(Object, L"Miss2")};
+    T.Hit.Ids = {id(Object, L"ProcGroup"), id(Object, L"ProcGroup2"),
+                 id(Object, L"TriGroup"), id(Object, L"TriGroup2")};
+    T.Callable.Ids = {id(Object, L"Callable"), id(Object, L"Callable2")};
+    return T;
+  }
+
+  // Write T into the table buffer; returns the dispatch's table ranges.
+  D3D12_DISPATCH_RAYS_DESC writeTables(const ShaderTables &T) {
+    std::memset(TableData, 0, 4 * TableSpan);
+    auto Record = [&](std::uint8_t *At, const void *Id, const Bytes &Args) {
+      if (Id)
+        std::memcpy(At, Id, IdentifierSize);
+      if (!Args.empty())
+        std::memcpy(At + IdentifierSize, Args.data(), Args.size());
+    };
+    D3D12_DISPATCH_RAYS_DESC Desc{};
+    Record(TableData, T.RayGen, T.RayGenArguments);
+    Desc.RayGenerationShaderRecord = {TableVA, RecordStride};
+    D3D12_GPU_VIRTUAL_ADDRESS_RANGE_AND_STRIDE *Ranges[] = {
+        &Desc.MissShaderTable, &Desc.HitGroupTable, &Desc.CallableShaderTable};
+    const ShaderTable *Kinds[] = {&T.Miss, &T.Hit, &T.Callable};
+    for (UINT I = 0; I < 3; ++I) {
+      const auto &Table = *Kinds[I];
+      UINT64 Offset = (I + 1) * TableSpan;
+      UINT Step = std::max<UINT>(Table.Stride, IdentifierSize);
+      for (size_t R = 0; R < Table.Ids.size(); ++R)
+        Record(TableData + Offset + R * Step, Table.Ids[R],
+               R < Table.Arguments.size() ? Table.Arguments[R] : Bytes());
+      if (!Table.Ids.empty())
+        *Ranges[I] = {TableVA + Offset,
+                      Table.Stride ? Table.Stride * Table.Ids.size()
+                                   : IdentifierSize,
+                      Table.Stride};
+    }
+    return Desc;
+  }
+
+  void record(ID3D12GraphicsCommandList4 *L, ID3D12StateObject *Object,
+              const RayParams &C, const D3D12_DISPATCH_RAYS_DESC &Desc) {
+    L->SetComputeRootSignature(Global.Get());
+    L->SetComputeRootShaderResourceView(0, TLAS.VA);
+    L->SetComputeRoot32BitConstants(1, sizeof(C) / 4, &C, 0);
+    L->SetComputeRootUnorderedAccessView(2, Output->GetGPUVirtualAddress());
+    L->SetPipelineState1(Object);
+    L->DispatchRays(&Desc);
+  }
+
+  // Dispatch W x H x D rays; returns their records.
+  std::vector<std::uint32_t> run(ID3D12StateObject *Object,
+                                 const ShaderTables &T, const RayParams &C,
+                                 UINT W = 1, UINT H = 1, UINT D = 1,
+                                 ListKind Kind = ListKind::Direct) {
+    UINT Count = W * H * D;
+    UINT64 Size = UINT64(std::max(Count, 1u)) * RecordWords * 4;
+    std::vector<std::uint32_t> Records(Size / 4, 0);
+    if (!Ready || !Object || Count > MaxLaunch)
+      return P.fail("pipeline not ready"), Records;
+    auto Desc = writeTables(T);
+    Desc.Width = W;
+    Desc.Height = H;
+    Desc.Depth = D;
+    P.begin(Kind == ListKind::Compute);
+    auto *L = P.Current;
+    P.transition(Output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_COPY_DEST);
+    L->CopyBufferRegion(Output.Get(), 0, Zero.Get(), 0, Size);
+    P.transition(Output.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (Kind == ListKind::Bundle) {
+      P.ok("Bundle allocator reset", BundleAllocator->Reset());
+      P.ok("Bundle reset", Bundle->Reset(BundleAllocator.Get(), nullptr));
+      record(Bundle.Get(), Object, C, Desc);
+      P.ok("Bundle close", Bundle->Close());
+      L->SetComputeRootSignature(Global.Get());
+      L->ExecuteBundle(Bundle.Get());
+    } else {
+      record(L, Object, C, Desc);
+    }
+    if (!P.submit())
+      return Records;
+    Bytes Data = P.readUAV(Output.Get(), Size);
+    std::memcpy(Records.data(), Data.data(), Size);
+    return Records;
+  }
+};
+
+std::vector<std::uint32_t> recordAt(const std::vector<std::uint32_t> &R,
+                                    UINT Index) {
+  return {R.begin() + Index * RecordWords,
+          R.begin() + (Index + 1) * RecordWords};
+}
+
+// The committed hit on the quad instance at world (11.5, 0.75): object
+// (0.75, 0.75), the upper triangle of geometry 1 at T = 1 (see
+// exerciseQueryFields).
+void expectQuadHit(Probe &P, const std::vector<std::uint32_t> &R, UINT Tag,
+                   UINT Flags, bool Geometry = true) {
+  expectWord(P, "tag", R, RTag, Tag);
+  expectFloats(P, "T", R, RT, {1});
+  expectWord(P, "InstanceID", R, RInstanceId, 9);
+  expectWord(P, "InstanceIndex", R, RInstanceIndex, 1);
+  expectWord(P, "PrimitiveIndex", R, RPrimitive, 1);
+  expectWord(P, "GeometryIndex", R, RGeometry, Geometry ? 1 : ~0u);
+  expectWord(P, "HitKind", R, RHitKind, HitKindBackFace);
+  expectFloats(P, "barycentrics", R, RAttr, {0.5f, 0.25f});
+  expectWord(P, "RayFlags", R, RRayFlags, Flags);
+  expectFloats(P, "WorldRayOrigin", R, RWorldOrigin, {11.5f, 0.75f, -1});
+  expectFloats(P, "WorldRayDirection", R, RWorldDir, {0, 0, 1});
+  expectFloats(P, "ObjectRayOrigin", R, RObjOrigin, {0.75f, 0.75f, -1});
+  expectFloats(P, "ObjectRayDirection", R, RObjDir, {0, 0, 1});
+  expectFloats(P, "RayTMin", R, RTMin, {0});
+  expectFloats(P, "ObjectToWorld3x4", R, RObjectToWorld,
+               {2, 0, 0, 10, 0, 1, 0, 0, 0, 0, 1, 0});
+  expectFloats(P, "WorldToObject3x4", R, RWorldToObject,
+               {0.5f, 0, 0, -5, 0, 1, 0, 0, 0, 0, 1, 0});
+  expectFloats(P, "ObjectToWorld4x3[3][0]", R, RObjectToWorld43, {10});
+  expectFloats(P, "WorldToObject4x3[3][0]", R, RWorldToObject43, {-5});
+  expectWord(P, "ray generation", R, RGen, 0xFEED);
+  expectWord(P, "DispatchRaysIndex.x", R, RIndex, 0);
+  expectWord(P, "DispatchRaysDimensions.x", R, RDims, 1);
+}
+
+void expectMiss(Probe &P, const std::vector<std::uint32_t> &R, UINT Tag,
+                float TMax = 100) {
+  expectWord(P, "tag", R, RTag, Tag);
+  expectFloats(P, "T", R, RT, {TMax});
+  expectWord(P, "ray generation", R, RGen, 0xFEED);
+}
+
+// Rows D2, D3, E1 to E8 and G1: every stage's system values, hit group
+// indexing, ray flags and hit control.
+void exercisePipelineTrace(Probe &P) {
+  PipelineTracer T(P);
+  if (!T.Ready)
+    return;
+  P.Case = "pipeline create";
+  auto Object = T.standardPipeline(T.Lib);
+  if (!Object)
+    return;
+  auto Tables = PipelineTracer::standardTables(Object.Get());
+  for (const void *Id : {Tables.RayGen, Tables.Miss.Ids[0], Tables.Hit.Ids[3],
+                         Tables.Callable.Ids[0]})
+    if (!Id)
+      return P.fail("missing shader identifier");
+
+  // Hit group index = contribution + multiplier * geometry + instance
+  // contribution (2 for the quads): geometry 1 is record 3, TriGroup2.
+  for (auto Kind : {ListKind::Direct, ListKind::Compute, ListKind::Bundle}) {
+    P.Case = std::string("pipeline triangle hit (") +
+             (Kind == ListKind::Direct    ? "direct"
+              : Kind == ListKind::Compute ? "compute"
+                                          : "bundle") +
+             ")";
+    RayParams C;
+    auto R = T.run(Object.Get(), Tables, C, 1, 1, 1, Kind);
+    expectQuadHit(P, R, TagHit2, 0);
+    expectWord(P, "any-hit calls", R, RAnyHits, 0);
+    expectWord(P, "depth", R, RDepth, 1);
+  }
+
+  struct IndexCase {
+    const char *Name;
+    UINT Contribution, Multiplier, Tag;
+  };
+  for (const IndexCase &Case : {IndexCase{"multiplier 0", 0, 0, TagHit},
+                                IndexCase{"ray contribution", 1, 0, TagHit2},
+                                IndexCase{"multiplier 2", 0, 2, TagHit2}}) {
+    P.Case = std::string("pipeline hit group index ") + Case.Name;
+    RayParams C;
+    C.Contribution = Case.Contribution;
+    C.Multiplier = Case.Multiplier;
+    // Multiplier 2 puts geometry 1 at record 4, past the table: extend it.
+    auto Extended = Tables;
+    Extended.Hit.Ids.push_back(Tables.Hit.Ids[3]);
+    auto R = T.run(Object.Get(), Extended, C);
+    expectWord(P, "tag", R, RTag, Case.Tag);
+    expectWord(P, "GeometryIndex", R, RGeometry, 1);
+  }
+
+  P.Case = "pipeline miss";
+  RayParams C;
+  C.X = -5;
+  auto R = T.run(Object.Get(), Tables, C);
+  expectMiss(P, R, TagMiss);
+  expectFloats(P, "miss RayTCurrent", R, RMissT, {100});
+  expectWord(P, "miss RayFlags", R, RMissFlags, 0);
+  expectFloats(P, "miss WorldRayOrigin", R, RWorldOrigin, {-5, 0.75f, -1});
+  expectFloats(P, "miss WorldRayDirection", R, RWorldDir, {0, 0, 1});
+
+  P.Case = "pipeline miss index";
+  C.MissIndex = 1;
+  expectMiss(P, T.run(Object.Get(), Tables, C), TagMiss2);
+
+  P.Case = "pipeline instance mask";
+  C = {};
+  C.Mask = 0;
+  expectMiss(P, T.run(Object.Get(), Tables, C), TagMiss);
+
+  // The intersection shader reports T = 2 (kind 9) and then T = 1 (kind 7).
+  struct ProcCase {
+    const char *Name;
+    UINT Hit, Mode, Flags, AnyHits, Kind;
+    float T, AnyT;
+  };
+  const ProcCase ProcCases[] = {
+      {"procedural", 0, 0, 0, 2, 7, 1, 1},
+      {"procedural without any-hit", 1, 0, 0, 0, 7, 1, 0},
+      {"procedural IgnoreHit", 0, ModeIgnore, 0, 2, 9, 2, 1},
+      {"procedural AcceptHitAndEndSearch", 0, ModeAccept, 0, 1, 9, 2, 2},
+      {"procedural FORCE_OPAQUE", 0, 0, ForceOpaque, 0, 7, 1, 0},
+  };
+  for (const auto &Case : ProcCases) {
+    P.Case = std::string("pipeline ") + Case.Name;
+    C = {};
+    C.X = 4.5f;
+    C.Y = 0.5f;
+    C.Contribution = Case.Hit;
+    C.Mode = Case.Mode;
+    C.Flags = Case.Flags;
+    R = T.run(Object.Get(), Tables, C);
+    expectWord(P, "tag", R, RTag, TagProcHit);
+    expectFloats(P, "T", R, RT, {Case.T});
+    expectWord(P, "HitKind", R, RHitKind, Case.Kind);
+    expectWord(P, "any-hit calls", R, RAnyHits, Case.AnyHits);
+    expectFloats(P, "any-hit RayTCurrent", R, RAnyHitT, {Case.AnyT});
+    expectWord(P, "intersection calls", R, RIntersections, 1);
+    expectWord(P, "InstanceID", R, RInstanceId, 11);
+    expectWord(P, "InstanceIndex", R, RInstanceIndex, 0);
+    expectWord(P, "PrimitiveIndex", R, RPrimitive, 1);
+    expectWord(P, "GeometryIndex", R, RGeometry, 0);
+    expectFloats(P, "attribute A", R, RAttr, {1.5f});
+    expectWord(P, "attribute B", R, RAttr + 1, Case.Kind == 7 ? 1 : 2);
+    expectWord(P, "RayFlags", R, RRayFlags, Case.Flags);
+    expectFloats(P, "ObjectRayOrigin", R, RObjOrigin, {4.5f, 0.5f, -1});
+    expectFloats(P, "ObjectToWorld3x4", R, RObjectToWorld,
+                 {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0});
+  }
+
+  // Non-opaque quads through TriGroup (multiplier 0): candidate order is
+  // unspecified, so FeMe may skip the farther quad behind a committed hit.
+  P.Case = "pipeline triangle any-hit";
+  C = {};
+  C.Multiplier = 0;
+  C.Flags = ForceNonOpaque;
+  R = T.run(Object.Get(), Tables, C);
+  expectQuadHit(P, R, TagHit, ForceNonOpaque);
+  if (R[RAnyHits] != 1 && R[RAnyHits] != 2)
+    P.fail("any-hit calls %u, expected 1 or 2", R[RAnyHits]);
+
+  P.Case = "pipeline triangle IgnoreHit";
+  C.Mode = ModeIgnore;
+  R = T.run(Object.Get(), Tables, C);
+  expectWord(P, "tag", R, RTag, TagHit);
+  expectFloats(P, "T", R, RT, {3});
+  expectWord(P, "GeometryIndex", R, RGeometry, 0);
+  expectWord(P, "any-hit calls", R, RAnyHits, 2);
+
+  P.Case = "pipeline triangle AcceptHitAndEndSearch";
+  C.Mode = ModeAccept;
+  R = T.run(Object.Get(), Tables, C);
+  expectWord(P, "tag", R, RTag, TagHit);
+  expectWord(P, "any-hit calls", R, RAnyHits, 1);
+  float Accepted = wordFloat(R[RT]);
+  if (!(std::fabs(Accepted - 1) < 1e-4f || std::fabs(Accepted - 3) < 1e-4f))
+    P.fail("accepted T %g", Accepted);
+
+  struct FlagCase {
+    const char *Name;
+    float X;
+    UINT Flags, Tag, Multiplier = 1;
+  };
+  // ACCEPT_FIRST_HIT may commit either quad: multiplier 0 sends both to
+  // TriGroup.
+  const FlagCase FlagCases[] = {
+      {"ACCEPT_FIRST_HIT_AND_END_SEARCH", 11.5f, AcceptFirstHit, TagHit, 0},
+      {"SKIP_CLOSEST_HIT_SHADER", 11.5f, SkipClosestHit, 0},
+      {"CULL_BACK_FACING_TRIANGLES", 11.5f, CullBackFacing, TagMiss},
+      {"CULL_FRONT_FACING_TRIANGLES", 11.5f, CullFrontFacing, TagHit2},
+      {"CULL_OPAQUE", 11.5f, CullOpaque, TagMiss},
+      {"CULL_NON_OPAQUE", 11.5f, CullNonOpaque, TagHit2},
+      {"SKIP_TRIANGLES", 11.5f, SkipTriangles, TagMiss},
+      {"SKIP_PROCEDURAL_PRIMITIVES", 4.5f, SkipProcedural, TagMiss},
+  };
+  for (const auto &Case : FlagCases) {
+    P.Case = std::string("pipeline ") + Case.Name;
+    C = {};
+    C.X = Case.X;
+    C.Y = Case.X < 5 ? 0.5f : 0.75f;
+    C.Flags = Case.Flags;
+    C.Multiplier = Case.Multiplier;
+    R = T.run(Object.Get(), Tables, C);
+    expectWord(P, "tag", R, RTag, Case.Tag);
+    if (Case.Tag == TagMiss)
+      expectWord(P, "miss RayFlags", R, RMissFlags, Case.Flags);
+    else if (Case.Tag)
+      expectWord(P, "RayFlags", R, RRayFlags, Case.Flags);
+    else
+      expectFloats(P, "T", R, RT, {-1});
+  }
+
+  P.Case = "pipeline RayTMin past the hit";
+  C = {};
+  C.Multiplier = 0;
+  C.TMin = 1.5f;
+  R = T.run(Object.Get(), Tables, C);
+  expectWord(P, "tag", R, RTag, TagHit);
+  expectFloats(P, "T", R, RT, {3});
+  expectFloats(P, "RayTMin", R, RTMin, {1.5f});
+  expectWord(P, "GeometryIndex", R, RGeometry, 0);
+
+  P.Case = "pipeline RayTCurrent before the hit";
+  C = {};
+  C.TMax = 0.5f;
+  R = T.run(Object.Get(), Tables, C);
+  expectMiss(P, R, TagMiss, 0.5f);
+
+  // Callable 0 doubles and adds one; callable 1 adds 100 (E3).
+  struct CallCase {
+    const char *Name;
+    float X;
+    UINT Mode, Value;
+  };
+  const CallCase CallCases[] = {
+      {"from ray generation", 11.5f, ModeCallGen, 21},
+      {"from closest hit", 11.5f, ModeCallHit, 41},
+      {"from miss", -5, ModeCallMiss, 130},
+      {"from callable", 11.5f, ModeCallGen | ModeCallCallable, 121},
+  };
+  for (const auto &Case : CallCases) {
+    P.Case = std::string("pipeline CallShader ") + Case.Name;
+    C = {};
+    C.X = Case.X;
+    C.Mode = Case.Mode;
+    R = T.run(Object.Get(), Tables, C);
+    expectWord(P, "callable value", R, RCallable, Case.Value);
+  }
+
+  // Recursion to the declared depth (G1): the closest hit retraces until
+  // the payload's level reaches Depth.
+  for (UINT Depth : {2u, 8u, 31u}) {
+    P.Case = "pipeline recursion depth " + std::to_string(Depth);
+    C = {};
+    C.Depth = Depth;
+    R = T.run(Object.Get(), Tables, C);
+    expectWord(P, "depth", R, RDepth, Depth);
+    expectWord(P, "tag", R, RTag, TagHit2);
+  }
+
+  // Launch dimensions (E4): every record names its index and the size.
+  struct LaunchCase {
+    UINT W, H, D;
+  };
+  for (const auto &L :
+       {LaunchCase{7, 1, 1}, LaunchCase{4, 3, 1}, LaunchCase{4, 3, 2}}) {
+    P.Case = "pipeline launch " + std::to_string(L.W) + "x" +
+             std::to_string(L.H) + "x" + std::to_string(L.D);
+    // 1D: rays at x = 9.5 + i hit the quads (x in [10, 12]) for i = 1, 2;
+    // 2D and 3D: every ray hits at (11.5, 0.75).
+    C = {};
+    C.X = L.H == 1 ? 9.5f : 11.5f;
+    C.Y = L.H == 1 ? 0.1f : 0.75f;
+    C.Step = L.H == 1 ? 1.0f : 0;
+    const UINT Size[3] = {L.W, L.H, L.D};
+    R = T.run(Object.Get(), Tables, C, L.W, L.H, L.D);
+    for (UINT I = 0; I < L.W * L.H * L.D; ++I) {
+      auto Record = recordAt(R, I);
+      UINT Index[3] = {I % L.W, I / L.W % L.H, I / (L.W * L.H)};
+      for (UINT A = 0; A < 3; ++A) {
+        expectWord(P, "DispatchRaysIndex", Record, RIndex + A, Index[A]);
+        expectWord(P, "DispatchRaysDimensions", Record, RDims + A, Size[A]);
+      }
+      bool Hits = L.H > 1 || Index[0] == 1 || Index[0] == 2;
+      expectWord(P, "tag", Record, RTag, Hits ? TagHit2 : TagMiss);
+    }
+  }
+
+  // An all-zero identifier is a no-op record (C9): the hit runs no shader
+  // and the miss and ray generation records do nothing.
+  P.Case = "pipeline null hit record";
+  auto Null = Tables;
+  Null.Hit.Ids[3] = nullptr;
+  C = {};
+  R = T.run(Object.Get(), Null, C);
+  expectWord(P, "tag", R, RTag, 0);
+  expectFloats(P, "T", R, RT, {-1});
+  P.Case = "pipeline null miss record";
+  Null.Miss.Ids[0] = nullptr;
+  C.X = -5;
+  R = T.run(Object.Get(), Null, C);
+  expectWord(P, "tag", R, RTag, 0);
+  P.Case = "pipeline null ray generation record";
+  Null.RayGen = nullptr;
+  R = T.run(Object.Get(), Null, C);
+  expectWord(P, "ray generation", R, RGen, 0);
+
+  // Stride 0 repeats the first record for every index (D3).
+  P.Case = "pipeline hit table stride 0";
+  auto Repeat = Tables;
+  Repeat.Hit.Ids = {Tables.Hit.Ids[2]};
+  Repeat.Hit.Stride = 0;
+  C = {};
+  R = T.run(Object.Get(), Repeat, C);
+  expectWord(P, "tag", R, RTag, TagHit);
+
+  // A wider stride with records at 128-byte steps.
+  P.Case = "pipeline hit table stride 128";
+  auto Wide = Tables;
+  Wide.Hit.Stride = 128;
+  R = T.run(Object.Get(), Wide, C);
+  expectWord(P, "tag", R, RTag, TagHit2);
+
+  // A2 and E8: lib_6_3 (no GeometryIndex) and a PAQ-annotated lib_6_7.
+  for (auto [Name, Code] :
+       {std::pair{"lib_6_3", &T.Lib63}, std::pair{"lib_6_7 PAQ", &T.Paq}}) {
+    P.Case = std::string("pipeline ") + Name;
+    auto Other = T.standardPipeline(*Code);
+    if (!Other)
+      continue;
+    auto OtherTables = PipelineTracer::standardTables(Other.Get());
+    C = {};
+    R = T.run(Other.Get(), OtherTables, C);
+    expectQuadHit(P, R, TagHit2, 0, Code != &T.Lib63);
+    C.X = 4.5f;
+    C.Y = 0.5f;
+    R = T.run(Other.Get(), OtherTables, C);
+    expectWord(P, "procedural tag", R, RTag, TagProcHit);
+    C.X = -5;
+    C.Mode = ModeCallMiss;
+    R = T.run(Other.Get(), OtherTables, C);
+    expectMiss(P, R, TagMiss);
+    expectWord(P, "callable value", R, RCallable, 130);
+  }
+}
+
+bool sameIdentifier(const void *A, const void *B) {
+  return A && B && std::memcmp(A, B, IdentifierSize) == 0;
+}
+
+// Rows C1 to C10: state object kinds, libraries, collections, additions,
+// identifiers, configs and stack sizes.
+void exercisePipelineObjects(Probe &P) {
+  PipelineTracer T(P);
+  if (!T.Ready)
+    return;
+  P.Case = "objects identifiers";
+  auto Object = T.standardPipeline(T.Lib);
+  if (!Object)
+    return;
+  const wchar_t *Names[] = {L"RayGen",    L"Miss",      L"Miss2",
+                            L"Callable",  L"Callable2", L"TriGroup",
+                            L"TriGroup2", L"ProcGroup", L"ProcGroup2"};
+  std::vector<const void *> Ids;
+  for (const wchar_t *Name : Names) {
+    const void *Id = PipelineTracer::id(Object.Get(), Name);
+    if (!Id) {
+      P.fail("no identifier for %ls", Name);
+      return;
+    }
+    static const std::uint8_t ZeroId[IdentifierSize] = {};
+    if (std::memcmp(Id, ZeroId, IdentifierSize) == 0)
+      P.fail("all-zero identifier for %ls", Name);
+    for (const void *Other : Ids)
+      if (sameIdentifier(Id, Other))
+        P.fail("identifier for %ls repeats", Name);
+    Ids.push_back(Id);
+  }
+  for (const wchar_t *Name : {L"Unknown", L"LocalGen", L""})
+    if (PipelineTracer::id(Object.Get(), Name))
+      P.fail("identifier for unknown export '%ls'", Name);
+  if (!sameIdentifier(PipelineTracer::id(Object.Get(), L"RayGen"), Ids[0]))
+    P.fail("identifier changes between queries");
+
+  // C10: stock reports 0 for every shader and returns the last pipeline
+  // stack size set, starting at 0.
+  P.Case = "objects stack sizes";
+  ComPtr<ID3D12StateObjectProperties> Properties;
+  if (P.ok("ID3D12StateObjectProperties", Object.As(&Properties))) {
+    for (const wchar_t *Name :
+         {L"RayGen", L"Miss", L"TriGroup::closesthit", L"TriGroup::anyhit",
+          L"ProcGroup::intersection", L"Callable"})
+      if (UINT64 Size = Properties->GetShaderStackSize(Name))
+        P.fail("GetShaderStackSize(%ls) = %llu", Name,
+               static_cast<unsigned long long>(Size));
+    if (UINT64 Size = Properties->GetPipelineStackSize())
+      P.fail("initial pipeline stack size %llu",
+             static_cast<unsigned long long>(Size));
+    Properties->SetPipelineStackSize(4096);
+    if (UINT64 Size = Properties->GetPipelineStackSize(); Size != 4096)
+      P.fail("pipeline stack size %llu after setting 4096",
+             static_cast<unsigned long long>(Size));
+  }
+
+  // C2 and C7: a collection exporting a renamed closest hit and a hit group
+  // over it, imported whole and with a renamed hit group.
+  P.Case = "objects collection";
+  Subobjects CS;
+  CS.library(T.Lib, {{L"RayGen", nullptr},
+                     {L"RenamedHit", L"Hit"},
+                     {L"AnyCount", nullptr},
+                     {L"Miss", nullptr}});
+  CS.hitGroup(L"CollTri", D3D12_HIT_GROUP_TYPE_TRIANGLES, L"AnyCount",
+              L"RenamedHit");
+  CS.configs(20, 8, 31);
+  CS.global(T.Global.Get());
+  auto Collection = T.create(CS, D3D12_STATE_OBJECT_TYPE_COLLECTION);
+  if (!Collection)
+    return;
+  if (PipelineTracer::id(Collection.Get(), L"Hit"))
+    P.fail("the collection exports Hit under its old name");
+  Subobjects WS;
+  WS.collection(Collection.Get());
+  WS.configs(20, 8, 31);
+  WS.global(T.Global.Get());
+  auto Whole = T.create(WS);
+  Subobjects RS;
+  RS.collection(
+      Collection.Get(),
+      {{L"RayGen", nullptr}, {L"Miss", nullptr}, {L"PipeTri", L"CollTri"}});
+  RS.configs(20, 8, 31);
+  RS.global(T.Global.Get());
+  auto Renamed = T.create(RS);
+  if (!Whole || !Renamed)
+    return;
+  std::printf("identifier stability: collection to pipeline %s, renamed "
+              "import %s\n",
+              sameIdentifier(PipelineTracer::id(Collection.Get(), L"CollTri"),
+                             PipelineTracer::id(Whole.Get(), L"CollTri"))
+                  ? "same"
+                  : "different",
+              sameIdentifier(PipelineTracer::id(Collection.Get(), L"CollTri"),
+                             PipelineTracer::id(Renamed.Get(), L"PipeTri"))
+                  ? "same"
+                  : "different");
+  if (PipelineTracer::id(Renamed.Get(), L"CollTri"))
+    P.fail("the renamed import keeps its collection name");
+  for (auto [Name, Pipeline, Group] :
+       {std::tuple{"whole", Whole.Get(), L"CollTri"},
+        std::tuple{"renamed", Renamed.Get(), L"PipeTri"}}) {
+    P.Case = std::string("objects collection dispatch ") + Name;
+    ShaderTables Tables;
+    Tables.RayGen = PipelineTracer::id(Pipeline, L"RayGen");
+    Tables.Miss.Ids = {PipelineTracer::id(Pipeline, L"Miss")};
+    Tables.Hit.Ids = {PipelineTracer::id(Pipeline, Group)};
+    Tables.Hit.Stride = 0;
+    RayParams C;
+    auto R = T.run(Pipeline, Tables, C);
+    expectQuadHit(P, R, TagHit, 0);
+    C.X = -5;
+    expectMiss(P, T.run(Pipeline, Tables, C), TagMiss);
+  }
+
+  // C8: AddToStateObject grows a pipeline that allows additions; the child
+  // has every export of both and outlives its parent.
+  P.Case = "objects AddToStateObject";
+  Subobjects BS;
+  BS.library(T.Lib, {{L"RayGen", nullptr},
+                     {L"Hit", nullptr},
+                     {L"AnyCount", nullptr},
+                     {L"Miss", nullptr}});
+  BS.hitGroup(L"TriGroup", D3D12_HIT_GROUP_TYPE_TRIANGLES, L"AnyCount", L"Hit");
+  BS.configs(20, 8, 31);
+  BS.global(T.Global.Get());
+  BS.flags(D3D12_STATE_OBJECT_FLAG_ALLOW_STATE_OBJECT_ADDITIONS);
+  auto Base = T.create(BS);
+  Subobjects AS2;
+  AS2.library(T.Lib, {{L"Hit2", nullptr}, {L"Miss2", nullptr}});
+  AS2.hitGroup(L"TriGroup2", D3D12_HIT_GROUP_TYPE_TRIANGLES, nullptr, L"Hit2");
+  AS2.configs(20, 8, 31);
+  AS2.global(T.Global.Get());
+  AS2.flags(D3D12_STATE_OBJECT_FLAG_ALLOW_STATE_OBJECT_ADDITIONS);
+  auto AddDesc = AS2.desc(D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE);
+  ComPtr<ID3D12StateObject> Child;
+  if (!Base || !P.ok("AddToStateObject",
+                     T.Device7->AddToStateObject(&AddDesc, Base.Get(),
+                                                 IID_PPV_ARGS(&Child))))
+    return;
+  if (PipelineTracer::id(Base.Get(), L"TriGroup2"))
+    P.fail("the parent sees the child's hit group");
+  bool Stable = true;
+  for (const wchar_t *Name : {L"RayGen", L"Miss", L"TriGroup"})
+    Stable &= sameIdentifier(PipelineTracer::id(Base.Get(), Name),
+                             PipelineTracer::id(Child.Get(), Name));
+  if (!Stable)
+    P.fail("AddToStateObject changes the parent's identifiers");
+  ShaderTables Grown;
+  Grown.RayGen = PipelineTracer::id(Child.Get(), L"RayGen");
+  Grown.Miss.Ids = {PipelineTracer::id(Child.Get(), L"Miss"),
+                    PipelineTracer::id(Child.Get(), L"Miss2")};
+  Grown.Hit.Ids = {nullptr, nullptr,
+                   PipelineTracer::id(Child.Get(), L"TriGroup"),
+                   PipelineTracer::id(Child.Get(), L"TriGroup2")};
+  for (bool ParentAlive : {true, false}) {
+    P.Case = std::string("objects AddToStateObject dispatch") +
+             (ParentAlive ? "" : " after releasing the parent");
+    RayParams C;
+    expectQuadHit(P, T.run(Child.Get(), Grown, C), TagHit2, 0);
+    C.Multiplier = 0;
+    expectQuadHit(P, T.run(Child.Get(), Grown, C), TagHit, 0);
+    C.X = -5;
+    C.MissIndex = 1;
+    expectMiss(P, T.run(Child.Get(), Grown, C), TagMiss2);
+    if (ParentAlive) {
+      // The parent dispatches its own exports.
+      ShaderTables Parent = Grown;
+      Parent.Miss.Ids = {PipelineTracer::id(Base.Get(), L"Miss")};
+      Parent.Hit.Ids = {PipelineTracer::id(Base.Get(), L"TriGroup")};
+      Parent.Hit.Stride = 0;
+      RayParams D;
+      expectQuadHit(P, T.run(Base.Get(), Parent, D), TagHit, 0);
+      Base.Reset();
+    }
+  }
+
+  // C4: pipeline config1 skip flags join every TraceRay's flags.
+  P.Case = "objects pipeline config1 SKIP_TRIANGLES";
+  auto Skip = T.standardPipeline(
+      T.Lib, D3D12_RAYTRACING_PIPELINE_FLAG_SKIP_TRIANGLES, true);
+  if (Skip) {
+    auto Tables = PipelineTracer::standardTables(Skip.Get());
+    RayParams C;
+    auto R = T.run(Skip.Get(), Tables, C);
+    expectMiss(P, R, TagMiss);
+    expectWord(P, "miss RayFlags", R, RMissFlags, SkipTriangles);
+    C.X = 4.5f;
+    C.Y = 0.5f;
+    R = T.run(Skip.Get(), Tables, C);
+    expectWord(P, "procedural tag", R, RTag, TagProcHit);
+    expectWord(P, "procedural RayFlags", R, RRayFlags, SkipTriangles);
+  }
+  P.Case = "objects pipeline config1 SKIP_PROCEDURAL_PRIMITIVES";
+  Skip = T.standardPipeline(
+      T.Lib, D3D12_RAYTRACING_PIPELINE_FLAG_SKIP_PROCEDURAL_PRIMITIVES, true);
+  if (Skip) {
+    auto Tables = PipelineTracer::standardTables(Skip.Get());
+    RayParams C;
+    C.X = 4.5f;
+    C.Y = 0.5f;
+    expectMiss(P, T.run(Skip.Get(), Tables, C), TagMiss);
+    C = {};
+    auto R = T.run(Skip.Get(), Tables, C);
+    expectQuadHit(P, R, TagHit2, SkipProcedural);
+  }
+
+  // G2: attributes past 32 bytes and recursion past 31 are refused.
+  struct Refusal {
+    const char *Name;
+    UINT Attributes, Depth;
+  };
+  for (const auto &Case : {Refusal{"attribute size 36", 36, 31},
+                           Refusal{"recursion depth 32", 8, 32}}) {
+    P.Case = std::string("objects refuse ") + Case.Name;
+    Subobjects S;
+    T.standard(S, T.Lib);
+    S.configs(20, Case.Attributes, Case.Depth);
+    S.global(T.Global.Get());
+    auto Desc = S.desc(D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE);
+    ComPtr<ID3D12StateObject> Refused;
+    HRESULT Hr = T.Device7->CreateStateObject(&Desc, IID_PPV_ARGS(&Refused));
+    if (SUCCEEDED(Hr))
+      P.fail("CreateStateObject succeeded");
+    P.ok("Device health", P.Device->GetDeviceRemovedReason());
+  }
+  // The largest attribute size is accepted.
+  P.Case = "objects attribute size 32";
+  Subobjects Max;
+  T.standard(Max, T.Lib);
+  Max.configs(20, 32, 31);
+  Max.global(T.Global.Get());
+  T.create(Max);
+
+  // C5: local root arguments are a FeMe gap. Stock accepts an export
+  // associated with a nonempty local root signature; FeMe refuses the state
+  // object with E_OUTOFMEMORY (the runtime removes the device for any other
+  // driver failure) and stays healthy rather than run the export with
+  // unbound arguments.
+  P.Case = "objects local root signature";
+  Subobjects WithLocal;
+  T.standard(WithLocal, T.Lib);
+  WithLocal.library(T.Lib, {{L"LocalGen", nullptr}});
+  WithLocal.associate(WithLocal.local(T.Local.Get()), {L"LocalGen"});
+  WithLocal.configs(20, 8, 31);
+  WithLocal.global(T.Global.Get());
+  auto LocalDesc = WithLocal.desc(D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE);
+  ComPtr<ID3D12StateObject> LocalObject;
+  HRESULT LocalHr =
+      T.Device7->CreateStateObject(&LocalDesc, IID_PPV_ARGS(&LocalObject));
+  if (P.Owned ? LocalHr != E_OUTOFMEMORY : FAILED(LocalHr))
+    P.fail("CreateStateObject returned 0x%08lx",
+           static_cast<unsigned long>(LocalHr));
+  if (!P.Owned && SUCCEEDED(LocalHr) &&
+      !PipelineTracer::id(LocalObject.Get(), L"LocalGen"))
+    P.fail("no identifier for LocalGen");
+  P.ok("Device health", P.Device->GetDeviceRemovedReason());
+}
+
 using Exercise = void (*)(Probe &);
 struct ModeEntry {
   const wchar_t *Name;
@@ -2067,6 +3116,8 @@ const ModeEntry Modes[] = {
     {L"rt-as-traverse", exerciseTraversal, true},
     {L"rt-query-traverse", exerciseQueryTraversal, false},
     {L"rt-query-fields", exerciseQueryFields, false},
+    {L"rt-pipeline-trace", exercisePipelineTrace, false},
+    {L"rt-pipeline-objects", exercisePipelineObjects, false},
 };
 } // namespace
 

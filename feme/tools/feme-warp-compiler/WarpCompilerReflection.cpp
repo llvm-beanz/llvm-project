@@ -75,8 +75,11 @@ bool feme::warp::transport::validStageReflection(
                   R.Stage == unsigned(feme::ShaderStage::Geometry) ||
                   R.Stage == unsigned(feme::ShaderStage::Fragment) ||
                   R.Stage == unsigned(feme::ShaderStage::Mesh) ||
-                  R.Stage == unsigned(feme::ShaderStage::Amplification);
-  if (R.Stage > unsigned(feme::ShaderStage::Mesh) ||
+                  R.Stage == unsigned(feme::ShaderStage::Amplification) ||
+                  (R.Stage < unsigned(feme::ShaderStage::NumStages) &&
+                   R.Stage != unsigned(feme::ShaderStage::Library) &&
+                   feme::isRayTracingStage(feme::ShaderStage(R.Stage)));
+  if ((R.Stage > unsigned(feme::ShaderStage::Mesh) && !Bindings) ||
       R.RequiresInvocationMutex || (!Bindings && R.RequirementCount) ||
       R.RangeCount != R.Ranges.size() ||
       R.RequirementCount != R.Requirements.size() ||

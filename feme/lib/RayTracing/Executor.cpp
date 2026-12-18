@@ -278,11 +278,12 @@ struct TraceState : HostBase {
   }
 
   void initArgs(FemeRayStageArgs &Args, Frame &F, const void *Record,
-                void *Payload, const void *Attributes) {
+                void *Payload, const void *Attributes,
+                const FemeShaderResources *Resources) {
     std::memset(&Args, 0, sizeof(Args));
     Args.AbiVersion = RayAbiVersion;
     Args.Status = static_cast<uint32_t>(RayHitStatus::Accept);
-    Args.Resources = Trace.Resources;
+    Args.Resources = Resources ? *Resources : Trace.Resources;
     Args.RayContext = &Ctx;
     Args.HostFrame = &F;
     Args.Payload = Payload;
@@ -349,7 +350,8 @@ public:
     F.Reporting = nullptr;
     F.Reporter = nullptr;
     FemeRayStageArgs Args;
-    Caller.State->initArgs(Args, F, Data, Payload, Attributes);
+    Caller.State->initArgs(Args, F, Data, Payload, Attributes,
+                           G->AnyHitResources);
     Args.SystemValues = Launch;
     setRay(Args.SystemValues, Query);
     setHit(Args.SystemValues, Candidate);
@@ -374,7 +376,8 @@ public:
     F.Reporting = this;
     F.Reporter = &Reporter;
     FemeRayStageArgs Args;
-    Caller.State->initArgs(Args, F, Data, nullptr, nullptr);
+    Caller.State->initArgs(Args, F, Data, nullptr, nullptr,
+                           G->IntersectionResources);
     Args.SystemValues = Launch;
     setRay(Args.SystemValues, Query);
     setHit(Args.SystemValues, Query.getCandidate());
@@ -442,6 +445,7 @@ void traceRayThunk(const FemeRayContext *, FemeRayStageArgs *Caller,
   R.Direction = {DirectionX, DirectionY, DirectionZ};
   R.TMax = TMax;
   RayQuery Query;
+  RayFlags |= S.Pipeline.RayFlags;
   Query.initialize(resolveAS(S.Resolver, AS), S.Resolver, RayFlags,
                    CullMask & 0xFF, R);
 
@@ -471,7 +475,7 @@ void traceRayThunk(const FemeRayContext *, FemeRayStageArgs *Caller,
     const void *Attributes = CB.CommittedAttributes;
     if (Query.getCommittedStatus() == CommittedStatus::TriangleHit)
       Attributes = H.Barycentrics.data();
-    S.initArgs(Args, Next, Data, Payload, Attributes);
+    S.initArgs(Args, Next, Data, Payload, Attributes, G->ClosestHitResources);
     Args.SystemValues = Launch;
     setRay(Args.SystemValues, Query);
     setHit(Args.SystemValues, H);
@@ -483,7 +487,7 @@ void traceRayThunk(const FemeRayContext *, FemeRayStageArgs *Caller,
       S.lookup(S.Trace.Miss, MissIndex & 0xFFFF, "miss", Data);
   if (!G || !G->General)
     return;
-  S.initArgs(Args, Next, Data, Payload, nullptr);
+  S.initArgs(Args, Next, Data, Payload, nullptr, G->GeneralResources);
   Args.SystemValues = Launch;
   setRay(Args.SystemValues, Query);
   Args.SystemValues.RayTCurrent = TMax;
@@ -527,7 +531,7 @@ void callShaderThunk(const FemeRayContext *, FemeRayStageArgs *Caller,
   Next.Reporting = nullptr;
   Next.Reporter = nullptr;
   FemeRayStageArgs Args;
-  S.initArgs(Args, Next, Record, Data, nullptr);
+  S.initArgs(Args, Next, Record, Data, nullptr, G->GeneralResources);
   std::copy(std::begin(Caller->SystemValues.LaunchIndex),
             std::end(Caller->SystemValues.LaunchIndex),
             Args.SystemValues.LaunchIndex);
@@ -563,7 +567,10 @@ Error feme::raytracing::dispatchRays(const RayPipeline &Pipeline,
       S.lookup(Trace.RayGen, 0, "ray generation", RayGenRecord);
   if (S.HadError)
     return createStringError(inconvertibleErrorCode(), S.FirstError);
-  if (!RayGen || !RayGen->General)
+  // A null ray generation record launches nothing, as on stock WARP.
+  if (!RayGen)
+    return Error::success();
+  if (!RayGen->General)
     return createStringError(inconvertibleErrorCode(),
                              "dispatchRays has no ray generation shader");
 
@@ -581,7 +588,8 @@ Error feme::raytracing::dispatchRays(const RayPipeline &Pipeline,
     for (uint64_t I = Begin; I != End; ++I) {
       Frame F{&S, 0, 0, reinterpret_cast<uintptr_t>(&Base)};
       FemeRayStageArgs Args;
-      S.initArgs(Args, F, RayGenRecord, nullptr, nullptr);
+      S.initArgs(Args, F, RayGenRecord, nullptr, nullptr,
+                 RayGen->GeneralResources);
       Args.SystemValues.LaunchIndex[0] = I % Size[0];
       Args.SystemValues.LaunchIndex[1] = I / Size[0] % Size[1];
       Args.SystemValues.LaunchIndex[2] = I / (uint64_t(Size[0]) * Size[1]);

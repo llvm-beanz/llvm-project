@@ -72,11 +72,17 @@ private:
 
 /// One pipeline shader group: `General` is the ray generation, miss or
 /// callable entry point; a hit group uses the other three (each optional).
+/// Each entry point may name its own bindings (a frontend whose stages each
+/// have their own binding layout); null uses `PreparedTrace::Resources`.
 struct RayShaderGroup {
   RayStageEntryFn General = nullptr;
   RayStageEntryFn ClosestHit = nullptr;
   RayStageEntryFn AnyHit = nullptr;
   RayStageEntryFn Intersection = nullptr;
+  const FemeShaderResources *GeneralResources = nullptr;
+  const FemeShaderResources *ClosestHitResources = nullptr;
+  const FemeShaderResources *AnyHitResources = nullptr;
+  const FemeShaderResources *IntersectionResources = nullptr;
 };
 
 struct RayPipelineLimits {
@@ -98,6 +104,10 @@ struct RayPipelineLimits {
 struct RayPipeline {
   std::vector<RayShaderGroup> Groups;
   RayPipelineLimits Limits;
+  /// Ray flags added to every `TraceRay` (D3D12 pipeline config1
+  /// SKIP_TRIANGLES/SKIP_PROCEDURAL_PRIMITIVES, which share the ray flag
+  /// bits; Vulkan pipeline skip flags).
+  uint32_t RayFlags = 0;
 };
 
 /// A host view of one shader binding table region: records of `Stride`

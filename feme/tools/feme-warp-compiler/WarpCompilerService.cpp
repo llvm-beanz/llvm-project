@@ -12,6 +12,7 @@
 #include "WarpCompilerSupervisor.h"
 
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <iterator>
 #include <memory>
@@ -73,6 +74,8 @@ feme::warp::compileShaderWorker(const CompilerStageRequest &Request,
       Input.Count > MaxWords || !Input.WorkerPath || !Input.Transfer ||
       !compilerProgramStage(Input.Words[0], Input.DXIL) ||
       (Input.Phase &&
+       compilerProgramStage(Input.Words[0], Input.DXIL) !=
+           feme::ShaderStage::Library &&
        (Input.Phase > 1 || compilerProgramStage(Input.Words[0], Input.DXIL) !=
                                feme::ShaderStage::Hull))) {
     std::fputs("Invalid admitted shader service input\n", stderr);
@@ -141,6 +144,11 @@ static std::int32_t compileOnce(const CompilerStageRequest &Input,
                      }));
     S.Info.Memory = &S.Memory;
     void *Shader = nullptr;
+    // validCompilerStageInfo admitted the worker's export name and count.
+    S.Info.ExportCount = C.Reply.Info.ExportCount;
+    std::memcpy(S.Info.ExportName, C.Reply.Info.ExportName,
+                sizeof(S.Info.ExportName));
+    S.Info.ExportName[sizeof(S.Info.ExportName) - 1] = 0;
     S.AdoptResult = adoptShader(std::move(Desc), &Shader, &S.Info);
     if (S.AdoptResult)
       std::fputs("FeMe WARP compiler: parent shader adoption failed\n", stderr);

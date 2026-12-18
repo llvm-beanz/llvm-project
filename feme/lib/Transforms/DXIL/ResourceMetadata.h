@@ -28,6 +28,7 @@
 #include <optional>
 
 namespace llvm {
+class GlobalVariable;
 class Module;
 } // namespace llvm
 
@@ -73,10 +74,15 @@ public:
   std::optional<ResourceBinding> lookup(llvm::dxil::ResourceClass Class,
                                         uint32_t RangeID) const;
 
+  /// Returns the binding whose metadata names global \p GV, which library
+  /// shaders' `CreateHandleForLib` loads its resource from.
+  std::optional<ResourceBinding> lookup(const llvm::GlobalVariable *GV) const;
+
 private:
   /// Keyed by `(class << 32) | rangeID`, which is exactly the pair
   /// `CreateHandle`'s first two operands name.
   llvm::DenseMap<uint64_t, ResourceBinding> Bindings;
+  llvm::DenseMap<const llvm::GlobalVariable *, ResourceBinding> Globals;
 };
 
 } // namespace dxil

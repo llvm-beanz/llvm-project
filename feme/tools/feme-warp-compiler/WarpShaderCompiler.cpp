@@ -211,9 +211,35 @@ compileStage(feme::Context &Context, feme::Module Module,
   feme::dxil::OpRaisingPass(/*ResidencyStatus=*/true)
       .run(Module.getLLVMModule(), Analyses);
   feme::dxil::MetadataRaisingPass().run(Module.getLLVMModule(), Analyses);
+  // A DXIL library compiles one ray-tracing export, selected by ordinal.
+  std::string LibraryExport;
+  if (Stage == feme::ShaderStage::Library) {
+    llvm::SmallVector<const llvm::Function *, 8> Exports;
+    for (const auto &F : Module.getLLVMModule())
+      if (auto S = feme::getShaderStage(F); S && feme::isRayTracingStage(*S))
+        Exports.push_back(&F);
+    if (Info->Phase >= Exports.size()) {
+      llvm::errs() << "FeMe WARP shader compiler: invalid library export\n";
+      return InvalidArgument;
+    }
+    const llvm::Function *Export = Exports[Info->Phase];
+    LibraryExport = feme::getEntryPointName(*Export).str();
+    if (LibraryExport.empty() ||
+        LibraryExport.size() >= sizeof(Info->ExportName)) {
+      llvm::errs() << "FeMe WARP shader compiler: invalid export name\n";
+      return CompileFailure;
+    }
+    Stage = *feme::getShaderStage(*Export);
+    Info->ExportCount = Exports.size();
+    std::memset(Info->ExportName, 0, sizeof(Info->ExportName));
+    std::memcpy(Info->ExportName, LibraryExport.data(), LibraryExport.size());
+  }
   feme::dxil::ShaderBindingRequirements Bindings;
   bool HasBindings = feme::warp::stageHasBindings(Stage);
-  if (Info->Phase > 1 || (Info->Phase && Stage != feme::ShaderStage::Hull)) {
+  if (!LibraryExport.empty()) {
+    // The ordinal has selected the export.
+  } else if (Info->Phase > 1 ||
+             (Info->Phase && Stage != feme::ShaderStage::Hull)) {
     llvm::errs() << "FeMe WARP shader compiler: invalid stage phase\n";
     return InvalidArgument;
   }
@@ -222,6 +248,8 @@ compileStage(feme::Context &Context, feme::Module Module,
   auto SelectsEntry = [&](const llvm::Function &F) {
     if (feme::getShaderStage(F) != Stage)
       return false;
+    if (!LibraryExport.empty())
+      return feme::getEntryPointName(F) == LibraryExport;
     if (Stage != feme::ShaderStage::Hull)
       return true;
     auto Sig = feme::dxil::getEntrySignature(F);
@@ -241,7 +269,7 @@ compileStage(feme::Context &Context, feme::Module Module,
       }
       Entry = &F;
     }
-  if (Entry && Stage == feme::ShaderStage::Hull)
+  if (Entry && (Stage == feme::ShaderStage::Hull || !LibraryExport.empty()))
     EntryName = feme::getEntryPointName(*Entry).str();
   if (HasBindings) {
     if (!Entry) {
@@ -557,10 +585,14 @@ std::int32_t feme::warp::compileDXILProgram(
   constexpr std::size_t BitcodeBase =
       offsetof(llvm::dxbc::ProgramHeader, Bitcode);
   std::size_t Bytes = static_cast<std::size_t>(Count) * sizeof(*Program);
+  // Libraries (kind 6) carry ray-tracing exports, behind the experimental
+  // ray-tracing gate.
+  bool Library = Header.ShaderKind == 6;
   if (Header.Size != Count || Header.getMajorVersion() != 6 ||
-      (Header.ShaderKind > 5 && Header.ShaderKind != 13 &&
+      (Header.ShaderKind > 6 && Header.ShaderKind != 13 &&
        Header.ShaderKind != 14) ||
-      Header.Unused || std::memcmp(Header.Bitcode.Magic, "DXIL", 4) ||
+      (Library && !FeMeWarpExperimentalRayTracing()) || Header.Unused ||
+      std::memcmp(Header.Bitcode.Magic, "DXIL", 4) ||
       Header.Bitcode.MajorVersion != 1 || Header.Bitcode.Unused ||
       Header.Bitcode.Offset < sizeof(Header.Bitcode) ||
       Header.Bitcode.Offset > Bytes - BitcodeBase || !Header.Bitcode.Size ||
@@ -591,15 +623,16 @@ std::int32_t feme::warp::compileDXILProgram(
   auto *Minor = Kind ? llvm::mdconst::dyn_extract<llvm::ConstantInt>(
                            Description->getOperand(2))
                      : nullptr;
-  constexpr llvm::StringLiteral KindNames[] = {"ps", "vs", "gs", "hs",
-                                               "ds", "cs", "ms", "as"};
+  constexpr llvm::StringLiteral KindNames[] = {"ps", "vs",  "gs", "hs", "ds",
+                                               "cs", "lib", "ms", "as"};
   constexpr feme::ShaderStage KindStages[] = {
-      feme::ShaderStage::Fragment, feme::ShaderStage::Vertex,
-      feme::ShaderStage::Geometry, feme::ShaderStage::Hull,
-      feme::ShaderStage::Domain,   feme::ShaderStage::Compute,
-      feme::ShaderStage::Mesh,     feme::ShaderStage::Amplification};
+      feme::ShaderStage::Fragment,     feme::ShaderStage::Vertex,
+      feme::ShaderStage::Geometry,     feme::ShaderStage::Hull,
+      feme::ShaderStage::Domain,       feme::ShaderStage::Compute,
+      feme::ShaderStage::Library,      feme::ShaderStage::Mesh,
+      feme::ShaderStage::Amplification};
   unsigned KindIndex =
-      Header.ShaderKind > 5 ? Header.ShaderKind - 7 : Header.ShaderKind;
+      Header.ShaderKind > 6 ? Header.ShaderKind - 6 : Header.ShaderKind;
   if (!Kind || Kind->getString() != KindNames[KindIndex] || !Major || !Minor ||
       !Major->getType()->isIntegerTy(32) ||
       !Minor->getType()->isIntegerTy(32) ||
@@ -627,7 +660,7 @@ std::int32_t feme::warp::compileDXILProgram(
                    << F.getName() << "'\n";
       return Unsupported;
     }
-    if (llvm::any_of(Refused, [&](llvm::StringRef Prefix) {
+    if (!Library && llvm::any_of(Refused, [&](llvm::StringRef Prefix) {
           return Name.starts_with(Prefix);
         })) {
       llvm::errs() << "FeMe WARP DXIL compiler: unsupported operation '"
