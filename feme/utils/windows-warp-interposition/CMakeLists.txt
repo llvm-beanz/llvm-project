@@ -1727,6 +1727,13 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         NAME os-routed-warp-compiler-${owner}-graphics-gap-report
         COMMAND warp-compiler-harness "--${mode}graphics-pipeline" gap-report
           "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/WARPW4GapReport.json")
+      # gap-report-w6 checks the W6 capability answers and the deferrals that
+      # remain after W6 against the checked-in W6 gap report.
+      feme_add_probe_test(
+        NAME os-routed-warp-compiler-${owner}-graphics-gap-report-w6
+        COMMAND warp-compiler-harness "--${mode}graphics-pipeline"
+          gap-report-w6
+          "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/WARPW6GapReport.json")
     endforeach()
     set(graphics_pipeline_corpus_source GraphicsCorpus.hlsl)
     set(graphics_pipeline_corpus_entries MeshVS MeshPS ColorVS ColorPS FlatPS
@@ -1737,6 +1744,12 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_pipeline_corpus-w4_entries FlatVS FlatPS PlacePS InnerPS
       FullVS ViewVS RovPS SamplesPS TiledPS CellAS CellMS CellPS)
     set(graphics_pipeline_corpus-w4_model 6_5)
+    # corpus-w6 renders the W6 scenes with shader model 6.8 fixtures.
+    set(graphics_pipeline_corpus-w6_source GraphicsCorpusW6.hlsl)
+    set(graphics_pipeline_corpus-w6_entries FlatVS FlatPS FullVS DisplayPS
+      GBufferPS FilterCS MaterialPS VisibilityPS SampleTintCS ReceiverVS
+      ReceiverPS DerivAS DerivMS)
+    set(graphics_pipeline_corpus-w6_model 6_8)
     # The shader-model modes compile GraphicsShaderModel.hlsl at shader model
     # 6.5 and compare each operation family with an analytic model.
     set(graphics_shader_model_modes sm61-view-id sm61-barycentrics
@@ -1882,7 +1895,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     foreach(sm_mode IN LISTS graphics_sm67_feature_modes)
       set(graphics_pipeline_${sm_mode}_source GraphicsSM67.hlsl)
       set(graphics_pipeline_${sm_mode}_model 6_7)
-    endforeach()    # The shader-model 6.8 modes check group E of the W6 acceptance list.
+    endforeach()
+    # The shader-model 6.8 modes check group E of the W6 acceptance list.
     set(graphics_sm68_feature_modes sm68-sample-cmp sm68-start-location
       sm68-wave-size-range sm68-barriers)
     set(graphics_pipeline_sm68-sample-cmp_entries CmpVS CmpBiasPS CmpGradCS)
@@ -1921,7 +1935,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         ${graphics_geometry_modes} ${graphics_tessellation_modes}
         ${graphics_query_modes} ${graphics_indirect_modes}
         ${graphics_cache_modes} ${graphics_input_modes} caps ddi-caps corpus
-        corpus-w4
+        corpus-w4 corpus-w6
         ${graphics_shader_model_modes} ${graphics_sm65_modes}
         ${graphics_sm66_feature_modes} ${graphics_sm66_modes}
         ${graphics_sm67_feature_modes}

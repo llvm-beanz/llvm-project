@@ -87,7 +87,7 @@
     {"row": "G7", "status": "covered"},
     {"row": "G8", "status": "covered"},
     {"row": "G9", "status": "covered"},
-    {"row": "G10", "status": "deferred W6/W7"},
+    {"row": "G10", "status": "deferred after W5 (work graphs) and W7 (0102 heap sizes); enhanced barriers covered (W6)"},
     {"row": "H1", "status": "deferred W7"},
     {"row": "H2", "status": "deferred W5"},
     {"row": "H3", "status": "covered"},

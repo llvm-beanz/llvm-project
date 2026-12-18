@@ -6,26 +6,32 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Three cross-driver comparisons, shared by the owned and stock WARP probes:
+// Cross-driver comparisons, shared by the owned and stock WARP probes:
 //
 //  - graphics-caps dumps every graphics CheckFeatureSupport answer (the
 //    graphics fields of D3D12_OPTIONS through OPTIONS21, format support and
 //    multisample quality levels for every format) and compares it with the
 //    table captured from stock WARP. The owned driver's deferred answers
-//    are listed with the value the owned driver must see instead.
+//    are listed with the value the owned driver must see instead and the
+//    milestone that owns the deviation (W5, W7 or E6 after W5).
 //  - ddi-caps checks the public answers derived from the caps the runtime
 //    asks a DDI 0110 driver for against a stock and an owned table, that the
 //    reported sampler-heap limit and root signature 1.2 are honored, and for
-//    the owned driver that it negotiated DDI 0110.
+//    the owned driver that it negotiated DDI 0110. Each owned deviation
+//    names its owner, and an owner on an answer that matches stock fails.
 //  - gap-report compares each driver's answers for the feature level 12_2
 //    requirements with the checked-in W4 gap report (PREFIX is its path).
 //    Setting FEME_GAP_REPORT_WRITE to a path writes the generated report.
+//  - gap-report-w6 does the same for the W6 capabilities and rows with the
+//    checked-in W6 gap report.
 //  - corpus renders scenes that each combine several pipeline features and
 //    compares a hash of every output with the hash captured from stock WARP.
 //    A PREFIX ending in corpus-w4 selects the W4 scenes: mesh and
 //    amplification, coarse shading, conservative rasterization, view
 //    instancing, rasterizer-ordered views, depth bounds, null tiles, and
-//    their combinations.
+//    their combinations. A PREFIX ending in corpus-w6 selects the W6
+//    scenes: display formats, enhanced barriers with layouts and relaxed
+//    casting, and shader model 6.6 to 6.8 operations.
 //    Setting FEME_GRAPHICS_CORPUS_DUMP to a directory also writes each
 //    output there as raw bytes.
 //
@@ -276,16 +282,36 @@ const FormatCaps StockFormats[] = {
 #include "GraphicsCapsFormats.inc"
 };
 
+// The milestones that may still own a deviation from stock after W6: W5 (DXR),
+// W7 (feature level 12_x reporting, OPTIONS13 and the OPTIONS_0102 heap
+// sizes) and work graphs, W6 row E6, which follows W5 (decision W6-D2).
+const char *const DeviationOwners[] = {"W5", "W7", "E6 (after W5)"};
+
+// Fails for a deviation without an allowed owner and for an owner left on an
+// answer that matches stock.
+HRESULT checkOwner(const std::string &Name, bool Deviates, const char *Owner) {
+  bool Allowed = false;
+  for (const char *O : DeviationOwners)
+    Allowed |= Owner && std::strcmp(Owner, O) == 0;
+  if (Deviates == Allowed)
+    return S_OK;
+  std::fprintf(stderr, "%s: %s\n", Name.c_str(),
+               Deviates ? "deviation without an allowed owning milestone"
+                        : "stale owner on an answer that matches stock");
+  return E_FAIL;
+}
+
 // The owned driver's answers that differ from stock, each for a deferred
 // reason, with the milestone that closes it.
 struct OwnedOption {
   const char *Name;
   std::uint64_t Value;
+  const char *Owner;
 };
 const OwnedOption OwnedOptions[] = {
-    // DDI 0110 options FeMe answers as unsupported (OPTIONS_0091, W7).
-    {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 0},
-    {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 0},
+    // DDI 0110 options FeMe answers as unsupported (OPTIONS_0091).
+    {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 0, "W7"},
+    {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 0, "W7"},
 };
 // Empty while every format answer matches stock.
 const std::vector<FormatCaps> OwnedFormats = {
@@ -303,12 +329,16 @@ HRESULT exerciseCaps(ID3D12Device *Device) {
       if (C.Name == Got.Name)
         Stock = &C;
     std::uint64_t Want = Stock ? Stock->Value : NoQuery - 1;
-    if (Owned)
-      for (const OwnedOption &O : OwnedOptions)
-        if (Got.Name == O.Name) {
+    for (const OwnedOption &O : OwnedOptions)
+      if (Got.Name == O.Name) {
+        if (FAILED(
+                checkOwner(O.Name, !Stock || Stock->Value != O.Value, O.Owner)))
+          Result = E_FAIL;
+        if (Owned) {
           Want = O.Value;
           ++Deferred;
         }
+      }
     if (!Stock || Got.Value != Want) {
       std::fprintf(stderr, "Option %s: got %lld, expected %lld\n",
                    Got.Name.c_str(), static_cast<long long>(Got.Value),
@@ -364,16 +394,18 @@ HRESULT exerciseCaps(ID3D12Device *Device) {
 // driver for (OPTIONS_0090 through OPTIONS_0110, OPTIONS1_0103 and
 // SHADER_MODEL_6_8_OPTIONS_0110), with stock WARP's answer and the owned
 // driver's, which differs only for a feature it does not implement yet.
+// Every deviation names the milestone that closes it (checkOwner).
 struct DDICap {
   const char *Name;
   std::uint64_t Stock, Owned;
+  const char *Owner = nullptr;
 };
 const DDICap DDICaps[] = {
     // FeMe stays at feature level 11_1, which rasterizer ordered views need,
     // until W7. It reports shader model 6.8 (W6 row E5) like stock; the DXR
     // library targets follow in W5.
     {"FEATURE_LEVELS.MaxSupportedFeatureLevel", D3D_FEATURE_LEVEL_12_1,
-     D3D_FEATURE_LEVEL_11_1},
+     D3D_FEATURE_LEVEL_11_1, "W7"},
     {"SHADER_MODEL.HighestShaderModel", D3D_SHADER_MODEL_6_8,
      D3D_SHADER_MODEL_6_8},
     // Shader model 6.6 64-bit atomics (W6 row C3) and mesh and amplification
@@ -393,14 +425,15 @@ const DDICap DDICaps[] = {
     {"OPTIONS7.SamplerFeedbackTier", D3D12_SAMPLER_FEEDBACK_TIER_1_0,
      D3D12_SAMPLER_FEEDBACK_TIER_1_0},
     {"OPTIONS12.EnhancedBarriersSupported", 1, 1},
-    {"OPTIONS21.WorkGraphsTier", D3D12_WORK_GRAPHS_TIER_1_0, 0},
+    {"OPTIONS21.WorkGraphsTier", D3D12_WORK_GRAPHS_TIER_1_0, 0,
+     "E6 (after W5)"},
     // OPTIONS_0090: castable formats (W4 row G7). The runtime gates it on
     // enhanced barriers (W6 row B4).
     {"OPTIONS12.RelaxedFormatCastingSupported", 1, 1},
     // OPTIONS_0091 (W7).
-    {"OPTIONS13.UnrestrictedBufferTextureCopyPitchSupported", 1, 0},
-    {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 1, 0},
-    {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 1, 0},
+    {"OPTIONS13.UnrestrictedBufferTextureCopyPitchSupported", 1, 0, "W7"},
+    {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 1, 0, "W7"},
+    {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 1, 0, "W7"},
     {"OPTIONS13.InvertedViewportDepthFlipsZSupported", 0, 0},
     {"OPTIONS13.AlphaBlendFactorSupported", 1, 1},
     // OPTIONS_0093: SM 6.7 advanced texture ops and writeable MSAA
@@ -422,10 +455,10 @@ const DDICap DDICaps[] = {
     // descriptor heaps stop at the runtime's minimums (W7, W2 row a7); stock
     // accepts 2^21 descriptors of each type.
     {"OPTIONS19.SupportedSampleCountsWithNoOutputs", 0x1f, 0x1f},
-    {"OPTIONS19.MaxSamplerDescriptorHeapSize", 0x200000, 4000},
-    {"OPTIONS19.MaxSamplerDescriptorHeapSizeWithStaticSamplers", 0x200000,
-     4000},
-    {"OPTIONS19.MaxViewDescriptorHeapSize", 0x200000, 1000000},
+    {"OPTIONS19.MaxSamplerDescriptorHeapSize", 0x200000, 4000, "W7"},
+    {"OPTIONS19.MaxSamplerDescriptorHeapSizeWithStaticSamplers", 0x200000, 4000,
+     "W7"},
+    {"OPTIONS19.MaxViewDescriptorHeapSize", 0x200000, 1000000, "W7"},
     // OPTIONS_0109: neither driver supports creation at a chosen address.
     {"OPTIONS20.RecreateAtTier", 0, 0},
     // OPTIONS_0110: DISPATCH_MESH and incrementing-constant indirect
@@ -658,6 +691,17 @@ HRESULT exerciseDDICaps(ID3D12Device *Device) {
   HRESULT Result = S_OK;
   if (Owned)
     Result = checkNegotiatedVersion();
+  UINT Deviations = 0;
+  for (const DDICap &C : DDICaps) {
+    if (FAILED(checkOwner(C.Name, C.Stock != C.Owned, C.Owner)))
+      Result = E_FAIL;
+    if (C.Stock != C.Owned) {
+      std::printf("DDI caps: deviation %s stock 0x%llx owned 0x%llx (%s)\n",
+                  C.Name, static_cast<unsigned long long>(C.Stock),
+                  static_cast<unsigned long long>(C.Owned), C.Owner);
+      ++Deviations;
+    }
+  }
   std::vector<CapValue> Caps = ddiCaps(Device);
   UINT MaxSamplers = 0;
   for (const CapValue &Got : Caps) {
@@ -680,8 +724,9 @@ HRESULT exerciseDDICaps(ID3D12Device *Device) {
     Result = checkDDILimits(Device, MaxSamplers);
   if (FAILED(Result))
     return check("DDI caps", Result);
-  std::printf("DDI caps: %zu DDI 0110 answers match the %s table\n",
-              Caps.size(), Owned ? "owned" : "stock");
+  std::printf("DDI caps: %zu DDI 0110 answers match the %s table (%u owned "
+              "deviations)\n",
+              Caps.size(), Owned ? "owned" : "stock", Deviations);
   return S_OK;
 }
 
@@ -831,7 +876,8 @@ const GapRow GapRows[] = {
     {"G7", "covered"},
     {"G8", "covered"},
     {"G9", "covered"},
-    {"G10", "deferred W6/W7"},
+    {"G10", "deferred after W5 (work graphs) and W7 (0102 heap sizes); "
+            "enhanced barriers covered (W6)"},
     {"H1", "deferred W7"},
     {"H2", "deferred W5"},
     {"H3", "covered"},
@@ -982,6 +1028,41 @@ std::string gapReport(const std::vector<std::uint64_t> &Owned,
   return Out;
 }
 
+/// Writes \p Report to FEME_GAP_REPORT_WRITE when it is set, and compares it
+/// with the checked-in JSON at \p Path.
+HRESULT checkReport(const char *What, const std::string &Report,
+                    const wchar_t *Path) {
+  wchar_t Write[MAX_PATH];
+  DWORD Length =
+      GetEnvironmentVariableW(L"FEME_GAP_REPORT_WRITE", Write, MAX_PATH);
+  if (Length && Length < MAX_PATH) {
+    FILE *File = nullptr;
+    if (_wfopen_s(&File, Write, L"wb") || !File)
+      return check("Write gap report", E_FAIL);
+    std::fwrite(Report.data(), 1, Report.size(), File);
+    std::fclose(File);
+    std::printf("%s written to %ls\n", What, Write);
+  }
+  std::string Checked;
+  FILE *Input = nullptr;
+  if (_wfopen_s(&Input, Path, L"rb") || !Input) {
+    std::fprintf(stderr, "Open %ls failed\n", Path);
+    return E_FAIL;
+  }
+  char Chunk[4096];
+  size_t Read;
+  while ((Read = std::fread(Chunk, 1, sizeof(Chunk), Input)) != 0)
+    Checked.append(Chunk, Read);
+  std::fclose(Input);
+  Checked.erase(std::remove(Checked.begin(), Checked.end(), '\r'),
+                Checked.end());
+  if (Checked == Report)
+    return S_OK;
+  std::fprintf(stderr, "%s: %ls differs from the generated report:\n%s", What,
+               Path, Report.c_str());
+  return E_FAIL;
+}
+
 /// Checks each live answer against this driver's column, and the report the
 /// columns generate against the checked-in JSON at \p Path.
 HRESULT exerciseGapReport(ID3D12Device *Device, const wchar_t *Path) {
@@ -1017,36 +1098,8 @@ HRESULT exerciseGapReport(ID3D12Device *Device, const wchar_t *Path) {
     Result = E_FAIL;
   }
   std::string Report = gapReport(OwnedValues, StockValues);
-  wchar_t Write[MAX_PATH];
-  DWORD Length =
-      GetEnvironmentVariableW(L"FEME_GAP_REPORT_WRITE", Write, MAX_PATH);
-  if (Length && Length < MAX_PATH) {
-    FILE *File = nullptr;
-    if (_wfopen_s(&File, Write, L"wb") || !File)
-      return check("Write gap report", E_FAIL);
-    std::fwrite(Report.data(), 1, Report.size(), File);
-    std::fclose(File);
-    std::printf("Gap report written to %ls\n", Write);
-  }
-  std::string Checked;
-  FILE *Input = nullptr;
-  if (_wfopen_s(&Input, Path, L"rb") || !Input) {
-    std::fprintf(stderr, "Open %ls failed\n", Path);
-    return E_FAIL;
-  }
-  char Chunk[4096];
-  size_t Read;
-  while ((Read = std::fread(Chunk, 1, sizeof(Chunk), Input)) != 0)
-    Checked.append(Chunk, Read);
-  std::fclose(Input);
-  Checked.erase(std::remove(Checked.begin(), Checked.end(), '\r'),
-                Checked.end());
-  if (Checked != Report) {
-    std::fprintf(stderr,
-                 "Gap report: %ls differs from the generated report:\n%s", Path,
-                 Report.c_str());
+  if (FAILED(checkReport("Gap report", Report, Path)))
     Result = E_FAIL;
-  }
   if (FAILED(Result))
     return check("Gap report", Result);
   size_t Met = 0;
@@ -1057,6 +1110,185 @@ HRESULT exerciseGapReport(ID3D12Device *Device, const wchar_t *Path) {
               Met, std::size(GapRequirements), Owned ? "FeMe" : "stock", Path);
   return S_OK;
 }
+//===----------------------------------------------------------------------===//
+// gap-report-w6
+//===----------------------------------------------------------------------===//
+
+// One capability a W6 row delivers, or a deviation from stock that remains
+// after W6, with its row and, for a deviation, the owning milestone
+// (checkOwner).
+struct W6Cap {
+  const char *Name;
+  std::uint64_t Stock, Owned;
+  const char *Row;
+  const char *Owner;
+};
+
+const W6Cap W6Caps[] = {
+    {"FORMAT_SUPPORT.R8G8B8A8_UNORM.Display", 1, 1, "A5", nullptr},
+    {"FORMAT_SUPPORT.R8G8B8A8_UNORM_SRGB.Display", 1, 1, "A5", nullptr},
+    {"FORMAT_SUPPORT.B8G8R8A8_UNORM.Display", 1, 1, "A5", nullptr},
+    {"FORMAT_SUPPORT.B8G8R8A8_UNORM_SRGB.Display", 1, 1, "A5", nullptr},
+    {"FORMAT_SUPPORT.R10G10B10A2_UNORM.Display", 1, 1, "A5", nullptr},
+    {"FORMAT_SUPPORT.R16G16B16A16_FLOAT.Display", 1, 1, "A5", nullptr},
+    {"OPTIONS12.EnhancedBarriersSupported", 1, 1, "B1", nullptr},
+    {"OPTIONS12.RelaxedFormatCastingSupported", 1, 1, "B4", nullptr},
+    {"OPTIONS9.AtomicInt64OnTypedResourceSupported", 1, 1, "C3", nullptr},
+    {"OPTIONS9.AtomicInt64OnGroupSharedSupported", 1, 1, "C3", nullptr},
+    {"OPTIONS11.AtomicInt64OnDescriptorHeapResourceSupported", 1, 1, "C3",
+     nullptr},
+    {"OPTIONS1.WaveLaneCountMin", 4, 4, "C6", nullptr},
+    {"OPTIONS1.WaveLaneCountMax", 4, 4, "C6", nullptr},
+    {"OPTIONS9.DerivativesInMeshAndAmplificationShadersSupported", 1, 1, "C7",
+     nullptr},
+    {"OPTIONS14.AdvancedTextureOpsSupported", 1, 1, "D1", nullptr},
+    {"OPTIONS14.WriteableMSAATexturesSupported", 1, 1, "D2", nullptr},
+    {"OPTIONS17.NonNormalizedCoordinateSamplersSupported", 1, 1, "D5", nullptr},
+    {"OPTIONS21.SampleCmpGradientAndBiasSupported", 1, 1, "E1", nullptr},
+    {"OPTIONS21.ExtendedCommandInfoSupported", 1, 1, "E2", nullptr},
+    {"SHADER_MODEL.HighestShaderModel", D3D_SHADER_MODEL_6_8,
+     D3D_SHADER_MODEL_6_8, "E5", nullptr},
+    {"OPTIONS21.WorkGraphsTier", D3D12_WORK_GRAPHS_TIER_1_0, 0, "E6",
+     "E6 (after W5)"},
+    // The deviations outside W6: feature level 12_x (W4 H1), DXR (W4 H2),
+    // and the OPTIONS13 fields and 0102 heap sizes (W6-D3).
+    {"FEATURE_LEVELS.MaxSupportedFeatureLevel", D3D_FEATURE_LEVEL_12_1,
+     D3D_FEATURE_LEVEL_11_1, "W4 H1", "W7"},
+    {"OPTIONS5.RaytracingTier", D3D12_RAYTRACING_TIER_1_1,
+     D3D12_RAYTRACING_TIER_NOT_SUPPORTED, "W4 H2", "W5"},
+    {"OPTIONS13.UnrestrictedBufferTextureCopyPitchSupported", 1, 0, "W6-D3",
+     "W7"},
+    {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 1, 0, "W6-D3",
+     "W7"},
+    {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 1, 0, "W6-D3", "W7"},
+    {"OPTIONS19.MaxSamplerDescriptorHeapSize", 0x200000, 4000, "W6-D3", "W7"},
+    {"OPTIONS19.MaxSamplerDescriptorHeapSizeWithStaticSamplers", 0x200000, 4000,
+     "W6-D3", "W7"},
+    {"OPTIONS19.MaxViewDescriptorHeapSize", 0x200000, 1000000, "W6-D3", "W7"},
+};
+
+// Every W6 acceptance-list row and its closing status.
+const GapRow W6Rows[] = {
+    {"A1", "covered"}, {"A2", "covered"},
+    {"A3", "covered"}, {"A4", "covered"},
+    {"A5", "covered"}, {"A6", "covered"},
+    {"B1", "covered"}, {"B2", "covered"},
+    {"B3", "covered"}, {"B4", "covered"},
+    {"B5", "covered"}, {"C1", "covered"},
+    {"C2", "covered"}, {"C3", "covered"},
+    {"C4", "covered"}, {"C5", "covered"},
+    {"C6", "covered"}, {"C7", "covered"},
+    {"C8", "covered"}, {"C9", "covered"},
+    {"D1", "covered"}, {"D2", "covered"},
+    {"D3", "covered"}, {"D4", "covered"},
+    {"D5", "covered"}, {"D6", "covered"},
+    {"E1", "covered"}, {"E2", "covered"},
+    {"E3", "covered"}, {"E4", "covered"},
+    {"E5", "covered"}, {"E6", "deferred after W5 (W6-D2)"},
+    {"F1", "covered"}, {"F2", "covered"},
+    {"F3", "covered"},
+};
+
+std::vector<CapValue> w6Caps(ID3D12Device *Device) {
+  std::vector<CapValue> Caps = ddiCaps(Device);
+  for (CapValue &C : gapCaps(Device))
+    Caps.push_back(std::move(C));
+  D3D12_FEATURE_DATA_D3D12_OPTIONS1 Wave;
+  bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS1, Wave);
+  Caps.push_back({"OPTIONS1.WaveLaneCountMin",
+                  Q ? std::uint64_t(Wave.WaveLaneCountMin) : NoQuery});
+  Caps.push_back({"OPTIONS1.WaveLaneCountMax",
+                  Q ? std::uint64_t(Wave.WaveLaneCountMax) : NoQuery});
+  const std::pair<DXGI_FORMAT, const char *> DisplayFormats[] = {
+      {DXGI_FORMAT_R8G8B8A8_UNORM, "R8G8B8A8_UNORM"},
+      {DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, "R8G8B8A8_UNORM_SRGB"},
+      {DXGI_FORMAT_B8G8R8A8_UNORM, "B8G8R8A8_UNORM"},
+      {DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, "B8G8R8A8_UNORM_SRGB"},
+      {DXGI_FORMAT_R10G10B10A2_UNORM, "R10G10B10A2_UNORM"},
+      {DXGI_FORMAT_R16G16B16A16_FLOAT, "R16G16B16A16_FLOAT"}};
+  for (const auto &[Format, Name] : DisplayFormats) {
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT Support{Format};
+    bool Supported = SUCCEEDED(Device->CheckFeatureSupport(
+        D3D12_FEATURE_FORMAT_SUPPORT, &Support, sizeof(Support)));
+    std::uint64_t Display =
+        (Support.Support1 & D3D12_FORMAT_SUPPORT1_DISPLAY) != 0;
+    Caps.push_back({std::string("FORMAT_SUPPORT.") + Name + ".Display",
+                    Supported ? Display : NoQuery});
+  }
+  return Caps;
+}
+
+std::string w6Status(const W6Cap &C) {
+  if (C.Owned == C.Stock)
+    return C.Owner ? "stale" : "matches-stock";
+  return C.Owner ? std::string("deferred ") + C.Owner : "unexplained";
+}
+
+std::string w6Report() {
+  std::string Out =
+      "{\n"
+      "  \"schema\": \"feme-warp-w6-gap-report/1\",\n"
+      "  \"generator\": \"warp-compiler-harness --graphics-pipeline "
+      "gap-report-w6; set FEME_GAP_REPORT_WRITE to a path to regenerate\",\n"
+      "  \"stock\": \"installed d3d10warp.dll at DDI 0110\",\n"
+      "  \"capabilities\": [\n";
+  for (size_t I = 0; I < std::size(W6Caps); ++I) {
+    const W6Cap &C = W6Caps[I];
+    Out += "    {\"name\": \"" + std::string(C.Name) +
+           "\", \"feme\": " + hex(C.Owned) + ", \"stock\": " + hex(C.Stock) +
+           ", \"status\": \"" + w6Status(C) + "\", \"row\": \"" + C.Row + "\"}";
+    Out += I + 1 < std::size(W6Caps) ? ",\n" : "\n";
+  }
+  Out += "  ],\n  \"rows\": [\n";
+  for (size_t I = 0; I < std::size(W6Rows); ++I) {
+    Out += "    {\"row\": \"" + std::string(W6Rows[I].Row) +
+           "\", \"status\": \"" + W6Rows[I].Status + "\"}";
+    Out += I + 1 < std::size(W6Rows) ? ",\n" : "\n";
+  }
+  Out += "  ]\n}\n";
+  return Out;
+}
+
+/// Checks each live answer against this driver's column, that each deviation
+/// has an allowed owner and every row but E6 is covered, and the report
+/// against the checked-in JSON at \p Path.
+HRESULT exerciseW6GapReport(ID3D12Device *Device, const wchar_t *Path) {
+  bool Owned = ownedDriver();
+  HRESULT Result = S_OK;
+  std::vector<CapValue> Caps = w6Caps(Device);
+  size_t Deviations = 0;
+  for (const W6Cap &C : W6Caps) {
+    const CapValue *Got = nullptr;
+    for (const CapValue &V : Caps)
+      if (!Got && V.Name == C.Name)
+        Got = &V;
+    std::uint64_t Want = Owned ? C.Owned : C.Stock;
+    std::uint64_t Live = Got ? Got->Value : NoQuery;
+    if (Live != Want) {
+      std::fprintf(stderr, "W6 gap report %s: got 0x%llx, expected 0x%llx\n",
+                   C.Name, static_cast<unsigned long long>(Live),
+                   static_cast<unsigned long long>(Want));
+      Result = E_FAIL;
+    }
+    if (FAILED(checkOwner(C.Name, C.Owned != C.Stock, C.Owner)))
+      Result = E_FAIL;
+    Deviations += C.Owned != C.Stock;
+  }
+  for (const GapRow &R : W6Rows)
+    if (std::strcmp(R.Status, "covered") != 0 &&
+        std::strcmp(R.Row, "E6") != 0) {
+      std::fprintf(stderr, "W6 gap report: row %s is %s\n", R.Row, R.Status);
+      Result = E_FAIL;
+    }
+  if (FAILED(checkReport("W6 gap report", w6Report(), Path)))
+    Result = E_FAIL;
+  if (FAILED(Result))
+    return check("W6 gap report", Result);
+  std::printf("W6 gap report: %zu capabilities, %zu owned deviations; %s "
+              "answers match %ls\n",
+              std::size(W6Caps), Deviations, Owned ? "FeMe" : "stock", Path);
+  return S_OK;
+}
 
 //===----------------------------------------------------------------------===//
 // corpus
@@ -1065,6 +1297,10 @@ HRESULT exerciseGapReport(ID3D12Device *Device, const wchar_t *Path) {
 constexpr UINT Size = 64;
 
 enum : UINT { ConstantsParam, SceneParam, TableParam, UAVParam };
+
+// The W6 root's heap layout: t0-t7 in slots 0 to 7, u0-u3 in slots 8 to 11,
+// and the descriptors shaders index directly from slot 12.
+enum : UINT { W6SRVs = 8, W6UAVs = 4, W6Indexed = 12, W6Descriptors = 24 };
 
 struct Output {
   std::string Name;
@@ -1077,6 +1313,9 @@ struct Context {
   std::wstring Prefix;
   // The W4 scenes' root adds a UAV table for u0.
   bool W4 = false;
+  // The W6 scenes' root is version 1.1 with eight SRVs, four UAVs, a
+  // comparison sampler and directly indexed descriptor heaps.
+  bool W6 = false;
   ComPtr<ID3D12RootSignature> Root;
   std::deque<std::vector<unsigned char>> Blobs;
 
@@ -1101,6 +1340,8 @@ struct Context {
   }
 
   HRESULT init() {
+    if (W6)
+      return initW6();
     D3D12_DESCRIPTOR_RANGE Range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0};
     D3D12_DESCRIPTOR_RANGE UAVRange{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0,
                                     0};
@@ -1136,6 +1377,66 @@ struct Context {
                      Device->CreateRootSignature(0, Blob->GetBufferPointer(),
                                                  Blob->GetBufferSize(),
                                                  IID_PPV_ARGS(&Root)));
+    return Result;
+  }
+
+  HRESULT initW6() {
+    constexpr auto Volatile = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE |
+                              D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE;
+    D3D12_DESCRIPTOR_RANGE1 Range{
+        D3D12_DESCRIPTOR_RANGE_TYPE_SRV, W6SRVs, 0, 0, Volatile, 0};
+    D3D12_DESCRIPTOR_RANGE1 UAVRange{
+        D3D12_DESCRIPTOR_RANGE_TYPE_UAV, W6UAVs, 0, 0, Volatile, 0};
+    D3D12_ROOT_PARAMETER1 Params[4] = {};
+    Params[ConstantsParam].ParameterType =
+        D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    Params[ConstantsParam].Constants = {0, 0, 4};
+    Params[SceneParam].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+    Params[SceneParam].Descriptor = {1, 0,
+                                     D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE};
+    Params[TableParam].ParameterType =
+        D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    Params[TableParam].DescriptorTable = {1, &Range};
+    Params[UAVParam].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    Params[UAVParam].DescriptorTable = {1, &UAVRange};
+    D3D12_STATIC_SAMPLER_DESC Samplers[2] = {};
+    for (D3D12_STATIC_SAMPLER_DESC &S : Samplers) {
+      S.MaxLOD = D3D12_FLOAT32_MAX;
+      S.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    }
+    Samplers[0].Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+    Samplers[0].AddressU = Samplers[0].AddressV = Samplers[0].AddressW =
+        D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    Samplers[1].Filter = D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
+    Samplers[1].AddressU = Samplers[1].AddressV = Samplers[1].AddressW =
+        D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    Samplers[1].ComparisonFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+    Samplers[1].ShaderRegister = 1;
+    D3D12_VERSIONED_ROOT_SIGNATURE_DESC Desc{D3D_ROOT_SIGNATURE_VERSION_1_1};
+    Desc.Desc_1_1 = {
+        4, Params, 2, Samplers,
+        D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT |
+            D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED |
+            D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED};
+    ComPtr<ID3DBlob> Blob, Error;
+    HRESULT Result =
+        check("Serialize W6 corpus root",
+              D3D12SerializeVersionedRootSignature(&Desc, &Blob, &Error));
+    if (SUCCEEDED(Result))
+      Result = check("Create W6 corpus root",
+                     Device->CreateRootSignature(0, Blob->GetBufferPointer(),
+                                                 Blob->GetBufferSize(),
+                                                 IID_PPV_ARGS(&Root)));
+    return Result;
+  }
+
+  HRESULT compute(const wchar_t *Entry, ComPtr<ID3D12PipelineState> &Out) {
+    D3D12_COMPUTE_PIPELINE_STATE_DESC Desc{Root.Get()};
+    HRESULT Result = shader(Entry, Desc.CS);
+    if (SUCCEEDED(Result))
+      Result =
+          check("Create corpus compute pipeline",
+                Device->CreateComputePipelineState(&Desc, IID_PPV_ARGS(&Out)));
     return Result;
   }
 
@@ -1280,8 +1581,15 @@ public:
     D3D12_DESCRIPTOR_HEAP_DESC RTVDesc{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 8};
     D3D12_DESCRIPTOR_HEAP_DESC DSVDesc{D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1};
     D3D12_DESCRIPTOR_HEAP_DESC SRVDesc{
-        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4,
+        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, Ctx.W6 ? W6Descriptors : 4u,
         D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+    D3D12_DESCRIPTOR_HEAP_DESC SamplerDesc{
+        D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 2,
+        D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+    if (SUCCEEDED(Result) && Ctx.W6)
+      Result = check(
+          "Create sampler heap",
+          Device->CreateDescriptorHeap(&SamplerDesc, IID_PPV_ARGS(&Samplers)));
     if (SUCCEEDED(Result))
       Result =
           check("Create RTV heap",
@@ -1300,11 +1608,13 @@ public:
       Result = upload(Identity, sizeof(Identity), Scene, 256);
     if (FAILED(Result))
       return Result;
-    for (UINT I = 0; I < 3; ++I)
+    for (UINT I = 0; I < (Ctx.W6 ? UINT(W6SRVs) : 3u); ++I)
       srv(I, nullptr, DXGI_FORMAT_R8G8B8A8_UNORM);
-    ID3D12DescriptorHeap *Heaps[] = {SRVs.Get()};
-    List->SetDescriptorHeaps(1, Heaps);
+    ID3D12DescriptorHeap *Heaps[] = {SRVs.Get(), Samplers.Get()};
+    List->SetDescriptorHeaps(Ctx.W6 ? 2 : 1, Heaps);
     List->SetGraphicsRootSignature(Ctx.Root.Get());
+    if (Ctx.W6)
+      beginW6(Scene);
     List->SetGraphicsRootConstantBufferView(SceneParam,
                                             Scene->GetGPUVirtualAddress());
     List->SetGraphicsRootDescriptorTable(
@@ -1325,10 +1635,120 @@ public:
     return S_OK;
   }
 
+  /// Fills the W6 sampler heap (point wrap, point mirror) and the null UAVs,
+  /// and binds the W6 root's UAV table and the compute root.
+  void beginW6(ID3D12Resource *Scene) {
+    D3D12_SAMPLER_DESC Sampler{};
+    Sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+    Sampler.MaxLOD = D3D12_FLOAT32_MAX;
+    D3D12_CPU_DESCRIPTOR_HANDLE H =
+        Samplers->GetCPUDescriptorHandleForHeapStart();
+    for (D3D12_TEXTURE_ADDRESS_MODE Mode :
+         {D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_MIRROR}) {
+      Sampler.AddressU = Sampler.AddressV = Sampler.AddressW = Mode;
+      Ctx.Device->CreateSampler(&Sampler, H);
+      H.ptr += Ctx.Device->GetDescriptorHandleIncrementSize(
+          D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+    }
+    D3D12_UNORDERED_ACCESS_VIEW_DESC Null{};
+    Null.Format = DXGI_FORMAT_R32_UINT;
+    Null.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+    for (UINT I = 0; I < W6UAVs; ++I)
+      Ctx.Device->CreateUnorderedAccessView(nullptr, nullptr, &Null,
+                                            view(W6SRVs + I));
+    D3D12_GPU_DESCRIPTOR_HANDLE Table =
+        SRVs->GetGPUDescriptorHandleForHeapStart();
+    D3D12_GPU_DESCRIPTOR_HANDLE UAVs = Table;
+    UAVs.ptr += W6SRVs * Ctx.Device->GetDescriptorHandleIncrementSize(
+                             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    List->SetGraphicsRootDescriptorTable(UAVParam, UAVs);
+    List->SetComputeRootSignature(Ctx.Root.Get());
+    List->SetComputeRootConstantBufferView(SceneParam,
+                                           Scene->GetGPUVirtualAddress());
+    List->SetComputeRootDescriptorTable(TableParam, Table);
+    List->SetComputeRootDescriptorTable(UAVParam, UAVs);
+  }
+
   void constants(std::uint32_t X, std::uint32_t Y = 0, std::uint32_t Z = 0,
                  std::uint32_t W = 0) {
     std::uint32_t Values[4] = {X, Y, Z, W};
     List->SetGraphicsRoot32BitConstants(ConstantsParam, 4, Values, 0);
+    if (Ctx.W6)
+      List->SetComputeRoot32BitConstants(ConstantsParam, 4, Values, 0);
+  }
+
+  /// An RTV \p Index of \p Resource viewed as \p Format (or the resource's
+  /// format for UNKNOWN), cleared to \p Clear.
+  void targetView(UINT Index, ID3D12Resource *Resource, DXGI_FORMAT Format,
+                  const float (&Clear)[4]) {
+    D3D12_RENDER_TARGET_VIEW_DESC View{};
+    View.Format = Format;
+    View.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+    Ctx.Device->CreateRenderTargetView(
+        Resource, Format == DXGI_FORMAT_UNKNOWN ? nullptr : &View, rtv(Index));
+    List->ClearRenderTargetView(rtv(Index), Clear, 0, nullptr);
+  }
+
+  /// A 64x64 texture created through CreateCommittedResource3 in
+  /// \p Layout, castable to \p Castable.
+  HRESULT layoutTexture(DXGI_FORMAT Format, D3D12_RESOURCE_FLAGS Flags,
+                        D3D12_BARRIER_LAYOUT Layout,
+                        const std::vector<DXGI_FORMAT> &Castable,
+                        ID3D12Resource *&Out,
+                        const D3D12_CLEAR_VALUE *ClearValue = nullptr) {
+    ComPtr<ID3D12Device10> Device10;
+    HRESULT Result = check("Query ID3D12Device10",
+                           Ctx.Device->QueryInterface(IID_PPV_ARGS(&Device10)));
+    if (FAILED(Result))
+      return Result;
+    D3D12_HEAP_PROPERTIES Default{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC1 Desc{};
+    Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    Desc.Width = Size;
+    Desc.Height = Size;
+    Desc.DepthOrArraySize = 1;
+    Desc.MipLevels = 1;
+    Desc.Format = Format;
+    Desc.SampleDesc.Count = 1;
+    Desc.Flags = Flags;
+    ComPtr<ID3D12Resource> Resource;
+    Result = check("CreateCommittedResource3",
+                   Device10->CreateCommittedResource3(
+                       &Default, D3D12_HEAP_FLAG_NONE, &Desc, Layout,
+                       ClearValue, nullptr, UINT32(Castable.size()),
+                       Castable.empty() ? nullptr : Castable.data(),
+                       IID_PPV_ARGS(&Resource)));
+    if (FAILED(Result))
+      return Result;
+    Keep.push_back(Resource);
+    Out = Resource.Get();
+    return S_OK;
+  }
+
+  /// An enhanced barrier over every subresource of \p Texture.
+  HRESULT barrier(ID3D12Resource *Texture, D3D12_BARRIER_SYNC SyncBefore,
+                  D3D12_BARRIER_SYNC SyncAfter,
+                  D3D12_BARRIER_ACCESS AccessBefore,
+                  D3D12_BARRIER_ACCESS AccessAfter,
+                  D3D12_BARRIER_LAYOUT LayoutBefore,
+                  D3D12_BARRIER_LAYOUT LayoutAfter) {
+    ComPtr<ID3D12GraphicsCommandList7> List7;
+    HRESULT Result = as(List7);
+    if (FAILED(Result))
+      return Result;
+    D3D12_TEXTURE_BARRIER Barrier{SyncBefore,
+                                  SyncAfter,
+                                  AccessBefore,
+                                  AccessAfter,
+                                  LayoutBefore,
+                                  LayoutAfter,
+                                  Texture,
+                                  {0xffffffff, 0, 0, 0, 0, 0},
+                                  D3D12_TEXTURE_BARRIER_FLAG_NONE};
+    D3D12_BARRIER_GROUP Group{D3D12_BARRIER_TYPE_TEXTURE, 1};
+    Group.pTextureBarriers = &Barrier;
+    List7->Barrier(1, &Group);
+    return S_OK;
   }
 
   D3D12_CPU_DESCRIPTOR_HANDLE rtv(UINT Index) const {
@@ -1419,14 +1839,14 @@ public:
 
   HRESULT texture(DXGI_FORMAT Format, UINT Width, UINT Height, UINT Samples,
                   D3D12_RESOURCE_FLAGS Flags, D3D12_RESOURCE_STATES State,
-                  ID3D12Resource *&Out, UINT16 Slices = 1) {
+                  ID3D12Resource *&Out, UINT16 Slices = 1, UINT16 Mips = 1) {
     D3D12_HEAP_PROPERTIES Default{D3D12_HEAP_TYPE_DEFAULT};
     D3D12_RESOURCE_DESC Desc{};
     Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     Desc.Width = Width;
     Desc.Height = Height;
     Desc.DepthOrArraySize = Slices;
-    Desc.MipLevels = 1;
+    Desc.MipLevels = Mips;
     Desc.Format = Format;
     Desc.SampleDesc.Count = Samples;
     Desc.Flags = Flags;
@@ -1477,34 +1897,34 @@ public:
     return S_OK;
   }
 
-  /// Uploads tightly packed texels into subresource 0 of \p Texture, which
-  /// starts in COPY_DEST, and leaves it in \p State.
+  /// Uploads tightly packed texels into subresource \p Sub of \p Texture,
+  /// which starts in COPY_DEST, and leaves every subresource in \p State.
   HRESULT fill(ID3D12Resource *Texture, const void *Texels, UINT TexelBytes,
-               D3D12_RESOURCE_STATES State) {
+               D3D12_RESOURCE_STATES State, UINT Sub = 0) {
     D3D12_RESOURCE_DESC Desc = Texture->GetDesc();
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT Footprint{};
     UINT Rows = 0;
     UINT64 RowBytes = 0, Total = 0;
-    Ctx.Device->GetCopyableFootprints(&Desc, 0, 1, 0, &Footprint, &Rows,
+    Ctx.Device->GetCopyableFootprints(&Desc, Sub, 1, 0, &Footprint, &Rows,
                                       &RowBytes, &Total);
+    size_t Pitch = size_t(Footprint.Footprint.Width) * TexelBytes;
     std::vector<std::uint8_t> Staging(static_cast<size_t>(Total));
     for (UINT Y = 0; Y < Rows; ++Y)
       std::memcpy(Staging.data() + Y * Footprint.Footprint.RowPitch,
-                  static_cast<const std::uint8_t *>(Texels) +
-                      Y * Desc.Width * TexelBytes,
-                  size_t(Desc.Width * TexelBytes));
+                  static_cast<const std::uint8_t *>(Texels) + Y * Pitch, Pitch);
     ID3D12Resource *Source = nullptr;
     HRESULT Result = upload(Staging.data(), Total, Source);
     if (FAILED(Result))
       return Result;
     D3D12_TEXTURE_COPY_LOCATION Dst{Texture,
                                     D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-    Dst.SubresourceIndex = 0;
+    Dst.SubresourceIndex = Sub;
     D3D12_TEXTURE_COPY_LOCATION Src{Source,
                                     D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
     Src.PlacedFootprint = Footprint;
     List->CopyTextureRegion(&Dst, 0, 0, 0, &Src, nullptr);
-    transition(Texture, D3D12_RESOURCE_STATE_COPY_DEST, State);
+    if (State != D3D12_RESOURCE_STATE_COPY_DEST)
+      transition(Texture, D3D12_RESOURCE_STATE_COPY_DEST, State);
     return S_OK;
   }
 
@@ -1532,7 +1952,8 @@ public:
   }
 
   /// Reads subresource \p Sub of \p Texture, in \p State, into output \p Name
-  /// as tightly packed rows.
+  /// as tightly packed rows. A texture in COPY_SOURCE, such as one an
+  /// enhanced barrier moved to LAYOUT_COPY_SOURCE, is not transitioned.
   HRESULT readTexture(ID3D12Resource *Texture, D3D12_RESOURCE_STATES State,
                       const char *Name, UINT Sub = 0) {
     D3D12_RESOURCE_DESC Desc = Texture->GetDesc();
@@ -1544,7 +1965,9 @@ public:
                             D3D12_RESOURCE_STATE_COPY_DEST, R.Buffer);
     if (FAILED(Result))
       return Result;
-    transition(Texture, State, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    bool Transition = State != D3D12_RESOURCE_STATE_COPY_SOURCE;
+    if (Transition)
+      transition(Texture, State, D3D12_RESOURCE_STATE_COPY_SOURCE);
     D3D12_TEXTURE_COPY_LOCATION Dst{R.Buffer,
                                     D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
     Dst.PlacedFootprint = R.Footprint;
@@ -1552,7 +1975,8 @@ public:
                                     D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
     Src.SubresourceIndex = Sub;
     List->CopyTextureRegion(&Dst, 0, 0, 0, &Src, nullptr);
-    transition(Texture, D3D12_RESOURCE_STATE_COPY_SOURCE, State);
+    if (Transition)
+      transition(Texture, D3D12_RESOURCE_STATE_COPY_SOURCE, State);
     R.Output = Outputs.size();
     Outputs.push_back({Name, {}});
     Reads.push_back(R);
@@ -1639,7 +2063,7 @@ private:
   std::vector<Output> &Outputs;
   ComPtr<ID3D12CommandAllocator> Allocator;
   ComPtr<ID3D12GraphicsCommandList> List;
-  ComPtr<ID3D12DescriptorHeap> RTVs, DSVs, SRVs;
+  ComPtr<ID3D12DescriptorHeap> RTVs, DSVs, SRVs, Samplers;
   std::vector<ComPtr<ID3D12Resource>> Keep;
   std::vector<Read> Reads;
 };
@@ -2924,6 +3348,487 @@ HRESULT stencilCoarse(Context &Ctx, std::vector<Output> &Outputs) {
   return Result;
 }
 
+//===----------------------------------------------------------------------===//
+// W6 scenes, built from GraphicsCorpusW6.hlsl with the W6 root.
+//===----------------------------------------------------------------------===//
+
+enum : UINT { AlbedoSlot, IdsSlot, ShadowSlot, MipsSlot };
+enum : UINT { FilteredSlot = W6SRVs, VisibilitySlot, CountsSlot, SamplesSlot };
+
+void draw(Frame &F, ID3D12PipelineState *Pipeline,
+          const D3D12_VERTEX_BUFFER_VIEW &VB, UINT Vertices) {
+  F->SetPipelineState(Pipeline);
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &VB);
+  F->DrawInstanced(Vertices, 1, 0, 0);
+}
+
+void uavAt(Frame &F, Context &Ctx, UINT Slot, ID3D12Resource *Resource,
+           const D3D12_UNORDERED_ACCESS_VIEW_DESC &View) {
+  Ctx.Device->CreateUnorderedAccessView(Resource, nullptr, &View, F.view(Slot));
+}
+
+D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc(DXGI_FORMAT Format,
+                                         D3D12_UAV_DIMENSION Dimension) {
+  D3D12_UNORDERED_ACCESS_VIEW_DESC View{};
+  View.Format = Format;
+  View.ViewDimension = Dimension;
+  return View;
+}
+
+// display-formats: the display formats stock reports for swap chains (W6
+// row A5) as off-screen targets of one draw: an SRGB view of an RGBA8
+// target, BGRA8, RGB10A2 and RGBA16F with values outside [0, 1].
+HRESULT displayFormats(Context &Ctx, std::vector<Output> &Outputs) {
+  const DXGI_FORMAT Resources[] = {
+      DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_B8G8R8A8_UNORM,
+      DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT};
+  const DXGI_FORMAT Views[] = {
+      DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_B8G8R8A8_UNORM,
+      DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT};
+  const char *Names[] = {"srgb", "bgra", "rgb10a2", "rgba16f"};
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc;
+  HRESULT Result = w4Desc(Ctx, L"FlatVS", L"DisplayPS", Desc);
+  Desc.NumRenderTargets = 4;
+  std::copy(std::begin(Views), std::end(Views), Desc.RTVFormats);
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  Frame F(Ctx, Outputs);
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  ID3D12Resource *Targets[4] = {};
+  for (UINT I = 0; I < 4 && SUCCEEDED(Result); ++I) {
+    Result = F.texture(Resources[I], Size, Size, 1,
+                       D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                       D3D12_RESOURCE_STATE_RENDER_TARGET, Targets[I]);
+    if (SUCCEEDED(Result))
+      F.targetView(I, Targets[I], Views[I], Clear);
+  }
+  const std::vector<Tri> Tris = {
+      {{{2, 2}, {62, 8}, {10, 60}}, rgba(255, 64, 16)},
+      {{{60, 4}, {58, 62}, {6, 40}}, rgba(16, 200, 120, 128)},
+      {{{20, 20}, {44, 24}, {30, 50}}, rgba(90, 30, 250, 40)},
+      {{{0, 64}, {64, 64}, {32, 34}}, rgba(240, 240, 10, 200)}};
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  if (SUCCEEDED(Result))
+    Result = triangles(F, Tris, VB);
+  if (FAILED(Result))
+    return Result;
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0);
+  F->OMSetRenderTargets(4, &RTV, TRUE, nullptr);
+  draw(F, Pipeline.Get(), VB, UINT(3 * Tris.size()));
+  for (UINT I = 0; I < 4 && SUCCEEDED(Result); ++I)
+    Result =
+        F.readTexture(Targets[I], D3D12_RESOURCE_STATE_RENDER_TARGET, Names[I]);
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// layout-deferred: a G-buffer pass into targets created in their layouts
+// (an albedo castable to SRGB and R32_UINT, and an R32_UINT id target),
+// enhanced barriers to the shader-resource layout, then a wave-size-range
+// compute filter that reads the albedo through a relaxed-cast R32_UINT view,
+// packs and unpacks bytes, synchronizes through groupshared memory and the
+// UAV with SM 6.8 barriers, and writes an RGBA8 texture through an R32_UINT
+// UAV. Every output is read back from the copy-source layout.
+HRESULT layoutDeferred(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc;
+  HRESULT Result = w4Desc(Ctx, L"FlatVS", L"GBufferPS", Desc);
+  Desc.NumRenderTargets = 2;
+  Desc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  Desc.RTVFormats[1] = DXGI_FORMAT_R32_UINT;
+  ComPtr<ID3D12PipelineState> Pipeline, Filter;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  if (SUCCEEDED(Result))
+    Result = Ctx.compute(L"FilterCS", Filter);
+  Frame F(Ctx, Outputs);
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  ID3D12Resource *Albedo = nullptr, *Ids = nullptr, *Filtered = nullptr;
+  if (SUCCEEDED(Result))
+    Result = F.layoutTexture(
+        DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+        D3D12_BARRIER_LAYOUT_RENDER_TARGET,
+        {DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R32_UINT}, Albedo);
+  if (SUCCEEDED(Result))
+    Result = F.layoutTexture(DXGI_FORMAT_R32_UINT,
+                             D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                             D3D12_BARRIER_LAYOUT_RENDER_TARGET, {}, Ids);
+  if (SUCCEEDED(Result))
+    Result = F.layoutTexture(DXGI_FORMAT_R8G8B8A8_UNORM,
+                             D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                             D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
+                             {DXGI_FORMAT_R32_UINT}, Filtered);
+  const std::vector<Tri> Tris = {
+      {{{0, 0}, {64, 0}, {0, 64}}, rgba(200, 40, 90), {0.705f, 0.705f, 0.705f}},
+      {{{64, 4}, {60, 64}, {8, 52}},
+       rgba(30, 220, 150),
+       {0.915f, 0.915f, 0.915f}},
+      {{{16, 10}, {50, 30}, {22, 58}},
+       rgba(250, 250, 20),
+       {0.625f, 0.625f, 0.625f}}};
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  if (SUCCEEDED(Result))
+    Result = triangles(F, Tris, VB);
+  if (FAILED(Result))
+    return Result;
+  const float Seven[4] = {7, 0, 0, 0};
+  F.targetView(0, Albedo, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, Clear);
+  F.targetView(1, Ids, DXGI_FORMAT_UNKNOWN, Seven);
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0);
+  F->OMSetRenderTargets(2, &RTV, TRUE, nullptr);
+  draw(F, Pipeline.Get(), VB, UINT(3 * Tris.size()));
+  for (ID3D12Resource *Target : {Albedo, Ids})
+    F.barrier(Target, D3D12_BARRIER_SYNC_RENDER_TARGET,
+              D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+              D3D12_BARRIER_ACCESS_RENDER_TARGET,
+              D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+              D3D12_BARRIER_LAYOUT_RENDER_TARGET,
+              D3D12_BARRIER_LAYOUT_SHADER_RESOURCE);
+  F.srv(AlbedoSlot, Albedo, DXGI_FORMAT_R32_UINT);
+  F.srv(IdsSlot, Ids, DXGI_FORMAT_R32_UINT);
+  uavAt(F, Ctx, FilteredSlot, Filtered,
+        uavDesc(DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_TEXTURE2D));
+  F->SetPipelineState(Filter.Get());
+  F->Dispatch(Size / 8, Size / 8, 1);
+  F.barrier(
+      Filtered, D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_SYNC_COPY,
+      D3D12_BARRIER_ACCESS_UNORDERED_ACCESS, D3D12_BARRIER_ACCESS_COPY_SOURCE,
+      D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS, D3D12_BARRIER_LAYOUT_COPY_SOURCE);
+  for (ID3D12Resource *Target : {Albedo, Ids})
+    F.barrier(
+        Target, D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_SYNC_COPY,
+        D3D12_BARRIER_ACCESS_SHADER_RESOURCE, D3D12_BARRIER_ACCESS_COPY_SOURCE,
+        D3D12_BARRIER_LAYOUT_SHADER_RESOURCE, D3D12_BARRIER_LAYOUT_COPY_SOURCE);
+  Result = F.readTexture(Albedo, D3D12_RESOURCE_STATE_COPY_SOURCE, "albedo");
+  if (SUCCEEDED(Result))
+    Result = F.readTexture(Ids, D3D12_RESOURCE_STATE_COPY_SOURCE, "ids");
+  if (SUCCEEDED(Result))
+    Result =
+        F.readTexture(Filtered, D3D12_RESOURCE_STATE_COPY_SOURCE, "filtered");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// heap-materials: each triangle's material picks a texture and a sampler
+// (wrap or mirror) from the descriptor heaps by a non-uniform index, raw
+// gathers use dynamic offsets outside [-8, 7], and quad votes mark texture
+// edges and quads with helper lanes.
+HRESULT heapMaterials(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc;
+  HRESULT Result = w4Desc(Ctx, L"FlatVS", L"MaterialPS", Desc);
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Target = nullptr;
+  if (SUCCEEDED(Result))
+    Result = colorFrame(F, Target);
+  constexpr UINT Side = 16;
+  for (UINT M = 0; M < 5 && SUCCEEDED(Result); ++M) {
+    std::vector<std::uint32_t> Texels(Side * Side);
+    for (UINT Y = 0; Y < Side; ++Y)
+      for (UINT X = 0; X < Side; ++X)
+        Texels[Y * Side + X] =
+            M == 4 ? X * 2654435761u ^ Y * 40503u
+                   : rgba(X * 16 + M * 3,
+                          (((X >> (M & 1)) ^ (Y >> (M >> 1))) & 1) ? 230 : 20,
+                          Y * 16 + M * 4);
+    DXGI_FORMAT Format =
+        M == 4 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R8G8B8A8_UNORM;
+    ID3D12Resource *Texture = nullptr;
+    Result = F.texture(Format, Side, Side, 1, D3D12_RESOURCE_FLAG_NONE,
+                       D3D12_RESOURCE_STATE_COPY_DEST, Texture);
+    if (SUCCEEDED(Result))
+      Result = F.fill(Texture, Texels.data(), 4,
+                      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    if (SUCCEEDED(Result))
+      F.srv(W6Indexed + M, Texture, Format);
+  }
+  const std::vector<Tri> Tris = {
+      {{{0, 0}, {64, 0}, {0, 64}}, rgba(255, 0, 0, 0)},
+      {{{64, 0}, {64, 64}, {0, 64}}, rgba(0, 0, 255, 1)},
+      {{{10, 30}, {40, 6}, {58, 44}}, rgba(0, 255, 0, 2)},
+      {{{4, 62}, {28, 20}, {36, 63}}, rgba(255, 255, 0, 3)}};
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  if (SUCCEEDED(Result))
+    Result = triangles(F, Tris, VB);
+  if (FAILED(Result))
+    return Result;
+  draw(F, Pipeline.Get(), VB, UINT(3 * Tris.size()));
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// visibility-atomics: overlapping flat-depth triangles build a 64-bit
+// visibility buffer in a typed R32G32_UINT UAV with InterlockedMin, count
+// their pixels with 64-bit raw atomics, and record themselves with a float
+// bitwise compare-store.
+HRESULT visibilityAtomics(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc;
+  HRESULT Result = w4Desc(Ctx, L"FlatVS", L"VisibilityPS", Desc);
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Target = nullptr, *Visibility = nullptr, *Counts = nullptr;
+  if (SUCCEEDED(Result))
+    Result = colorFrame(F, Target);
+  if (SUCCEEDED(Result))
+    Result = F.texture(DXGI_FORMAT_R32G32_UINT, Size, Size, 1,
+                       D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                       D3D12_RESOURCE_STATE_COPY_DEST, Visibility);
+  std::vector<std::uint64_t> Far(Size * Size, ~std::uint64_t(0));
+  if (SUCCEEDED(Result))
+    Result = F.fill(Visibility, Far.data(), 8,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  constexpr UINT CountBytes = 320;
+  if (SUCCEEDED(Result))
+    Result = F.buffer(CountBytes, D3D12_HEAP_TYPE_DEFAULT,
+                      D3D12_RESOURCE_STATE_UNORDERED_ACCESS, Counts,
+                      D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+  const std::vector<Tri> Tris = {
+      {{{0, 0}, {60, 4}, {6, 58}}, rgba(220, 30, 30, 0), {0.6f, 0.6f, 0.6f}},
+      {{{64, 0}, {62, 62}, {4, 30}}, rgba(30, 220, 30, 1), {0.3f, 0.3f, 0.3f}},
+      {{{2, 64}, {40, 10}, {64, 56}},
+       rgba(30, 30, 220, 2),
+       {0.45f, 0.45f, 0.45f}},
+      {{{20, 20}, {44, 22}, {30, 46}},
+       rgba(200, 200, 40, 3),
+       {0.8f, 0.8f, 0.8f}},
+      {{{8, 40}, {24, 34}, {14, 62}},
+       rgba(40, 200, 200, 4),
+       {0.2f, 0.2f, 0.2f}}};
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  if (SUCCEEDED(Result))
+    Result = triangles(F, Tris, VB);
+  if (FAILED(Result))
+    return Result;
+  uavAt(F, Ctx, VisibilitySlot, Visibility,
+        uavDesc(DXGI_FORMAT_R32G32_UINT, D3D12_UAV_DIMENSION_TEXTURE2D));
+  D3D12_UNORDERED_ACCESS_VIEW_DESC Raw =
+      uavDesc(DXGI_FORMAT_R32_TYPELESS, D3D12_UAV_DIMENSION_BUFFER);
+  Raw.Buffer.NumElements = CountBytes / 4;
+  Raw.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+  uavAt(F, Ctx, CountsSlot, Counts, Raw);
+  draw(F, Pipeline.Get(), VB, UINT(3 * Tris.size()));
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.readTexture(Visibility, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                           "visibility");
+  if (SUCCEEDED(Result))
+    Result = F.readBuffer(Counts, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                          CountBytes, "counts");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// msaa-uav: angled triangles into a 4x target that is also a UAV; a compute
+// pass rewrites every sample through RWTexture2DMS before the resolve.
+HRESULT msaaUav(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc;
+  HRESULT Result = w4Desc(Ctx, L"FlatVS", L"FlatPS", Desc);
+  Desc.SampleDesc.Count = 4;
+  Desc.RasterizerState.MultisampleEnable = TRUE;
+  ComPtr<ID3D12PipelineState> Pipeline, Tint;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline);
+  if (SUCCEEDED(Result))
+    Result = Ctx.compute(L"SampleTintCS", Tint);
+  Frame F(Ctx, Outputs);
+  if (SUCCEEDED(Result))
+    Result = F.begin();
+  ID3D12Resource *Target = nullptr, *Resolved = nullptr;
+  if (SUCCEEDED(Result))
+    Result = F.texture(DXGI_FORMAT_R8G8B8A8_UNORM, Size, Size, 4,
+                       D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET |
+                           D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                       D3D12_RESOURCE_STATE_RENDER_TARGET, Target);
+  if (SUCCEEDED(Result))
+    Result = F.texture(DXGI_FORMAT_R8G8B8A8_UNORM, Size, Size, 1,
+                       D3D12_RESOURCE_FLAG_NONE,
+                       D3D12_RESOURCE_STATE_RESOLVE_DEST, Resolved);
+  const std::vector<Tri> Tris = {
+      {{{2, 3}, {61, 13}, {9, 59}}, rgba(255, 60, 0)},
+      {{{32, 1}, {63, 50}, {20, 62}}, rgba(0, 200, 90)},
+      {{{63, 33}, {1, 29}, {1, 37}}, rgba(40, 80, 255)},
+      {{{12, 12}, {20, 13}, {14, 21}}, rgba(255, 255, 255)}};
+  D3D12_VERTEX_BUFFER_VIEW VB;
+  if (SUCCEEDED(Result))
+    Result = triangles(F, Tris, VB);
+  if (FAILED(Result))
+    return Result;
+  F.targetView(0, Target, DXGI_FORMAT_UNKNOWN, Black);
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0);
+  F->OMSetRenderTargets(1, &RTV, FALSE, nullptr);
+  draw(F, Pipeline.Get(), VB, UINT(3 * Tris.size()));
+  F.transition(Target, D3D12_RESOURCE_STATE_RENDER_TARGET,
+               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  uavAt(F, Ctx, SamplesSlot, Target,
+        uavDesc(DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_UAV_DIMENSION_TEXTURE2DMS));
+  F->SetPipelineState(Tint.Get());
+  F->Dispatch(Size / 8, Size / 8, 1);
+  F.transition(Target, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+               D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+  F->ResolveSubresource(Resolved, 0, Target, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+  Result =
+      F.readTexture(Resolved, D3D12_RESOURCE_STATE_RESOLVE_DEST, "resolved");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// shadow-start: occluders render a shadow map created in the depth-write
+// layout; an enhanced barrier moves it to the shader-resource layout, where
+// indexed instanced receiver quads, placed by SV_StartVertexLocation and
+// SV_StartInstanceLocation, compare against it with SampleCmpBias,
+// SampleCmpLevel at a dynamic offset and SampleCmpGrad.
+HRESULT shadowStart(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Occluder, Receiver;
+  HRESULT Result = w4Desc(Ctx, L"FlatVS", nullptr, Occluder);
+  Occluder.NumRenderTargets = 0;
+  Occluder.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+  Occluder.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+  Occluder.DepthStencilState.DepthEnable = TRUE;
+  if (SUCCEEDED(Result))
+    Result = w4Desc(Ctx, L"ReceiverVS", L"ReceiverPS", Receiver);
+  ComPtr<ID3D12PipelineState> OccluderPipeline, ReceiverPipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Occluder, OccluderPipeline);
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Receiver, ReceiverPipeline);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Target = nullptr, *Shadow = nullptr;
+  if (SUCCEEDED(Result))
+    Result = colorFrame(F, Target);
+  D3D12_CLEAR_VALUE Far{DXGI_FORMAT_D32_FLOAT};
+  Far.DepthStencil.Depth = 1.0f;
+  if (SUCCEEDED(Result))
+    Result = F.layoutTexture(
+        DXGI_FORMAT_R32_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+        D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE, {}, Shadow, &Far);
+  const std::vector<Tri> Occluders = {
+      {{{0, 0}, {48, 0}, {0, 40}}, rgba(0, 0, 0), {0.4f, 0.4f, 0.4f}},
+      {{{64, 10}, {64, 64}, {14, 64}}, rgba(0, 0, 0), {0.6f, 0.6f, 0.6f}},
+      {{{20, 24}, {44, 30}, {26, 48}}, rgba(0, 0, 0), {0.8f, 0.8f, 0.8f}}};
+  D3D12_VERTEX_BUFFER_VIEW OccluderVB, ReceiverVB;
+  D3D12_INDEX_BUFFER_VIEW IB;
+  if (SUCCEEDED(Result))
+    Result = triangles(F, Occluders, OccluderVB);
+  // Four receiver quads of 16x16 pixels, each with its own color and
+  // reference depth, selected by the base vertex.
+  std::vector<ColorVertex> Quads;
+  const float Refs[] = {0.3f, 0.5f, 0.7f, 0.9f};
+  for (UINT Q = 0; Q < 4; ++Q)
+    for (UINT V = 0; V < 4; ++V)
+      Quads.push_back({float(V & 1) * 16, float(V >> 1) * 16, Refs[Q],
+                       rgba(255 - Q * 60, 40 + Q * 50, 100)});
+  if (SUCCEEDED(Result))
+    Result = vertices(F, Quads, ReceiverVB);
+  if (SUCCEEDED(Result))
+    Result = indices(F, {0, 1, 2, 1, 3, 2}, IB);
+  if (FAILED(Result))
+    return Result;
+  D3D12_DEPTH_STENCIL_VIEW_DESC DSV{DXGI_FORMAT_D32_FLOAT,
+                                    D3D12_DSV_DIMENSION_TEXTURE2D};
+  Ctx.Device->CreateDepthStencilView(Shadow, &DSV, F.dsv());
+  D3D12_CPU_DESCRIPTOR_HANDLE DSVHandle = F.dsv();
+  F->ClearDepthStencilView(DSVHandle, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0,
+                           nullptr);
+  F->OMSetRenderTargets(0, nullptr, FALSE, &DSVHandle);
+  draw(F, OccluderPipeline.Get(), OccluderVB, UINT(3 * Occluders.size()));
+  F.barrier(Shadow, D3D12_BARRIER_SYNC_DEPTH_STENCIL,
+            D3D12_BARRIER_SYNC_PIXEL_SHADING,
+            D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE,
+            D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+            D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE,
+            D3D12_BARRIER_LAYOUT_SHADER_RESOURCE);
+  F.srv(ShadowSlot, Shadow, DXGI_FORMAT_R32_FLOAT);
+  D3D12_CPU_DESCRIPTOR_HANDLE RTV = F.rtv(0);
+  F->OMSetRenderTargets(1, &RTV, FALSE, nullptr);
+  F.constants(11, std::uint32_t(-13));
+  F->SetPipelineState(ReceiverPipeline.Get());
+  F->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  F->IASetVertexBuffers(0, 1, &ReceiverVB);
+  F->IASetIndexBuffer(&IB);
+  F->DrawIndexedInstanced(6, 2, 0, 0, 0);
+  F->DrawIndexedInstanced(6, 2, 0, 4, 2);
+  F->DrawIndexedInstanced(6, 3, 0, 8, 1);
+  F->DrawIndexedInstanced(6, 1, 0, 12, 0);
+  F.barrier(
+      Shadow, D3D12_BARRIER_SYNC_PIXEL_SHADING, D3D12_BARRIER_SYNC_COPY,
+      D3D12_BARRIER_ACCESS_SHADER_RESOURCE, D3D12_BARRIER_ACCESS_COPY_SOURCE,
+      D3D12_BARRIER_LAYOUT_SHADER_RESOURCE, D3D12_BARRIER_LAYOUT_COPY_SOURCE);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.readTexture(Shadow, D3D12_RESOURCE_STATE_COPY_SOURCE, "shadow");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
+
+// mesh-derivatives: an amplification group and a mesh group of 4x4 threads
+// take fine and coarse derivatives, implicit-LOD samples and
+// CalculateLevelOfDetail of a mipped texture at one, two and four texels per
+// thread, and draw a cell colored by them per mesh thread.
+HRESULT meshDerivatives(Context &Ctx, std::vector<Output> &Outputs) {
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc = Ctx.baseDesc();
+  D3D12_SHADER_BYTECODE AS{}, MS{};
+  HRESULT Result = Ctx.shader(L"DerivAS", AS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"DerivMS", MS);
+  if (SUCCEEDED(Result))
+    Result = Ctx.shader(L"FlatPS", Desc.PS);
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (SUCCEEDED(Result))
+    Result = Ctx.pipeline(Desc, Pipeline, &AS, &MS);
+  Frame F(Ctx, Outputs);
+  ID3D12Resource *Target = nullptr, *Mips = nullptr;
+  ComPtr<ID3D12GraphicsCommandList6> List6;
+  if (SUCCEEDED(Result))
+    Result = colorFrame(F, Target);
+  if (SUCCEEDED(Result))
+    Result = F.as(List6);
+  constexpr UINT16 Levels = 5;
+  if (SUCCEEDED(Result))
+    Result = F.texture(DXGI_FORMAT_R8G8B8A8_UNORM, 16, 16, 1,
+                       D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST,
+                       Mips, 1, Levels);
+  for (UINT M = 0; M < Levels && SUCCEEDED(Result); ++M) {
+    UINT Side = 16 >> M;
+    std::vector<std::uint32_t> Texels(Side * Side);
+    for (UINT Y = 0; Y < Side; ++Y)
+      for (UINT X = 0; X < Side; ++X)
+        Texels[Y * Side + X] =
+            rgba(M * 50 + X * 3, (X + Y) * 7 + M * 20, M * 60 + Y);
+    Result =
+        F.fill(Mips, Texels.data(), 4,
+               M + 1 < Levels ? D3D12_RESOURCE_STATE_COPY_DEST
+                              : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+               M);
+  }
+  if (FAILED(Result))
+    return Result;
+  D3D12_SHADER_RESOURCE_VIEW_DESC View{};
+  View.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  View.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+  View.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  View.Texture2D.MipLevels = Levels;
+  Ctx.Device->CreateShaderResourceView(Mips, &View, F.view(MipsSlot));
+  F->SetPipelineState(Pipeline.Get());
+  List6->DispatchMesh(1, 1, 1);
+  Result = F.readTexture(Target, D3D12_RESOURCE_STATE_RENDER_TARGET, "color");
+  if (SUCCEEDED(Result))
+    Result = F.submit();
+  return Result;
+}
 std::uint64_t fnv1a(const std::vector<std::uint8_t> &Bytes) {
   std::uint64_t Hash = 0xcbf29ce484222325ull;
   for (std::uint8_t B : Bytes)
@@ -3006,6 +3911,34 @@ const Golden W4Goldens[] = {
     {"view-instancing", "view1", 0xbfea47f455174993ull},
 };
 
+// The W6 scenes (corpus-w6), each combining W6 features with earlier ones.
+const Scene W6Scenes[] = {{"display-formats", displayFormats, 8},
+                          {"layout-deferred", layoutDeferred, 4},
+                          {"heap-materials", heapMaterials, 64},
+                          {"visibility-atomics", visibilityAtomics, 6},
+                          {"msaa-uav", msaaUav, 16},
+                          {"shadow-start", shadowStart, 4},
+                          {"mesh-derivatives", meshDerivatives, 8}};
+
+// Hashes captured from stock WARP with --reference-graphics-corpus.
+const Golden W6Goldens[] = {
+    {"display-formats", "srgb", 0xe655639613b285ffull},
+    {"display-formats", "bgra", 0x221087b701b0ce20ull},
+    {"display-formats", "rgb10a2", 0x2de18cd478b0f788ull},
+    {"display-formats", "rgba16f", 0x138b8484fa42d1edull},
+    {"layout-deferred", "albedo", 0xadd10c1c1dfe3aceull},
+    {"layout-deferred", "ids", 0xfead64f53a9858cfull},
+    {"layout-deferred", "filtered", 0xc33e40d4a240d8b5ull},
+    {"heap-materials", "color", 0xf7d00a00c120bc4eull},
+    {"visibility-atomics", "color", 0x0b9569ca35a56489ull},
+    {"visibility-atomics", "visibility", 0x8cde48fa0a8acbcfull},
+    {"visibility-atomics", "counts", 0x3bedc27e9398a305ull},
+    {"msaa-uav", "resolved", 0x0d32c61a87bf1595ull},
+    {"shadow-start", "color", 0x0bdccdf770b8609full},
+    {"shadow-start", "shadow", 0x898eae0af66d9f58ull},
+    {"mesh-derivatives", "color", 0x888ff360d3466a0dull},
+};
+
 size_t distinctWords(const std::vector<std::uint8_t> &Bytes) {
   std::set<std::uint32_t> Words;
   for (size_t I = 0; I + 4 <= Bytes.size(); I += 4) {
@@ -3045,8 +3978,12 @@ HRESULT exerciseCorpus(Context &Ctx) {
   HRESULT Result = Ctx.init();
   if (FAILED(Result))
     return Result;
-  auto [SceneBegin, SceneEnd] = Ctx.W4 ? range(W4Scenes) : range(Scenes);
-  auto [GoldenBegin, GoldenEnd] = Ctx.W4 ? range(W4Goldens) : range(Goldens);
+  auto [SceneBegin, SceneEnd] = Ctx.W6   ? range(W6Scenes)
+                                : Ctx.W4 ? range(W4Scenes)
+                                         : range(Scenes);
+  auto [GoldenBegin, GoldenEnd] = Ctx.W6   ? range(W6Goldens)
+                                  : Ctx.W4 ? range(W4Goldens)
+                                           : range(Goldens);
   UINT Passed = 0, Compared = 0;
   for (const Scene &S : std::vector<Scene>(SceneBegin, SceneEnd)) {
     std::vector<Output> Outputs;
@@ -3066,7 +4003,8 @@ HRESULT exerciseCorpus(Context &Ctx) {
       for (const Golden *G = GoldenBegin; G != GoldenEnd; ++G)
         if (std::strcmp(G->Scene, S.Name) == 0 && Out.Name == G->Output)
           Want = G;
-      bool Image = Out.Name != "stream" && Out.Name != "filled";
+      bool Image =
+          Out.Name != "stream" && Out.Name != "filled" && Out.Name != "counts";
       size_t Distinct = distinctWords(Out.Bytes);
       if (Image && Distinct < S.MinDistinct) {
         std::fprintf(stderr,
@@ -3108,6 +4046,7 @@ bool isGraphicsCorpusMode(const wchar_t *Mode) {
   return std::wcscmp(Mode, L"caps") == 0 ||
          std::wcscmp(Mode, L"ddi-caps") == 0 ||
          std::wcscmp(Mode, L"gap-report") == 0 ||
+         std::wcscmp(Mode, L"gap-report-w6") == 0 ||
          std::wcscmp(Mode, L"corpus") == 0;
 }
 
@@ -3119,11 +4058,14 @@ HRESULT exerciseGraphicsCorpus(ID3D12Device *Device, ID3D12CommandQueue *Queue,
     return exerciseDDICaps(Device);
   if (std::wcscmp(Mode, L"gap-report") == 0)
     return exerciseGapReport(Device, Prefix);
+  if (std::wcscmp(Mode, L"gap-report-w6") == 0)
+    return exerciseW6GapReport(Device, Prefix);
   Context Ctx;
   Ctx.Device = Device;
   Ctx.Queue = Queue;
   Ctx.Prefix = Prefix;
   std::wstring_view Name(Prefix);
   Ctx.W4 = Name.size() >= 9 && Name.substr(Name.size() - 9) == L"corpus-w4";
+  Ctx.W6 = Name.size() >= 9 && Name.substr(Name.size() - 9) == L"corpus-w6";
   return exerciseCorpus(Ctx);
 }

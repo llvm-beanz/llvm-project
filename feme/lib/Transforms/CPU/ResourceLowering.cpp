@@ -1797,6 +1797,10 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
     if (!Img || !Sampler || !isZeroOffset(CI->getArgOperand(3)) ||
         !CI->getType()->getScalarType()->isFloatTy())
       continue;
+    // Erased below once unused: a dead handle with a non-uniform heap index
+    // would otherwise reach `feme-cpu-simdize` as a divergent call.
+    SampleHandles.insert(Img->HandleFromHeap);
+    SampleHandles.insert(*Sampler);
 
     Value *Coord = CI->getArgOperand(2);
     Value *Lod = ConstantFP::get(Builder.getFloatTy(), 0.0);

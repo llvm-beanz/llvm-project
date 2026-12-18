@@ -5722,6 +5722,18 @@ Deferred:
   matrix.
 - Evaluate D3D11-on-12 coverage before considering a native D3D11 DDI.
 
+Result: W6 is complete except work graphs (E6), which follow W5 (W6-D2).
+FeMe matches stock WARP for enhanced barriers, DXGI presentation and
+shader models 6.6 to 6.8 without DXR. `feme/docs/WARPW6GapReport.json`
+records each W6 capability and row, and an off-screen W6 corpus matches
+stock exactly
+([W6 caps, corpus, gap report and close](WARPRoadmap.md#w6-caps-corpus-gap-report-and-close)).
+Every remaining caps deviation names its owner:
+- After W5: `WorkGraphsTier` (E6).
+- W5: `RaytracingTier` and the DXR operations.
+- W7: feature level 12_x reporting, the three OPTIONS13 fields and the
+  0102 descriptor heap sizes (W6-D3).
+
 ### W7: Conformance readiness
 
 The Direct3D counterpart of the Vulkan ICD's V9, and the milestone that
