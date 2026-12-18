@@ -242,9 +242,11 @@ struct TraceState : HostBase {
   }
 
   // The group and local data of record \p Index in \p Region, or nullptr
-  // (and an error unless the record names no shader).
+  // (and an error unless the record names no shader). A general group must
+  // be of kind \p Expected unless either is `Any`.
   const RayShaderGroup *lookup(const ShaderTableRegion &Region, uint64_t Index,
-                               const char *Kind, const void *&Data) {
+                               const char *Kind, const void *&Data,
+                               RayGeneralKind Expected = RayGeneralKind::Any) {
     uint64_t Offset = Index * Region.Stride;
     if (!Region.Base || (Region.Stride && Offset / Region.Stride != Index) ||
         Offset > Region.Size || Region.Size - Offset < Trace.RecordDataOffset) {
@@ -261,8 +263,15 @@ struct TraceState : HostBase {
            " names unknown shader group " + Twine(*Group));
       return nullptr;
     }
+    const RayShaderGroup &G = Pipeline.Groups[*Group];
+    if (Expected != RayGeneralKind::Any &&
+        G.GeneralKind != RayGeneralKind::Any && G.GeneralKind != Expected) {
+      fail(Twine(Kind) + " shader record " + Twine(Index) +
+           " names a shader group of another kind");
+      return nullptr;
+    }
     Data = Record + Trace.RecordDataOffset;
-    return &Pipeline.Groups[*Group];
+    return &G;
   }
 
   bool checkStack(const Frame &F) {
@@ -483,8 +492,8 @@ void traceRayThunk(const FemeRayContext *, FemeRayStageArgs *Caller,
     G->ClosestHit(&Args);
     return;
   }
-  const RayShaderGroup *G =
-      S.lookup(S.Trace.Miss, MissIndex & 0xFFFF, "miss", Data);
+  const RayShaderGroup *G = S.lookup(S.Trace.Miss, MissIndex & 0xFFFF, "miss",
+                                     Data, RayGeneralKind::Miss);
   if (!G || !G->General)
     return;
   S.initArgs(Args, Next, Data, Payload, nullptr, G->GeneralResources);
@@ -518,8 +527,8 @@ void callShaderThunk(const FemeRayContext *, FemeRayStageArgs *Caller,
   if (!S.checkStack(F))
     return;
   const void *Record = nullptr;
-  const RayShaderGroup *G =
-      S.lookup(S.Trace.Callable, Index, "callable", Record);
+  const RayShaderGroup *G = S.lookup(S.Trace.Callable, Index, "callable",
+                                     Record, RayGeneralKind::Callable);
   if (!G || !G->General) {
     if (G)
       S.fail("callable shader record " + Twine(Index) +
@@ -564,7 +573,8 @@ Error feme::raytracing::dispatchRays(const RayPipeline &Pipeline,
 
   const void *RayGenRecord = nullptr;
   const RayShaderGroup *RayGen =
-      S.lookup(Trace.RayGen, 0, "ray generation", RayGenRecord);
+      S.lookup(Trace.RayGen, 0, "ray generation", RayGenRecord,
+               RayGeneralKind::RayGeneration);
   if (S.HadError)
     return createStringError(inconvertibleErrorCode(), S.FirstError);
   // A null ray generation record launches nothing, as on stock WARP.

@@ -70,10 +70,17 @@ private:
   FemeRayContext Ctx;
 };
 
+/// The stage a group's `General` entry point was compiled as.
+enum class RayGeneralKind : uint8_t { Any, RayGeneration, Miss, Callable };
+
 /// One pipeline shader group: `General` is the ray generation, miss or
 /// callable entry point; a hit group uses the other three (each optional).
 /// Each entry point may name its own bindings (a frontend whose stages each
 /// have their own binding layout); null uses `PreparedTrace::Resources`.
+/// A frontend that sets `GeneralKind` gets a record naming the group from
+/// the wrong table (say a miss shader as ray generation, which would run
+/// with no payload) reported as an error instead of run; `Any` (the
+/// default) skips the check.
 struct RayShaderGroup {
   RayStageEntryFn General = nullptr;
   RayStageEntryFn ClosestHit = nullptr;
@@ -83,6 +90,7 @@ struct RayShaderGroup {
   const FemeShaderResources *ClosestHitResources = nullptr;
   const FemeShaderResources *AnyHitResources = nullptr;
   const FemeShaderResources *IntersectionResources = nullptr;
+  RayGeneralKind GeneralKind = RayGeneralKind::Any;
 };
 
 struct RayPipelineLimits {

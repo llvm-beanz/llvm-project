@@ -825,6 +825,32 @@ TEST_F(RayPipelineTest, OutOfRangeRecordsAreErrors) {
   EXPECT_EQ(launch(1)[0], 100u);
 }
 
+TEST_F(RayPipelineTest, RecordsNamingAnotherKindOfGroupAreErrors) {
+  Pipeline.Groups[0].GeneralKind = RayGeneralKind::RayGeneration;
+  Pipeline.Groups[1].GeneralKind = RayGeneralKind::Miss;
+  Pipeline.Groups[2].GeneralKind = RayGeneralKind::Miss;
+  Pipeline.Groups[3].GeneralKind = RayGeneralKind::Callable;
+  // Miss 0 is the callable group: launches that miss report an error, and
+  // the callable stage never runs with a payload as its callable data.
+  MissTable.Bytes.clear();
+  MissTable.add(3, 0);
+  MissTable.add(2, 5);
+  Trace.Miss = MissTable.region();
+  EXPECT_THAT_ERROR(dispatchRays(Pipeline, Trace),
+                    FailedWithMessage(testing::HasSubstr("another kind")));
+  EXPECT_EQ(launch(5)[0], 0u);
+  EXPECT_EQ(launch(0)[6], 227u) << "miss 1 still ran";
+
+  // A miss group as ray generation runs nothing at all.
+  std::fill(Output.begin(), Output.end(), 0);
+  RayGenTable.Bytes.clear();
+  RayGenTable.add(1, 0);
+  Trace.RayGen = RayGenTable.region();
+  EXPECT_THAT_ERROR(dispatchRays(Pipeline, Trace),
+                    FailedWithMessage(testing::HasSubstr("another kind")));
+  EXPECT_THAT(Output, testing::Each(0u));
+}
+
 TEST_F(RayPipelineTest, StackBudgetRefusesNestedCalls) {
   Pipeline.Limits.StackBudget = 1;
   EXPECT_THAT_ERROR(dispatchRays(Pipeline, Trace),

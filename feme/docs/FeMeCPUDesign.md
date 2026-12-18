@@ -5077,7 +5077,11 @@ no ray-tracing types or instructions:
   - recursion depth exceeded;
   - stack budget exhausted;
   - a shader record outside its region;
-  - an unknown group.
+  - an unknown group;
+  - a ray generation, miss or callable record naming a group whose
+    `RayShaderGroup::GeneralKind` is another kind (say a miss shader as ray
+    generation, which would run with no payload). `Any`, the default, skips
+    this check; the Vulkan frontend sets the kind of every general group.
 
 A `TraceRay` selects records this way:
 
