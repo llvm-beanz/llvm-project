@@ -9,6 +9,7 @@
 #include "feme/Transforms/DXIL/OpRaising.h"
 
 #include "ResourceMetadata.h"
+#include "feme/Target/CPU/RuntimeABI.h"
 
 #include "llvm/ADT/FloatingPointMode.h"
 #include "llvm/ADT/STLExtras.h"
@@ -956,6 +957,22 @@ bool isPlainTextureKind(dxil::ResourceKind Kind) {
   }
 }
 
+/// The element type of a raised `RaytracingAccelerationStructure` handle: the
+/// SRV is modelled as a read-only structured buffer of one 8-byte element
+/// holding the structure's GPU address (see "Ray tracing" in
+/// feme/docs/FeMeCPUDesign.md). Root binding planning recognizes the name.
+constexpr StringLiteral AccelerationStructureTypeName =
+    "feme.dx.RTAccelerationStructure";
+
+TargetExtType *getAccelerationStructureHandleType(LLVMContext &Ctx) {
+  StructType *Element =
+      StructType::getTypeByName(Ctx, AccelerationStructureTypeName);
+  if (!Element)
+    Element = StructType::create(Ctx, {Type::getInt64Ty(Ctx)},
+                                 AccelerationStructureTypeName);
+  return TargetExtType::get(Ctx, "dx.RawBuffer", {Element}, {0, 0});
+}
+
 /// Reconstructs the `target("dx.")` handle type an `AnnotateHandle`'s
 /// `%dx.types.ResourceProperties` two-word constant (\p Word0/\p Word1)
 /// describes -- the decode `raiseResourceHandleFromBinding` and
@@ -1056,7 +1073,10 @@ TargetExtType *buildAnnotatedHandleType(LLVMContext &Ctx, uint64_t Word0,
     return TargetExtType::get(Ctx, "dx.CBuffer", {ElemTy});
   }
 
-  return nullptr; // TBuffer, RTAccelerationStructure: not (yet) reconstructed.
+  if (Kind == dxil::ResourceKind::RTAccelerationStructure && !IsUAV)
+    return getAccelerationStructureHandleType(Ctx);
+
+  return nullptr; // TBuffer: not (yet) reconstructed.
 }
 
 /// Raises a `dx.op.annotateHandle` (opcode 216) call whose handle operand is
@@ -1405,6 +1425,10 @@ TargetExtType *buildHandleType(LLVMContext &Ctx, const ResourceBinding &Binding,
     return TargetExtType::get(
         Ctx, "dx.FeedbackTexture", {},
         {Binding.FeedbackType, static_cast<unsigned>(Binding.Kind)});
+  case dxil::ResourceKind::RTAccelerationStructure:
+    if (Binding.Class != dxil::ResourceClass::SRV)
+      return nullptr;
+    return getAccelerationStructureHandleType(Ctx);
   default:
     return nullptr;
   }
@@ -3278,6 +3302,23 @@ bool raiseResidencyFeedback(Module &M, bool ResidencyStatus) {
   return Changed;
 }
 
+/// Erases the llvm.dx.resource.casthandle bridges no raised consumer uses.
+bool eraseDeadCastHandles(Module &M) {
+  bool Changed = false;
+  for (Function &F : llvm::make_early_inc_range(M.functions())) {
+    if (F.getIntrinsicID() != Intrinsic::dx_resource_casthandle)
+      continue;
+    for (User *U : llvm::make_early_inc_range(F.users()))
+      if (auto *CI = dyn_cast<CallInst>(U); CI && CI->use_empty()) {
+        CI->eraseFromParent();
+        Changed = true;
+      }
+    if (F.use_empty())
+      F.eraseFromParent();
+  }
+  return Changed;
+}
+
 /// Runs the resource-op raising phases in dependency order over \p M: handle
 /// creation first (so that the accesses below have a `target("dx.")` handle
 /// to consume), then the buffer accesses that consume those handles, then
@@ -3416,18 +3457,7 @@ bool raiseResourceOps(Module &M, bool ResidencyStatus) {
     Changed = true;
   }
 
-  for (Function &F : llvm::make_early_inc_range(M.functions())) {
-    if (F.getIntrinsicID() != Intrinsic::dx_resource_casthandle)
-      continue;
-    for (User *U : llvm::make_early_inc_range(F.users()))
-      if (auto *CI = dyn_cast<CallInst>(U); CI && CI->use_empty()) {
-        CI->eraseFromParent();
-        Changed = true;
-      }
-    if (F.use_empty())
-      F.eraseFromParent();
-  }
-
+  Changed |= eraseDeadCastHandles(M);
   return Changed;
 }
 
@@ -3619,6 +3649,323 @@ bool raiseWaveMultiCall(CallInst &CI, uint64_t Opcode) {
   return true;
 }
 
+//===----------------------------------------------------------------------===//
+// Ray tracing (see "Ray tracing" in feme/docs/FeMeCPUDesign.md for the
+// canonical `feme.ray.*` contract and the DXIL mapping table).
+//===----------------------------------------------------------------------===//
+
+using feme::cpu::RayQueryField;
+using feme::cpu::RaySystemValue;
+
+/// The i64 GPU address an acceleration-structure handle names: the raised
+/// handle's single 8-byte element (see `getAccelerationStructureHandleType`).
+Value *loadAccelerationStructureAddress(IRBuilder<> &B, Value *Handle) {
+  Value *Raised = lookThroughCastHandle(Handle);
+  auto *Ty = Raised ? dyn_cast<TargetExtType>(Raised->getType()) : nullptr;
+  if (!Ty || Ty != getAccelerationStructureHandleType(B.getContext()))
+    return nullptr;
+  Function *LoadFn = Intrinsic::getOrInsertDeclaration(
+      B.GetInsertBlock()->getModule(), Intrinsic::dx_resource_load_rawbuffer,
+      {B.getInt64Ty(), Ty});
+  Value *Loaded =
+      B.CreateCall(LoadFn, {Raised, B.getInt32(0), B.getInt32(0)}, "ray.as");
+  return B.CreateExtractValue(Loaded, 0);
+}
+
+/// The byte size of the local variable \p Ptr points at, or null when \p Ptr
+/// is not a local variable. Payload and attribute types hold only 32- and
+/// 64-bit scalars, which every FeMe data layout sizes alike.
+Constant *getPointeeSize(Value *Ptr) {
+  auto *Alloca = dyn_cast<AllocaInst>(Ptr->stripPointerCasts());
+  if (!Alloca || Alloca->isArrayAllocation())
+    return nullptr;
+  const DataLayout &DL = Alloca->getModule()->getDataLayout();
+  uint64_t Size = DL.getTypeAllocSize(Alloca->getAllocatedType());
+  if (Size > UINT32_MAX)
+    return nullptr;
+  return ConstantInt::get(Type::getInt32Ty(Ptr->getContext()), Size);
+}
+
+FunctionCallee getRayFunction(Module &M, StringRef Name, Type *Ret,
+                              ArrayRef<Type *> Params) {
+  return M.getOrInsertFunction(Name, FunctionType::get(Ret, Params, false));
+}
+
+/// How a `RayQuery_State*` getter's DXIL operands select an element.
+enum class RayGetterShape { Scalar, Vector, Matrix };
+
+struct RaisableRayQueryGetter {
+  unsigned Opcode;
+  uint32_t Field;
+  RayGetterShape Shape;
+};
+
+constexpr uint32_t candidate(RayQueryField F) {
+  return static_cast<uint32_t>(F) |
+         static_cast<uint32_t>(RayQueryField::Candidate);
+}
+constexpr uint32_t committed(RayQueryField F) {
+  return static_cast<uint32_t>(F);
+}
+
+// clang-format off
+static const RaisableRayQueryGetter RayQueryGetters[] = {
+    {184, committed(RayQueryField::CommittedStatus), RayGetterShape::Scalar},
+    {185, committed(RayQueryField::CandidateType), RayGetterShape::Scalar},
+    {186, candidate(RayQueryField::ObjectToWorld), RayGetterShape::Matrix},
+    {187, candidate(RayQueryField::WorldToObject), RayGetterShape::Matrix},
+    {188, committed(RayQueryField::ObjectToWorld), RayGetterShape::Matrix},
+    {189, committed(RayQueryField::WorldToObject), RayGetterShape::Matrix},
+    {190, candidate(RayQueryField::NonOpaque), RayGetterShape::Scalar},
+    {191, candidate(RayQueryField::FrontFace), RayGetterShape::Scalar},
+    {192, committed(RayQueryField::FrontFace), RayGetterShape::Scalar},
+    {193, candidate(RayQueryField::Barycentrics), RayGetterShape::Vector},
+    {194, committed(RayQueryField::Barycentrics), RayGetterShape::Vector},
+    {195, committed(RayQueryField::RayFlags), RayGetterShape::Scalar},
+    {196, committed(RayQueryField::WorldRayOrigin), RayGetterShape::Vector},
+    {197, committed(RayQueryField::WorldRayDirection), RayGetterShape::Vector},
+    {198, committed(RayQueryField::RayTMin), RayGetterShape::Scalar},
+    {199, candidate(RayQueryField::T), RayGetterShape::Scalar},
+    {200, committed(RayQueryField::T), RayGetterShape::Scalar},
+    {201, candidate(RayQueryField::InstanceIndex), RayGetterShape::Scalar},
+    {202, candidate(RayQueryField::InstanceId), RayGetterShape::Scalar},
+    {203, candidate(RayQueryField::GeometryIndex), RayGetterShape::Scalar},
+    {204, candidate(RayQueryField::PrimitiveIndex), RayGetterShape::Scalar},
+    {205, candidate(RayQueryField::ObjectRayOrigin), RayGetterShape::Vector},
+    {206, candidate(RayQueryField::ObjectRayDirection), RayGetterShape::Vector},
+    {207, committed(RayQueryField::InstanceIndex), RayGetterShape::Scalar},
+    {208, committed(RayQueryField::InstanceId), RayGetterShape::Scalar},
+    {209, committed(RayQueryField::GeometryIndex), RayGetterShape::Scalar},
+    {210, committed(RayQueryField::PrimitiveIndex), RayGetterShape::Scalar},
+    {211, committed(RayQueryField::ObjectRayOrigin), RayGetterShape::Vector},
+    {212, committed(RayQueryField::ObjectRayDirection), RayGetterShape::Vector},
+    {214, candidate(RayQueryField::SbtRecordOffset), RayGetterShape::Scalar},
+    {215, committed(RayQueryField::SbtRecordOffset), RayGetterShape::Scalar},
+};
+
+struct RaisableRaySystemValue {
+  unsigned Opcode;
+  RaySystemValue Value;
+  RayGetterShape Shape;
+};
+
+static const RaisableRaySystemValue RaySystemValues[] = {
+    {141, RaySystemValue::InstanceId, RayGetterShape::Scalar},
+    {142, RaySystemValue::InstanceIndex, RayGetterShape::Scalar},
+    {143, RaySystemValue::HitKind, RayGetterShape::Scalar},
+    {144, RaySystemValue::IncomingRayFlags, RayGetterShape::Scalar},
+    {145, RaySystemValue::LaunchIndex, RayGetterShape::Vector},
+    {146, RaySystemValue::LaunchSize, RayGetterShape::Vector},
+    {147, RaySystemValue::WorldRayOrigin, RayGetterShape::Vector},
+    {148, RaySystemValue::WorldRayDirection, RayGetterShape::Vector},
+    {149, RaySystemValue::ObjectRayOrigin, RayGetterShape::Vector},
+    {150, RaySystemValue::ObjectRayDirection, RayGetterShape::Vector},
+    {151, RaySystemValue::ObjectToWorld, RayGetterShape::Matrix},
+    {152, RaySystemValue::WorldToObject, RayGetterShape::Matrix},
+    {153, RaySystemValue::RayTMin, RayGetterShape::Scalar},
+    {154, RaySystemValue::RayTCurrent, RayGetterShape::Scalar},
+    {161, RaySystemValue::PrimitiveIndex, RayGetterShape::Scalar},
+    {213, RaySystemValue::GeometryIndex, RayGetterShape::Scalar},
+};
+// clang-format on
+
+/// The constant element index of a getter's DXIL operands starting at
+/// \p First: none for a scalar, a component for a vector, and (row, column)
+/// of the 3x4 form for a matrix (DXC already transposes 4x3 accesses).
+std::optional<uint32_t> getRayElementIndex(CallInst &CI, unsigned First,
+                                           RayGetterShape Shape) {
+  switch (Shape) {
+  case RayGetterShape::Scalar:
+    return CI.arg_size() == First ? std::optional<uint32_t>(0) : std::nullopt;
+  case RayGetterShape::Vector: {
+    if (CI.arg_size() != First + 1)
+      return std::nullopt;
+    std::optional<uint64_t> Component = getConstInt(CI.getArgOperand(First));
+    if (!Component || *Component > 2)
+      return std::nullopt;
+    return static_cast<uint32_t>(*Component);
+  }
+  case RayGetterShape::Matrix: {
+    if (CI.arg_size() != First + 2)
+      return std::nullopt;
+    std::optional<uint64_t> Row = getConstInt(CI.getArgOperand(First));
+    std::optional<uint64_t> Column = getConstInt(CI.getArgOperand(First + 1));
+    if (!Row || !Column || *Row > 2 || *Column > 3)
+      return std::nullopt;
+    return static_cast<uint32_t>(*Row * 4 + *Column);
+  }
+  }
+  return std::nullopt;
+}
+
+/// Replaces \p CI with a call to the `.i32`/`.f32` getter \p Base taking
+/// \p Args; DXIL's `i1` getters read the `i32` form and compare.
+void replaceWithRayGetter(CallInst &CI, StringRef Base,
+                          ArrayRef<Value *> Args) {
+  IRBuilder<> B(&CI);
+  Type *RetTy = CI.getType();
+  bool IsFloat = RetTy->isFloatTy();
+  Type *CallTy = IsFloat ? B.getFloatTy() : B.getInt32Ty();
+  SmallVector<Type *, 3> Params;
+  for (Value *V : Args)
+    Params.push_back(V->getType());
+  FunctionCallee Fn = getRayFunction(*CI.getModule(),
+                                     (Base + (IsFloat ? ".f32" : ".i32")).str(),
+                                     CallTy, Params);
+  Value *Result = B.CreateCall(Fn, Args);
+  if (RetTy->isIntegerTy(1))
+    Result = B.CreateICmpNE(Result, B.getInt32(0));
+  CI.replaceAllUsesWith(Result);
+  CI.eraseFromParent();
+}
+
+bool raiseRayQueryGetter(CallInst &CI, const RaisableRayQueryGetter &Getter) {
+  Type *RetTy = CI.getType();
+  if (CI.arg_size() < 2 || !CI.getArgOperand(1)->getType()->isIntegerTy(32) ||
+      !(RetTy->isFloatTy() || RetTy->isIntegerTy(32) || RetTy->isIntegerTy(1)))
+    return false;
+  std::optional<uint32_t> Index = getRayElementIndex(CI, 2, Getter.Shape);
+  if (!Index)
+    return false;
+  IRBuilder<> B(&CI);
+  replaceWithRayGetter(
+      CI, "feme.ray.query.get",
+      {CI.getArgOperand(1), B.getInt32(Getter.Field), B.getInt32(*Index)});
+  return true;
+}
+
+bool raiseRaySystemValue(CallInst &CI, const RaisableRaySystemValue &Value) {
+  Type *RetTy = CI.getType();
+  if (!(RetTy->isFloatTy() || RetTy->isIntegerTy(32)))
+    return false;
+  std::optional<uint32_t> Index = getRayElementIndex(CI, 1, Value.Shape);
+  if (!Index)
+    return false;
+  IRBuilder<> B(&CI);
+  replaceWithRayGetter(
+      CI, "feme.ray.sysval",
+      {B.getInt32(static_cast<uint32_t>(Value.Value)), B.getInt32(*Index)});
+  return true;
+}
+
+/// Raises the inline ray-query ops and the ray-pipeline ops and system values
+/// to the canonical `feme.ray.*` calls.
+bool raiseRayCall(CallInst &CI, uint64_t Opcode) {
+  Module &M = *CI.getModule();
+  IRBuilder<> B(&CI);
+  Type *Void = B.getVoidTy();
+  auto Replace = [&](StringRef Name, Type *Ret, ArrayRef<Value *> Args) {
+    SmallVector<Type *, 16> Params;
+    for (Value *V : Args)
+      Params.push_back(V->getType());
+    CallInst *New = B.CreateCall(getRayFunction(M, Name, Ret, Params), Args);
+    if (!Ret->isVoidTy())
+      CI.replaceAllUsesWith(New);
+    CI.eraseFromParent();
+    return true;
+  };
+  auto IsI32 = [&](unsigned I) {
+    return CI.getArgOperand(I)->getType()->isIntegerTy(32);
+  };
+
+  switch (Opcode) {
+  case 178: // AllocateRayQuery(constRayFlags)
+    if (CI.arg_size() != 2 || !IsI32(1) || !CI.getType()->isIntegerTy(32))
+      return false;
+    return Replace("feme.ray.query.allocate", B.getInt32Ty(),
+                   {CI.getArgOperand(1)});
+  case 179: { // RayQuery_TraceRayInline(q, AS, flags, mask, 8 floats)
+    if (CI.arg_size() != 13 || !IsI32(1))
+      return false;
+    Value *AS = loadAccelerationStructureAddress(B, CI.getArgOperand(2));
+    if (!AS)
+      return false;
+    SmallVector<Value *, 12> Args = {CI.getArgOperand(1), AS};
+    for (unsigned I = 3; I != 13; ++I)
+      Args.push_back(CI.getArgOperand(I));
+    return Replace("feme.ray.query.trace_inline", Void, Args);
+  }
+  case 180: // RayQuery_Proceed(q)
+    if (CI.arg_size() != 2 || !CI.getType()->isIntegerTy(1))
+      return false;
+    return Replace("feme.ray.query.proceed", B.getInt1Ty(),
+                   {CI.getArgOperand(1)});
+  case 181: // RayQuery_Abort(q)
+    if (CI.arg_size() != 2)
+      return false;
+    return Replace("feme.ray.query.abort", Void, {CI.getArgOperand(1)});
+  case 182: // RayQuery_CommitNonOpaqueTriangleHit(q)
+    if (CI.arg_size() != 2)
+      return false;
+    return Replace("feme.ray.query.commit_triangle", Void,
+                   {CI.getArgOperand(1)});
+  case 183: // RayQuery_CommitProceduralPrimitiveHit(q, t)
+    if (CI.arg_size() != 3)
+      return false;
+    return Replace("feme.ray.query.commit_procedural", Void,
+                   {CI.getArgOperand(1), CI.getArgOperand(2)});
+  case 155: // IgnoreHit
+    if (CI.arg_size() != 1)
+      return false;
+    return Replace("feme.ray.ignore_hit", Void, {});
+  case 156: // AcceptHitAndEndSearch
+    if (CI.arg_size() != 1)
+      return false;
+    return Replace("feme.ray.accept_hit_and_end_search", Void, {});
+  case 157: { // TraceRay(AS, flags, mask, sbtOffset, stride, miss,
+              //          8 floats, payload)
+    if (CI.arg_size() != 16)
+      return false;
+    Value *Payload = CI.getArgOperand(15);
+    Constant *Size = getPointeeSize(Payload);
+    Value *AS = Size ? loadAccelerationStructureAddress(B, CI.getArgOperand(1))
+                     : nullptr;
+    if (!AS)
+      return false;
+    SmallVector<Value *, 16> Args = {AS};
+    for (unsigned I = 2; I != 15; ++I)
+      Args.push_back(CI.getArgOperand(I));
+    Args.append({Payload, Size});
+    return Replace("feme.ray.trace", Void, Args);
+  }
+  case 158: { // ReportHit(t, hitKind, attributes)
+    if (CI.arg_size() != 4)
+      return false;
+    Value *Attributes = CI.getArgOperand(3);
+    Constant *Size = getPointeeSize(Attributes);
+    if (!Size)
+      return false;
+    return Replace(
+        "feme.ray.report_hit", B.getInt1Ty(),
+        {CI.getArgOperand(1), CI.getArgOperand(2), Attributes, Size});
+  }
+  case 159: { // CallShader(index, parameter)
+    if (CI.arg_size() != 3)
+      return false;
+    Value *Data = CI.getArgOperand(2);
+    Constant *Size = getPointeeSize(Data);
+    if (!Size)
+      return false;
+    return Replace("feme.ray.call_shader", Void,
+                   {CI.getArgOperand(1), Data, Size});
+  }
+  default:
+    break;
+  }
+  for (const RaisableRayQueryGetter &Getter : RayQueryGetters)
+    if (Getter.Opcode == Opcode)
+      return raiseRayQueryGetter(CI, Getter);
+  for (const RaisableRaySystemValue &Value : RaySystemValues)
+    if (Value.Opcode == Opcode)
+      return raiseRaySystemValue(CI, Value);
+  return false;
+}
+
+bool isRayOpcode(uint64_t Opcode) {
+  return (Opcode >= 141 && Opcode <= 161 && Opcode != 160) ||
+         (Opcode >= 178 && Opcode <= 215);
+}
+
 } // namespace
 
 Intrinsic::ID feme::dxil::getCBufferRowIntrinsic(const StructType &RetTy) {
@@ -3665,6 +4012,11 @@ PreservedAnalyses OpRaisingPass::run(Module &M, ModuleAnalysisManager &AM) {
       if (!OpcodeConst)
         continue;
       uint64_t Opcode = OpcodeConst->getZExtValue();
+
+      if (isRayOpcode(Opcode)) {
+        Changed |= raiseRayCall(*CI, Opcode);
+        continue;
+      }
 
       if (Opcode == 126 || Opcode == 127) {
         Changed |= raiseBitcastCall(*CI, Opcode);
@@ -3750,5 +4102,8 @@ PreservedAnalyses OpRaisingPass::run(Module &M, ModuleAnalysisManager &AM) {
     }
   }
 
+  // Ray operations consume their acceleration-structure handles after
+  // raiseResourceOps' own cleanup.
+  Changed |= eraseDeadCastHandles(M);
   return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
 }

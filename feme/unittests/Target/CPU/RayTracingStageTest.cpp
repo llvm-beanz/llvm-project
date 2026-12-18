@@ -95,8 +95,9 @@ FemeDescriptor uavOver(std::vector<uint32_t> &Out) {
 }
 
 // The triangle (-1,-1,0) (3,-1,0) (-1,3,0) covers the square [-1,1]^2 of
-// its z = 0 plane; a +z ray through (x, y) hits it front-facing with
-// barycentrics ((x + 1) / 4, (y + 1) / 4).
+// its z = 0 plane; a +z ray through (x, y) hits its back face (the vertices
+// wind counterclockwise seen from the origin) with barycentrics
+// ((x + 1) / 4, (y + 1) / 4).
 const std::vector<float> &triangle() {
   static const std::vector<float> V = {-1, -1, 0, 3, -1, 0, -1, 3, 0};
   return V;
@@ -736,7 +737,7 @@ protected:
   void checkResults() {
     // 0: opaque triangle, nested trace into miss 1 (222 + 5).
     EXPECT_EQ(launch(0),
-              ArrayRef<uint32_t>({1, bits(5.0f), 7, HitKindTriangleFrontFace,
+              ArrayRef<uint32_t>({1, bits(5.0f), 7, HitKindTriangleBackFace,
                                   bits(-5.0f), bits(0.25f), 227, 0, 1000,
                                   LaunchCount}));
     // 1: any-hit ignores the only candidate: miss 0.
@@ -744,7 +745,7 @@ protected:
                                              1, 1003, LaunchCount}));
     // 2: any-hit accepts and ends the search.
     EXPECT_EQ(launch(2),
-              ArrayRef<uint32_t>({1, bits(5.0f), 9, HitKindTriangleFrontFace,
+              ArrayRef<uint32_t>({1, bits(5.0f), 9, HitKindTriangleBackFace,
                                   bits(-5.0f), bits(0.25f), 0, 10, 1006,
                                   LaunchCount}));
     // 3: both reports commit; the nearer second one wins.

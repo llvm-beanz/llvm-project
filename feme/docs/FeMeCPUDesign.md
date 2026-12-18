@@ -4782,7 +4782,12 @@ Both APIs produce this form:
 
 - **D3D12.** An SRV of kind `RAYTRACING_ACCELERATION_STRUCTURE` or a root SRV
   yields the structure's GPU virtual address. The importer loads it from the
-  descriptor or root argument and passes it through unchanged.
+  descriptor or root argument and passes it through unchanged. Op raising
+  types the SRV handle as `target("dx.RawBuffer",
+  %feme.dx.RTAccelerationStructure, 0, 0)`, a read-only buffer of one
+  `{ i64 }` element, and loads the address with `load.rawbuffer.i64` at
+  offset 0. Root binding planning reports such a binding as `BufferKind` 3,
+  so a WARP-style frontend binds an 8-byte buffer holding the address.
 - **Vulkan.** An `ACCELERATION_STRUCTURE_KHR` descriptor yields the
   structure's device address. `OpConvertUToAccelerationStructureKHR` is the
   identity on the `i64`.

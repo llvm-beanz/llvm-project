@@ -7,6 +7,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "..\..\utils\windows-adapter-bootstrap\WarpRayTracingABI.h"
 #include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
 #include "WarpCompilerInternal.h"
 #include "WarpRootValidation.h"
@@ -608,17 +609,24 @@ std::int32_t feme::warp::compileDXILProgram(
         << "FeMe WARP DXIL compiler: program/metadata stage mismatch\n";
     return InvalidArgument;
   }
-  // Inline ray tracing and ray-tracing operations belong to later milestones.
-  // Refuse them before they reach the CPU target so that pipeline creation
-  // fails cleanly.
+  // Inline ray queries compile under the experimental ray-tracing gate.
+  // Pipeline ray-tracing operations only reach this path from non-library
+  // stages, where they are invalid; refuse them before they reach the CPU
+  // target so that pipeline creation fails cleanly.
   for (const llvm::Function &F : Module->getLLVMModule()) {
     llvm::StringRef Name = F.getName();
     if (!Name.consume_front("dx.op."))
       continue;
     constexpr llvm::StringLiteral Refused[] = {
-        "allocateRayQuery", "rayQuery_",  "traceRay",
-        "reportHit",        "callShader", "acceptHitAndEndSearch",
+        "traceRay", "reportHit", "callShader", "acceptHitAndEndSearch",
         "ignoreHit"};
+    if (!FeMeWarpExperimentalRayTracing() &&
+        (Name.starts_with("allocateRayQuery") ||
+         Name.starts_with("rayQuery_"))) {
+      llvm::errs() << "FeMe WARP DXIL compiler: unsupported operation '"
+                   << F.getName() << "'\n";
+      return Unsupported;
+    }
     if (llvm::any_of(Refused, [&](llvm::StringRef Prefix) {
           return Name.starts_with(Prefix);
         })) {

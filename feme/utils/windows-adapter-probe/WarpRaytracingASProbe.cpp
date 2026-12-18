@@ -217,6 +217,7 @@ struct Probe {
   UINT64 FenceValue = 0;
   HRESULT Result = S_OK;
   bool Owned = false;
+  std::wstring Prefix;
   std::string Case;
   std::deque<ComPtr<ID3D12Resource>> Keep;
   // Every buffer's GPU range, for the white-box resolver.
@@ -1428,8 +1429,33 @@ void exerciseViews(Probe &P) {
 using TraceRayFn = decltype(&FeMeWarpRTTraceRay);
 using BlobInfoFn = decltype(&FeMeWarpRTGetBlobInfo);
 
-struct WhiteBox {
+// Traces one ray down +z from (X, Y, -1) through a TLAS.
+struct Tracer {
   Probe &P;
+  explicit Tracer(Probe &P) : P(P) {}
+  virtual ~Tracer() = default;
+  virtual FeMeWarpRTHit trace(const AS &TLAS, float X, float Y,
+                              UINT Mask = 0xFF, UINT Flags = 0) = 0;
+
+  // Expect a hit of Status (1 triangle, 2 procedural) at T with InstanceId,
+  // or a miss for Status 0. A procedural hit's T is chosen by its committer
+  // (the bridge commits at the candidate T), so only triangle hits check T.
+  void expectHit(const char *What, const FeMeWarpRTHit &Hit, UINT Status,
+                 float T = 0, UINT InstanceId = 0, UINT Primitive = 0,
+                 int InstanceIndex = -1) {
+    bool Good = Hit.Status == Status;
+    if (Good && Status)
+      Good = (Status != 1 || std::fabs(Hit.T - T) < 1e-3f) &&
+             Hit.InstanceId == InstanceId && Hit.PrimitiveIndex == Primitive &&
+             (InstanceIndex < 0 || Hit.InstanceIndex == UINT(InstanceIndex));
+    if (!Good)
+      P.fail("%s: status %u T %g instance %u (index %u) primitive %u", What,
+             Hit.Status, Hit.T, Hit.InstanceId, Hit.InstanceIndex,
+             Hit.PrimitiveIndex);
+  }
+};
+
+struct WhiteBox final : Tracer {
   TraceRayFn Trace = nullptr;
   BlobInfoFn Info = nullptr;
   FeMeWarpRTResolver Resolver;
@@ -1458,7 +1484,7 @@ struct WhiteBox {
     return 1;
   }
 
-  explicit WhiteBox(Probe &P) : P(P) {
+  explicit WhiteBox(Probe &P) : Tracer(P) {
     HMODULE Module = GetModuleHandleW(L"feme_warp_runtime.dll");
     if (!Module)
       Module = GetModuleHandleW(L"feme_warp_compiler.dll");
@@ -1476,7 +1502,7 @@ struct WhiteBox {
   // Trace down +z from (X, Y, -1) through TLAS; FeMe GPU addresses are host
   // addresses.
   FeMeWarpRTHit trace(const AS &TLAS, float X, float Y, UINT Mask = 0xFF,
-                      UINT Flags = 0) {
+                      UINT Flags = 0) override {
     FeMeWarpRTHit Hit{};
     std::uint64_t Extent = 0;
     if (!Trace || !find(P, TLAS.VA, Extent)) {
@@ -1489,32 +1515,11 @@ struct WhiteBox {
                &Resolver, Ray, Flags, Mask, &Hit));
     return Hit;
   }
-
-  // Expect a hit of Status (1 triangle, 2 procedural) at T with InstanceId,
-  // or a miss for Status 0. A procedural hit's T is chosen by its committer
-  // (the bridge commits at the candidate T), so only triangle hits check T.
-  void expectHit(const char *What, const FeMeWarpRTHit &Hit, UINT Status,
-                 float T = 0, UINT InstanceId = 0, UINT Primitive = 0,
-                 int InstanceIndex = -1) {
-    bool Good = Hit.Status == Status;
-    if (Good && Status)
-      Good = (Status != 1 || std::fabs(Hit.T - T) < 1e-3f) &&
-             Hit.InstanceId == InstanceId && Hit.PrimitiveIndex == Primitive &&
-             (InstanceIndex < 0 || Hit.InstanceIndex == UINT(InstanceIndex));
-    if (!Good)
-      P.fail("%s: status %u T %g instance %u (index %u) primitive %u", What,
-             Hit.Status, Hit.T, Hit.InstanceId, Hit.InstanceIndex,
-             Hit.PrimitiveIndex);
-  }
 };
 
-void exerciseTraversal(Probe &P) {
-  WhiteBox W(P);
-  if (!W.Trace || !W.Info) {
-    P.Case = "white box";
-    P.fail("the owned runtime does not export the ray tracing bridge");
-    return;
-  }
+// Trace every B-row scene with W; Box, when set, also checks the built
+// bytes white-box.
+void traverseScenes(Probe &P, Tracer &W, WhiteBox *Box) {
   // Every vertex and index format, a padded stride and a transform (B2-B5).
   for (const auto &S : buildFormatScenes(P)) {
     P.Case = std::string("traverse ") + S.Name;
@@ -1524,11 +1529,14 @@ void exerciseTraversal(Probe &P) {
     W.expectHit("upper triangle", W.trace(S.TLAS, X + 0.75f, 0.75f), 1, 1, 1,
                 1);
     W.expectHit("outside", W.trace(S.TLAS, X + 1.5f, 0.5f), 0);
+    if (!Box)
+      continue;
     FeMeWarpRTBlobInfo Info{};
     std::uint64_t Extent = 0;
     WhiteBox::find(P, S.BLAS.VA, Extent);
-    P.ok("blob info", W.Info(reinterpret_cast<const std::uint8_t *>(S.BLAS.VA),
-                             Extent, &Info));
+    P.ok("blob info",
+         Box->Info(reinterpret_cast<const std::uint8_t *>(S.BLAS.VA), Extent,
+                   &Info));
     P.expect(Info.UsedSize == S.BLAS.Info.Current && Info.TriangleCount == 2,
              "the blob disagrees with its postbuild answers");
   }
@@ -1567,8 +1575,11 @@ void exerciseTraversal(Probe &P) {
   P.Case = "traverse updates";
   W.expectHit("updated in place", W.trace(Wrap(U.InPlace, 0), 0.25f, 0.25f), 1,
               3, 1, 0);
-  W.expectHit("update destination", W.trace(Wrap(U.Moved, 0), 0.25f, 0.25f), 1,
-              3, 1, 0);
+  // Stock bug: a BLAS updated into another structure traces as empty (the
+  // TLAS case works), so stock is only held to the in-place results.
+  if (P.Owned)
+    W.expectHit("update destination", W.trace(Wrap(U.Moved, 0), 0.25f, 0.25f),
+                1, 3, 1, 0);
   W.expectHit("update source", W.trace(Wrap(U.Source, 0), 0.25f, 0.25f), 1, 1,
               1, 0);
   W.expectHit("TLAS updated in place", W.trace(U.TLASInPlace, 3.25f, 0.25f), 1,
@@ -1591,11 +1602,455 @@ void exerciseTraversal(Probe &P) {
   // Retarget the second instance to the lifted quad through the pointer
   // list.
   if (Data.size() >= SerializedHeaderSize + 16) {
-    std::memcpy(Data.data() + SerializedHeaderSize, &U.Moved.VA, 8);
-    std::memcpy(Data.data() + SerializedHeaderSize + 8, &U.Moved.VA, 8);
+    std::memcpy(Data.data() + SerializedHeaderSize, &U.InPlace.VA, 8);
+    std::memcpy(Data.data() + SerializedHeaderSize + 8, &U.InPlace.VA, 8);
     AS Retargeted = deserialize(P, Data, Header);
     W.expectHit("retargeted", W.trace(Retargeted, 2.25f, 0.25f), 1, 3, 4, 0);
   }
+}
+
+void exerciseTraversal(Probe &P) {
+  WhiteBox W(P);
+  if (!W.Trace || !W.Info) {
+    P.Case = "white box";
+    P.fail("the owned runtime does not export the ray tracing bridge");
+    return;
+  }
+  traverseScenes(P, W, &W);
+}
+
+//===----------------------------------------------------------------------===//
+// rt-query-*: inline ray queries (F rows) through RayTracingQuery.hlsl.
+//===----------------------------------------------------------------------===//
+
+// RAY_FLAG and CANDIDATE/COMMITTED values from the HLSL ray tracing spec.
+enum : UINT {
+  ForceNonOpaque = 0x2,
+  AcceptFirstHit = 0x4,
+  CullBackFacing = 0x10,
+  CullFrontFacing = 0x20,
+  CullOpaque = 0x40,
+  CullNonOpaque = 0x80,
+  SkipTriangles = 0x100,
+  SkipProcedural = 0x200,
+  CandidateTriangle = 0,
+  CandidateProcedural = 1,
+};
+
+// RayTracingQuery.hlsl's record, in uints.
+enum QueryField : UINT {
+  QStatus = 0,
+  QT = 1,
+  QInstanceId = 2,
+  QInstanceIndex = 3,
+  QPrimitive = 4,
+  QGeometry = 5,
+  QBary = 6,
+  QFrontFace = 8,
+  QContribution = 9,
+  QCandidates = 10,
+  QCandType = 11,
+  QCandT = 12,
+  QCandInstanceId = 13,
+  QCandPrimitive = 14,
+  QCandGeometry = 15,
+  QCandInstanceIndex = 16,
+  QCandFrontFace = 17,
+  QCandNonOpaque = 18,
+  QCandContribution = 19,
+  QObjOrigin = 20,
+  QObjDir = 23,
+  QObjectToWorld = 26,
+  QWorldToObject = 38,
+  QCandObjOrigin = 50,
+  QCandObjDir = 53,
+  QCandObjectToWorld = 56,
+  QCandWorldToObject = 68,
+  QRayFlags = 80,
+  QWorldOrigin = 81,
+  QWorldDir = 84,
+  QTMin = 87,
+  QCandBary = 88,
+  QueryRecordWords = 96,
+};
+
+// Runs one 1x1x1 TraceCS/TraceCullCS dispatch per ray. Root signature:
+// root SRV t0, eight root constants b0, root UAV u0 and a table holding the
+// AS SRV t1.
+struct QueryTracer final : Tracer {
+  enum Binding { Root, Table, Alternate };
+  ComPtr<ID3D12RootSignature> Signature;
+  ComPtr<ID3D12PipelineState> Pipelines[2];
+  ComPtr<ID3D12DescriptorHeap> Heap;
+  ComPtr<ID3D12Resource> Output, Zero;
+  std::deque<std::vector<unsigned char>> Blobs;
+  std::vector<std::uint32_t> Record;
+  bool Ready = false;
+  Binding Bind = Root;
+  // Per-trace knobs.
+  UINT Entry = 0, Mode = 0, Count = 0;
+  float TMin = 0, TMax = 100;
+  bool NullTable = false;
+  static constexpr UINT ModeTable = 1, ModeAbort = 2, ModeSkipCommit = 4;
+
+  bool shader(const wchar_t *Name, D3D12_SHADER_BYTECODE &Out) {
+    std::wstring Path = P.Prefix + L"-" + Name + L".dxil";
+    FILE *Input = nullptr;
+    if (_wfopen_s(&Input, Path.c_str(), L"rb") || !Input) {
+      P.fail("open %ls failed", Path.c_str());
+      return false;
+    }
+    std::vector<unsigned char> Bytes;
+    unsigned char Chunk[4096];
+    size_t Read;
+    while ((Read = std::fread(Chunk, 1, sizeof(Chunk), Input)) != 0)
+      Bytes.insert(Bytes.end(), Chunk, Chunk + Read);
+    std::fclose(Input);
+    Blobs.push_back(std::move(Bytes));
+    Out = {Blobs.back().data(), Blobs.back().size()};
+    return !Blobs.back().empty();
+  }
+
+  explicit QueryTracer(Probe &P, Binding Bind = Root) : Tracer(P), Bind(Bind) {
+    P.Case = "ray query setup";
+    D3D12_DESCRIPTOR_RANGE Range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 0, 0};
+    D3D12_ROOT_PARAMETER Params[4]{};
+    Params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    Params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    Params[1].Constants.Num32BitValues = 8;
+    Params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    Params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    Params[3].DescriptorTable.NumDescriptorRanges = 1;
+    Params[3].DescriptorTable.pDescriptorRanges = &Range;
+    D3D12_ROOT_SIGNATURE_DESC Desc{4, Params};
+    ComPtr<ID3DBlob> Blob, Error;
+    if (!P.ok("D3D12SerializeRootSignature",
+              D3D12SerializeRootSignature(&Desc, D3D_ROOT_SIGNATURE_VERSION_1,
+                                          &Blob, &Error)) ||
+        !P.ok("CreateRootSignature",
+              P.Device->CreateRootSignature(0, Blob->GetBufferPointer(),
+                                            Blob->GetBufferSize(),
+                                            IID_PPV_ARGS(&Signature))))
+      return;
+    const wchar_t *Entries[] = {L"TraceCS", L"TraceCullCS"};
+    for (UINT I = 0; I < 2; ++I) {
+      D3D12_COMPUTE_PIPELINE_STATE_DESC Pipeline{Signature.Get()};
+      if (!shader(Entries[I], Pipeline.CS) ||
+          !P.ok("CreateComputePipelineState",
+                P.Device->CreateComputePipelineState(
+                    &Pipeline, IID_PPV_ARGS(&Pipelines[I]))))
+        return;
+    }
+    D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{
+        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1,
+        D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+    if (!P.ok("CreateDescriptorHeap",
+              P.Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Heap))))
+      return;
+    Output = P.buffer(D3D12_HEAP_TYPE_DEFAULT, QueryRecordWords * 4,
+                      D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                      D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    std::vector<std::uint32_t> Zeros(QueryRecordWords);
+    Zero =
+        P.buffer(D3D12_HEAP_TYPE_UPLOAD, QueryRecordWords * 4,
+                 D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    void *Mapped = nullptr;
+    if (!Output || !Zero || !P.ok("Map zeros", Zero->Map(0, nullptr, &Mapped)))
+      return;
+    std::memset(Mapped, 0, QueryRecordWords * 4);
+    Zero->Unmap(0, nullptr);
+    Ready = true;
+  }
+
+  // Trace and return the raw record.
+  const std::vector<std::uint32_t> &run(UINT64 Scene, float X, float Y,
+                                        UINT Mask, UINT Flags) {
+    Record.assign(QueryRecordWords, 0);
+    if (!Ready)
+      return Record;
+    bool UseTable = Bind == Table || (Bind == Alternate && (Count & 1));
+    bool Compute = Bind == Alternate && (Count & 2);
+    ++Count;
+    D3D12_SHADER_RESOURCE_VIEW_DESC View{};
+    View.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
+    View.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    View.RaytracingAccelerationStructure.Location = NullTable ? 0 : Scene;
+    P.Device->CreateShaderResourceView(
+        nullptr, &View, Heap->GetCPUDescriptorHandleForHeapStart());
+    UINT Bits = Mode | (UseTable ? ModeTable : 0);
+    std::uint32_t Constants[8] = {};
+    std::memcpy(&Constants[0], &X, 4);
+    std::memcpy(&Constants[1], &Y, 4);
+    Constants[2] = Mask;
+    Constants[3] = Flags;
+    Constants[4] = Bits;
+    std::memcpy(&Constants[5], &TMin, 4);
+    std::memcpy(&Constants[6], &TMax, 4);
+    P.begin(Compute);
+    auto *L = P.Current;
+    P.transition(Output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_COPY_DEST);
+    L->CopyBufferRegion(Output.Get(), 0, Zero.Get(), 0, QueryRecordWords * 4);
+    P.transition(Output.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ID3D12DescriptorHeap *Heaps[] = {Heap.Get()};
+    L->SetDescriptorHeaps(1, Heaps);
+    L->SetComputeRootSignature(Signature.Get());
+    L->SetPipelineState(Pipelines[Entry].Get());
+    L->SetComputeRootShaderResourceView(0, Scene);
+    L->SetComputeRoot32BitConstants(1, 8, Constants, 0);
+    L->SetComputeRootUnorderedAccessView(2, Output->GetGPUVirtualAddress());
+    L->SetComputeRootDescriptorTable(
+        3, Heap->GetGPUDescriptorHandleForHeapStart());
+    L->Dispatch(1, 1, 1);
+    if (!P.submit())
+      return Record;
+    Bytes Data = P.readUAV(Output.Get(), QueryRecordWords * 4);
+    std::memcpy(Record.data(), Data.data(), QueryRecordWords * 4);
+    return Record;
+  }
+
+  FeMeWarpRTHit trace(const AS &TLAS, float X, float Y, UINT Mask = 0xFF,
+                      UINT Flags = 0) override {
+    const auto &R = run(TLAS.VA, X, Y, Mask, Flags);
+    FeMeWarpRTHit Hit{};
+    Hit.Status = R[QStatus];
+    std::memcpy(&Hit.T, &R[QT], 4);
+    std::memcpy(Hit.Barycentrics, &R[QBary], 8);
+    Hit.FrontFace = R[QFrontFace];
+    Hit.InstanceIndex = R[QInstanceIndex];
+    Hit.InstanceId = R[QInstanceId];
+    Hit.GeometryIndex = R[QGeometry];
+    Hit.PrimitiveIndex = R[QPrimitive];
+    return Hit;
+  }
+};
+
+float wordFloat(std::uint32_t Word) {
+  float F;
+  std::memcpy(&F, &Word, 4);
+  return F;
+}
+
+// Check Count floats of R from Index against Want.
+void expectFloats(Probe &P, const char *What,
+                  const std::vector<std::uint32_t> &R, UINT Index,
+                  std::initializer_list<float> Want) {
+  UINT I = Index;
+  for (float W : Want) {
+    float Got = wordFloat(R[I]);
+    if (!(std::fabs(Got - W) < 1e-4f)) {
+      P.fail("%s[%u]: got %g, want %g", What, I - Index, Got, W);
+      return;
+    }
+    ++I;
+  }
+}
+
+void expectWord(Probe &P, const char *What, const std::vector<std::uint32_t> &R,
+                UINT Index, UINT Want) {
+  if (R[Index] != Want)
+    P.fail("%s: got %u (0x%x), want %u (0x%x)", What, R[Index], R[Index], Want,
+           Want);
+}
+
+void exerciseQueryTraversal(Probe &P) {
+  QueryTracer Q(P, QueryTracer::Alternate);
+  if (Q.Ready)
+    traverseScenes(P, Q, nullptr);
+}
+
+// Every RayQuery getter against an analytic scene: a BLAS of two quads
+// (geometry 0 at z = 2, geometry 1 at z = 0) under an instance scaled by 2
+// in x and moved to x = 10 (ID 9, index 1, contribution 3), next to the AABB
+// BLAS (ID 11, index 0, contribution 5).
+void exerciseQueryFields(Probe &P) {
+  QueryTracer Q(P);
+  if (!Q.Ready)
+    return;
+  P.Case = "query scene";
+  D3D12_RAYTRACING_GEOMETRY_DESC Quads[] = {liftedQuad(P, 2), liftedQuad(P, 0)};
+  AS QuadBLAS = P.build(bottom(Quads, 2), 0);
+  auto Box = aabbs(P, 3, 32);
+  AS BoxBLAS = P.build(bottom(&Box, 1), 0);
+  D3D12_RAYTRACING_INSTANCE_DESC Instances[] = {instance(BoxBLAS.VA, 11, 0),
+                                                instance(QuadBLAS.VA, 9, 10)};
+  Instances[0].InstanceContributionToHitGroupIndex = 5;
+  Instances[1].Transform[0][0] = 2;
+  Instances[1].InstanceContributionToHitGroupIndex = 3;
+  AS TLAS = P.build(top(P.upload(Instances, sizeof(Instances)), 2), 2);
+  const float ObjectToWorld[12] = {2, 0, 0, 10, 0, 1, 0, 0, 0, 0, 1, 0};
+  const float WorldToObject[12] = {0.5f, 0, 0, -5, 0, 1, 0, 0, 0, 0, 1, 0};
+  const float Identity[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  auto Matrix = [&](const char *What, const std::vector<std::uint32_t> &R,
+                    UINT Index, const float *M) {
+    expectFloats(P, What, R, Index,
+                 {M[0], M[1], M[2], M[3], M[4], M[5], M[6], M[7], M[8], M[9],
+                  M[10], M[11]});
+  };
+  // World (6.5, 0.75) is object (0.75, 0.75): the upper triangle of the
+  // z = 0 quad, (1,0) (1,1) (0,1), at barycentrics (x + y - 1, 1 - x). Its
+  // vertices wind counterclockwise looking down the ray, so it is back
+  // facing.
+  auto Committed = [&](const std::vector<std::uint32_t> &R) {
+    expectWord(P, "committed status", R, QStatus, 1);
+    expectFloats(P, "committed T", R, QT, {1});
+    expectWord(P, "committed instance ID", R, QInstanceId, 9);
+    expectWord(P, "committed instance index", R, QInstanceIndex, 1);
+    expectWord(P, "committed primitive", R, QPrimitive, 1);
+    expectWord(P, "committed geometry", R, QGeometry, 1);
+    expectFloats(P, "committed barycentrics", R, QBary, {0.5f, 0.25f});
+    expectWord(P, "committed front face", R, QFrontFace, 0);
+    expectWord(P, "committed contribution", R, QContribution, 3);
+    expectFloats(P, "committed object origin", R, QObjOrigin,
+                 {0.75f, 0.75f, -1});
+    expectFloats(P, "committed object direction", R, QObjDir, {0, 0, 1});
+    Matrix("committed object to world", R, QObjectToWorld, ObjectToWorld);
+    Matrix("committed world to object", R, QWorldToObject, WorldToObject);
+  };
+  auto Ray = [&](const std::vector<std::uint32_t> &R, float X, float Y,
+                 UINT Flags) {
+    expectWord(P, "ray flags", R, QRayFlags, Flags);
+    expectFloats(P, "world origin", R, QWorldOrigin, {X, Y, -1});
+    expectFloats(P, "world direction", R, QWorldDir, {0, 0, 1});
+    expectFloats(P, "TMin", R, QTMin, {Q.TMin});
+  };
+
+  P.Case = "query opaque triangle";
+  auto R = Q.run(TLAS.VA, 11.5f, 0.75f, 0xFF, 0);
+  Committed(R);
+  Ray(R, 11.5f, 0.75f, 0);
+  expectWord(P, "candidates", R, QCandidates, 0);
+
+  P.Case = "query table binding";
+  Q.Bind = QueryTracer::Table;
+  R = Q.run(TLAS.VA, 11.5f, 0.75f, 0xFF, 0);
+  Committed(R);
+  Q.Bind = QueryTracer::Root;
+
+  // FORCE_NON_OPAQUE: both quads may become candidates. Candidate order is
+  // unspecified: stock proposes both, FeMe proposes the nearer first and
+  // then drops the farther one behind the committed T. The last candidate's
+  // shared fields are checked, and its geometry must match its T.
+  P.Case = "query non-opaque triangle";
+  R = Q.run(TLAS.VA, 11.5f, 0.75f, 0xFF, ForceNonOpaque);
+  Committed(R);
+  Ray(R, 11.5f, 0.75f, ForceNonOpaque);
+  if (R[QCandidates] != 1 && R[QCandidates] != 2)
+    P.fail("candidates %u, expected 1 or 2", R[QCandidates]);
+  expectWord(P, "candidate type", R, QCandType, CandidateTriangle);
+  expectWord(P, "candidate instance ID", R, QCandInstanceId, 9);
+  expectWord(P, "candidate instance index", R, QCandInstanceIndex, 1);
+  expectWord(P, "candidate primitive", R, QCandPrimitive, 1);
+  expectWord(P, "candidate contribution", R, QCandContribution, 3);
+  expectWord(P, "candidate front face", R, QCandFrontFace, 0);
+  expectFloats(P, "candidate barycentrics", R, QCandBary, {0.5f, 0.25f});
+  expectFloats(P, "candidate object origin", R, QCandObjOrigin,
+               {0.75f, 0.75f, -1});
+  expectFloats(P, "candidate object direction", R, QCandObjDir, {0, 0, 1});
+  Matrix("candidate object to world", R, QCandObjectToWorld, ObjectToWorld);
+  Matrix("candidate world to object", R, QCandWorldToObject, WorldToObject);
+  float CandT = wordFloat(R[QCandT]);
+  UINT CandGeometry = R[QCandGeometry];
+  if (!((CandGeometry == 1 && std::fabs(CandT - 1) < 1e-4f) ||
+        (CandGeometry == 0 && std::fabs(CandT - 3) < 1e-4f)))
+    P.fail("candidate geometry %u at T %g", CandGeometry, CandT);
+
+  P.Case = "query uncommitted candidates";
+  Q.Mode = QueryTracer::ModeSkipCommit;
+  R = Q.run(TLAS.VA, 11.5f, 0.75f, 0xFF, ForceNonOpaque);
+  expectWord(P, "status", R, QStatus, 0);
+  expectWord(P, "candidates", R, QCandidates, 2);
+
+  P.Case = "query abort";
+  Q.Mode = QueryTracer::ModeAbort;
+  R = Q.run(TLAS.VA, 11.5f, 0.75f, 0xFF, ForceNonOpaque);
+  expectWord(P, "status", R, QStatus, 0);
+  expectWord(P, "candidates", R, QCandidates, 1);
+  Q.Mode = 0;
+
+  P.Case = "query procedural";
+  R = Q.run(TLAS.VA, 4.5f, 0.5f, 0xFF, 0);
+  expectWord(P, "candidates", R, QCandidates, 1);
+  expectWord(P, "candidate type", R, QCandType, CandidateProcedural);
+  expectWord(P, "candidate non-opaque", R, QCandNonOpaque, 1);
+  expectWord(P, "candidate instance ID", R, QCandInstanceId, 11);
+  expectWord(P, "candidate instance index", R, QCandInstanceIndex, 0);
+  expectWord(P, "candidate primitive", R, QCandPrimitive, 1);
+  expectWord(P, "candidate geometry", R, QCandGeometry, 0);
+  expectWord(P, "candidate contribution", R, QCandContribution, 5);
+  expectFloats(P, "candidate object origin", R, QCandObjOrigin,
+               {4.5f, 0.5f, -1});
+  Matrix("candidate object to world", R, QCandObjectToWorld, Identity);
+  expectWord(P, "status", R, QStatus, 2);
+  expectFloats(P, "committed T", R, QT, {1});
+  expectWord(P, "committed instance ID", R, QInstanceId, 11);
+  expectWord(P, "committed primitive", R, QPrimitive, 1);
+  expectWord(P, "committed contribution", R, QContribution, 5);
+  Matrix("committed world to object", R, QWorldToObject, Identity);
+
+  P.Case = "query forced-opaque procedural";
+  R = Q.run(TLAS.VA, 4.5f, 0.5f, 0xFF, 0x1);
+  expectWord(P, "candidate non-opaque", R, QCandNonOpaque, 0);
+
+  // Dynamic flags, masks and the ray interval.
+  struct Case {
+    const char *Name;
+    float X;
+    UINT Mask, Flags, Status;
+    float TMin = 0, TMax = 100;
+  };
+  const Case Cases[] = {
+      {"cull back facing", 11.5f, 0xFF, CullBackFacing, 0},
+      {"cull front facing", 11.5f, 0xFF, CullFrontFacing, 1},
+      {"cull opaque", 11.5f, 0xFF, CullOpaque, 0},
+      {"cull non-opaque", 11.5f, 0xFF, CullNonOpaque, 1},
+      {"skip triangles", 11.5f, 0xFF, SkipTriangles, 0},
+      {"skip procedural", 4.5f, 0xFF, SkipProcedural, 0},
+      {"accept first hit", 11.5f, 0xFF, AcceptFirstHit, 1},
+      {"mask miss", 11.5f, 0x0, 0, 0},
+      {"TMin past the hit", 11.5f, 0xFF, 0, 1, 1.5f},
+      {"TMax before the hit", 11.5f, 0xFF, 0, 0, 0, 0.5f},
+  };
+  for (const auto &C : Cases) {
+    P.Case = std::string("query ") + C.Name;
+    Q.TMin = C.TMin;
+    Q.TMax = C.TMax;
+    R = Q.run(TLAS.VA, C.X, 0.75f, C.Mask, C.Flags);
+    expectWord(P, "status", R, QStatus, C.Status);
+    expectWord(P, "ray flags", R, QRayFlags, C.Flags);
+    expectFloats(P, "TMin", R, QTMin, {C.TMin});
+    // Past TMin = 1.5 the z = 2 quad (T = 3) is the hit.
+    if (C.TMin > 1 && C.Status)
+      expectWord(P, "geometry", R, QGeometry, 0);
+  }
+  Q.TMin = 0;
+  Q.TMax = 100;
+
+  // Template flags (CULL_NON_OPAQUE | SKIP_PROCEDURAL_PRIMITIVES) join the
+  // dynamic ones.
+  P.Case = "query template flags";
+  Q.Entry = 1;
+  R = Q.run(TLAS.VA, 4.5f, 0.5f, 0xFF, 0);
+  expectWord(P, "status", R, QStatus, 0);
+  expectWord(P, "ray flags", R, QRayFlags, CullNonOpaque | SkipProcedural);
+  R = Q.run(TLAS.VA, 11.5f, 0.75f, 0xFF, ForceNonOpaque);
+  expectWord(P, "status", R, QStatus, 0);
+  expectWord(P, "ray flags", R, QRayFlags,
+             CullNonOpaque | SkipProcedural | ForceNonOpaque);
+  R = Q.run(TLAS.VA, 11.5f, 0.75f, 0xFF, 0);
+  expectWord(P, "status", R, QStatus, 1);
+  Q.Entry = 0;
+
+  // A null AS descriptor traces nothing. Stock removes the device here.
+  if (!P.Owned)
+    return;
+  P.Case = "query null descriptor";
+  Q.Bind = QueryTracer::Table;
+  Q.NullTable = true;
+  R = Q.run(TLAS.VA, 11.5f, 0.75f, 0xFF, 0);
+  expectWord(P, "status", R, QStatus, 0);
+  expectWord(P, "candidates", R, QCandidates, 0);
 }
 
 using Exercise = void (*)(Probe &);
@@ -1610,6 +2065,8 @@ const ModeEntry Modes[] = {
     {L"rt-as-copy", exerciseCopies, false},
     {L"rt-as-views", exerciseViews, false},
     {L"rt-as-traverse", exerciseTraversal, true},
+    {L"rt-query-traverse", exerciseQueryTraversal, false},
+    {L"rt-query-fields", exerciseQueryFields, false},
 };
 } // namespace
 
@@ -1623,8 +2080,9 @@ bool isGraphicsRaytracingASMode(const wchar_t *Mode) {
 HRESULT exerciseGraphicsRaytracingAS(ID3D12Device *Device,
                                      ID3D12CommandQueue *Queue,
                                      const wchar_t *Mode,
-                                     const wchar_t * /*Prefix*/) {
+                                     const wchar_t *Prefix) {
   Probe P;
+  P.Prefix = Prefix ? Prefix : L"";
   HRESULT Result = P.init(Device, Queue);
   if (FAILED(Result))
     return Result;

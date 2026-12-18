@@ -56,6 +56,7 @@ add_feme_library(FeMeWarpShaderRuntime STATIC PARTIAL_SOURCES_INTENDED
   LINK_LIBS PRIVATE FeMeTargetCPURuntime FeMeWarpRootValidation FeMeImage
     FeMeGraphicsRuntime FeMeGraphics
     FeMeDirect3D FeMeWarpRuntimeStageOwnership FeMeWarpCompilerMemory
+    FeMeRayTracing
   LINK_COMPONENTS Support)
 target_compile_definitions(FeMeWarpShaderRuntime PRIVATE
   FEME_WARP_COMPILER_EXPORTS NOMINMAX WIN32_LEAN_AND_MEAN)

@@ -3647,6 +3647,8 @@ struct BufferAccessSpan {
   UINT64 CounterOffset = 0;
   bool UnorderedAccess = false;
   bool InlineConstants = false;
+  // An acceleration-structure binding's one element: its GPU address.
+  UINT64 AccelerationStructure = 0;
 };
 
 struct DispatchBindings {
@@ -3661,6 +3663,7 @@ struct DispatchBindings {
   feme::probe::WarpDeviceState *Owner = nullptr;
   // Pixel-shader reads require PIXEL_SHADER_RESOURCE instead.
   bool PixelStage = false;
+  FeMeWarpRTResolver RayResolver;
   FeMeWarpBindingStorage<BufferAccessSpan> BufferAccess;
   FeMeWarpBindingStorage<
       std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels>>
@@ -5754,6 +5757,24 @@ HRESULT prepareBindings(const CommandList &List, const RootBindingState &Root,
     Binding.Namespace = Parameter.Namespace;
     Binding.Space = Parameter.Space;
     Binding.Register = Parameter.Register;
+    // A root SRV a shader declares as an acceleration structure binds its
+    // address instead of buffer memory.
+    for (UINT Index = 0; !Parameter.ConstantCount && Parameter.Namespace == 1;
+         ++Index) {
+      FeMeWarpBindingRequirement Requirement;
+      Result = bindingRequirement(*Command, Index, Requirement);
+      if (Result == S_FALSE)
+        break;
+      if (FAILED(Result))
+        return Result;
+      if (Requirement.Kind == 3 && Requirement.Namespace == 1 &&
+          Requirement.Space == Parameter.Space &&
+          Requirement.Register <= Parameter.Register &&
+          UINT64{Parameter.Register} <
+              UINT64{Requirement.Register} + Requirement.Count)
+        Binding.Kind = 3;
+    }
+    Result = S_OK;
   }
   Result =
       allocateBindingStorage(Command->StaticSamplers, Command->SamplersCharge,
@@ -7932,6 +7953,8 @@ void APIENTRY setPredication(D3D12DDI_HCOMMANDLIST List,
   State->append(Command.release());
 }
 
+FeMeWarpRTResolver asResolver(feme::probe::WarpBufferAccess &Access);
+
 HRESULT resolveDispatchBindings(CommandQueue *State,
                                 const RecordedCommand *Command,
                                 feme::probe::WarpBufferAccess &Buffers,
@@ -7987,6 +8010,8 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
       Prepared.Dispatch.SamplerCount = 0;
   Prepared.Access = &Buffers;
   Prepared.Owner = State->Owner;
+  Prepared.RayResolver = asResolver(Buffers);
+  Prepared.Dispatch.RayResolver = &Prepared.RayResolver;
   Prepared.PixelStage = Command->GraphicsPipeline && Command->Stage == 1;
   Prepared.Dispatch.ValidateExecutionState =
       DispatchBindings::validateExecutionState;
@@ -8014,9 +8039,43 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
                                                 : 0;
     bool HeapEntry = Binding.Space == FeMeWarpDescriptorHeapSpace;
     UINT Namespace = Binding.Namespace;
+    // Acceleration structures bind as one 8-byte element holding the GPU
+    // address the shader's ray queries resolve (kind 3 requirements).
+    auto BindAccelerationStructure = [&](UINT64 Address) {
+      UINT BufferIndex = Prepared.Dispatch.BufferCount++;
+      auto &Span = Prepared.BufferAccess[BufferIndex];
+      auto &Buffer = Prepared.Buffers[BufferIndex];
+      Span = {};
+      Span.InlineConstants = true;
+      Span.AccelerationStructure = Address;
+      Buffer = {};
+      Buffer.Namespace = 1;
+      Buffer.Space = Binding.Space;
+      Buffer.Register = Binding.Register;
+      Buffer.Kind = 1;
+      Buffer.Stride = sizeof(UINT64);
+      Buffer.Data = &Span.AccelerationStructure;
+      Buffer.SizeInBytes = sizeof(UINT64);
+    };
+    if (Class == 0 && Slot && Slot->AccelerationStructure &&
+        (HeapEntry || Binding.Kind == 3)) {
+      BindAccelerationStructure(Slot->Address);
+      continue;
+    }
+    if (Class == 0 && !Slot && !Binding.TableDescriptor &&
+        !Binding.ConstantCount && Binding.Kind == 3) {
+      UINT64 Address = Binding.Address;
+      if (Binding.IndirectAddress) {
+        if (!Arguments)
+          return E_INVALIDARG;
+        std::memcpy(&Address, Arguments + Binding.IndirectOffset,
+                    sizeof(Address));
+      }
+      BindAccelerationStructure(Address);
+      continue;
+    }
     if (HeapEntry) {
       // Heap slots holding no view, or another class's view, read as null.
-      // Acceleration structures bind only to ray queries (W5).
       bool Present = Slot && Slot->Namespace >= 1 && Slot->Namespace <= 4 &&
                      !Slot->Feedback && !Slot->AccelerationStructure &&
                      Class == (Slot->Namespace == 4 ? 2u

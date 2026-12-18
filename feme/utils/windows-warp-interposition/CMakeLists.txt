@@ -1916,9 +1916,17 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     # FEME_WARP_EXPERIMENTAL_RAYTRACING=1, which the harness sets for rt-*
     # and *-rt modes. rt-as-traverse reads FeMe's built bytes back (white
     # box), and the -rt caps modes check the gated answers against stock.
+    # The rt-query modes run RayTracingQuery.hlsl's inline queries (rows F1
+    # to F6) over the same scenes and every RayQuery getter.
     set(graphics_raytracing_modes rt-as-build rt-as-update rt-as-copy
-      rt-as-views rt-as-traverse caps-rt ddi-caps-rt)
+      rt-as-views rt-as-traverse rt-query-traverse rt-query-fields caps-rt
+      ddi-caps-rt)
     list(APPEND graphics_owned_only_modes rt-as-traverse)
+    foreach(rt_mode IN ITEMS rt-query-traverse rt-query-fields)
+      set(graphics_pipeline_${rt_mode}_source RayTracingQuery.hlsl)
+      set(graphics_pipeline_${rt_mode}_entries TraceCS TraceCullCS)
+      set(graphics_pipeline_${rt_mode}_model 6_5)
+    endforeach()
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)

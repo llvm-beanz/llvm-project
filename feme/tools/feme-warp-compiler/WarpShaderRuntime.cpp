@@ -9,6 +9,7 @@
 
 #include "WarpShaderRuntime.h"
 #include "..\..\utils\windows-adapter-bootstrap\WarpBindingStorage.h"
+#include "WarpRayResolver.h"
 #include "WarpStageOwnership.h"
 #include "feme/Direct3D/ComputePlan.h"
 #include "feme/Graphics/Executor.h"
@@ -19,6 +20,7 @@
 #include "feme/Image/BCSamplingBridge.h"
 #include "feme/Image/BlockGeometry.h"
 #include "feme/Image/ViewMaterialization.h"
+#include "feme/RayTracing/Executor.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -3859,6 +3861,10 @@ static std::int32_t dispatchCompute(void *Pipeline,
     return Result;
   if (Empty)
     return 0;
+  // Inline ray queries resolve acceleration structures through the UMD.
+  feme::warp::BridgeResolver RayResolver(Desc->RayResolver);
+  feme::raytracing::RayQueryContext RayQueries(&RayResolver);
+  Resources.RayContext = RayQueries.get();
 
   const auto &Shared = Stage.GroupSharedReqs;
   std::size_t Bytes = 0, Space = 0;

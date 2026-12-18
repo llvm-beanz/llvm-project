@@ -108,7 +108,7 @@ bool feme::warp::transport::validStageReflection(
     if (!ValidSpan(Q.Function) || !Q.Function.Size || Q.Class > 3 || !Q.Count ||
         Q.IsRawBuffer > 1 || (Q.RequiredRootFlags & ~0xfffu) ||
         (Q.SamplerMode != UINT32_MAX && Q.SamplerMode > 1) || Q.HeapClass > 2 ||
-        (Q.BufferKind != UINT32_MAX && Q.BufferKind > 2) ||
+        (Q.BufferKind != UINT32_MAX && Q.BufferKind > 3) ||
         Q.ComponentType > 3 || End(Q.Register, Q.Count) > RegisterEnd)
       return false;
     if (Q.RequiredRootFlags)

@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 41;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 42;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -78,7 +78,9 @@ struct FeMeWarpBindingRequirement {
   std::uint32_t Count = 0;
   /// Physical heap: 0 buffer, 1 image, 2 sampler.
   std::uint32_t Class = 0;
-  /// Buffer view kind: 0 raw/CBV, 1 structured, 2 typed; otherwise UINT32_MAX.
+  /// Buffer view kind: 0 raw/CBV, 1 structured, 2 typed, 3 ray tracing
+  /// acceleration structure (an SRV bound as one 8-byte structured element
+  /// holding its GPU address); otherwise UINT32_MAX.
   std::uint32_t Kind = UINT32_MAX;
   std::uint32_t StructuredStride = 0;
   /// Original DXIL texture resource kind; zero for other resources.
@@ -636,6 +638,11 @@ struct FeMeWarpDispatchDesc {
   std::int32_t (*ValidateDescriptorBinding)(void *Context, std::uint32_t Class,
                                             std::uint32_t Index) = nullptr;
   void *DescriptorBindingContext = nullptr;
+  /// Resolves the GPU addresses that acceleration-structure bindings (kind 3
+  /// requirements, supplied as one 8-byte structured element holding the
+  /// address) and inline ray queries read. Borrowed through dispatch; null
+  /// makes every acceleration structure resolve as empty (W5).
+  const struct FeMeWarpRTResolver *RayResolver = nullptr;
 };
 
 /// Immutable input capacities and range extents for prepared native dispatch.

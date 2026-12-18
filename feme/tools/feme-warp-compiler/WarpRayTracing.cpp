@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../utils/windows-adapter-bootstrap/WarpRayTracingABI.h"
+#include "WarpRayResolver.h"
 #include "feme/RayTracing/AccelerationStructure.h"
 #include "feme/RayTracing/BuildInput.h"
 #include "feme/RayTracing/Builder.h"
@@ -19,6 +20,7 @@
 #include <vector>
 
 using namespace feme::raytracing;
+using feme::warp::BridgeResolver;
 
 namespace {
 
@@ -32,31 +34,6 @@ constexpr std::uint64_t VisualizationGeometrySize = 56;
 constexpr std::uint64_t VisualizationTriangleSize = 36;
 constexpr std::uint64_t VisualizationAABBSize = 24;
 constexpr std::uint32_t DXGIFormatR32G32B32Float = 6;
-
-class BridgeResolver final : public AddressResolver {
-  const FeMeWarpRTResolver *Resolver;
-
-public:
-  explicit BridgeResolver(const FeMeWarpRTResolver *Resolver)
-      : Resolver(Resolver) {}
-  llvm::ArrayRef<uint8_t>
-  resolveAccelerationStructure(uint64_t Address) const override {
-    const std::uint8_t *Data = nullptr;
-    std::uint64_t Size = 0;
-    if (!Resolver || !Resolver->ResolveAccelerationStructure ||
-        !Resolver->ResolveAccelerationStructure(Resolver->Context, Address,
-                                                &Data, &Size) ||
-        !Data)
-      return {};
-    return {Data, static_cast<size_t>(Size)};
-  }
-  bool readMemory(uint64_t Address,
-                  llvm::MutableArrayRef<uint8_t> Out) const override {
-    return Resolver && Resolver->ReadMemory &&
-           Resolver->ReadMemory(Resolver->Context, Address, Out.data(),
-                                Out.size());
-  }
-};
 
 std::int32_t consume(llvm::Error E) {
   if (!E)

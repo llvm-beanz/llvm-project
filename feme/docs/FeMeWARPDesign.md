@@ -5709,6 +5709,13 @@ Deferred:
   built, refit, queried and copied on the queue timeline through a C
   bridge in the owned compiler DLL ([W5 acceleration
   structures](WARPRoadmap.md#w5-acceleration-structures)).
+- Slice 2 (inline ray queries) is done behind the same gate for compute
+  shaders: `RayQuery` ops raise to the canonical `feme.ray.query.*` calls,
+  AS SRVs and root SRVs bind as 8-byte address buffers, and each compute
+  dispatch carries the engine's `RayQueryContext` over a UMD address
+  resolver (compiler ABI 42; [W5 inline ray
+  queries](WARPRoadmap.md#w5-inline-ray-queries)). Graphics-stage queries
+  remain.
 - Run the feature-level runtime conformance tests and report feature level 12_2
   only when W1-W5 and every generated capability-profile check pass.
 
