@@ -1534,6 +1534,18 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     if (Args->DataSize >= sizeof(D3D12DDI_SHADER_CAPS_0042))
       static_cast<D3D12DDI_SHADER_CAPS_0042 *>(Args->pData)->Native16BitOps =
           TRUE;
+    // Shader model 6.6: 64-bit atomics on typed, group-shared and heap-
+    // indexed resources, and derivatives in compute, mesh and amplification
+    // shaders.
+    if (Args->DataSize >= sizeof(D3D12DDI_SHADER_CAPS_0082)) {
+      auto *Caps82 = static_cast<D3D12DDI_SHADER_CAPS_0082 *>(Args->pData);
+      Caps82->AtomicInt64OnTypedResource = TRUE;
+      Caps82->AtomicInt64OnGroupShared = TRUE;
+      Caps82->DerivativesInMeshAndAmplificationShaders = TRUE;
+    }
+    if (Args->DataSize >= sizeof(D3D12DDI_SHADER_CAPS_0084))
+      static_cast<D3D12DDI_SHADER_CAPS_0084 *>(Args->pData)
+          ->AtomicInt64OnDescriptorHeapResource = TRUE;
 #endif
     if (Args->DataSize >= sizeof(D3D12DDI_SHADER_CAPS_0012)) {
       // The runtime validates lane limits even with WaveOps disabled.
@@ -1563,7 +1575,7 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
         Models->pShaderModelsSupported ? *Models->pNumShaderModelsSupported : 0;
     constexpr UINT ModelCount =
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-        7;
+        8;
 #else
         1;
 #endif
@@ -1574,7 +1586,7 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
       Models->pShaderModelsSupported[0] =
           D3D12DDI_SHADER_MODEL_5_1_RELEASE_0011;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-      // Shader models 6.1 to 6.5 without the DXR library targets (W5).
+      // Shader models 6.1 to 6.6 without the DXR library targets (W5).
       Models->pShaderModelsSupported[1] =
           D3D12DDI_SHADER_MODEL_6_0_RELEASE_0011;
       Models->pShaderModelsSupported[2] =
@@ -1587,6 +1599,8 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
           D3D12DDI_SHADER_MODEL_6_4_RELEASE_0062;
       Models->pShaderModelsSupported[6] =
           D3D12DDI_SHADER_MODEL_6_5_RELEASE_0071;
+      Models->pShaderModelsSupported[7] =
+          D3D12DDI_SHADER_MODEL_6_6_RELEASE_0082;
 #endif
     }
     return RecordResult(S_OK);

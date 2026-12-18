@@ -4504,23 +4504,28 @@ femeCpuResourceAtomicCompareExchangeTyped(const FemeRTDescriptor *Heap,
 // Returns `NULL` on any failure (unbound/wrong-kind descriptor, non-UAV,
 // or out-of-bounds byte offset), mirroring `femeRTAtomicResourceAddress`'s
 // own fail-safe convention.
-__attribute__((always_inline)) static int32_t *
-femeRTAtomicResourceAddressRaw(const FemeRTDescriptor *Heap,
-                               uint32_t HeapCount, uint32_t DescriptorIndex,
-                               uint64_t ByteOffset) {
+__attribute__((always_inline)) static void *femeRTAtomicResourceAddressRawSized(
+    const FemeRTDescriptor *Heap, uint32_t HeapCount, uint32_t DescriptorIndex,
+    uint64_t ByteOffset, uint32_t Size) {
   FemeRTLoaded Desc = femeRTLoadDescriptor(Heap, HeapCount, DescriptorIndex);
-  _Bool OkRaw = femeRTCheckAccess(Desc.Kind, /*ResourceKind::Raw=*/3,
-                                  Desc.SizeInBytes, Desc.Flags, ByteOffset,
-                                  sizeof(int32_t));
+  _Bool OkRaw =
+      femeRTCheckAccess(Desc.Kind, /*ResourceKind::Raw=*/3, Desc.SizeInBytes,
+                        Desc.Flags, ByteOffset, Size);
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
-                        Desc.SizeInBytes, Desc.Flags, ByteOffset,
-                        sizeof(int32_t));
+                        Desc.SizeInBytes, Desc.Flags, ByteOffset, Size);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
   if (!((OkRaw || OkStructured) && IsUAV &&
-        femeRTValidateBufferAccess(Desc, ByteOffset, sizeof(int32_t), 0)))
-    return (int32_t *)0;
-  return (int32_t *)((unsigned char *)Desc.Data + ByteOffset);
+        femeRTValidateBufferAccess(Desc, ByteOffset, Size, 0)))
+    return (void *)0;
+  return (unsigned char *)Desc.Data + ByteOffset;
+}
+
+__attribute__((always_inline)) static int32_t *
+femeRTAtomicResourceAddressRaw(const FemeRTDescriptor *Heap, uint32_t HeapCount,
+                               uint32_t DescriptorIndex, uint64_t ByteOffset) {
+  return (int32_t *)femeRTAtomicResourceAddressRawSized(
+      Heap, HeapCount, DescriptorIndex, ByteOffset, sizeof(int32_t));
 }
 
 int32_t femeCpuResourceAtomicUpdateCounter(
@@ -4790,6 +4795,60 @@ femeCpuResourceAtomicCompareExchangeRaw(const FemeRTDescriptor *Heap,
   return Expected;
 }
 
+// The SM 6.6 64-bit counterparts of the `feme.cpu.resource.atomic.*.raw.i32`
+// helpers above, for `InterlockedAdd64`-style operations on raw and
+// structured buffers. They share the same bounds, kind and UAV checks, over
+// an 8-byte access.
+#define FEME_RT_ATOMIC_RAW_I64(Name, Suffix, Type, Builtin)                    \
+  int64_t femeCpuResourceAtomic##Name##RawI64(                                 \
+      const FemeRTDescriptor *Heap, uint32_t HeapCount,                        \
+      uint32_t DescriptorIndex, uint64_t ByteOffset, int64_t Value,            \
+      _Bool Mask) asm("feme.cpu.resource.atomic." Suffix ".raw.i64");          \
+  __attribute__((always_inline)) int64_t femeCpuResourceAtomic##Name##RawI64(  \
+      const FemeRTDescriptor *Heap, uint32_t HeapCount,                        \
+      uint32_t DescriptorIndex, uint64_t ByteOffset, int64_t Value,            \
+      _Bool Mask) {                                                            \
+    if (!Mask)                                                                 \
+      return 0;                                                                \
+    Type *Addr = (Type *)femeRTAtomicResourceAddressRawSized(                  \
+        Heap, HeapCount, DescriptorIndex, ByteOffset, sizeof(int64_t));        \
+    if (!Addr)                                                                 \
+      return 0;                                                                \
+    return (int64_t)Builtin(Addr, (Type)Value, __ATOMIC_SEQ_CST);              \
+  }
+
+FEME_RT_ATOMIC_RAW_I64(Add, "add", int64_t, __atomic_fetch_add)
+FEME_RT_ATOMIC_RAW_I64(Sub, "sub", int64_t, __atomic_fetch_sub)
+FEME_RT_ATOMIC_RAW_I64(And, "and", int64_t, __atomic_fetch_and)
+FEME_RT_ATOMIC_RAW_I64(Or, "or", int64_t, __atomic_fetch_or)
+FEME_RT_ATOMIC_RAW_I64(Xor, "xor", int64_t, __atomic_fetch_xor)
+FEME_RT_ATOMIC_RAW_I64(SMax, "smax", int64_t, __atomic_fetch_max)
+FEME_RT_ATOMIC_RAW_I64(SMin, "smin", int64_t, __atomic_fetch_min)
+FEME_RT_ATOMIC_RAW_I64(UMax, "umax", uint64_t, __atomic_fetch_max)
+FEME_RT_ATOMIC_RAW_I64(UMin, "umin", uint64_t, __atomic_fetch_min)
+FEME_RT_ATOMIC_RAW_I64(Exchange, "exchange", int64_t, __atomic_exchange_n)
+#undef FEME_RT_ATOMIC_RAW_I64
+
+int64_t femeCpuResourceAtomicCompareExchangeRawI64(
+    const FemeRTDescriptor *Heap, uint32_t HeapCount, uint32_t DescriptorIndex,
+    uint64_t ByteOffset, int64_t Comparator, int64_t Value,
+    _Bool Mask) asm("feme.cpu.resource.atomic.compare_exchange.raw.i64");
+
+__attribute__((always_inline)) int64_t
+femeCpuResourceAtomicCompareExchangeRawI64(
+    const FemeRTDescriptor *Heap, uint32_t HeapCount, uint32_t DescriptorIndex,
+    uint64_t ByteOffset, int64_t Comparator, int64_t Value, _Bool Mask) {
+  if (!Mask)
+    return 0;
+  int64_t *Addr = (int64_t *)femeRTAtomicResourceAddressRawSized(
+      Heap, HeapCount, DescriptorIndex, ByteOffset, sizeof(int64_t));
+  if (!Addr)
+    return 0;
+  int64_t Expected = Comparator;
+  __atomic_compare_exchange_n(Addr, &Expected, Value, /*weak=*/0,
+                              __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+  return Expected;
+}
 
 // `Size`. Sets `*UseBorder` if the result should be replaced by the
 // sampler's border color instead of a real texel (only possible for
@@ -14546,4 +14605,192 @@ __attribute__((always_inline)) uint32_t femeCpuImageSampleCmpCubeArrayF32Status(
       DDirYdY, DDirZdX, DDirZdY, ArrayLayer, Lod, UseExplicitLod, Dref, Bias,
       MinLodClamp, Mask);
   return Ctx.Status;
+}
+
+// SM 6.6 64-bit typed atomics (`InterlockedAdd` and friends on
+// `RWTexture*<uint64_t>`/`RWBuffer<uint64_t>` bound to an 8-byte
+// `R32G32_UINT`/`R32G32_SINT` view). Unlike the 32-bit helpers these address
+// an 8-byte texel and share one entry point per family, selecting the
+// operation (and, for images, the shape) through constant operands that fold
+// away once the helper is inlined.
+__attribute__((always_inline)) static int64_t
+femeRTAtomicApplyI64(int64_t *Addr, uint32_t Op, int64_t Value) {
+  switch (Op) {
+  case 0:
+    return __atomic_fetch_add(Addr, Value, __ATOMIC_SEQ_CST);
+  case 1:
+    return __atomic_fetch_sub(Addr, Value, __ATOMIC_SEQ_CST);
+  case 2:
+    return __atomic_fetch_and(Addr, Value, __ATOMIC_SEQ_CST);
+  case 3:
+    return __atomic_fetch_or(Addr, Value, __ATOMIC_SEQ_CST);
+  case 4:
+    return __atomic_fetch_xor(Addr, Value, __ATOMIC_SEQ_CST);
+  case 5:
+    return __atomic_fetch_max(Addr, Value, __ATOMIC_SEQ_CST);
+  case 6:
+    return __atomic_fetch_min(Addr, Value, __ATOMIC_SEQ_CST);
+  case 7:
+    return (int64_t)__atomic_fetch_max((uint64_t *)Addr, (uint64_t)Value,
+                                       __ATOMIC_SEQ_CST);
+  case 8:
+    return (int64_t)__atomic_fetch_min((uint64_t *)Addr, (uint64_t)Value,
+                                       __ATOMIC_SEQ_CST);
+  default:
+    return __atomic_exchange_n(Addr, Value, __ATOMIC_SEQ_CST);
+  }
+}
+
+__attribute__((always_inline)) static int64_t
+femeRTAtomicCompareExchangeI64(int64_t *Addr, int64_t Comparator,
+                               int64_t Value) {
+  int64_t Expected = Comparator;
+  __atomic_compare_exchange_n(Addr, &Expected, Value, /*weak=*/0,
+                              __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+  return Expected;
+}
+
+// Shape: 0 = 1D (x), 1 = 1D array (x, layer), 2 = 2D (x, y), 3 = 2D array
+// (x, y, layer), 4 = 3D (x, y, z); always mip 0.
+__attribute__((always_inline)) static int64_t *
+femeRTAtomicTexelAddressI64(const FemeRTImageDescriptor *Img, uint32_t Shape,
+                            int32_t X, int32_t Y, int32_t Z) {
+  uint32_t Layer = 0;
+  if (Shape == 0) {
+    Y = 0;
+  } else if (Shape == 1) {
+    Layer = (uint32_t)Y;
+    Y = 0;
+  } else if (Shape == 3) {
+    Layer = (uint32_t)Z;
+  }
+  if (!Img->Data || Img->MipLayoutCount == 0 ||
+      (Shape != 4 && Layer >= Img->ArrayLayers))
+    return (int64_t *)0;
+  if (X < 0 || Y < 0 || (uint32_t)X >= Img->Width || (uint32_t)Y >= Img->Height)
+    return (int64_t *)0;
+  if (Shape == 4) {
+    if (Z < 0 || (uint32_t)Z >= Img->Depth)
+      return (int64_t *)0;
+    Layer = femeRTImageDepthCoordinate(Img, 0, Z);
+    if (Layer == UINT32_MAX)
+      return (int64_t *)0;
+  }
+  uint64_t ElemSize = femeRTImageFormatElementSize(Img->Format);
+  if (ElemSize != sizeof(int64_t))
+    return (int64_t *)0;
+  const FemeRTImageSubresourceLayout *Layout = &Img->MipLayouts[0];
+  uint64_t Offset = Layout->Offset + (uint64_t)Layer * Layout->SlicePitch +
+                    (uint64_t)Y * Layout->RowPitch + (uint64_t)X * ElemSize;
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
+    return (int64_t *)0;
+  return (int64_t *)((unsigned char *)Img->Data + Offset);
+}
+
+int64_t
+femeCpuImageAtomicRMWI64(const FemeRTImageDescriptor *ImageHeap,
+                         uint32_t ImageHeapCount, uint32_t ImageIndex,
+                         int32_t X, int32_t Y, int32_t Z, uint32_t Shape,
+                         uint32_t Op, int64_t Value,
+                         _Bool Mask) asm("feme.cpu.image.atomic.rmw.i64");
+
+__attribute__((always_inline)) int64_t femeCpuImageAtomicRMWI64(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Z, uint32_t Shape,
+    uint32_t Op, int64_t Value, _Bool Mask) {
+  if (!Mask)
+    return 0;
+  FemeRTImageDescriptor Img =
+      femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
+  int64_t *Addr = femeRTAtomicTexelAddressI64(&Img, Shape, X, Y, Z);
+  if (!Addr)
+    return 0;
+  return femeRTAtomicApplyI64(Addr, Op, Value);
+}
+
+int64_t femeCpuImageAtomicCompareExchangeI64(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Z, uint32_t Shape,
+    int64_t Comparator, int64_t Value,
+    _Bool Mask) asm("feme.cpu.image.atomic.compare_exchange.i64");
+
+__attribute__((always_inline)) int64_t femeCpuImageAtomicCompareExchangeI64(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    uint32_t ImageIndex, int32_t X, int32_t Y, int32_t Z, uint32_t Shape,
+    int64_t Comparator, int64_t Value, _Bool Mask) {
+  if (!Mask)
+    return 0;
+  FemeRTImageDescriptor Img =
+      femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
+  int64_t *Addr = femeRTAtomicTexelAddressI64(&Img, Shape, X, Y, Z);
+  if (!Addr)
+    return 0;
+  return femeRTAtomicCompareExchangeI64(Addr, Comparator, Value);
+}
+
+__attribute__((always_inline)) static int64_t *
+femeRTAtomicResourceAddressI64(const FemeRTDescriptor *Heap, uint32_t HeapCount,
+                               uint32_t DescriptorIndex,
+                               uint64_t ElementIndex) {
+  FemeRTLoaded Desc = femeRTLoadDescriptor(Heap, HeapCount, DescriptorIndex);
+  uint64_t ElemSize = femeRTImageFormatElementSize(Desc.Format);
+  if (ElemSize != sizeof(int64_t))
+    return (int64_t *)0;
+  uint64_t ByteOffset = ElementIndex * ElemSize;
+  _Bool AccessOK = femeRTCheckTypedAccess(Desc, ElementIndex, ElemSize);
+  _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
+  if (!(AccessOK && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
+    return (int64_t *)0;
+  return (int64_t *)((unsigned char *)Desc.Data + ByteOffset);
+}
+
+#define FEME_RT_ATOMIC_TYPED_I64(Name, Suffix, Op)                             \
+  int64_t femeCpuResourceAtomic##Name##TypedI64(                               \
+      const FemeRTDescriptor *Heap, uint32_t HeapCount,                        \
+      uint32_t DescriptorIndex, uint64_t ElementIndex, int64_t Value,          \
+      _Bool Mask) asm("feme.cpu.resource.atomic." Suffix ".typed.i64");        \
+  __attribute__((always_inline)) int64_t                                       \
+  femeCpuResourceAtomic##Name##TypedI64(                                       \
+      const FemeRTDescriptor *Heap, uint32_t HeapCount,                        \
+      uint32_t DescriptorIndex, uint64_t ElementIndex, int64_t Value,          \
+      _Bool Mask) {                                                            \
+    if (!Mask)                                                                 \
+      return 0;                                                                \
+    int64_t *Addr = femeRTAtomicResourceAddressI64(                            \
+        Heap, HeapCount, DescriptorIndex, ElementIndex);                       \
+    if (!Addr)                                                                 \
+      return 0;                                                                \
+    return femeRTAtomicApplyI64(Addr, Op, Value);                              \
+  }
+
+FEME_RT_ATOMIC_TYPED_I64(Add, "add", 0)
+FEME_RT_ATOMIC_TYPED_I64(Sub, "sub", 1)
+FEME_RT_ATOMIC_TYPED_I64(And, "and", 2)
+FEME_RT_ATOMIC_TYPED_I64(Or, "or", 3)
+FEME_RT_ATOMIC_TYPED_I64(Xor, "xor", 4)
+FEME_RT_ATOMIC_TYPED_I64(SMax, "smax", 5)
+FEME_RT_ATOMIC_TYPED_I64(SMin, "smin", 6)
+FEME_RT_ATOMIC_TYPED_I64(UMax, "umax", 7)
+FEME_RT_ATOMIC_TYPED_I64(UMin, "umin", 8)
+FEME_RT_ATOMIC_TYPED_I64(Exchange, "exchange", 9)
+#undef FEME_RT_ATOMIC_TYPED_I64
+
+int64_t femeCpuResourceAtomicCompareExchangeTypedI64(
+    const FemeRTDescriptor *Heap, uint32_t HeapCount, uint32_t DescriptorIndex,
+    uint64_t ElementIndex, int64_t Comparator, int64_t Value,
+    _Bool Mask) asm("feme.cpu.resource.atomic.compare_exchange.typed.i64");
+
+__attribute__((always_inline)) int64_t
+femeCpuResourceAtomicCompareExchangeTypedI64(
+    const FemeRTDescriptor *Heap, uint32_t HeapCount, uint32_t DescriptorIndex,
+    uint64_t ElementIndex, int64_t Comparator, int64_t Value, _Bool Mask) {
+  if (!Mask)
+    return 0;
+  int64_t *Addr = femeRTAtomicResourceAddressI64(Heap, HeapCount,
+                                                 DescriptorIndex, ElementIndex);
+  if (!Addr)
+    return 0;
+  return femeRTAtomicCompareExchangeI64(Addr, Comparator, Value);
 }

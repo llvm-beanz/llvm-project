@@ -1171,6 +1171,31 @@ enum class ImageCallKind : uint8_t {
   /// into the feedback map, so it is matched as an atomic (`AtomicValue`
   /// is the `u` operand).
   WriteFeedback,
+  /// `feme.cpu.image.atomic.rmw.i64`: an SM 6.6 64-bit typed-texture atomic
+  /// (image_heap, image_heap_count, image_index, x, y, z, shape, op, value,
+  /// mask) -> i64. `shape` is 0/1/2/3/4 for 1D/1D-array/2D/2D-array/3D (`z`
+  /// is the layer for the arrayed shapes, unused coordinates are 0) and `op`
+  /// is the `AtomicImageI64Op` selector. The texel must be 8 bytes wide
+  /// (`R32G32_UINT`/`R32G32_SINT`).
+  AtomicRMWI64,
+  /// `feme.cpu.image.atomic.compare_exchange.i64`: `AtomicRMWI64`'s
+  /// compare-exchange counterpart (image_heap, image_heap_count,
+  /// image_index, x, y, z, shape, comparator, value, mask) -> i64.
+  AtomicCompareExchangeI64,
+};
+
+/// The `op` operand of `ImageCallKind::AtomicRMWI64`.
+enum class AtomicImageI64Op : unsigned {
+  Add,
+  Sub,
+  And,
+  Or,
+  Xor,
+  SMax,
+  SMin,
+  UMax,
+  UMin,
+  Exchange,
 };
 
 /// The image/sampler heap operands every `feme.cpu.image.*` call carries.
@@ -2775,6 +2800,10 @@ struct SampleDerivatives {
   llvm::Value *DVdY;
 };
 
+/// Returns whether \p Caller's stage defines implicit derivatives:
+/// `Fragment`, and the quad-forming `Compute`, `Mesh` and `Amplification`
+/// stages (Vulkan compute derivatives, Shader Model 6.6).
+bool stageHasImplicitDerivatives(const llvm::Function &Caller);
 /// Returns the four screen-space partial derivatives of \p U/\p V an
 /// implicit-LOD `Sample2D` call should pass to `createSample2D`, given that
 /// \p Caller (the function \p Builder is inserting into) declares

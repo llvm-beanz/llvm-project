@@ -72,6 +72,9 @@ struct FeMeWarpBindingRequirement {
   std::uint32_t Namespace = 0;
   std::uint32_t Space = 0;
   std::uint32_t Register = 0;
+  /// UINT32_MAX for an unbounded range; 0 for an SM 6.6 heap-direct-indexing
+  /// requirement (ResourceDescriptorHeap/SamplerDescriptorHeap), which names no
+  /// register range.
   std::uint32_t Count = 0;
   /// Physical heap: 0 buffer, 1 image, 2 sampler.
   std::uint32_t Class = 0;
@@ -586,6 +589,14 @@ inline bool FeMeWarpValidSampler(const FeMeWarpSamplerBinding &Sampler) {
       return false;
   return true;
 }
+
+/// Register space of the descriptor heap seen by SM 6.6 heap-direct indexing
+/// (ResourceDescriptorHeap/SamplerDescriptorHeap). A dispatch supplies one
+/// binding per heap slot for each indexed class: buffers and images for the
+/// CBV/SRV/UAV heap, samplers for the sampler heap. Register is the slot, and
+/// each class's slots must be exactly 0 through its entry count minus one.
+/// Slots without a view of the binding's class are null descriptors.
+constexpr std::uint32_t FeMeWarpDescriptorHeapSpace = UINT32_MAX;
 
 struct FeMeWarpDispatchDesc {
   std::uint32_t Size = sizeof(FeMeWarpDispatchDesc);

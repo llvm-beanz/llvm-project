@@ -227,6 +227,81 @@ bool raiseBitcastCall(CallInst &CI, unsigned Opcode) {
   return true;
 }
 
+/// Raises the SM 6.6 `Pack4x8` (220): the four 32- or 16-bit operands are
+/// truncated (mode 0), clamped to [0, 255] (mode 1) or clamped to
+/// [-128, 127] (mode 2), and their low bytes packed into an i32, x lowest.
+bool raisePack4x8Call(CallInst &CI) {
+  if (CI.arg_size() != 6)
+    return false;
+  auto *Mode = dyn_cast<ConstantInt>(CI.getArgOperand(1));
+  if (!Mode || Mode->getZExtValue() > 2 || !CI.getType()->isIntegerTy(32))
+    return false;
+  Type *ElemTy = CI.getArgOperand(2)->getType();
+  if (!ElemTy->isIntegerTy(16) && !ElemTy->isIntegerTy(32))
+    return false;
+  for (unsigned K = 1; K != 4; ++K)
+    if (CI.getArgOperand(2 + K)->getType() != ElemTy)
+      return false;
+  IRBuilder<> B(&CI);
+  Value *Packed = B.getInt32(0);
+  for (unsigned K = 0; K != 4; ++K) {
+    Value *Elem = CI.getArgOperand(2 + K);
+    if (Mode->getZExtValue() != 0) {
+      bool Unsigned = Mode->getZExtValue() == 1;
+      Elem = B.CreateBinaryIntrinsic(
+          Intrinsic::smax, Elem,
+          ConstantInt::getSigned(ElemTy, Unsigned ? 0 : -128));
+      Elem = B.CreateBinaryIntrinsic(
+          Intrinsic::smin, Elem,
+          ConstantInt::getSigned(ElemTy, Unsigned ? 255 : 127));
+    }
+    Value *Byte =
+        B.CreateZExt(B.CreateTrunc(Elem, B.getInt8Ty()), B.getInt32Ty());
+    Packed = B.CreateOr(Packed, B.CreateShl(Byte, 8 * K));
+  }
+  CI.replaceAllUsesWith(Packed);
+  CI.eraseFromParent();
+  return true;
+}
+
+/// Raises the SM 6.6 `Unpack4x8` (219): byte k of the packed i32 is zero-
+/// (mode 0) or sign-extended (mode 1) into element k of the returned
+/// four-element struct of i32 or i16.
+bool raiseUnpack4x8Call(CallInst &CI) {
+  if (CI.arg_size() != 3)
+    return false;
+  auto *Mode = dyn_cast<ConstantInt>(CI.getArgOperand(1));
+  auto *RetTy = dyn_cast<StructType>(CI.getType());
+  if (!Mode || Mode->getZExtValue() > 1 || !RetTy ||
+      RetTy->getNumElements() != 4 ||
+      !CI.getArgOperand(2)->getType()->isIntegerTy(32))
+    return false;
+  Type *ElemTy = RetTy->getElementType(0);
+  if (!ElemTy->isIntegerTy(16) && !ElemTy->isIntegerTy(32))
+    return false;
+  SmallVector<ExtractValueInst *, 4> Extracts;
+  for (User *U : CI.users()) {
+    auto *EV = dyn_cast<ExtractValueInst>(U);
+    if (!EV || EV->getNumIndices() != 1 || EV->getIndices()[0] >= 4)
+      return false;
+    Extracts.push_back(EV);
+  }
+  IRBuilder<> B(&CI);
+  std::array<Value *, 4> Elems;
+  for (unsigned K = 0; K != 4; ++K) {
+    Value *Byte =
+        B.CreateTrunc(B.CreateLShr(CI.getArgOperand(2), 8 * K), B.getInt8Ty());
+    Elems[K] = Mode->isZero() ? B.CreateZExt(Byte, ElemTy)
+                              : B.CreateSExt(Byte, ElemTy);
+  }
+  for (ExtractValueInst *EV : Extracts) {
+    EV->replaceAllUsesWith(Elems[EV->getIndices()[0]]);
+    EV->eraseFromParent();
+  }
+  CI.eraseFromParent();
+  return true;
+}
+
 /// Raises `Ibfe` (51), `Ubfe` (52) and `Bfi` (53), which have no LLVM
 /// intrinsic, to the shifts and masks Direct3D defines them by. Width and
 /// offset use their low five bits.
@@ -1651,6 +1726,56 @@ bool raiseSample(CallInst &CI) {
   return true;
 }
 
+/// Raises `dx.op.calculateLOD` (opcode 81: handle, sampler, Coord0-2,
+/// Clamped) into `llvm.dx.resource.calculate.lod` or its `.unclamped` twin.
+/// The coordinate carries only the axes the LOD depends on: none of the
+/// array layers, so 2D arrays take two components and cube arrays three.
+bool raiseCalculateLOD(CallInst &CI) {
+  if (CI.arg_size() != 7 || !CI.getType()->isFloatTy())
+    return false;
+  Value *Handle = lookThroughCastHandle(CI.getArgOperand(1));
+  auto *HandleTy =
+      Handle ? dyn_cast<dxil::TextureExtType>(Handle->getType()) : nullptr;
+  Value *Sampler = lookThroughCastHandle(CI.getArgOperand(2));
+  auto *Clamped = dyn_cast<ConstantInt>(CI.getArgOperand(6));
+  if (!HandleTy || !Sampler || !isa<dxil::SamplerExtType>(Sampler->getType()) ||
+      !Clamped)
+    return false;
+  unsigned NumCoords;
+  switch (HandleTy->getDimension()) {
+  case dxil::ResourceKind::Texture1D:
+  case dxil::ResourceKind::Texture1DArray:
+    NumCoords = 1;
+    break;
+  case dxil::ResourceKind::Texture2D:
+  case dxil::ResourceKind::Texture2DArray:
+    NumCoords = 2;
+    break;
+  case dxil::ResourceKind::Texture3D:
+  case dxil::ResourceKind::TextureCube:
+  case dxil::ResourceKind::TextureCubeArray:
+    NumCoords = 3;
+    break;
+  default:
+    return false;
+  }
+  IRBuilder<> Builder(&CI);
+  SmallVector<Value *, 3> Coords;
+  for (unsigned I = 0; I != NumCoords; ++I)
+    Coords.push_back(CI.getArgOperand(3 + I));
+  Value *Coord = packTextureVector(Builder, Coords);
+  Function *LodFn = Intrinsic::getOrInsertDeclaration(
+      CI.getModule(),
+      Clamped->isOne() ? Intrinsic::dx_resource_calculate_lod
+                       : Intrinsic::dx_resource_calculate_lod_unclamped,
+      {HandleTy, Sampler->getType(), Coord->getType()});
+  Value *Lod = Builder.CreateCall(LodFn, {Handle, Sampler, Coord});
+  Lod->takeName(&CI);
+  CI.replaceAllUsesWith(Lod);
+  CI.eraseFromParent();
+  return true;
+}
+
 /// Raises FP32 `SampleBias` (61) or `SampleGrad` (63), preserving real MinLod
 /// clamps and either bias or spatial derivatives (never array-layer gradients).
 /// Validate the complete result and operand shapes before adding a sample.
@@ -2061,7 +2186,10 @@ bool raiseTextureStore(CallInst &CI) {
   unsigned Width = getContiguousMaskWidth(*Mask);
   Type *ElemTy = HandleTy->getResourceType();
   auto *VecTy = dyn_cast<FixedVectorType>(ElemTy);
-  if (Width != (VecTy ? VecTy->getNumElements() : 1))
+  unsigned ElemWidth = VecTy ? VecTy->getNumElements() : 1;
+  // SM 6.6 DXC emits a full 0b1111 mask even for narrower elements (e.g.
+  // `RWTexture2D<uint2>`); the extra payload channels are ignored.
+  if (Width != ElemWidth && Width != 4)
     return false;
 
   IRBuilder<> Builder(&CI);
@@ -2073,7 +2201,7 @@ bool raiseTextureStore(CallInst &CI) {
   Value *Stored = CI.getArgOperand(5);
   if (VecTy) {
     Stored = PoisonValue::get(VecTy);
-    for (unsigned I = 0; I != Width; ++I)
+    for (unsigned I = 0; I != ElemWidth; ++I)
       Stored = Builder.CreateInsertElement(Stored, CI.getArgOperand(5 + I),
                                            Builder.getInt32(I));
   }
@@ -2581,7 +2709,8 @@ Value *getAtomicResourcePointer(IRBuilder<> &Builder, Value *Handle,
   if (auto *Texture = dyn_cast<dxil::TextureExtType>(Ty)) {
     if (Texture->getNumTypeParameters() != 1 ||
         Texture->getNumIntParameters() != 4 || !Texture->isWriteable() ||
-        !Texture->getResourceType()->isIntegerTy(32))
+        !(Texture->getResourceType()->isIntegerTy(32) ||
+          Texture->getResourceType()->isFloatTy()))
       return nullptr;
     auto Dimension = Texture->getDimension();
     unsigned Width = getTextureCoordComponents(Dimension);
@@ -2941,6 +3070,9 @@ bool raiseResourceOps(Module &M, bool ResidencyStatus) {
   Changed |= forEachDXOpCall(65, [](CallInst &CI) { // SampleCmpLevelZero
     return raiseSampleCmp(CI, /*IsLevelZero=*/true);
   });
+  Changed |= forEachDXOpCall(81, [](CallInst &CI) { // CalculateLOD
+    return raiseCalculateLOD(CI);
+  });
   Changed |= forEachDXOpCall(73, [](CallInst &CI) { // TextureGather
     return raiseTextureGather(CI, /*IsCmp=*/false);
   });
@@ -3242,6 +3374,16 @@ PreservedAnalyses OpRaisingPass::run(Module &M, ModuleAnalysisManager &AM) {
 
       if (Opcode >= 51 && Opcode <= 53) { // Ibfe, Ubfe, Bfi
         Changed |= raiseBitFieldCall(*CI, Opcode);
+        continue;
+      }
+
+      if (Opcode == 219) { // Unpack4x8
+        Changed |= raiseUnpack4x8Call(*CI);
+        continue;
+      }
+
+      if (Opcode == 220) { // Pack4x8
+        Changed |= raisePack4x8Call(*CI);
         continue;
       }
 

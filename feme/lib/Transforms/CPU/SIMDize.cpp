@@ -5655,6 +5655,13 @@ bool FunctionWidener::widenInstruction(Instruction &I, IRBuilder<> &Builder) {
       widenMaskAny(*CI, Builder);
       return true;
     }
+    if (isMaskEntryHelperCall(*CI)) {
+      Value *Helper = Builder.CreateAnd(
+          Env.EntryMask, Builder.CreateNot(Env.SideEffectMask), "entry.helper");
+      Widened[CI] = Helper;
+      ToErase.push_back(CI);
+      return true;
+    }
     if (Function *Callee = CI->getCalledFunction();
         Callee && isSupportedVectorReduceIntrinsic(Callee->getIntrinsicID())) {
       widenVectorReduce(*CI, Builder);

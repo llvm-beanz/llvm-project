@@ -1287,6 +1287,7 @@ Specific reporting rules include:
   Directly indexed resource/sampler heaps are a separate Shader Model 6.6
   capability, not implied by the feature level 12_2 / Shader Model 6.5 baseline.
   The shared ABI must accommodate them without advertising them prematurely.
+  W6 slice 3 implements them and reports shader model 6.6.
 - The format table is operation-specific. A format is not advertised for
   sampling, filtering, typed load/store, render target, blend, depth/stencil,
   multisampling, resolve, display, or atomic access until that exact operation
@@ -4119,8 +4120,11 @@ own heaps; missing and duplicate required descriptors are explicit errors.
 Direct3D SRV loads opt into component mappings through
 `FEME_IMAGE_LOAD_SWIZZLE`; Vulkan storage reads remain unmapped. Raised UAV loads
 use mip zero rather than DXIL's unused/undefined operand. Original native
-image/sampler heap indexing is rejected, including retained pipelines, until
-the bridge can provide actual dynamic heaps. Borrowed-view tests alone do not
+image/sampler heap indexing was rejected, including retained pipelines, until
+the bridge could provide actual dynamic heaps. W6 slice 3 provides them: the
+dispatch carries one `FeMeWarpDescriptorHeapSpace` binding per heap slot, and
+empty or other-class slots read as null descriptors (see the W6 SM 6.6 section
+of the roadmap). Borrowed-view tests alone do not
 establish owned DDI views. Owned finite texture SRVs now copy the native DDI
 description and resolve selected mip/layer spans from live resource geometry.
 The normalizer admits 1D/2D/3D/cube descriptions with checked resource identity,
@@ -5601,8 +5605,9 @@ Deferred:
 - W4: conservative rasterization, depth bounds, VRS, ROVs, view
   instancing, mesh shaders, sampler feedback, tiled resources and
   cross-driver MS sharing.
-- W6: SM 6.6 heap indexing and WaveIsHelperLane. Barycentrics and minimum
-  precision were deferred here and move to W4 under W4-D2.
+- W6: SM 6.6 heap indexing and WaveIsHelperLane (closed in W6 slice 3).
+  Barycentrics and minimum precision were deferred here and move to W4
+  under W4-D2.
 - W7: feature level 11_1 and above, with `ForcedSampleCount` 16 and
   shader stencil references; ALPHA_FACTOR blending; R9G9B9E5 and A4B4G4R4
   rendering; matching stock on options outside W4 from DDI revisions
@@ -5668,7 +5673,8 @@ under VRS and inner coverage from the unclipped triangle. FeMe does not
 copy stock's view-instancing replay leak, which is a stock bug.
 Deferred:
 - W5: DXR and `RayQuery` (B4, H2).
-- W6: SM 6.6 64-bit atomics and mesh derivatives (B9, B10); executing
+- W6: SM 6.6 64-bit atomics and mesh derivatives (B9, B10; closed in W6
+  slice 3); executing
   A12 sampler flags at SM 6.7; relaxed casting with enhanced barriers
   (G7); enhanced barriers and work graphs (G10).
 - W7: feature level 12_2 reporting (H1); stock's values for the options

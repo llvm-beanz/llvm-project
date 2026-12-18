@@ -120,6 +120,25 @@ bool feme::cpu::isMaskAnyCall(const CallInst &CI) {
   const Function *Callee = CI.getCalledFunction();
   return Callee && Callee->getName() == "feme.cpu.mask.any";
 }
+CallInst *feme::cpu::createMaskEntryHelper(IRBuilderBase &Builder,
+                                           const Twine &Name) {
+  Module *M = Builder.GetInsertBlock()->getModule();
+  FunctionType *FTy =
+      FunctionType::get(Type::getInt1Ty(M->getContext()), /*isVarArg=*/false);
+  auto *F = cast<Function>(
+      M->getOrInsertFunction("feme.cpu.mask.entry_helper", FTy).getCallee());
+  if (!F->hasFnAttribute(Attribute::Memory)) {
+    F->setMemoryEffects(MemoryEffects::none());
+    F->setWillReturn();
+    F->setDoesNotThrow();
+  }
+  return Builder.CreateCall(F, {}, Name);
+}
+
+bool feme::cpu::isMaskEntryHelperCall(const CallInst &CI) {
+  const Function *Callee = CI.getCalledFunction();
+  return Callee && Callee->getName() == "feme.cpu.mask.entry_helper";
+}
 
 Function *feme::cpu::getOrInsertMaskedLoad(Module &M, Type *ElementType,
                                            unsigned AddressSpace) {

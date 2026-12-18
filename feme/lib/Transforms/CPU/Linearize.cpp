@@ -928,9 +928,15 @@ void applyStageMasks(BasicBlock::iterator Begin, BasicBlock::iterator End,
           continue;
         }
         case feme::StageOpKind::IsHelper: {
+          // `Masks` are relative to stage entry, so a lane that entered as a
+          // helper (live, no side effects) still looks like a full
+          // invocation here; fold in the entry state SIMDize knows.
           Value *NotSideEffect =
               B.CreateNot(Masks.SideEffect, "not.sideeffect");
-          Value *Helper = B.CreateAnd(Masks.Live, NotSideEffect, "is.helper");
+          Value *EntryHelper = createMaskEntryHelper(B, "entry.helper");
+          Value *NoSideEffect =
+              B.CreateOr(NotSideEffect, EntryHelper, "no.sideeffect");
+          Value *Helper = B.CreateAnd(Masks.Live, NoSideEffect, "is.helper");
           Call->replaceAllUsesWith(Helper);
           Call->eraseFromParent();
           continue;

@@ -51,14 +51,17 @@ bool isStageOpLegalForStage(StageOpKind Kind, ShaderStage Stage) {
     // ever emits this op for), mirroring `TaskPayloadStore`'s own
     // identical "not yet reachable" note below.
     return Stage == ShaderStage::Hull;
-  case StageOpKind::Discard:
-  case StageOpKind::Demote:
   case StageOpKind::IsHelper:
   case StageOpKind::DerivativeXFine:
   case StageOpKind::DerivativeYFine:
   case StageOpKind::DerivativeXCoarse:
   case StageOpKind::DerivativeYCoarse:
   case StageOpKind::QuadRead:
+    // Shader Model 6.6 mesh shaders form quads from their thread groups the
+    // way compute shaders do; a mesh thread is never a helper.
+    return Stage == ShaderStage::Fragment || Stage == ShaderStage::Mesh;
+  case StageOpKind::Discard:
+  case StageOpKind::Demote:
   case StageOpKind::InterpolateAtCentroid:
   case StageOpKind::InterpolateAtSample:
   case StageOpKind::InterpolateAtOffset:

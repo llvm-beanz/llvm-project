@@ -23,17 +23,15 @@ std::int32_t feme::warp::ComputeBindingRequirementsView::getRequirement(
   if (Index >= Count)
     return 1;
   const auto Binding = Get(Context, Index);
-  *Requirement = {sizeof(*Requirement),
-                  static_cast<std::uint32_t>(Binding.Root.Class) + 1,
-                  Binding.Root.Space,
-                  Binding.Root.Register,
-                  Binding.Root.Count,
-                  Binding.HeapClass,
-                  Binding.BufferKind,
-                  Binding.BufferKind == 1 ? Binding.RootBufferAlignment : 0,
-                  Binding.ImageKind,
-                  Binding.Root.SamplerMode.value_or(UINT32_MAX),
-                  Binding.ComponentType};
+  *Requirement = {
+      sizeof(*Requirement), static_cast<std::uint32_t>(Binding.Root.Class) + 1,
+      Binding.Root.Space, Binding.Root.Register,
+      // Heap-direct-indexing requirements name no register range.
+      Binding.Root.RequiredRootFlags ? 0 : Binding.Root.Count,
+      Binding.HeapClass, Binding.BufferKind,
+      Binding.BufferKind == 1 ? Binding.RootBufferAlignment : 0,
+      Binding.ImageKind, Binding.Root.SamplerMode.value_or(UINT32_MAX),
+      Binding.ComponentType};
   return 0;
 }
 

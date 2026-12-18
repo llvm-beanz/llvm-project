@@ -7,10 +7,10 @@
 // RUN: %dxil_dxc -T cs_6_0 -E main -Fo %t.dxil %s
 // RUN: feme-warp-compiler-test %t.dxil --dxil-samplers | FileCheck %s
 // RUN: %dxil_dxc -T cs_6_6 -E main -DNATIVE_IMAGE_HEAP=1 -Fo %t.image.dxil %s
-// RUN: feme-warp-compiler-test %t.image.dxil --dxil-native-image-heap-reject | FileCheck %s
+// RUN: feme-warp-compiler-test %t.image.dxil --dxil-native-heaps | FileCheck %s
 // RUN: feme-warp-compiler-isolation-test %t.image.dxil --dxil --native-heaps --owned | FileCheck %s --check-prefix=NATIVE-OWNED
 // RUN: %dxil_dxc -T cs_6_6 -E main -DNATIVE_SAMPLER_HEAP=1 -Fo %t.sampler.dxil %s
-// RUN: feme-warp-compiler-test %t.sampler.dxil --dxil-native-image-heap-reject | FileCheck %s
+// RUN: feme-warp-compiler-test %t.sampler.dxil --dxil-native-heaps | FileCheck %s
 // RUN: feme-warp-compiler-isolation-test %t.sampler.dxil --dxil --native-heaps --owned | FileCheck %s --check-prefix=NATIVE-OWNED
 // RUN: %dxil_dxc -T cs_6_0 -E main -DSRGB=1 -Fo %t.srgb.dxil %s
 // RUN: feme-warp-compiler-test %t.srgb.dxil --dxil-srgb-images | FileCheck %s

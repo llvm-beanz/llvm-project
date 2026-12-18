@@ -5585,7 +5585,11 @@ HRESULT prepareBindings(const CommandList &List, const RootBindingState &Root,
             break;
           if (FAILED(Result))
             return Result;
-          bool Runtime = !Requirement.Count || Requirement.Count == UINT_MAX;
+          // A zero count marks an SM 6.6 heap-direct-indexing requirement,
+          // which names no register range.
+          if (!Requirement.Count)
+            continue;
+          bool Runtime = Requirement.Count == UINT_MAX;
           UINT64 End = Range.Count == std::numeric_limits<UINT>::max()
                            ? UINT64{1} << 32
                            : UINT64{Range.Register} + Range.Count;
@@ -5757,6 +5761,51 @@ HRESULT prepareBindings(const CommandList &List, const RootBindingState &Root,
                                         return Key(A) == Key(B);
                                       }) -
                           First);
+  }
+  // SM 6.6 heap-direct indexing sees the whole bound heap: one entry per slot
+  // in FeMeWarpDescriptorHeapSpace for each heap class the shader indexes,
+  // resolved from the live slot at execution.
+  std::array<bool, 3> HeapClasses{};
+  for (UINT Index = 0;; ++Index) {
+    FeMeWarpBindingRequirement Requirement;
+    Result = bindingRequirement(*Command, Index, Requirement);
+    if (Result == S_FALSE)
+      break;
+    if (FAILED(Result))
+      return Result;
+    if (Requirement.Count)
+      continue;
+    if (Requirement.Class > 2)
+      return E_INVALIDARG;
+    HeapClasses[Requirement.Class] = true;
+  }
+  for (UINT Class = 0; Class != 3; ++Class) {
+    if (!HeapClasses[Class])
+      continue;
+    auto *Heap = *findDescriptorHeap(Class == 2 ? List.SamplerHeap
+                                                : List.DescriptorHeap);
+    if (!Heap || Heap->Owner != List.Owner)
+      return E_INVALIDARG;
+    auto Base = reinterpret_cast<UINT64>(Heap->Slots.get());
+    if (Heap->Desc.NumDescriptors && !descriptorTableSlot(Heap, Base, 0))
+      return E_INVALIDARG;
+    for (UINT Slot = 0; Slot < Heap->Desc.NumDescriptors; ++Slot) {
+      if (Command->BindingCount == std::numeric_limits<UINT>::max())
+        return E_INVALIDARG;
+      if (Command->BindingCount == Command->Bindings.size()) {
+        Result = growBindingStorage(Command->Bindings, Command->BindingsCharge,
+                                    Command->BindingCount);
+        if (FAILED(Result))
+          return Result;
+      }
+      auto &Binding = Command->Bindings[Command->BindingCount++];
+      Binding = {};
+      Binding.TableDescriptor = Base + UINT64{Slot} * sizeof(DescriptorSlot);
+      Binding.Namespace = Class == 2 ? 4 : 0;
+      Binding.Space = FeMeWarpDescriptorHeapSpace;
+      Binding.Register = Slot;
+      Binding.Class = Class;
+    }
   }
   return S_OK;
 }
@@ -7924,12 +7973,45 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
                  : Slot && Slot->Namespace == 4 ? 2
                  : Slot && Slot->Image          ? 1
                                                 : 0;
-    bool Valid = !Binding.TableDescriptor ||
+    bool HeapEntry = Binding.Space == FeMeWarpDescriptorHeapSpace;
+    UINT Namespace = Binding.Namespace;
+    if (HeapEntry) {
+      // Heap slots holding no view, or another class's view, read as null.
+      bool Present = Slot && Slot->Namespace >= 1 && Slot->Namespace <= 4 &&
+                     !Slot->Feedback &&
+                     Class == (Slot->Namespace == 4 ? 2u
+                               : Slot->Image        ? 1u
+                                                    : 0u);
+      if (!Present) {
+        if (Class == 2) {
+          auto &Sampler = Prepared.Samplers[Prepared.Dispatch.SamplerCount++];
+          Sampler = {};
+          Sampler.Space = Binding.Space;
+          Sampler.Register = Binding.Register;
+        } else if (Class == 1) {
+          auto &Image = Prepared.Images[Prepared.Dispatch.ImageCount++];
+          Image = {};
+          Image.Space = Binding.Space;
+          Image.Register = Binding.Register;
+        } else {
+          UINT BufferIndex = Prepared.Dispatch.BufferCount++;
+          Prepared.BufferAccess[BufferIndex] = {};
+          auto &Buffer = Prepared.Buffers[BufferIndex];
+          Buffer = {};
+          Buffer.Namespace = 1;
+          Buffer.Space = Binding.Space;
+          Buffer.Register = Binding.Register;
+        }
+        continue;
+      }
+      Namespace = Slot->Namespace;
+    }
+    bool Valid = !Binding.TableDescriptor || HeapEntry ||
                  (Slot && Slot->Namespace == Binding.Namespace &&
                   Class == (Slot->Namespace == 4 ? 2u
                             : Slot->Image        ? 1u
                                                  : 0u));
-    if (Valid && Binding.TableDescriptor && Class == 0) {
+    if (Valid && Binding.TableDescriptor && !HeapEntry && Class == 0) {
       UINT Kind = Slot->Format != DXGI_FORMAT_UNKNOWN ? 2
                   : Slot->Stride                      ? 1
                                                       : 0;
@@ -7940,7 +8022,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
                 Binding.ComponentType ==
                     feme::probe::warpFormatComponentType(Slot->Format)));
     }
-    if (Valid && Binding.TableDescriptor && Class == 1)
+    if (Valid && Binding.TableDescriptor && !HeapEntry && Class == 1)
       Valid = imageKindMatches(Binding.ImageKind, *Slot) &&
               (Slot->Feedback ? Binding.ComponentType == 0
                               : Binding.ComponentType != 0 &&
@@ -7949,7 +8031,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
                                             Slot->Namespace == 2
                                                 ? Slot->UAVImageView.Format
                                                 : Slot->ImageView.Format));
-    if (Valid && Binding.TableDescriptor && Class == 2)
+    if (Valid && Binding.TableDescriptor && !HeapEntry && Class == 2)
       Valid = Binding.SamplerMode <= 1 &&
               Binding.SamplerMode ==
                   ((Slot->Sampler.Filter & 0x180) == 0x80 ? 1u : 0u);
@@ -7967,7 +8049,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
     if (Class == 1) {
       UINT Index = Prepared.Dispatch.ImageCount++;
       auto &Image = Prepared.Images[Index];
-      Image.Namespace = Binding.Namespace;
+      Image.Namespace = Namespace;
       Image.Space = Binding.Space;
       Image.Register = Binding.Register;
       if (!Valid) {
@@ -7984,7 +8066,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
                                                Prepared.ImageLayouts[Index]);
       if (FAILED(Result))
         return Result;
-      Image.Namespace = Binding.Namespace;
+      Image.Namespace = Namespace;
       Image.Space = Binding.Space;
       Image.Register = Binding.Register;
       continue;
@@ -7993,9 +8075,9 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
     auto &Buffer = Prepared.Buffers[BufferIndex];
     auto &Span = Prepared.BufferAccess[BufferIndex];
     Span = {};
-    Span.UnorderedAccess = Binding.Namespace == 2;
+    Span.UnorderedAccess = Namespace == 2;
     Buffer = {};
-    Buffer.Namespace = Binding.Namespace;
+    Buffer.Namespace = Namespace;
     Buffer.Space = Binding.Space;
     Buffer.Register = Binding.Register;
     if (!Valid) {

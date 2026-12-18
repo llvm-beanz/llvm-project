@@ -1355,15 +1355,13 @@ int main(int Argc, char **Argv) {
     std::printf("image atomics %s\n", Good ? "PASS" : "FAIL");
     return Good ? 0 : 1;
   }
-  if (Argc == 3 &&
-      (std::strcmp(Argv[2], "--dxil-images") == 0 ||
-       std::strcmp(Argv[2], "--dxil-srgb-images") == 0 ||
-       std::strcmp(Argv[2], "--dxil-bc-images") == 0 ||
-       std::strcmp(Argv[2], "--dxil-samplers") == 0 ||
-       std::strcmp(Argv[2], "--dxil-native-image-heap-reject") == 0)) {
+  if (Argc == 3 && (std::strcmp(Argv[2], "--dxil-images") == 0 ||
+                    std::strcmp(Argv[2], "--dxil-srgb-images") == 0 ||
+                    std::strcmp(Argv[2], "--dxil-bc-images") == 0 ||
+                    std::strcmp(Argv[2], "--dxil-samplers") == 0 ||
+                    std::strcmp(Argv[2], "--dxil-native-heaps") == 0)) {
     bool Sampling = std::strcmp(Argv[2], "--dxil-images") != 0;
-    bool NativeHeap =
-        std::strcmp(Argv[2], "--dxil-native-image-heap-reject") == 0;
+    bool NativeHeap = std::strcmp(Argv[2], "--dxil-native-heaps") == 0;
     bool SRGB = std::strcmp(Argv[2], "--dxil-srgb-images") == 0;
     bool BC = std::strcmp(Argv[2], "--dxil-bc-images") == 0;
     bool Good[2]{};

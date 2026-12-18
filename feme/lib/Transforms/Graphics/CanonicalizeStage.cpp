@@ -153,6 +153,31 @@ Value *toI32(IRBuilderBase &B, Value *V) {
   return B.CreateZExt(V, B.getInt32Ty());
 }
 
+/// Renames DXIL's raised `llvm.dx.dd{x,y}.{fine,coarse}` into the
+/// `feme.stage.derivative.*` family. Separate from `canonicalizeDXILStage`
+/// because Shader Model 6.6 compute shaders use derivatives too.
+bool canonicalizeDXILDerivatives(Function &F) {
+  static const std::pair<Intrinsic::ID, StageOpKind> DerivativeMappings[] = {
+      {Intrinsic::dx_ddx_fine, StageOpKind::DerivativeXFine},
+      {Intrinsic::dx_ddy_fine, StageOpKind::DerivativeYFine},
+      {Intrinsic::dx_ddx_coarse, StageOpKind::DerivativeXCoarse},
+      {Intrinsic::dx_ddy_coarse, StageOpKind::DerivativeYCoarse},
+  };
+  bool Changed = false;
+  for (const auto &Mapping : DerivativeMappings) {
+    Intrinsic::ID ID = Mapping.first;
+    StageOpKind Kind = Mapping.second;
+    Changed |= forEachIntrinsicCall(F, ID, [&](CallInst &CI) {
+      IRBuilder<> B(&CI);
+      CallInst *New = createStageDerivative(B, Kind, CI.getArgOperand(0));
+      CI.replaceAllUsesWith(New);
+      CI.eraseFromParent();
+      return true;
+    });
+  }
+  return Changed;
+}
+
 /// Rewrites \p F's `dx.op.loadInput`/`storeOutput` calls (opcodes 4 and 5;
 /// unraised by `feme::dxil::OpRaisingPass`, since they need signature
 /// context that pass does not have) into `feme.stage.input.load`/
@@ -549,23 +574,8 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig,
     CI.eraseFromParent();
     return true;
   });
-  static const std::pair<Intrinsic::ID, StageOpKind> DerivativeMappings[] = {
-      {Intrinsic::dx_ddx_fine, StageOpKind::DerivativeXFine},
-      {Intrinsic::dx_ddy_fine, StageOpKind::DerivativeYFine},
-      {Intrinsic::dx_ddx_coarse, StageOpKind::DerivativeXCoarse},
-      {Intrinsic::dx_ddy_coarse, StageOpKind::DerivativeYCoarse},
-  };
-  for (const auto &Mapping : DerivativeMappings) {
-    Intrinsic::ID ID = Mapping.first;
-    StageOpKind Kind = Mapping.second;
-    Changed |= forEachIntrinsicCall(F, ID, [&](CallInst &CI) {
-      IRBuilder<> B(&CI);
-      CallInst *New = createStageDerivative(B, Kind, CI.getArgOperand(0));
-      CI.replaceAllUsesWith(New);
-      CI.eraseFromParent();
-      return true;
-    });
-  }
+  Changed |= canonicalizeDXILDerivatives(F);
+
   static const std::pair<Intrinsic::ID, uint8_t> QuadReadMappings[] = {
       {Intrinsic::dx_quad_read_across_x, 0},
       {Intrinsic::dx_quad_read_across_y, 1},
@@ -8598,6 +8608,8 @@ PreservedAnalyses CanonicalizeStagePass::run(Module &M,
       if (*Stage == ShaderStage::Mesh || *Stage == ShaderStage::Amplification)
         Changed |= canonicalizeDXILPayload(*F, *Stage);
       Changed |= canonicalizeDXILStage(*F, Sig, *Stage);
+    } else if (*Stage == ShaderStage::Compute) {
+      Changed |= canonicalizeDXILDerivatives(*F);
     }
     if (*Stage == ShaderStage::Hull)
       Changed |= canonicalizeSPIRVHullStage(*F);

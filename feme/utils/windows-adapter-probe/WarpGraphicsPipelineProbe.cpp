@@ -96,6 +96,9 @@ HRESULT exerciseGraphicsRasterFeatures(ID3D12Device *Device,
 HRESULT exerciseGraphicsShaderModel(ID3D12Device *Device,
                                     ID3D12CommandQueue *Queue,
                                     const wchar_t *Mode, const wchar_t *Prefix);
+bool isGraphicsSM66Mode(const wchar_t *Mode);
+HRESULT exerciseGraphicsSM66(ID3D12Device *Device, ID3D12CommandQueue *Queue,
+                             const wchar_t *Mode, const wchar_t *Prefix);
 
 namespace {
 constexpr UINT TargetSize = 32;
@@ -1438,14 +1441,16 @@ HRESULT exerciseBindings(Context &Ctx) {
 
 // --[reference-]graphics-pipeline MODE PREFIX, where MODE is topologies,
 // linkage or bindings and PREFIX-<Entry>.dxil holds each fixture entry point.
-// MODE-sm65 runs MODE on fixtures compiled at shader model 6.5.
+// MODE-sm65 and MODE-sm66 run MODE on fixtures compiled at shader model 6.5 or
+// 6.6.
 HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
                                  const wchar_t *Prefix) {
   std::wstring BaseMode = Mode;
-  constexpr std::wstring_view SM65 = L"-sm65";
-  if (BaseMode.size() > SM65.size() &&
-      BaseMode.compare(BaseMode.size() - SM65.size(), SM65.size(), SM65) == 0)
-    BaseMode.resize(BaseMode.size() - SM65.size());
+  for (std::wstring_view Suffix : {L"-sm65", L"-sm66"})
+    if (BaseMode.size() > Suffix.size() &&
+        BaseMode.compare(BaseMode.size() - Suffix.size(), Suffix.size(),
+                         Suffix) == 0)
+      BaseMode.resize(BaseMode.size() - Suffix.size());
   Mode = BaseMode.c_str();
   Context Ctx;
   Ctx.Device = Device;
@@ -1513,6 +1518,8 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
     Result = exerciseGraphicsBarrier(Device, Ctx.Queue.Get(), Mode, Prefix);
   else if (isGraphicsPresentMode(Mode))
     Result = exerciseGraphicsPresent(Device, Ctx.Queue.Get(), Mode, Prefix);
+  else if (isGraphicsSM66Mode(Mode))
+    Result = exerciseGraphicsSM66(Device, Ctx.Queue.Get(), Mode, Prefix);
   else
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))

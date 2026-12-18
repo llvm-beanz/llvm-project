@@ -698,7 +698,11 @@ std::optional<std::uint32_t> descriptorSourceIndex(
     llvm::ArrayRef<feme::cpu::PreparedBoundResourceRange> Extents,
     llvm::ArrayRef<std::uint32_t> Sizes, std::uint32_t Class,
     std::uint32_t HeapIndex, llvm::ArrayRef<Input> Inputs,
-    llvm::ArrayRef<std::uint32_t> Order) {
+    llvm::ArrayRef<std::uint32_t> Order, std::uint32_t Reserved,
+    llvm::ArrayRef<std::uint32_t> HeapSources) {
+  // Directly indexed heap slots follow the reserved bound prefix.
+  if (HeapIndex >= Reserved && HeapIndex - Reserved < HeapSources.size())
+    return HeapSources[HeapIndex - Reserved];
   for (auto [Index, Range] : llvm::enumerate(Info.BoundRanges)) {
     if (static_cast<std::uint32_t>(Range.Class) != Class)
       continue;
@@ -870,6 +874,13 @@ struct CompilerDispatchWorkspace {
   FeMeWarpBindingStorage<feme::cpu::FemeImageDescriptor> ImageHeap;
   FeMeWarpBindingStorage<feme::cpu::FemeSamplerDescriptor> SamplerHeap;
   FeMeWarpBindingStorage<feme::cpu::PreparedBoundResourceRange> PreparedRanges;
+  // SM 6.6 heap-direct indexing: the dispatch's FeMeWarpDescriptorHeapSpace
+  // entries in slot order, with their input indices.
+  std::array<std::uint32_t, 3> HeapEntryCounts{};
+  FeMeWarpBindingStorage<feme::cpu::FemeDescriptor> HeapBuffers;
+  FeMeWarpBindingStorage<feme::cpu::FemeImageDescriptor> HeapImages;
+  FeMeWarpBindingStorage<feme::cpu::FemeSamplerDescriptor> HeapSamplers;
+  std::array<FeMeWarpBindingStorage<std::uint32_t>, 3> HeapSources;
 
   CompilerDispatchWorkspace() = default;
   CompilerDispatchWorkspace(CompilerMemoryLease &&Charge,
@@ -926,8 +937,23 @@ struct CompilerDispatchWorkspace {
     Clear(InputSamplers);
     Clear(Samplers);
     Clear(SamplerBindings);
+    Clear(HeapBuffers);
+    Clear(HeapImages);
+    Clear(HeapSamplers);
   }
 };
+
+/// The descriptor heap classes a shader indexes directly (SM 6.6).
+std::array<bool, 3> heapIndexedClasses(const SharedShader &Shader) {
+  std::array<bool, 3> Classes{};
+  auto Bindings = Shader.getBindings();
+  for (std::size_t I = 0; I < Bindings.Count; ++I) {
+    auto Binding = Bindings.Get(Bindings.Context, I);
+    if (Binding.Root.RequiredRootFlags && Binding.HeapClass < 3)
+      Classes[Binding.HeapClass] = true;
+  }
+  return Classes;
+}
 
 struct CompilerDispatchWorkspaceDeleter {
   void operator()(CompilerDispatchWorkspace *Storage) const {
@@ -950,8 +976,7 @@ createCompilerDispatchWorkspace(CompiledShader *Pipeline,
   const auto &Info = Shader.Stage->getResourceInfo();
   const auto *Callbacks = Shader.Charge.callbacks();
   if (!Callbacks || Shader.Stage->getStage() != feme::ShaderStage::Compute ||
-      Info.RootConstantSize || Shader.UsesNativeImageOrSamplerHeap ||
-      Info.BoundRanges.size() > UINT32_MAX) {
+      Info.RootConstantSize || Info.BoundRanges.size() > UINT32_MAX) {
     llvm::errs() << "FeMe WARP compiler: invalid prepared dispatch pipeline\n";
     return InvalidArgument;
   }
@@ -1008,6 +1033,19 @@ createCompilerDispatchWorkspace(CompiledShader *Pipeline,
     }
     Count += Pending->RangeSizes[Index];
   }
+  // Directly indexed heap entries are bounded by the class's inputs.
+  auto Indexed = heapIndexedClasses(Shader);
+  std::array<std::uint32_t, 3> HeapEntryCapacity{};
+  for (unsigned Class = 0; Class != 3; ++Class) {
+    if (!Indexed[Class])
+      continue;
+    HeapEntryCapacity[Class] = Pending->InputCounts[Class];
+    if (HeapEntryCapacity[Class] > UINT32_MAX - HeapCounts[Class]) {
+      llvm::errs() << "FeMe WARP compiler: CPU dispatch heap extent overflow\n";
+      return InvalidArgument;
+    }
+    HeapCounts[Class] += HeapEntryCapacity[Class];
+  }
   Bytes = 0;
   auto AddStorage = [&](const auto &Storage, std::size_t Count) {
     return Add(Bytes, Count, sizeof(Storage[0]));
@@ -1033,7 +1071,13 @@ createCompilerDispatchWorkspace(CompiledShader *Pipeline,
       !AddStorage(Pending->ImageBindings, Ranges) ||
       !AddStorage(Pending->InputSamplers, Inputs[2]) ||
       !AddStorage(Pending->Samplers, Totals[2]) ||
-      !AddStorage(Pending->SamplerBindings, Ranges)) {
+      !AddStorage(Pending->SamplerBindings, Ranges) ||
+      !AddStorage(Pending->HeapBuffers, HeapEntryCapacity[0]) ||
+      !AddStorage(Pending->HeapImages, HeapEntryCapacity[1]) ||
+      !AddStorage(Pending->HeapSamplers, HeapEntryCapacity[2]) ||
+      !AddStorage(Pending->HeapSources[0], HeapEntryCapacity[0]) ||
+      !AddStorage(Pending->HeapSources[1], HeapEntryCapacity[1]) ||
+      !AddStorage(Pending->HeapSources[2], HeapEntryCapacity[2])) {
     llvm::errs() << "FeMe WARP compiler: dispatch array extent overflow\n";
     return InvalidArgument;
   }
@@ -1045,7 +1089,13 @@ createCompilerDispatchWorkspace(CompiledShader *Pipeline,
     }
   if (!Pending->allocateOrders() ||
       !Pending->allocateBufferArrays(Ranges, true) ||
-      !Pending->allocateImageArrays(Ranges, true)) {
+      !Pending->allocateImageArrays(Ranges, true) ||
+      !Pending->HeapBuffers.allocate(HeapEntryCapacity[0]) ||
+      !Pending->HeapImages.allocate(HeapEntryCapacity[1]) ||
+      !Pending->HeapSamplers.allocate(HeapEntryCapacity[2]) ||
+      !Pending->HeapSources[0].allocate(HeapEntryCapacity[0]) ||
+      !Pending->HeapSources[1].allocate(HeapEntryCapacity[1]) ||
+      !Pending->HeapSources[2].allocate(HeapEntryCapacity[2])) {
     llvm::errs() << "FeMe WARP compiler: dispatch array allocation failed\n";
     return OutOfMemory;
   }
@@ -2527,13 +2577,12 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   // Graphics stages bind through materialized heaps, with runtime-sized
   // ranges sized by the driver per draw, as compute does. Inline root
   // constants are a native layout D3D input never produces (root constants
-  // arrive as constant buffers), and native heap indexing is SM 6.6, which
-  // compute rejects too.
+  // arrive as constant buffers).
   auto BindingsSupported = [](const SharedShader *Shader) {
     if (!Shader)
       return true;
     const auto &Info = Shader->Stage->getResourceInfo();
-    return !Info.RootConstantSize && !Shader->UsesNativeImageOrSamplerHeap;
+    return !Info.RootConstantSize;
   };
   std::uint32_t TargetCount = 0;
   bool FormatsSupported = true;
@@ -2546,7 +2595,8 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   bool DepthTarget = Desc->DepthStencilFormat != 0;
   // Render targets need a pixel shader; without one, only depth-stencil
   // work remains. A pipeline with neither runs its pixel shader for UAVs,
-  // and a vertex-only pipeline rasterizes nothing.
+  // a mesh pipeline without one runs its mesh and amplification shaders for
+  // UAVs, and a vertex-only pipeline rasterizes nothing.
   if (!BindingsSupported(Vertex) || !BindingsSupported(Pixel) ||
       !BindingsSupported(Mesh) || !BindingsSupported(Amplification) ||
       !BindingsSupported(Geometry) || !BindingsSupported(Hull) ||
@@ -2554,7 +2604,8 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
       (Target && (!Pixel || !FormatsSupported)) ||
       (DepthTarget && graphicsDepthFormat(Desc->DepthStencilFormat) ==
                           feme::cpu::ResourceFormat::Unknown) ||
-      (!Target && !DepthTarget && !Pixel && !Desc->StreamOutputEntryCount &&
+      (!Target && !DepthTarget && !Pixel && !Mesh &&
+       !Desc->StreamOutputEntryCount &&
        Desc->RasterizedStream != FeMeWarpNoRasterizedStream)) {
     llvm::errs() << "FeMe WARP compiler: graphics pipeline shape is not "
                     "implemented\n";
@@ -3677,6 +3728,50 @@ static std::int32_t prepareStageBindings(
       llvm::errs() << "FeMe WARP dispatch: invalid sampler binding\n";
       return InvalidArgument;
     }
+  // SM 6.6 heap-direct indexing reads the FeMeWarpDescriptorHeapSpace entries,
+  // one per heap slot, as the logical dynamic heaps.
+  auto GatherHeap = [&](auto Inputs, const auto &Converted, auto &Heap,
+                        unsigned Class) -> std::int32_t {
+    auto &Sources = Storage.HeapSources[Class];
+    std::uint32_t Count = 0;
+    for (const auto &Input : Inputs)
+      Count += Input.Space == FeMeWarpDescriptorHeapSpace;
+    if (Workspace && Count > Heap.size()) {
+      llvm::errs() << "FeMe WARP dispatch: incompatible prepared workspace\n";
+      return InvalidArgument;
+    }
+    if (!Workspace && (!Heap.allocate(Count) || !Sources.allocate(Count))) {
+      llvm::errs() << "FeMe WARP dispatch: descriptor heap allocation failed\n";
+      return OutOfMemory;
+    }
+    Storage.HeapEntryCounts[Class] = Count;
+    for (std::uint32_t I = 0; I < Count; ++I)
+      Sources[I] = UINT32_MAX;
+    for (auto [Index, Input] : llvm::enumerate(Inputs)) {
+      if (Input.Space != FeMeWarpDescriptorHeapSpace)
+        continue;
+      if (Input.Register >= Count || Sources[Input.Register] != UINT32_MAX) {
+        llvm::errs() << "FeMe WARP dispatch: invalid descriptor heap entry\n";
+        return InvalidArgument;
+      }
+      Sources[Input.Register] = static_cast<std::uint32_t>(Index);
+      Heap[Input.Register] = Converted[Index];
+    }
+    return 0;
+  };
+  if (auto Result =
+          GatherHeap(BufferInputs, InputDescriptors, Storage.HeapBuffers, 0))
+    return Result;
+  if (auto Result = GatherHeap(ImageInputs, InputImages, Storage.HeapImages, 1))
+    return Result;
+  if (auto Result =
+          GatherHeap(SamplerInputs, InputSamplers, Storage.HeapSamplers, 2))
+    return Result;
+  Resources.ResourceHeap = {Storage.HeapBuffers.data(),
+                            Storage.HeapEntryCounts[0]};
+  Resources.ImageHeap = {Storage.HeapImages.data(), Storage.HeapEntryCounts[1]};
+  Resources.SamplerHeap = {Storage.HeapSamplers.data(),
+                           Storage.HeapEntryCounts[2]};
   std::uint32_t BindingCount = 0, ImageBindingCount = 0,
                 SamplerBindingCount = 0;
   if (!bindRanges(Info, feme::cpu::BoundResourceClass::Buffer, RangeSizes,
@@ -3698,12 +3793,6 @@ static std::int32_t prepareStageBindings(
           feme::cpu::validateBoundImageBindings(Info, Resources.BoundImages))
     return report(std::move(Error));
   Resources.BoundSamplers = {SamplerBindings.data(), SamplerBindingCount};
-  for (auto Index : Info.StaticHeapIndices)
-    if (Index >= Info.ReservedResourceHeapSize) {
-      llvm::errs()
-          << "FeMe WARP dispatch: dynamic descriptor heap unsupported\n";
-      return InvalidArgument;
-    }
   return 0;
 }
 
@@ -3719,8 +3808,7 @@ static std::int32_t dispatchCompute(void *Pipeline,
   auto *Object = PipelineObject->Storage.get();
   auto &Stage = *Object->Stage;
   const auto &Info = Stage.getResourceInfo();
-  if (Stage.getStage() != feme::ShaderStage::Compute || Info.RootConstantSize ||
-      Object->UsesNativeImageOrSamplerHeap) {
+  if (Stage.getStage() != feme::ShaderStage::Compute || Info.RootConstantSize) {
     llvm::errs() << "FeMe WARP dispatch: unsupported stage or bindings\n";
     return InvalidArgument;
   }
@@ -3800,6 +3888,7 @@ static std::int32_t dispatchCompute(void *Pipeline,
     llvm::ArrayRef<feme::cpu::PreparedBoundResourceRange> Extents;
     llvm::ArrayRef<std::uint32_t> Sizes;
     std::array<llvm::ArrayRef<std::uint32_t>, 3> Orders;
+    std::array<llvm::ArrayRef<std::uint32_t>, 3> HeapSources;
   } Execution{Desc,
               &AccessFailure,
               &Info,
@@ -3807,7 +3896,10 @@ static std::int32_t dispatchCompute(void *Pipeline,
               {Storage.RangeSizes.data(), Storage.RangeSizes.size()},
               {{{Storage.BufferOrder.data(), Storage.BufferOrder.size()},
                 {Storage.ImageOrder.data(), Storage.ImageOrder.size()},
-                {Storage.SamplerOrder.data(), Storage.SamplerOrder.size()}}}};
+                {Storage.SamplerOrder.data(), Storage.SamplerOrder.size()}}},
+              {{{Storage.HeapSources[0].data(), Storage.HeapEntryCounts[0]},
+                {Storage.HeapSources[1].data(), Storage.HeapEntryCounts[1]},
+                {Storage.HeapSources[2].data(), Storage.HeapEntryCounts[2]}}}};
   feme::cpu::FemeExecutionGuard Guard{};
   Guard.Context = &Execution;
   Guard.Validate = [](void *Context) -> std::int32_t {
@@ -3853,19 +3945,22 @@ static std::int32_t dispatchCompute(void *Pipeline,
         Source = descriptorSourceIndex(
             *State.Info, State.Extents, State.Sizes, Class, Index,
             llvm::ArrayRef(State.Desc->Buffers, State.Desc->BufferCount),
-            State.Orders[0]);
+            State.Orders[0], State.Info->ReservedResourceHeapSize,
+            State.HeapSources[0]);
         break;
       case 1:
         Source = descriptorSourceIndex(
             *State.Info, State.Extents, State.Sizes, Class, Index,
             llvm::ArrayRef(State.Desc->Images, State.Desc->ImageCount),
-            State.Orders[1]);
+            State.Orders[1], State.Info->ReservedImageHeapSize,
+            State.HeapSources[1]);
         break;
       case 2:
         Source = descriptorSourceIndex(
             *State.Info, State.Extents, State.Sizes, Class, Index,
             llvm::ArrayRef(State.Desc->Samplers, State.Desc->SamplerCount),
-            State.Orders[2]);
+            State.Orders[2], State.Info->ReservedSamplerHeapSize,
+            State.HeapSources[2]);
         break;
       }
       if (!Source)

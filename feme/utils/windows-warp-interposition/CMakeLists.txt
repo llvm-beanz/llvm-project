@@ -484,6 +484,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsIndirectProbe.cpp
   ../windows-adapter-probe/WarpGraphicsCacheProbe.cpp
   ../windows-adapter-probe/WarpGraphicsShaderModelProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsSM66Probe.cpp
   ../../lib/Graphics/D3DTessellator.cpp)
 target_include_directories(warp-prototype-harness PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
@@ -588,6 +589,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsIndirectProbe.cpp
     ../windows-adapter-probe/WarpGraphicsCacheProbe.cpp
     ../windows-adapter-probe/WarpGraphicsShaderModelProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsSM66Probe.cpp
     ../../lib/Graphics/D3DTessellator.cpp)
   target_include_directories(warp-compiler-harness PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
@@ -1850,6 +1852,23 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${present_mode}_source GraphicsPresent.hlsl)
       set(graphics_pipeline_${present_mode}_entries TriVS TriPS)
     endforeach()
+    # The shader-model 6.6 modes check group C of the W6 acceptance list.
+    set(graphics_sm66_feature_modes sm66-handles sm66-heap sm66-atomic64
+      sm66-pack sm66-helper sm66-wave-size sm66-derivatives sm66-float-atomics)
+    set(graphics_pipeline_sm66-handles_entries HandlesCS HandlesVS HandlesPS)
+    set(graphics_pipeline_sm66-heap_entries HeapCS HeapVS HeapPS)
+    set(graphics_pipeline_sm66-atomic64_entries Atomic64CS)
+    set(graphics_pipeline_sm66-pack_entries PackCS HalfPackCS)
+    set(graphics_pipeline_sm66-helper_entries HelperVS HelperPS HelperCS)
+    set(graphics_pipeline_sm66-wave-size_entries Wave4CS Wave8CS Wave16CS
+      Wave32CS Wave64CS Wave128CS)
+    set(graphics_pipeline_sm66-derivatives_entries DerivCS DerivLinearCS
+      DerivMS DerivAS PayloadMS)
+    set(graphics_pipeline_sm66-float-atomics_entries FloatAtomicCS)
+    foreach(sm_mode IN LISTS graphics_sm66_feature_modes)
+      set(graphics_pipeline_${sm_mode}_source GraphicsSM66.hlsl)
+      set(graphics_pipeline_${sm_mode}_model 6_6)
+    endforeach()
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)
@@ -1860,6 +1879,17 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${base_mode}-sm65_model 6_5)
       list(APPEND graphics_sm65_modes ${base_mode}-sm65)
     endforeach()
+    # MODE-sm66 reruns MODE with its fixtures compiled at shader model 6.6,
+    # where DXC creates every handle with CreateHandleFromBinding.
+    set(graphics_sm66_modes)
+    foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)
+      set(graphics_pipeline_${base_mode}-sm66_source
+        ${graphics_pipeline_${base_mode}_source})
+      set(graphics_pipeline_${base_mode}-sm66_entries
+        ${graphics_pipeline_${base_mode}_entries})
+      set(graphics_pipeline_${base_mode}-sm66_model 6_6)
+      list(APPEND graphics_sm66_modes ${base_mode}-sm66)
+    endforeach()
     foreach(pipeline_mode IN ITEMS topologies linkage bindings depth stencil
         depth-bias depth-output blend logic-op mrt rt-formats
         ${graphics_raster_modes} ${graphics_msaa_modes}
@@ -1868,6 +1898,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         ${graphics_cache_modes} ${graphics_input_modes} caps ddi-caps corpus
         corpus-w4
         ${graphics_shader_model_modes} ${graphics_sm65_modes}
+        ${graphics_sm66_feature_modes} ${graphics_sm66_modes}
         ${graphics_raster_feature_modes} ${graphics_tiled_modes}
         ${graphics_mesh_modes} ${graphics_feedback_modes}
         ${graphics_barrier_modes} ${graphics_present_modes})

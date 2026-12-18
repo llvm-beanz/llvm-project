@@ -67,6 +67,18 @@ llvm::CallInst *createMaskAny(llvm::IRBuilderBase &Builder, llvm::Value *Mask,
 /// lower every surviving call to `llvm.vector.reduce.or` before Phase 5).
 bool isMaskAnyCall(const llvm::CallInst &CI);
 
+/// Builds a `feme.cpu.mask.entry_helper` call: `declare i1
+/// @feme.cpu.mask.entry_helper()`, whether this invocation entered the stage
+/// as a helper lane (live but without side effects). `feme::cpu::LinearizePass`
+/// reasons about masks relative to the stage entry, so it combines this with
+/// its own masks to lower `feme.stage.is_helper`; `feme::cpu::SIMDizePass`
+/// lowers it to the widened entry masks. Divergent, with no memory effects.
+llvm::CallInst *createMaskEntryHelper(llvm::IRBuilderBase &Builder,
+                                      const llvm::Twine &Name = "");
+
+/// Returns whether \p CI calls `feme.cpu.mask.entry_helper`.
+bool isMaskEntryHelperCall(const llvm::CallInst &CI);
+
 /// Gets (inserting if absent) the type-mangled `feme.cpu.masked.load.*`
 /// declaration for \p ElementType in \p M: `declare <ElementType>
 /// @feme.cpu.masked.load.<mangling>(ptr %p, i32 immarg %align, i1 %mask,

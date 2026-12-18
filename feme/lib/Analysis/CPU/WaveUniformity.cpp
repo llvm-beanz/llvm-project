@@ -75,7 +75,8 @@ ValueUniformity WaveTTIImpl::getValueUniformity(const Value *V) const {
          Callee->getName().starts_with(
              "feme.cpu.masked.task.payload.atomicrmw.") ||
          Callee->getName().starts_with(
-             "feme.cpu.masked.task.payload.cmpxchg.")))
+             "feme.cpu.masked.task.payload.cmpxchg.") ||
+         Callee->getName() == "feme.cpu.mask.entry_helper"))
       return ValueUniformity::NeverUniform;
 
     // (Roadmap H152) The resource-heap atomic runtime-call family

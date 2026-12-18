@@ -21,7 +21,9 @@ define void @main() {
 ; The stage is recorded twice: as the `hlsl.shader` attribute LLVM's DirectX
 ; backend reads, and as FeMe's own source-independent `feme.shader.stage`
 ; enumeration ("Stage identity" in feme/docs/FeMeGraphicsDesign.md).
-; CHECK-DAG: attributes [[ATTRS]] = {{{.*}}"feme.shader.stage"="compute"{{.*}}"hlsl.numthreads"="1024,1,1"{{.*}}"hlsl.shader"="compute"{{.*}}}
+; The shader model is kept on the entry too, since the triple is replaced
+; before codegen; Shader Model 6.5 compute has no implicit derivatives.
+; CHECK-DAG: attributes [[ATTRS]] = { "feme.dxil.shader_model"="6.5" "feme.shader.stage"="compute"{{.*}}"hlsl.numthreads"="1024,1,1"{{.*}}"hlsl.shader"="compute"{{.*}}}
 
 ; The `dx.*` named metadata this pass consumes is dropped, since the DirectX
 ; backend regenerates all of it from scratch when re-emitting DXIL (and it is

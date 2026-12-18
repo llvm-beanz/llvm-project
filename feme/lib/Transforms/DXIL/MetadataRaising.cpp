@@ -633,7 +633,26 @@ PreservedAnalyses MetadataRaisingPass::run(Module &M, ModuleAnalysisManager &) {
         continue;
       }
       feme::setShaderStage(*F, *Stage);
-
+      // The target triple is replaced before codegen, so keep the shader
+      // model, which gates stage-dependent legality, on the entry itself.
+      F->addFnAttr("feme.dxil.shader_model",
+                   (Twine(SM->Major) + "." + Twine(SM->Minor)).str());
+      // Shader Model 6.6 compute, mesh and amplification derivatives form
+      // quads from 2x2 tiles of the group when its X and Y sizes are even,
+      // else from four consecutive flattened threads.
+      if ((SM->Major > 6 || (SM->Major == 6 && SM->Minor >= 6)) &&
+          (*Stage == feme::ShaderStage::Compute ||
+           *Stage == feme::ShaderStage::Mesh ||
+           *Stage == feme::ShaderStage::Amplification)) {
+        SmallVector<StringRef, 3> Size;
+        F->getFnAttribute("hlsl.numthreads")
+            .getValueAsString()
+            .split(Size, ',');
+        unsigned X = 0, Y = 0;
+        if (Size.size() == 3 && !Size[0].getAsInteger(10, X) &&
+            !Size[1].getAsInteger(10, Y) && X % 2 == 0 && Y % 2 == 0 && Y)
+          F->addFnAttr("feme.compute.derivative.group", "quads");
+      }
       // Preserve the entry's input/output/patch-constant signature rows
       // (roadmap R18) into feme's source-independent `feme::EntrySignature`
       // model before the `Signatures` operand below is erased along with

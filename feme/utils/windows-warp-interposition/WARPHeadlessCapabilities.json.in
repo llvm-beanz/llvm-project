@@ -252,7 +252,7 @@
   "runtime_bound_index_scope": ["artifact19 introduced the reserved compute range pointer/count without changing dispatch byte size; artifact20 retains it", "compute modules enabling feme.cpu.unbounded_bindings normalize zero/UINT32_MAX declarations into checked actual extent lookups", "physical heaps and reflection-ordered extents are dispatch-owned; finite/native-dynamic indices remain stable and class counts are explicit", "range/count/index/addition checks prevent adjacent-range spill; null/OOB resource and default sampler semantics remain", "CPU fixtures cover divergent buffers/images/samplers, partial waves, rebinding, output guards and invalid opt-ins", "bridge17 connects borrowed dense and owned live native extents with accessed-descriptor validation", "v112 separately verifies public tier3 all-class execution; product FL null and broader W2 acceptance remain"],
   "input_profiles": ["released SM 5.1", "released SM 6.0"],
   "shader_scope": ["application compute subset", "initialization vertex only", "W3 slice 1 conventional DXIL/DXBC VS+PS with graphics root-signature resource bindings", "W3 slice 2 depth-stencil targets, depth/stencil state, depth bias, depth clip/clamp and SV_Depth outputs", "W3 slice 3 blend state, dual-source blending, logic ops, up to eight render targets including null slots, mip/array/3D/1D/buffer views and every stock non-video render-target format"],
-  "compiler_image_scope": ["checked borrowed finite SRV/UAV images", "independent finite sampler bindings", "single-plane mapped uncompressed formats, including borrowed2DMS/2DMSArray SRVs; owned native texture storage remains single-sample", "copied mip-layout metadata", "SRV load component mappings", "Direct3D integer-store saturation for UAV images", "DXIL full-texel stores reuse masked image helpers; writable non-ROV FP32/i32 1D/array, 2D/array and 3D", "native image/sampler heap indexing rejected", "owned finite texture SRV/UAV and sampler-table preparation; copied scalar static sampler state"],
+  "compiler_image_scope": ["checked borrowed finite SRV/UAV images", "independent finite sampler bindings", "single-plane mapped uncompressed formats, including borrowed2DMS/2DMSArray SRVs; owned native texture storage remains single-sample", "copied mip-layout metadata", "SRV load component mappings", "Direct3D integer-store saturation for UAV images", "DXIL full-texel stores reuse masked image helpers; writable non-ROV FP32/i32 1D/array, 2D/array and 3D", "native SM 6.6 image/sampler heap indexing through one FeMeWarpDescriptorHeapSpace binding per heap slot", "owned finite texture SRV/UAV and sampler-table preparation; copied scalar static sampler state"],
   "wave_policy": {
     "min": 4,
     "max": 4,
@@ -260,7 +260,7 @@
     "advertised_wave_ops": false,
     "native_requested_wave_4": "accepted",
     "native_requested_wave_8": "rejected",
-    "public_sm_6_6": "not advertised"
+    "public_sm_6_6": "advertised (W6 slice 3); WaveSize(4) only"
   },
   "limits": {
     "nodes": 1,

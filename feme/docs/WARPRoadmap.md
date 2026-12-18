@@ -515,7 +515,7 @@ exceptions.
 | ~~W3 — Conventional graphics~~ | **Complete** | Closed 2026-12-16 against the [finite acceptance list](#w3-finite-acceptance-list-from-stock-warp) derived from stock WARP: PSOs with every stage, input assembly, rasterization, interpolation, depth/stencil, blending, logic ops, MSAA, geometry shaders, stream output, tessellation, graphics queries, predication, indirect draws, bundles, pipeline libraries, graphics caps and an off-screen corpus are Covered with owned and stock-reference controls. Advanced features (conservative rasterization, depth bounds, VRS, ROVs, tiled resources, sampler feedback) move to W4; SM 6.6 items to W6; feature level 11_1, DDI-gated options and formats, and the Vulkan corpus comparison to W7. |
 | ~~W4 — FL 12_2 advanced graphics/resources~~ | **Complete** | Closed 2026-12-17 against the [finite acceptance list](#w4-finite-acceptance-list-from-stock-warp) derived from stock WARP: DDI 0110, SM 6.5, depth bounds, conservative rasterization tier 3, ROVs, view instancing, VRS tier 1, tiled resources tier 3, mesh and amplification shaders, sampler feedback, the OPTIONS14 to 19 features, cross-driver MS sharing, the machine-readable gap report and an off-screen W4 corpus are Covered with owned and stock-reference controls. DXR moves to W5; SM 6.6 and later, enhanced barriers and work graphs to W6; feature level 12_2 reporting, the non-W4 options and bit-exact sloped depth to W7. VRS tier 2, per-primitive shading rate and 40-bit resource addresses are stock limitations that FeMe matches. |
 | W5 — DXR 1.1 | **Open** | Portable acceleration-structure planning exists; no BVH/ray execution, DXR objects, or ray conformance evidence. |
-| W6 — Presentation and modern options | **In progress** | Opened 2026-12-17 against the [finite acceptance list](#w6-finite-acceptance-list-from-stock-warp) derived from stock WARP: presentation, enhanced barriers and shader models 6.6 to 6.8. Work graphs follow W5 (W6-D2). Slice 1 covers [enhanced barriers](#w6-enhanced-barriers) and slice 2 [windowed presentation](#w6-presentation). |
+| W6 — Presentation and modern options | **In progress** | Opened 2026-12-17 against the [finite acceptance list](#w6-finite-acceptance-list-from-stock-warp) derived from stock WARP: presentation, enhanced barriers and shader models 6.6 to 6.8. Work graphs follow W5 (W6-D2). Slice 1 covers [enhanced barriers](#w6-enhanced-barriers), slice 2 [windowed presentation](#w6-presentation) and slice 3 [shader model 6.6](#w6-sm-66). |
 | W7 — Product/conformance evidence | **Open** | No complete capability profile, applicable Direct3D conformance result, or release evidence. |
 
 Shared extractions WS0-WS3 (image mechanics, task execution, and regression
@@ -7588,8 +7588,8 @@ the runtime and stock.
 | B6 | SM 6.5: `WaveMatch`, `WaveMultiPrefixOp` and `WaveMultiPrefixBitCount` (ops 165-167, ShaderInstructions.cpp:5564-5566) | Covered (slice 2). `-graphics-pipeline-sm65-wave-match`. The mesh ops are E2 (slice 5), `WriteSamplerFeedback*` are F3 (slice 6), and `RayQuery` is W5; `-sm65-refusals` checks that RayQuery and DXR libraries are refused without device removal |
 | B7 | Wave ops, which FL 12_2 requires (`WaveOps`, Adapter.cpp:3275-3278): the installed binary reports 4 to 4 lanes and 256 total lanes | Covered (slice 2). FeMe reports `WaveOps` 1 with 4-lane waves and four lanes per logical processor in total, matching stock (`-graphics-caps`) |
 | B8 | 64-bit integer ops, which FL 12_2 requires (`Int64Ops`, Adapter.cpp:3279), and double-precision ops (`Doubles`, 3271) | Covered (slice 2). `-graphics-pipeline-sm60-int64-double`; both caps match stock (`-graphics-caps`) |
-| B9 | 64-bit atomics on typed resources, groupshared and the descriptor heap (Adapter.cpp:3281-3285; OPTIONS9 and OPTIONS11) | Deferred: W6. These are SM 6.6 ops (W2 b7) |
-| B10 | `DerivativesInMeshAndAmplificationShaders` (Adapter.cpp:3283) | Deferred: W6 (SM 6.6) |
+| B9 | 64-bit atomics on typed resources, groupshared and the descriptor heap (Adapter.cpp:3281-3285; OPTIONS9 and OPTIONS11) | Covered in W6 slice 3 (row C3). These are SM 6.6 ops (W2 b7) |
+| B10 | `DerivativesInMeshAndAmplificationShaders` (Adapter.cpp:3283) | Covered in W6 slice 3 (row C7) |
 | C1 | Depth bounds: `OMSetDepthBounds` (CommandList.cpp:526-546), `DepthBoundsTestSupported` (Adapter.cpp:3739) and the 0095 depth-stencil state's `DepthBoundsTestEnable` | Covered (slice 3, [W4 raster features](#w4-raster-features)). FeMe reports `DepthBoundsTestSupported` 1 and tests the stored depth the way stock does, on D16, D24S8, D32 and D32S8, with stencil interaction, the [0, 1] defaults, NaN bounds, min > max, no DSV and bundles (`-graphics-pipeline-depth-bounds`) |
 | C2 | Conservative rasterization tier 3 (Adapter.cpp:3717): overestimation, degenerate-triangle culling, and InnerCoverage (op 92, SV_InnerCoverage) from inner-coverage equations (warp10\HW\clipper.cpp:1417-1552, 2527) | Covered (slice 3). FeMe reports tier 3 and matches stock's coverage pixel for pixel in 38 cases at 1, 2, 4 and 8 samples: overestimation, tile-band trimming, culling, scissor, degenerate triangles (kept and back-facing) and the extrapolated depth. SV_InnerCoverage matches in 31 more, and a pipeline that reads it without conservative rasterization is refused like stock's (`-graphics-pipeline-conservative`) |
 | C3 | Rasterizer-ordered views (`ROVs`, Adapter.cpp:3274, 3333) | Covered (slice 3). FeMe reports `ROVsSupported` 1, which needs feature level 11_1 (W4-D3), and shades each tile's primitives in order. An order-dependent read-modify-write passes for textures, raw and typed buffers in DXIL and DXBC (`-graphics-pipeline-rov`, `-stencil-ref`) |
@@ -7700,15 +7700,15 @@ is the highest DDI the runtime negotiates (W4 DDI findings).
 | B3 | Layout-based creation: committed, placed and reserved resources with an initial layout through the 0109 descriptor, mixed with legacy barriers | Covered (slice 1): `-graphics-enhanced-layouts` |
 | B4 | Relaxed format casting (W4 row G7): the runtime exposes it once enhanced barriers are reported (Adapter.cpp:3377-3388) | Covered (slice 1): both twins of `-graphics-castable-formats` run stock's checks, and `-graphics-ddi-caps` matches stock |
 | B5 | Enhanced barriers on compute and copy queues, split barriers (`SYNC_SPLIT`) and the queue-specific layouts | Covered (slice 1): `-graphics-enhanced-queues` |
-| C1 | SM 6.6 resource handles: `CreateHandleFromBinding` and `AnnotateHandle` for every resource class and stage (JIT\ShaderInstructions.cpp:5617-5618) | Gap |
-| C2 | Dynamic resources: `CreateHandleFromHeap` (`ResourceDescriptorHeap` and `SamplerDescriptorHeap`) with the root-signature heap-indexing flags (JIT\ShaderInstructions.cpp:5619, 12081-12100) | Gap |
-| C3 | 64-bit integer atomics on raw and structured buffers, typed R64 UAVs, groupshared and heap-indexed resources (Adapter.cpp:3278-3305, OPTIONS9 and OPTIONS11; W4 row B9) | Gap |
-| C4 | `Pack4x8` and `Unpack4x8` (JIT\ShaderInstructions.cpp:5620-5621, 15805) | Gap |
-| C5 | `IsHelperLane` (JIT\ShaderInstructions.cpp:5622, 14416) | Gap |
-| C6 | The `WaveSize` entry attribute, with stock's acceptance of each size (stock picks the wave size per shader, shaderinfo.cpp:327-330, 555-561) | Gap |
-| C7 | Derivatives and implicit-LOD sampling in compute, mesh and amplification shaders (`DerivativesInMeshAndAmplificationShadersSupported`, Adapter.cpp:3283; W4 row B10) | Gap |
-| C8 | SM 6.6 float bitwise atomics (`InterlockedCompareStoreFloatBitwise`, `InterlockedCompareExchangeFloatBitwise`) | Gap |
-| C9 | `SHADER_MODELS` lists 6.6 (Adapter.cpp:4250-4269) | Gap |
+| C1 | SM 6.6 resource handles: `CreateHandleFromBinding` and `AnnotateHandle` for every resource class and stage (JIT\ShaderInstructions.cpp:5617-5618) | Covered (slice 3, [W6 SM 6.6](#w6-sm-66)): `-graphics-sm66-handles` reads raw, structured, typed and texture SRVs, a constant buffer and two samplers in compute, vertex and pixel shaders, and the `corpus`, `bindings`, `topologies` and `cached-pso` modes rerun at 6.6 as `-sm66` twins |
+| C2 | Dynamic resources: `CreateHandleFromHeap` (`ResourceDescriptorHeap` and `SamplerDescriptorHeap`) with the root-signature heap-indexing flags (JIT\ShaderInstructions.cpp:5619, 12081-12100) | Covered (slice 3): `-graphics-sm66-heap` reads the same resources through `ResourceDescriptorHeap` and `SamplerDescriptorHeap`, writes a heap-indexed UAV, and selects samplers by a non-uniform heap index in a pixel shader |
+| C3 | 64-bit integer atomics on raw and structured buffers, typed R64 UAVs, groupshared and heap-indexed resources (Adapter.cpp:3278-3305, OPTIONS9 and OPTIONS11; W4 row B9) | Covered (slice 3): `-graphics-sm66-atomic64` runs every 64-bit operation on raw, structured, groupshared, typed R32G32_UINT texture and buffer, and heap-indexed resources, with the returned originals. FeMe reports the three caps, as stock does |
+| C4 | `Pack4x8` and `Unpack4x8` (JIT\ShaderInstructions.cpp:5620-5621, 15805) | Covered (slice 3): `-graphics-sm66-pack` checks the four pack modes and both unpack signs at 32 and 16 bits |
+| C5 | `IsHelperLane` (JIT\ShaderInstructions.cpp:5622, 14416) | Covered (slice 3): `-graphics-sm66-helper` reads the helper lanes of a one-pixel quad through `QuadReadAcross*` and checks vertex and compute lanes |
+| C6 | The `WaveSize` entry attribute, with stock's acceptance of each size (stock picks the wave size per shader, shaderinfo.cpp:327-330, 555-561) | Covered (slice 3): `-graphics-sm66-wave-size`. Both drivers report four-lane waves, so the runtime refuses sizes 8 to 128 at pipeline creation and `WaveSize(4)` runs |
+| C7 | Derivatives and implicit-LOD sampling in compute, mesh and amplification shaders (`DerivativesInMeshAndAmplificationShadersSupported`, Adapter.cpp:3283; W4 row B10) | Covered (slice 3): `-graphics-sm66-derivatives` checks fine and coarse derivatives, implicit-LOD `Sample`, `SampleBias` and `CalculateLevelOfDetail` over 2x2 and linear quads in compute, mesh and amplification shaders. FeMe reports the cap, as stock does |
+| C8 | SM 6.6 float bitwise atomics (`InterlockedCompareStoreFloatBitwise`, `InterlockedCompareExchangeFloatBitwise`) | Covered (slice 3): `-graphics-sm66-float-atomics` covers raw, structured, groupshared, typed and heap-indexed R32_FLOAT targets, signed zeros and NaN bit patterns, and `InterlockedExchange` on floats |
+| C9 | `SHADER_MODELS` lists 6.6 (Adapter.cpp:4250-4269) | Covered (slice 3): FeMe reports 6.6 (W6-D1); `-graphics-caps`, `-graphics-ddi-caps` and `-graphics-gap-report` match the new values |
 | D1 | Advanced texture ops (`AdvancedTextureOpsSupported` 1, Adapter.cpp:3411-3420): `TextureGatherRaw`, `SampleCmpLevel`, non-immediate texel offsets and integer-format sampling (JIT\ShaderInstructions.cpp:5626-5627, 12298, 12335) | Gap |
 | D2 | Writeable MSAA textures (`WriteableMSAATexturesSupported` 1): `TextureStoreSample` and `RWTexture2DMS`/`RWTexture2DMSArray` (JIT\ShaderInstructions.cpp:5628, 12838-12871) | Gap |
 | D3 | `QuadVote` (`QuadAny`, `QuadAll`; JIT\ShaderInstructions.cpp:5625, 15627-15645) | Gap |
@@ -7921,6 +7921,124 @@ passes 249/249; the full package lit passes 11313/11318
 with only the known private-ordinal/public-exports/reference-forwarding
 failures and the two stride-2048 load timeouts.
 
+### W6 SM 6.6
+
+W6 slice 3 closes rows C1 to C9 of the
+[W6 finite acceptance list](#w6-finite-acceptance-list-from-stock-warp),
+and with them W4 rows B9 and B10. FeMe reports shader model 6.6
+(W6-D1) and the three 64-bit atomic caps and
+`DerivativesInMeshAndAmplificationShadersSupported`, as stock does.
+
+**Stock behavior.** Measured through the public API on stock WARP:
+
+- `ddy_fine` gives -0.0, not +0.0, on the bottom row of a quad when the
+  function does not depend on y.
+- Typed 64-bit atomics work on R32G32_UINT views of R32G32_UINT
+  resources, and the float bitwise atomics on R32_FLOAT views.
+- The runtime refuses a `WaveSize` outside the reported
+  `WaveLaneCountMin` and `WaveLaneCountMax` (4 on both drivers) at
+  pipeline creation, before the driver sees the shader.
+
+**Design.**
+
+- C1: DXC emits `CreateHandleFromBinding` and `AnnotateHandle` for every
+  6.6 shader. FeMe already raised them; the slice adds the twins that run
+  them in every stage.
+- C2: a heap-indexed shader reports a binding requirement with count 0
+  for each heap class it indexes. The bootstrap then appends one binding
+  per slot of the bound heap in the sentinel space
+  `FeMeWarpDescriptorHeapSpace`, resolved from the live slot at
+  execution, so heap indexing costs one binding per heap slot. Slots that
+  are empty or hold another class's view read as null descriptors. The
+  runtime gathers these entries into per-class logical heaps that
+  `CreateHandleFromHeap` indexes with per-lane bounds checks.
+- C3 and C8: the 64-bit atomics raise to `atomicrmw` and `cmpxchg` on i64
+  pointers into raw, structured, typed and groupshared memory. The float
+  bitwise atomics raise to the same operations on the float's bit
+  pattern, so signed zeros and NaNs compare by bits.
+- C4: `Pack4x8` and `Unpack4x8` raise to shifts, clamps and sign or zero
+  extensions.
+- C5: `IsHelperLane` was folded to false. It now lowers to the live
+  mask and the entry helper mask: a lane is a helper when it is live and
+  either masked off for side effects or a helper at entry. SIMDize
+  computes the entry helper mask as the entry mask minus the side-effect
+  mask.
+- C6: FeMe honors `hlsl.wavesize`; with four-lane waves, the runtime
+  only lets `WaveSize(4)` through.
+- C7: derivatives and implicit-LOD sampling in compute, mesh and
+  amplification shaders are allowed when the entry's shader model, which
+  DXIL metadata raising records as `feme.dxil.shader_model`, is 6.6 or
+  later. Quads are 2x2 tiles of the group when the X and Y thread counts
+  are both even, and four consecutive flattened threads otherwise, as
+  D3D specifies. `CalculateLevelOfDetail` now raises too. Mesh pipelines
+  without a pixel shader and render targets are admitted.
+- C9: `SHADER_MODELS` and `HighestShaderModel` report 6.6. The owned caps
+  deviation tables lose their mesh-derivative entry.
+
+**Tests.** Each mode has an owned and a stock-reference twin
+(`os-routed-warp-compiler-{owned,reference}-graphics-sm66-*`), compiled
+at 6.6 from `GraphicsSM66.hlsl` and checked against an analytic model:
+
+- `sm66-handles` (C1) and `sm66-heap` (C2): raw, structured and typed
+  buffer SRVs, a texture `Load`, a constant buffer, point and linear
+  `SampleLevel` and `GetDimensions`, in compute and in a vertex and pixel
+  draw. The heap mode adds a heap-indexed UAV and a pixel shader that
+  picks samplers by a non-uniform heap index.
+- `corpus-sm66`, `bindings-sm66`, `topologies-sm66` and
+  `cached-pso-sm66` rerun existing modes with their fixtures compiled at
+  6.6.
+- `sm66-atomic64` (C3): add, min, max, and, or, xor, exchange and
+  compare-exchange on raw, structured, groupshared, typed texture and
+  buffer and heap-indexed resources, with the originals each lane gets
+  back.
+- `sm66-pack` (C4): the four pack modes and the 32- and 16-bit unpacks.
+- `sm66-helper` (C5): the helper lanes of a one-pixel quad, read through
+  `QuadReadAcrossX`, `Y` and `Diagonal`, with their stores discarded;
+  vertex and compute lanes are never helpers.
+- `sm66-wave-size` (C6): sizes 4 to 128; only 4 is accepted.
+- `sm66-derivatives` (C7): fine and coarse derivatives, implicit-LOD
+  `Sample`, `SampleBias` and `CalculateLevelOfDetail` on 2x2 quads, and
+  derivatives and `Sample` on linear quads in compute, mesh and
+  amplification shaders, with the amplification payload.
+- `sm66-float-atomics` (C8): compare-store, compare-exchange and
+  exchange on raw, structured, groupshared, typed and heap-indexed
+  targets, with signed zeros and NaN bit patterns.
+- `-graphics-caps`, `-graphics-ddi-caps` and `-graphics-gap-report` (C9).
+- feme-opt lit tests: `dxil-raise-sm66-ops.ll` (pack, unpack and
+  `CalculateLevelOfDetail` raising), `dxil-raise-metadata-sm66-derivatives.ll`
+  (the shader model and quad attributes),
+  `dxil-resource-lowering-sm66-derivatives.ll` (implicit derivatives in
+  compute and mesh only at 6.6) and `is-helper-entry-helper.ll`.
+- `warp-compiler-samplers.hlsl` (`--dxil-native-heaps`): heap entries
+  through the compiler ABI, and an empty heap reading null descriptors.
+
+Deliberate breaks:
+
+- C1: skipping the binding's lower-bound subtraction when raising handles
+  made every `sm66-handles` read 0.
+- C2: numbering heap entries from 1 failed `sm66-heap` with an invalid
+  heap entry in compute and graphics.
+- C3: making the raw and typed 64-bit adds subtract failed
+  `sm66-atomic64` on the raw, texture and typed buffer adds.
+- C4: reversing the pack byte order failed `sm66-pack`.
+- C5: making the entry helper mask empty failed `sm66-helper` on the
+  `QuadReadAcross*` reads.
+- C6: reporting eight-lane waves let `WaveSize(8)` through, which failed
+  `sm66-wave-size`. Dropping only the compiler's wave-size attribute
+  still passed, because the runtime refuses the other sizes first.
+- C7: dropping the quad attribute failed `sm66-derivatives` on fine
+  derivatives, `CalculateLevelOfDetail` and the implicit-LOD samples.
+- C8: refusing float atomic targets failed `sm66-float-atomics` at
+  pipeline creation.
+
+All breaks were reverted and the owned modes passed again.
+
+Results: the sixteen new twins, the eight `-sm66` rerun twins and the
+caps twins pass; the package filter
+`admission|quota|dispatch|graphics|barrier|castable|enhanced|present|sm66`
+passes 273/273; the full package lit passes 11337/11342 with only the
+known private-ordinal/public-exports/reference-forwarding failures and
+the two stride-2048 load timeouts; check-feme passes 4649 tests.
 Root-signature lifecycle, pipeline admission, indirect signature admission
 and compute root binding check the live root registry. Shader creation and
 destruction check live registration and device ownership. Pipeline sizing

@@ -26,6 +26,7 @@
 #include "llvm/IR/IntrinsicsDirectX.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/VersionTuple.h"
 
 #include <array>
 #include <optional>
@@ -78,9 +79,11 @@ Intrinsic::ID getIntrinsicID(const Value *V) {
 /// whose already-proven atomic support this reuses almost verbatim; see
 /// that file's own doc for why no ordering/syncscope check is needed --
 /// the CPU runtime's own locking discipline does not distinguish them).
-bool isSupportedAtomicRMW(const AtomicRMWInst &RMW, const Value &Ptr) {
+bool isSupportedAtomicRMW(const AtomicRMWInst &RMW, const Value &Ptr,
+                          bool AllowI64) {
+  Type *Ty = RMW.getValOperand()->getType();
   if (RMW.getPointerOperand() != &Ptr ||
-      !RMW.getValOperand()->getType()->isIntegerTy(32))
+      !(Ty->isIntegerTy(32) || (AllowI64 && Ty->isIntegerTy(64))))
     return false;
   switch (RMW.getOperation()) {
   case AtomicRMWInst::Add:
@@ -111,9 +114,10 @@ bool isSupportedAtomicRMW(const AtomicRMWInst &RMW, const Value &Ptr) {
 /// check in `SPIRVResourceLowering.cpp`) in case a future IR producer
 /// constructs this same `getpointer`+`cmpxchg` shape some other way.
 bool isSupportedAtomicCmpXchg(const AtomicCmpXchgInst &CmpXchg,
-                              const Value &Ptr) {
+                              const Value &Ptr, bool AllowI64) {
+  Type *Ty = CmpXchg.getCompareOperand()->getType();
   if (CmpXchg.getPointerOperand() != &Ptr ||
-      !CmpXchg.getCompareOperand()->getType()->isIntegerTy(32))
+      !(Ty->isIntegerTy(32) || (AllowI64 && Ty->isIntegerTy(64))))
     return false;
   for (const User *U : CmpXchg.users()) {
     const auto *EV = dyn_cast<ExtractValueInst>(U);
@@ -133,12 +137,12 @@ bool isSupportedAtomicCmpXchg(const AtomicCmpXchgInst &CmpXchg,
 /// off it (a genuine `StructuredBuffer`'s own intra-element byte offset,
 /// see `raiseAtomicBinOp`'s own doc) whose sole user is, in turn, a
 /// supported `atomicrmw`/`cmpxchg`.
-bool hasOnlySupportedAtomicUses(const CallInst &GetPtr) {
-  auto IsSupportedAtomic = [](const User &U, const Value &Ptr) {
+bool hasOnlySupportedAtomicUses(const CallInst &GetPtr, bool AllowI64) {
+  auto IsSupportedAtomic = [AllowI64](const User &U, const Value &Ptr) {
     if (const auto *RMW = dyn_cast<AtomicRMWInst>(&U))
-      return isSupportedAtomicRMW(*RMW, Ptr);
+      return isSupportedAtomicRMW(*RMW, Ptr, AllowI64);
     if (const auto *CmpXchg = dyn_cast<AtomicCmpXchgInst>(&U))
-      return isSupportedAtomicCmpXchg(*CmpXchg, Ptr);
+      return isSupportedAtomicCmpXchg(*CmpXchg, Ptr, AllowI64);
     return false;
   };
 
@@ -208,7 +212,8 @@ bool hasOnlySupportedUses(const CallInst &Handle, Family Kind) {
       continue;
     }
     if (ID == Intrinsic::dx_resource_getpointer) {
-      if (CI->getArgOperand(0) != &Handle || !hasOnlySupportedAtomicUses(*CI))
+      if (CI->getArgOperand(0) != &Handle ||
+          !hasOnlySupportedAtomicUses(*CI, Kind != Family::Constant))
         return false;
       continue;
     }
@@ -862,6 +867,74 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
       else
         Args.push_back(Coord);
       CallInst *Old;
+      Type *AtomicTy =
+          isa<AtomicRMWInst>(Atomic)
+              ? cast<AtomicRMWInst>(Atomic)->getType()
+              : cast<AtomicCmpXchgInst>(Atomic)->getCompareOperand()->getType();
+      if (AtomicTy->isIntegerTy(64)) {
+        Args.resize(6, Builder.getInt32(0));
+        Args.push_back(Builder.getInt32(Shape));
+        if (auto *RMW = dyn_cast<AtomicRMWInst>(Atomic)) {
+          AtomicImageI64Op Op;
+          switch (RMW->getOperation()) {
+          case AtomicRMWInst::Add:
+            Op = AtomicImageI64Op::Add;
+            break;
+          case AtomicRMWInst::Sub:
+            Op = AtomicImageI64Op::Sub;
+            break;
+          case AtomicRMWInst::And:
+            Op = AtomicImageI64Op::And;
+            break;
+          case AtomicRMWInst::Or:
+            Op = AtomicImageI64Op::Or;
+            break;
+          case AtomicRMWInst::Xor:
+            Op = AtomicImageI64Op::Xor;
+            break;
+          case AtomicRMWInst::Max:
+            Op = AtomicImageI64Op::SMax;
+            break;
+          case AtomicRMWInst::Min:
+            Op = AtomicImageI64Op::SMin;
+            break;
+          case AtomicRMWInst::UMax:
+            Op = AtomicImageI64Op::UMax;
+            break;
+          case AtomicRMWInst::UMin:
+            Op = AtomicImageI64Op::UMin;
+            break;
+          case AtomicRMWInst::Xchg:
+            Op = AtomicImageI64Op::Exchange;
+            break;
+          default:
+            llvm_unreachable("checked image atomic operation");
+          }
+          Args.push_back(Builder.getInt32(static_cast<unsigned>(Op)));
+          Args.push_back(RMW->getValOperand());
+          Args.push_back(Builder.getTrue());
+          Old = Builder.CreateCall(
+              getOrInsertImageCall(*F.getParent(), ImageCallKind::AtomicRMWI64),
+              Args);
+          RMW->replaceAllUsesWith(Old);
+        } else {
+          auto *Cmp = cast<AtomicCmpXchgInst>(Atomic);
+          Args.push_back(Cmp->getCompareOperand());
+          Args.push_back(Cmp->getNewValOperand());
+          Args.push_back(Builder.getTrue());
+          Old = Builder.CreateCall(
+              getOrInsertImageCall(*F.getParent(),
+                                   ImageCallKind::AtomicCompareExchangeI64),
+              Args);
+          for (User *EU : llvm::make_early_inc_range(Cmp->users())) {
+            auto *Extract = cast<ExtractValueInst>(EU);
+            Extract->replaceAllUsesWith(Old);
+            Extract->eraseFromParent();
+          }
+        }
+        Atomic->eraseFromParent();
+        continue;
+      }
       if (auto *RMW = dyn_cast<AtomicRMWInst>(Atomic)) {
         std::array<ImageCallKind, 5> Kinds;
         switch (RMW->getOperation()) {
@@ -1574,6 +1647,50 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
       Changed = true;
       continue;
     }
+    if (ID == Intrinsic::dx_resource_calculate_lod ||
+        ID == Intrinsic::dx_resource_calculate_lod_unclamped) {
+      std::optional<ImageHandle> Img =
+          classifyImageHandle(CI->getArgOperand(0));
+      std::optional<CallInst *> Sampler =
+          classifySamplerHandle(CI->getArgOperand(1));
+      if (!Img || !Sampler)
+        continue;
+      IRBuilder<> Builder(CI);
+      Value *Coord = CI->getArgOperand(2);
+      Value *ImageIndex = Img->HandleFromHeap->getArgOperand(0);
+      Value *SamplerIndex = (*Sampler)->getArgOperand(0);
+      Value *C0 = Builder.CreateExtractElement(Coord, uint64_t{0});
+      Value *C1 = Builder.CreateExtractElement(Coord, uint64_t{1});
+      CallInst *Query;
+      if (Img->Shape == ImageShape::Cube ||
+          Img->Shape == ImageShape::CubeArray) {
+        Value *C2 = Builder.CreateExtractElement(Coord, uint64_t{2});
+        CubeDirectionDerivatives CD = getOrSynthesizeSampleCubeDerivatives(
+            Builder, *CI->getFunction(), C0, C1, C2);
+        Query = createQueryLodCube(Builder, Env, ImageIndex, SamplerIndex, C0,
+                                   C1, C2, CD.DDirXdX, CD.DDirXdY, CD.DDirYdX,
+                                   CD.DDirYdY, CD.DDirZdX, CD.DDirZdY,
+                                   Builder.getTrue(), "querylodcube");
+      } else {
+        SampleDerivatives D = getOrSynthesizeSample2DDerivatives(
+            Builder, *CI->getFunction(), C0, C1);
+        Query = createQueryLod2D(Builder, Env, ImageIndex, SamplerIndex, D.DUdX,
+                                 D.DUdY, D.DVdX, D.DVdY, Builder.getTrue(),
+                                 "querylod2d");
+      }
+      // Lane 0 is the clamped level, lane 1 the raw unclamped LOD.
+      Value *Lod = Builder.CreateExtractElement(
+          Query, ID == Intrinsic::dx_resource_calculate_lod ? uint64_t{0}
+                                                            : uint64_t{1});
+      Lod->takeName(CI);
+      CI->replaceAllUsesWith(Lod);
+      CI->eraseFromParent();
+      SampleHandles.insert(Img->HandleFromHeap);
+      SampleHandles.insert(*Sampler);
+      UsesSamplerHeap = true;
+      Changed = true;
+      continue;
+    }
     if (ID != Intrinsic::dx_resource_sample)
       continue;
 
@@ -1682,7 +1799,7 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
       break;
     }
     }
-    CI->replaceAllUsesWith(NewCall);
+    CI->replaceAllUsesWith(narrowTexelResult(Builder, NewCall, CI->getType()));
     CI->eraseFromParent();
     Changed = true;
   }
@@ -1746,6 +1863,13 @@ bool hasImageAccesses(const Function &F) {
     if (ID == Intrinsic::dx_resource_gather ||
         ID == Intrinsic::dx_resource_gather_cmp) {
       if (isSupportedDXILGather(*CI))
+        return true;
+      continue;
+    }
+    if (ID == Intrinsic::dx_resource_calculate_lod ||
+        ID == Intrinsic::dx_resource_calculate_lod_unclamped) {
+      if (classifyImageHandle(CI->getArgOperand(0)) &&
+          classifySamplerHandle(CI->getArgOperand(1)))
         return true;
       continue;
     }
@@ -1879,6 +2003,19 @@ void attachResourceMetadata(Function &F,
 
 } // namespace
 
+/// Returns whether a DXIL implicit-derivative operation in \p F is legal:
+/// always in a pixel shader, and in compute, mesh and amplification shaders
+/// from Shader Model 6.6 (the `feme.dxil.shader_model` entry attribute
+/// `DXILMetadataRaising` records).
+static bool allowsDXILImplicitDerivatives(const Function &F) {
+  if (feme::getShaderStage(F) == feme::ShaderStage::Fragment)
+    return true;
+  VersionTuple Model;
+  return stageHasImplicitDerivatives(F) &&
+         !Model.tryParse(
+             F.getFnAttribute("feme.dxil.shader_model").getValueAsString()) &&
+         Model >= VersionTuple(6, 6);
+}
 static bool isSupportedDXILFloatingSample(const CallInst &CI,
                                           Intrinsic::ID BaseID) {
   Intrinsic::ID ID = getIntrinsicID(&CI);
@@ -1895,7 +2032,7 @@ static bool isSupportedDXILFloatingSample(const CallInst &CI,
       (!IsGrad && !IsImplicit &&
        !CI.getArgOperand(3)->getType()->isFloatTy()) ||
       (!IsGrad && !IsLevel &&
-       feme::getShaderStage(*CI.getFunction()) != feme::ShaderStage::Fragment))
+       !allowsDXILImplicitDerivatives(*CI.getFunction())))
     return false;
   auto *Image = dyn_cast<CallInst>(CI.getArgOperand(0));
   auto Sampler = classifySamplerHandle(CI.getArgOperand(1));
@@ -2128,7 +2265,9 @@ bool feme::cpu::isSupportedDXILImageAtomic(const CallInst &CI) {
   if (!Image ||
       getIntrinsicID(Image) != Intrinsic::dx_resource_handlefromheap || !Ty ||
       Ty->getNumTypeParameters() != 1 || Ty->getNumIntParameters() != 4 ||
-      !Ty->isWriteable() || !Ty->getResourceType()->isIntegerTy(32))
+      !Ty->isWriteable() ||
+      !(Ty->getResourceType()->isIntegerTy(32) ||
+        Ty->getResourceType()->isFloatTy()))
     return false;
   auto Kind = Ty->getDimension();
   bool Is1D = Kind == dxil::ResourceKind::Texture1D ||
@@ -2145,12 +2284,15 @@ bool feme::cpu::isSupportedDXILImageAtomic(const CallInst &CI) {
                 IntTy, Is1D || Kind == dxil::ResourceKind::Texture2D ? 2 : 3);
   if (CI.getArgOperand(1)->getType() != CoordTy)
     return false;
+  // SM 6.6 64-bit typed atomics address an 8-byte texel through an i32-typed
+  // handle (DXC records a `uint64_t` texture's component type as U32).
+  bool AllowI64 = Ty->getResourceType()->isIntegerTy(32);
   for (const User *U : CI.users()) {
     if (auto *RMW = dyn_cast<AtomicRMWInst>(U)) {
-      if (!isSupportedAtomicRMW(*RMW, CI))
+      if (!isSupportedAtomicRMW(*RMW, CI, AllowI64))
         return false;
     } else if (auto *Cmp = dyn_cast<AtomicCmpXchgInst>(U)) {
-      if (!isSupportedAtomicCmpXchg(*Cmp, CI))
+      if (!isSupportedAtomicCmpXchg(*Cmp, CI, AllowI64))
         return false;
     } else
       return false;
@@ -2255,7 +2397,7 @@ bool feme::cpu::isSupportedDXILSampleCmp(const CallInst &CI) {
   if ((ID != Intrinsic::dx_resource_samplecmp && !HasClamp) ||
       CI.arg_size() != (HasClamp ? 6u : 5u) ||
       (HasClamp && !CI.getArgOperand(5)->getType()->isFloatTy()) ||
-      feme::getShaderStage(*CI.getFunction()) != feme::ShaderStage::Fragment)
+      !allowsDXILImplicitDerivatives(*CI.getFunction()))
     return false;
   return isSupportedDXILComparisonSample(CI);
 }

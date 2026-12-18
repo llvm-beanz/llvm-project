@@ -283,9 +283,6 @@ struct OwnedOption {
   std::uint64_t Value;
 };
 const OwnedOption OwnedOptions[] = {
-    // Mesh and amplification shader derivatives (W6, deferred from W4 row
-    // B10).
-    {"OPTIONS9.DerivativesInMeshAndAmplificationShadersSupported", 0},
     // DDI 0110 options FeMe answers as unsupported (OPTIONS_0091 and
     // _0093, W7; W6 for SM 6.7 writeable MSAA textures).
     {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 0},
@@ -375,11 +372,18 @@ struct DDICap {
 };
 const DDICap DDICaps[] = {
     // FeMe stays at feature level 11_1, which rasterizer ordered views need,
-    // until W7 and at shader model 6.5 until W5 (6.6) and W6 (6.7 and 6.8).
+    // until W7 and at shader model 6.6 (W6 rows C1 to C9) until W5 adds the
+    // DXR library targets and W6 shader models 6.7 and 6.8.
     {"FEATURE_LEVELS.MaxSupportedFeatureLevel", D3D_FEATURE_LEVEL_12_1,
      D3D_FEATURE_LEVEL_11_1},
     {"SHADER_MODEL.HighestShaderModel", D3D_SHADER_MODEL_6_8,
-     D3D_SHADER_MODEL_6_5},
+     D3D_SHADER_MODEL_6_6},
+    // Shader model 6.6 64-bit atomics (W6 row C3) and mesh and amplification
+    // derivatives (W6 row C7).
+    {"OPTIONS9.AtomicInt64OnTypedResourceSupported", 1, 1},
+    {"OPTIONS9.AtomicInt64OnGroupSharedSupported", 1, 1},
+    {"OPTIONS9.DerivativesInMeshAndAmplificationShadersSupported", 1, 1},
+    {"OPTIONS11.AtomicInt64OnDescriptorHeapResourceSupported", 1, 1},
     {"ROOT_SIGNATURE.HighestVersion", D3D_ROOT_SIGNATURE_VERSION_1_2,
      D3D_ROOT_SIGNATURE_VERSION_1_2},
     // Mesh and amplification shaders (W4 E rows), sampler feedback (W4 F rows)
@@ -466,6 +470,18 @@ std::vector<CapValue> ddiCaps(ID3D12Device *Device) {
     bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS7, D);
     CAP(OPTIONS7, MeshShaderTier);
     CAP(OPTIONS7, SamplerFeedbackTier);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS9 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS9, D);
+    CAP(OPTIONS9, AtomicInt64OnTypedResourceSupported);
+    CAP(OPTIONS9, AtomicInt64OnGroupSharedSupported);
+    CAP(OPTIONS9, DerivativesInMeshAndAmplificationShadersSupported);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS11 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS11, D);
+    CAP(OPTIONS11, AtomicInt64OnDescriptorHeapResourceSupported);
   }
   {
     D3D12_FEATURE_DATA_D3D12_OPTIONS12 D;
@@ -690,7 +706,7 @@ const GapRequirement GapRequirements[] = {
     {"FEATURE_LEVELS.MaxSupportedFeatureLevel", "12_2", D3D_FEATURE_LEVEL_12_2,
      false, D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_11_1, "H1", "W7"},
     {"SHADER_MODEL.HighestShaderModel", "6.5", D3D_SHADER_MODEL_6_5, false,
-     D3D_SHADER_MODEL_6_8, D3D_SHADER_MODEL_6_5, "B1", nullptr},
+     D3D_SHADER_MODEL_6_8, D3D_SHADER_MODEL_6_6, "B1", nullptr},
     {"OPTIONS5.RaytracingTier", "1.1", D3D12_RAYTRACING_TIER_1_1, false,
      D3D12_RAYTRACING_TIER_1_1, D3D12_RAYTRACING_TIER_NOT_SUPPORTED, "H2",
      "W5"},
@@ -773,8 +789,8 @@ const GapRow GapRows[] = {
     {"B6", "covered"},
     {"B7", "covered"},
     {"B8", "covered"},
-    {"B9", "deferred W6"},
-    {"B10", "deferred W6"},
+    {"B9", "covered (W6)"},
+    {"B10", "covered (W6)"},
     {"C1", "covered"},
     {"C2", "covered"},
     {"C3", "covered"},

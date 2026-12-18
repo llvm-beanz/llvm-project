@@ -836,7 +836,30 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
   Desc.Images = Images.data();
   bool Good = true;
   if (NativeHeap) {
-    Good = FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
+    // SM 6.6 heap-direct indexing: slot 0 of each heap is one
+    // FeMeWarpDescriptorHeapSpace entry. A point-sampled (0.5, 0.5) read and a
+    // Load of texel (0, 0) give 14 and 2.
+    Images[2] = Images[0];
+    Images[2].Space = FeMeWarpDescriptorHeapSpace;
+    Images[2].Register = 0;
+    Images[2].MipLayouts = Layouts[0].data();
+    Samplers[1] = {};
+    Samplers[1].Space = FeMeWarpDescriptorHeapSpace;
+    Samplers[1].Register = 0;
+    Desc.ImageCount = 3;
+    Desc.SamplerCount = 2;
+    Good = FeMeWarpDispatchCompute(Pipeline, &Desc) == 0;
+    bool Image = Output[0] == 0x40000000u;
+    for (unsigned I = 0; I < 4; ++I)
+      Good &= Output[I] == (Image ? 0x40000000u : 0x41600000u);
+    // An empty heap reads null descriptors instead of failing the dispatch: a
+    // null image loads zero.
+    Output.fill(0x5a5a5a5a);
+    Desc.ImageCount = 2;
+    Desc.SamplerCount = 1;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == 0;
+    for (unsigned I = 0; Image && I < 4; ++I)
+      Good &= Output[I] == 0;
     FeMeWarpDestroyComputePipeline(Pipeline);
     return Good;
   }

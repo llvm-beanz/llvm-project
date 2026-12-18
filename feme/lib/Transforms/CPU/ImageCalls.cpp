@@ -280,6 +280,10 @@ StringRef feme::cpu::getImageCallName(ImageCallKind Kind) {
     return "feme.cpu.image.querysamplepattern.i32";
   case ImageCallKind::WriteFeedback:
     return "feme.cpu.image.writefeedback";
+  case ImageCallKind::AtomicRMWI64:
+    return "feme.cpu.image.atomic.rmw.i64";
+  case ImageCallKind::AtomicCompareExchangeI64:
+    return "feme.cpu.image.atomic.compare_exchange.i64";
   case ImageCallKind::IsMapped:
     return "feme.cpu.image.is_mapped.i1";
   case ImageCallKind::GatherCmp2D:
@@ -1126,6 +1130,17 @@ Function *feme::cpu::getOrInsertImageCall(Module &M, ImageCallKind Kind) {
                              F32Ty, F32Ty, F32Ty, I1Ty},
                             /*isVarArg=*/false);
     break;
+  case ImageCallKind::AtomicRMWI64:
+  case ImageCallKind::AtomicCompareExchangeI64: {
+    // See `ImageCallKind::AtomicRMWI64`'s own doc.
+    Type *I64Ty = Type::getInt64Ty(M.getContext());
+    Type *SelectorTy = Kind == ImageCallKind::AtomicRMWI64 ? I32Ty : I64Ty;
+    FTy = FunctionType::get(I64Ty,
+                            {PtrTy, I32Ty, I32Ty, I32Ty, I32Ty, I32Ty, I32Ty,
+                             SelectorTy, I64Ty, I1Ty},
+                            /*isVarArg=*/false);
+    break;
+  }
   case ImageCallKind::GatherCmp2D:
     // (image_heap, image_heap_count, sampler_heap, sampler_heap_count,
     //  image_index, sampler_index, u, v, dref, offset_x, offset_y, mask)
@@ -1542,7 +1557,9 @@ Function *feme::cpu::getOrInsertImageCall(Module &M, ImageCallKind Kind) {
         Kind == ImageCallKind::AtomicExchange2DArrayMS ||
         Kind == ImageCallKind::AtomicCompareExchange2DArrayMS;
     // A feedback write ORs into the map.
-    IsAtomic |= Kind == ImageCallKind::WriteFeedback;
+    IsAtomic |= Kind == ImageCallKind::WriteFeedback ||
+                Kind == ImageCallKind::AtomicRMWI64 ||
+                Kind == ImageCallKind::AtomicCompareExchangeI64;
     F->setMemoryEffects(
         IsAtomic ? MemoryEffects::argMemOnly(ModRefInfo::ModRef)
                  : MemoryEffects::argMemOnly(IsStore ? ModRefInfo::Mod
@@ -3696,7 +3713,8 @@ std::optional<MatchedImageCall> feme::cpu::matchImageCall(const CallInst &CI) {
       ImageCallKind::SampleCubeI32, ImageCallKind::SampleCubeArrayI32,
       ImageCallKind::GatherCubeArray, ImageCallKind::GatherCubeArrayI32,
       ImageCallKind::GatherCmpCubeArray, ImageCallKind::QuerySamplePattern,
-      ImageCallKind::WriteFeedback};
+      ImageCallKind::WriteFeedback, ImageCallKind::AtomicRMWI64,
+      ImageCallKind::AtomicCompareExchangeI64};
 
   StringRef Name = Callee->getName();
   bool ReturnsStatus = Name.consume_back(".status");
@@ -4597,6 +4615,21 @@ std::optional<MatchedImageCall> feme::cpu::matchImageCall(const CallInst &CI) {
     Result.AtomicValue = CI.getArgOperand(7);
     Result.Mask = CI.getArgOperand(17);
     break;
+  case ImageCallKind::AtomicRMWI64:
+  case ImageCallKind::AtomicCompareExchangeI64:
+    if (CI.arg_size() != 10)
+      return std::nullopt;
+    Result.Env.ImageHeap = CI.getArgOperand(0);
+    Result.Env.ImageHeapCount = CI.getArgOperand(1);
+    Result.ImageIndex = CI.getArgOperand(2);
+    Result.U = CI.getArgOperand(3);
+    Result.V = CI.getArgOperand(4);
+    Result.Z = CI.getArgOperand(5);
+    if (Kind == ImageCallKind::AtomicCompareExchangeI64)
+      Result.Comparator = CI.getArgOperand(7);
+    Result.AtomicValue = CI.getArgOperand(8);
+    Result.Mask = CI.getArgOperand(9);
+    break;
   case ImageCallKind::GatherCmp2D:
     if (CI.arg_size() != 12)
       return std::nullopt;
@@ -5063,13 +5096,24 @@ std::optional<MatchedImageCall> feme::cpu::matchImageCall(const CallInst &CI) {
   return Result;
 }
 
+bool feme::cpu::stageHasImplicitDerivatives(const Function &Caller) {
+  switch (feme::getShaderStage(Caller).value_or(feme::ShaderStage::Library)) {
+  case feme::ShaderStage::Fragment:
+  case feme::ShaderStage::Compute:
+  case feme::ShaderStage::Mesh:
+  case feme::ShaderStage::Amplification:
+    return true;
+  default:
+    return false;
+  }
+}
+
 SampleDerivatives
 feme::cpu::getOrSynthesizeSample2DDerivatives(IRBuilderBase &B,
                                               Function &Caller, Value *U,
                                               Value *V) {
-  std::optional<feme::ShaderStage> Stage = feme::getShaderStage(Caller);
-  if (Stage != feme::ShaderStage::Fragment &&
-      Stage != feme::ShaderStage::Compute) {
+  if (!stageHasImplicitDerivatives(Caller)) {
+
     Value *Zero = ConstantFP::get(B.getFloatTy(), 0.0);
     return {Zero, Zero, Zero, Zero};
   }
@@ -5086,9 +5130,8 @@ feme::cpu::getOrSynthesizeSample2DDerivatives(IRBuilderBase &B,
 SampleDerivatives1D
 feme::cpu::getOrSynthesizeSample1DDerivatives(IRBuilderBase &B,
                                               Function &Caller, Value *U) {
-  std::optional<feme::ShaderStage> Stage = feme::getShaderStage(Caller);
-  if (Stage != feme::ShaderStage::Fragment &&
-      Stage != feme::ShaderStage::Compute) {
+  if (!stageHasImplicitDerivatives(Caller)) {
+
     Value *Zero = ConstantFP::get(B.getFloatTy(), 0.0);
     return {Zero, Zero};
   }
@@ -5101,9 +5144,8 @@ feme::cpu::getOrSynthesizeSample1DDerivatives(IRBuilderBase &B,
 CubeDirectionDerivatives feme::cpu::getOrSynthesizeSampleCubeDerivatives(
     IRBuilderBase &B, Function &Caller, Value *DirX, Value *DirY,
     Value *DirZ) {
-  std::optional<feme::ShaderStage> Stage = feme::getShaderStage(Caller);
-  if (Stage != feme::ShaderStage::Fragment &&
-      Stage != feme::ShaderStage::Compute) {
+  if (!stageHasImplicitDerivatives(Caller)) {
+
     Value *Zero = ConstantFP::get(B.getFloatTy(), 0.0);
     return {Zero, Zero, Zero, Zero, Zero, Zero};
   }
