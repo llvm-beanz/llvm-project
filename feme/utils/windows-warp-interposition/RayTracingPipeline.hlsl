@@ -279,3 +279,17 @@ void recordHit(uint Tag, inout Payload P, float2 Attr) {
 [shader("miss")] void LocalMiss(inout Payload P) {
   P.Tag = 300 + LocalValue + LocalWords[1];
 }
+
+#ifdef EXT_CALL
+// Defined by the EXT_HELPER library; the pipeline links the two (C7).
+uint ExtTag(uint Tag);
+
+[shader("closesthit")] void ExtHit(inout Payload P,
+                                  in BuiltInTriangleIntersectionAttributes A) {
+  recordHit(ExtTag(1), P, A.barycentrics);
+}
+#endif
+
+#ifdef EXT_HELPER
+export uint ExtTag(uint Tag) { return Tag + 40; }
+#endif

@@ -1937,6 +1937,9 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${rt_mode}_entries Pipeline65LIB Pipeline63LIB
         Paq67LIB)
     endforeach()
+    # ExtCall65LIB calls a function that ExtHelper65LIB defines.
+    list(APPEND graphics_pipeline_rt-pipeline-objects_entries ExtCall65LIB
+      ExtHelper65LIB)
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)
@@ -2008,6 +2011,10 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
             list(APPEND entry_args -DPAQ -enable-payload-qualifiers
               -Wno-payload-access-perf -Wno-payload-access-shader
               -Wno-payload-access-trace)
+          elseif(entry MATCHES "^ExtCall")
+            list(APPEND entry_args -DEXT_CALL)
+          elseif(entry MATCHES "^ExtHelper")
+            list(APPEND entry_args -DEXT_HELPER)
           endif()
         elseif(entry MATCHES "LIB$")
           # Ray-tracing libraries start at lib_6_3 and export every shader.

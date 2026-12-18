@@ -3433,12 +3433,15 @@ void APIENTRY destroyPipeline(D3D12DDI_HDEVICE Device,
 // tracing pipeline owns its compiled library exports and hit groups; a
 // pipeline also links them into a runtime ray pipeline for DispatchRays.
 
-// Compiles one DXIL program (a shader or a library export by ordinal).
+// Compiles one DXIL program (a shader or a library export by ordinal). A
+// library's Count may include the other libraries that it links with.
 HRESULT compileDXILProgram(const UINT *Words, UINT Phase, void **Compiled,
-                           FeMeWarpCompiledShaderInfo &Info) {
+                           FeMeWarpCompiledShaderInfo &Info, UINT Count = 0) {
   *Compiled = nullptr;
   if (!Words || Words[1] < 2)
     return E_INVALIDARG;
+  if (!Count)
+    Count = Words[1];
   Info.Memory = &feme::probe::getWarpCompilerMemoryCallbacks();
   Info.Phase = Phase;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
@@ -3456,13 +3459,13 @@ HRESULT compileDXILProgram(const UINT *Words, UINT Phase, void **Compiled,
     return Result;
   FeMeWarpCompilerRequest Request;
   Request.Words = Words;
-  Request.Count = Words[1];
+  Request.Count = Count;
   Request.Flags = FeMeWarpCompilerInputDXIL;
   Request.WorkerPath = WorkerPath.data();
   Request.Transfer = feme::probe::transferWarpMemory;
   return HRESULT(FeMeWarpCompileShaderWorker(&Request, Compiled, &Info));
 #else
-  return HRESULT(FeMeWarpCompileDXILProgram(Words, Words[1], Compiled, &Info));
+  return HRESULT(FeMeWarpCompileDXILProgram(Words, Count, Compiled, &Info));
 #endif
 }
 
@@ -3550,6 +3553,9 @@ struct StateObject {
   // The linked runtime ray pipeline of a RAYTRACING_PIPELINE.
   void *Pipeline = nullptr;
   std::shared_ptr<const RayLocalRoots> LocalRoots;
+  // Every DXIL library of the object, its collections and its parent; a
+  // library links the functions it calls from them.
+  std::vector<std::shared_ptr<const std::vector<UINT>>> Libraries;
   std::atomic<UINT> StackSize{0};
   feme::probe::WarpMemoryReservation Charge{};
 
@@ -3602,16 +3608,38 @@ std::vector<Entry> selectExports(const std::vector<Entry> &All, UINT Count,
 }
 
 HRESULT addLibraryExports(const D3D12DDI_DXIL_LIBRARY_DESC_0054 &Library,
-                          StateObject &Out) {
+                          const std::vector<UINT> &Self, StateObject &Out) {
   if (!Library.pDXILLibrary || (Library.NumExports && !Library.pExports))
     return E_INVALIDARG;
+  // The library, followed by the others it may link with.
+  std::vector<UINT> Linked(Self);
+  for (const auto &Other : Out.Libraries)
+    if (Other.get() != &Self)
+      Linked.insert(Linked.end(), Other->begin(), Other->end());
+  if (Linked.size() > UINT_MAX)
+    return E_OUTOFMEMORY;
   std::vector<StateObjectShader> All;
+  // A collection that allows dependencies on external definitions keeps the
+  // exports that compile; one that calls a function defined elsewhere has no
+  // code, so pipelines cannot resolve it (stock's runtime refuses them).
+  bool Deferred =
+      Out.Type == D3D12DDI_STATE_OBJECT_TYPE_COLLECTION &&
+      (Out.Flags &
+       D3D12DDI_STATE_OBJECT_FLAG_ALLOW_LOCAL_DEPENDENCIES_ON_EXTERNAL_DEFINITIONS);
+  bool Counted = false;
   UINT Count = 1;
   for (UINT Phase = 0; Phase < Count; ++Phase) {
     auto Code = std::make_shared<RayExportCode>();
     FeMeWarpCompiledShaderInfo Info{};
-    HRESULT Result =
-        compileDXILProgram(Library.pDXILLibrary, Phase, &Code->Compiled, Info);
+    HRESULT Result = compileDXILProgram(Linked.data(), Phase, &Code->Compiled,
+                                        Info, UINT(Linked.size()));
+    if (Deferred && Result == E_FAIL) {
+      if (!Counted && Count < 4096)
+        Count = Phase + 2;
+      continue;
+    }
+    if (Deferred && !Counted && Phase && Result == E_INVALIDARG)
+      break;
     if (FAILED(Result)) {
       std::fprintf(stderr,
                    "FeMe WARP state object: library export %u failed to "
@@ -3620,6 +3648,7 @@ HRESULT addLibraryExports(const D3D12DDI_DXIL_LIBRARY_DESC_0054 &Library,
       return Result == DXGI_ERROR_UNSUPPORTED ? E_OUTOFMEMORY : Result;
     }
     Count = Info.ExportCount;
+    Counted = true;
     Code->Stage = Info.Stage;
     StateObjectShader Shader;
     for (const char *Name = Info.ExportName; *Name; ++Name)
@@ -3774,8 +3803,12 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
   if (Parent) {
     Out.Shaders = Parent->Shaders;
     Out.HitGroups = Parent->HitGroups;
+    Out.Libraries = Parent->Libraries;
     mergeConfig(Out, *Parent);
   }
+  // Library copies are indexed by subobject, so each library can link with
+  // every other one before any of them compiles.
+  std::vector<const std::vector<UINT> *> LibraryCopies(NumSubobjects);
   // Configuration first, so collections only fill what the object omits.
   for (UINT I = 0; I < NumSubobjects; ++I) {
     const auto &Subobject = Subobjects[I];
@@ -3811,6 +3844,28 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
       Out.HasPipelineConfig = true;
       Out.MaxRecursionDepth = Config.MaxTraceRecursionDepth;
       Out.PipelineFlags = static_cast<UINT>(Config.Flags);
+      break;
+    }
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY: {
+      const UINT *Words =
+          static_cast<const D3D12DDI_DXIL_LIBRARY_DESC_0054 *>(Subobject.pDesc)
+              ->pDXILLibrary;
+      if (!Words || Words[1] < 2)
+        return E_INVALIDARG;
+      auto Copy =
+          std::make_shared<const std::vector<UINT>>(Words, Words + Words[1]);
+      LibraryCopies[I] = Copy.get();
+      Out.Libraries.push_back(std::move(Copy));
+      break;
+    }
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_EXISTING_COLLECTION: {
+      const auto *Collection = static_cast<const StateObject *>(
+          static_cast<const D3D12DDI_EXISTING_COLLECTION_DESC_0054 *>(
+              Subobject.pDesc)
+              ->hExistingCollection.pDrvPrivate);
+      if (Collection && findStateObject(Collection) == Collection)
+        Out.Libraries.insert(Out.Libraries.end(), Collection->Libraries.begin(),
+                             Collection->Libraries.end());
       break;
     }
     default:
@@ -3864,7 +3919,7 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
       HRESULT Result = addLibraryExports(
           *static_cast<const D3D12DDI_DXIL_LIBRARY_DESC_0054 *>(
               Subobject.pDesc),
-          Out);
+          *LibraryCopies[I], Out);
       if (FAILED(Result))
         return Result;
       break;
@@ -4024,6 +4079,7 @@ HRESULT createStateObjectFrom(D3D12DDI_HDEVICE Device,
     Object->PipelineFlags = Pending->PipelineFlags;
     Object->Pipeline = std::exchange(Pending->Pipeline, nullptr);
     Object->LocalRoots = std::move(Pending->LocalRoots);
+    Object->Libraries = std::move(Pending->Libraries);
     Object->Charge.swap(Charge);
     Object->Next = StateObjects;
     StateObjects = Object;

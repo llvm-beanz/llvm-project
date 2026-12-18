@@ -1372,7 +1372,46 @@ static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
   return Passed;
 }
 
+// A library that calls a function another library defines compiles only
+// when that library follows it in the program buffer.
+static bool testLibraryLink(const std::vector<std::uint32_t> &Caller,
+                            const std::vector<std::uint32_t> &Helper) {
+  auto Compiles = [](const std::vector<std::uint32_t> &Program,
+                     std::uint32_t Phase, std::uint32_t &Count) {
+    FeMeWarpCompiledShaderInfo Info;
+    Info.Phase = Phase;
+    void *Shader = nullptr;
+    if (FeMeWarpCompileDXILProgram(Program.data(),
+                                   static_cast<std::uint32_t>(Program.size()),
+                                   &Shader, &Info))
+      return false;
+    Count = Info.ExportCount;
+    FeMeWarpDestroyCompiledShader(Shader);
+    return true;
+  };
+  std::uint32_t Count = 1;
+  for (std::uint32_t Phase = 0; Phase < Count; ++Phase)
+    if (!Compiles(Caller, Phase, Count))
+      std::printf("unlinked export %u refused\n", Phase);
+  std::vector<std::uint32_t> Truncated(Caller);
+  Truncated.insert(Truncated.end(), Helper.begin(), Helper.begin() + 4);
+  if (!Compiles(Truncated, 0, Count))
+    std::puts("truncated library refused");
+  std::vector<std::uint32_t> Linked(Caller);
+  Linked.insert(Linked.end(), Helper.begin(), Helper.end());
+  return testRayDispatch(Linked);
+}
+
 int main(int Argc, char **Argv) {
+  if (Argc == 4 && std::strcmp(Argv[2], "--dxil-raytracing-linked") == 0) {
+    std::vector<std::uint32_t> Caller, Helper;
+    if (!readDXILProgram(Argv[1], Caller) ||
+        !readDXILProgram(Argv[3], Helper) || Helper.size() < 6 ||
+        !testLibraryLink(Caller, Helper))
+      return 1;
+    std::puts("ray dispatch passed");
+    return 0;
+  }
   if (Argc == 3 && std::strcmp(Argv[2], "--dxil-raytracing") == 0) {
     std::vector<std::uint32_t> Library;
     if (!readDXILProgram(Argv[1], Library) || !testRayDispatch(Library))

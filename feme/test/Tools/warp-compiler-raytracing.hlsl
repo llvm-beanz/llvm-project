@@ -14,6 +14,14 @@
 // RUN: env FEME_WARP_EXPERIMENTAL_RAYTRACING=1 feme-warp-compiler-test %t.lib.dxil --dxil-raytracing | FileCheck %s
 // RUN: not feme-warp-compiler-test %t.lib.dxil --dxil-raytracing 2>&1 | FileCheck %s --check-prefix=GATED
 
+// With EXTERNAL_BASE the closest-hit shader calls Base, which only the
+// default library defines: the caller links with the library that follows
+// it in the program buffer (DXR library linking).
+// RUN: %dxil_dxc -T lib_6_3 -DEXTERNAL_BASE -Fo %t.caller.dxil %s
+// RUN: env FEME_WARP_EXPERIMENTAL_RAYTRACING=1 feme-warp-compiler-test %t.caller.dxil --dxil-raytracing-linked %t.lib.dxil | FileCheck %s --check-prefixes=LINKED,CHECK
+
+// LINKED: unlinked export 3 refused
+// LINKED-NEXT: truncated library refused
 // CHECK: export 0 stage=9 name=RayGen
 // CHECK: export 1 stage=11 name=AnyHit
 // CHECK: export 2 stage=14 name=Callable
@@ -53,10 +61,16 @@ struct CallData {
 
 [shader("miss")] void Miss(inout Payload P) { P.Value = uint4(0xdead, 0, 0, 0); }
 
+#ifdef EXTERNAL_BASE
+uint Base(uint Primitive);
+#else
+export uint Base(uint Primitive) { return Primitive + 0x1000; }
+#endif
+
 [shader("closesthit")] void
 ClosestHit(inout Payload P, in BuiltInTriangleIntersectionAttributes A) {
   CallData C;
-  C.Value = PrimitiveIndex() + 0x1000 + InstanceID();
+  C.Value = Base(PrimitiveIndex()) + InstanceID();
   CallShader(0, C);
   P.Value = uint4(1, asuint(RayTCurrent()), HitKind(), C.Value);
 }

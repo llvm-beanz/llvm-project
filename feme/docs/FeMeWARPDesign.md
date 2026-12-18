@@ -5721,7 +5721,11 @@ Deferred:
   library, links hit groups into the shared engine's `RayPipeline`, binds
   global and per-record local root arguments, and runs `DispatchRays` through
   `dispatchRays` (compiler ABI 44; [W5 state objects and ray
-  dispatch](WARPRoadmap.md#w5-state-objects-and-ray-dispatch)).
+  dispatch](WARPRoadmap.md#w5-state-objects-and-ray-dispatch)). Slice 5 adds
+  indirect ray dispatch and the dispatch limits; slice 6 links library
+  functions across the libraries of a state object, its collections and
+  its parent (the compiler imports the following libraries of the program
+  buffer and links only the needed definitions).
 - Run the feature-level runtime conformance tests and report feature level 12_2
   only when W1-W5 and every generated capability-profile check pass.
 

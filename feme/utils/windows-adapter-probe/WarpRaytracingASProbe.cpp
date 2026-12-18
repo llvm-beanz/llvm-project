@@ -2203,6 +2203,9 @@ struct Subobjects {
     add(D3D12_STATE_SUBOBJECT_TYPE_STATE_OBJECT_CONFIG,
         D3D12_STATE_OBJECT_CONFIG{Flags});
   }
+  void nodeMask(UINT Mask) {
+    add(D3D12_STATE_SUBOBJECT_TYPE_NODE_MASK, D3D12_NODE_MASK{Mask});
+  }
   const D3D12_STATE_SUBOBJECT *local(ID3D12RootSignature *Root) {
     return add(D3D12_STATE_SUBOBJECT_TYPE_LOCAL_ROOT_SIGNATURE,
                D3D12_LOCAL_ROOT_SIGNATURE{Root});
@@ -3064,16 +3067,14 @@ void exercisePipelineObjects(Probe &P) {
   auto Renamed = T.create(RS);
   if (!Whole || !Renamed)
     return;
-  std::printf("identifier stability: collection to pipeline %s, renamed "
-              "import %s\n",
-              sameIdentifier(PipelineTracer::id(Collection.Get(), L"CollTri"),
-                             PipelineTracer::id(Whole.Get(), L"CollTri"))
-                  ? "same"
-                  : "different",
-              sameIdentifier(PipelineTracer::id(Collection.Get(), L"CollTri"),
-                             PipelineTracer::id(Renamed.Get(), L"PipeTri"))
-                  ? "same"
-                  : "different");
+  // Stock keeps an export's identifier from its collection, also under a
+  // renamed import.
+  if (!sameIdentifier(PipelineTracer::id(Collection.Get(), L"CollTri"),
+                      PipelineTracer::id(Whole.Get(), L"CollTri")))
+    P.fail("identifier changes from collection to pipeline");
+  if (!sameIdentifier(PipelineTracer::id(Collection.Get(), L"CollTri"),
+                      PipelineTracer::id(Renamed.Get(), L"PipeTri")))
+    P.fail("identifier changes under a renamed import");
   if (PipelineTracer::id(Renamed.Get(), L"CollTri"))
     P.fail("the renamed import keeps its collection name");
   for (auto [Name, Pipeline, Group] :
@@ -3090,6 +3091,144 @@ void exercisePipelineObjects(Probe &P) {
     expectQuadHit(P, R, TagHit, 0);
     C.X = -5;
     expectMiss(P, T.run(Pipeline, Tables, C), TagMiss);
+  }
+
+  // C6 and C7: collections that depend on the pipeline and that the
+  // pipeline depends on. Outer's hit group names shaders it does not have
+  // (ALLOW_LOCAL_DEPENDENCIES_ON_EXTERNAL_DEFINITIONS); Inner exports Hit2
+  // for a pipeline hit group (ALLOW_EXTERNAL_DEPENDENCIES_ON_LOCAL_
+  // DEFINITIONS). The pipeline supplies Hit and AnyCount, defines PipeTri2
+  // over Inner's Hit2 and names node mask 1.
+  P.Case = "objects collection dependencies";
+  Subobjects OS;
+  OS.library(T.Lib, {{L"RayGen", nullptr}, {L"Miss", nullptr}});
+  OS.hitGroup(L"ExtTri", D3D12_HIT_GROUP_TYPE_TRIANGLES, L"AnyCount", L"Hit");
+  OS.configs(20, 8, 31);
+  OS.global(T.Global.Get());
+  OS.flags(
+      D3D12_STATE_OBJECT_FLAG_ALLOW_LOCAL_DEPENDENCIES_ON_EXTERNAL_DEFINITIONS);
+  auto Outer = T.create(OS, D3D12_STATE_OBJECT_TYPE_COLLECTION);
+  Subobjects IS;
+  IS.library(T.Lib, {{L"Hit2", nullptr}});
+  IS.configs(20, 8, 31);
+  IS.global(T.Global.Get());
+  IS.flags(
+      D3D12_STATE_OBJECT_FLAG_ALLOW_EXTERNAL_DEPENDENCIES_ON_LOCAL_DEFINITIONS);
+  auto Inner = T.create(IS, D3D12_STATE_OBJECT_TYPE_COLLECTION);
+  if (!Outer || !Inner)
+    return;
+  if (PipelineTracer::id(Outer.Get(), L"ExtTri"))
+    P.fail("a collection reports an identifier for an unresolved hit group");
+  Subobjects DS;
+  DS.collection(Outer.Get());
+  DS.collection(Inner.Get());
+  DS.library(T.Lib, {{L"Hit", nullptr}, {L"AnyCount", nullptr}});
+  DS.hitGroup(L"PipeTri2", D3D12_HIT_GROUP_TYPE_TRIANGLES, nullptr, L"Hit2");
+  DS.configs(20, 8, 31);
+  DS.global(T.Global.Get());
+  DS.nodeMask(1);
+  auto Resolved = T.create(DS);
+  if (!Resolved)
+    return;
+  {
+    ShaderTables Tables;
+    Tables.RayGen = PipelineTracer::id(Resolved.Get(), L"RayGen");
+    Tables.Miss.Ids = {PipelineTracer::id(Resolved.Get(), L"Miss")};
+    Tables.Hit.Ids = {nullptr, nullptr,
+                      PipelineTracer::id(Resolved.Get(), L"ExtTri"),
+                      PipelineTracer::id(Resolved.Get(), L"PipeTri2")};
+    if (!Tables.Hit.Ids[2] || !Tables.Hit.Ids[3])
+      return P.fail("no identifier for a resolved hit group");
+    RayParams C;
+    expectQuadHit(P, T.run(Resolved.Get(), Tables, C), TagHit2, 0);
+    C.Multiplier = 0;
+    auto R = T.run(Resolved.Get(), Tables, C);
+    expectQuadHit(P, R, TagHit, 0);
+    expectWord(P, "any-hit calls", R, RAnyHits, 0);
+    C = {};
+    C.X = -5;
+    expectMiss(P, T.run(Resolved.Get(), Tables, C), TagMiss);
+  }
+
+  // C7: a library function that another library defines. ExtHit (ExtCall
+  // library) tags its hit ExtTag(1), which the ExtHelper library exports.
+  P.Case = "objects library function";
+  D3D12_SHADER_BYTECODE ExtCall{}, ExtHelper{};
+  if (T.shader(L"ExtCall65LIB", ExtCall) &&
+      T.shader(L"ExtHelper65LIB", ExtHelper)) {
+    Subobjects FS;
+    FS.library(
+        ExtCall,
+        {{L"RayGen", nullptr}, {L"Miss", nullptr}, {L"ExtHit", nullptr}});
+    FS.library(ExtHelper, {{L"ExtTag", nullptr}});
+    FS.hitGroup(L"ExtGroup", D3D12_HIT_GROUP_TYPE_TRIANGLES, nullptr,
+                L"ExtHit");
+    FS.configs(20, 8, 31);
+    FS.global(T.Global.Get());
+    if (auto Linked = T.create(FS)) {
+      ShaderTables Tables;
+      Tables.RayGen = PipelineTracer::id(Linked.Get(), L"RayGen");
+      Tables.Miss.Ids = {PipelineTracer::id(Linked.Get(), L"Miss")};
+      Tables.Hit.Ids = {PipelineTracer::id(Linked.Get(), L"ExtGroup")};
+      Tables.Hit.Stride = 0;
+      RayParams C;
+      expectQuadHit(P, T.run(Linked.Get(), Tables, C), 41, 0);
+    }
+
+    // A collection whose closest hit calls a function that only the
+    // importing pipeline's library defines: stock creates the collection
+    // but refuses the pipeline.
+    P.Case = "objects collection function";
+    Subobjects PC;
+    PC.library(ExtCall, {{L"ExtHit", nullptr}});
+    PC.configs(20, 8, 31);
+    PC.global(T.Global.Get());
+    PC.flags(
+        D3D12_STATE_OBJECT_FLAG_ALLOW_LOCAL_DEPENDENCIES_ON_EXTERNAL_DEFINITIONS);
+    if (auto Pending = T.create(PC, D3D12_STATE_OBJECT_TYPE_COLLECTION)) {
+      P.Case = "objects collection function import";
+      Subobjects PS;
+      PS.collection(Pending.Get());
+      PS.library(
+          ExtHelper,
+          {{L"RayGen", nullptr}, {L"Miss", nullptr}, {L"ExtTag", nullptr}});
+      PS.hitGroup(L"ExtGroup", D3D12_HIT_GROUP_TYPE_TRIANGLES, nullptr,
+                  L"ExtHit");
+      PS.configs(20, 8, 31);
+      PS.global(T.Global.Get());
+      auto Desc = PS.desc(D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE);
+      ComPtr<ID3D12StateObject> Linked;
+      HRESULT Hr = T.Device7->CreateStateObject(&Desc, IID_PPV_ARGS(&Linked));
+      if (Hr != E_INVALIDARG)
+        P.fail("CreateStateObject did not refuse with E_INVALIDARG");
+      P.ok("Device health", P.Device->GetDeviceRemovedReason());
+    }
+    // A collection that defines the function a pipeline library calls.
+    P.Case = "objects collection function provider";
+    Subobjects PV;
+    PV.library(ExtHelper, {{L"ExtTag", nullptr}, {L"Miss", nullptr}});
+    PV.configs(20, 8, 31);
+    PV.global(T.Global.Get());
+    PV.flags(
+        D3D12_STATE_OBJECT_FLAG_ALLOW_EXTERNAL_DEPENDENCIES_ON_LOCAL_DEFINITIONS);
+    if (auto Provider = T.create(PV, D3D12_STATE_OBJECT_TYPE_COLLECTION)) {
+      Subobjects PS;
+      PS.collection(Provider.Get());
+      PS.library(ExtCall, {{L"RayGen", nullptr}, {L"ExtHit", nullptr}});
+      PS.hitGroup(L"ExtGroup", D3D12_HIT_GROUP_TYPE_TRIANGLES, nullptr,
+                  L"ExtHit");
+      PS.configs(20, 8, 31);
+      PS.global(T.Global.Get());
+      if (auto Linked = T.create(PS)) {
+        ShaderTables Tables;
+        Tables.RayGen = PipelineTracer::id(Linked.Get(), L"RayGen");
+        Tables.Miss.Ids = {PipelineTracer::id(Linked.Get(), L"Miss")};
+        Tables.Hit.Ids = {PipelineTracer::id(Linked.Get(), L"ExtGroup")};
+        Tables.Hit.Stride = 0;
+        RayParams C;
+        expectQuadHit(P, T.run(Linked.Get(), Tables, C), 41, 0);
+      }
+    }
   }
 
   // C8: AddToStateObject grows a pipeline that allows additions; the child

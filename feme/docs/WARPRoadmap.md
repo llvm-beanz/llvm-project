@@ -7667,8 +7667,10 @@ and B1 to B14 under the W5-D3 gate, and A3 for the device and
 command-list entries it needs. Slice 2 (compute `RayQuery`) covers F1 to
 F6, F7 for compute, and end-to-end hits for the B rows. Slice 3 (state
 objects and ray dispatch) covers A2, the rest of A3, C1 to C4, C8 to C10,
-D1 to D3, E1 to E8, G1 and G2; C6 and C7 are Partial. Slice 4 (local root
-arguments) covers C5, and slice 5 (indirect ray dispatch and limits) covers D4 and G3. Every other row is a Gap ([W5 acceleration
+D1 to D3, E1 to E8, G1 and G2. Slice 4 (local root arguments) covers C5,
+slice 5 (indirect ray dispatch and limits) covers D4 and G3, and slice 6
+(collection dependencies and library functions) covers C6 and C7. Every
+other row is a Gap ([W5 acceleration
 structures](#w5-acceleration-structures), [W5 inline ray
 queries](#w5-inline-ray-queries), [W5 state objects and ray
 dispatch](#w5-state-objects-and-ray-dispatch)). Without the gate FeMe reports
@@ -7748,8 +7750,8 @@ every row is Covered on the production service package.
 | C3 | Hit groups (`D3D12DDI_HIT_GROUP_DESC_0054`) of TRIANGLES and PROCEDURAL_PRIMITIVE type with any subset of closest-hit, any-hit and intersection imports (DeviceFunctions.cpp:5034-5061, 5774-5789) | Covered under the gate (slice 3; `-graphics-rt-pipeline-trace`): triangle groups with any-hit and closest-hit and with closest-hit only, and procedural groups with intersection, any-hit and closest-hit and without any-hit, on owned and stock |
 | C4 | Shader config (payload and attribute sizes) and pipeline config (`MaxTraceRecursionDepth`) and pipeline config1 (`D3D12DDI_RAYTRACING_PIPELINE_CONFIG_0075` flags SKIP_TRIANGLES and SKIP_PROCEDURAL_PRIMITIVES, which apply to every `TraceRay`) (DeviceFunctions.cpp:5745-5760; `JIT\ShaderInstructions.cpp`:16155-16161) | Covered under the gate (slice 3): shader config and pipeline config in every object, and pipeline config1 SKIP_TRIANGLES and SKIP_PROCEDURAL_PRIMITIVES joining every `TraceRay`'s `RayFlags()` (`-graphics-rt-pipeline-objects`). FeMe passes the config1 skip flags to the shared executor (`RayPipeline::RayFlags`) |
 | C5 | Global and local root signatures associated by subobject-to-exports and DXIL subobject-to-exports associations, which the runtime resolves into the export summary (DeviceFunctions.cpp:4976-4987); local root arguments read from each shader record (`HW\raytracing.cpp`:2950) | Covered under the gate (slices 3 and 4): global root signatures bind every export through the compute root signature. The UMD snapshots each local root signature named in the export summary, gives a hit group its own association or else its first shader's, and at execution binds every distinct shader record from the record's bytes at +32 (constants, root descriptors and descriptor tables in DXR layout) merged with the global bindings. `-graphics-rt-pipeline-objects` "objects local root signature" traces with local constants and a local root SRV on ray generation, miss and closest-hit records, two records of one hit group with different arguments, on direct and compute lists and bundles, on owned and stock |
-| C6 | State object config flags ALLOW_LOCAL_DEPENDENCIES_ON_EXTERNAL_DEFINITIONS, ALLOW_EXTERNAL_DEPENDENCIES_ON_LOCAL_DEFINITIONS and ALLOW_STATE_OBJECT_ADDITIONS, and the node mask subobject (DeviceFunctions.cpp:5733-5743) | Partial (slice 3): ALLOW_STATE_OBJECT_ADDITIONS gates `AddToStateObject` on owned and stock (`-graphics-rt-pipeline-objects`); the dependency flags and the node mask are accepted but not yet probed |
-| C7 | Existing collections, whole or by export with renames, including collections with unresolved hit groups and functions that the pipeline resolves; pipeline config, shader config and flags combine with the collection's (DeviceFunctions.cpp:4772-4886) | Partial (slice 3; `-graphics-rt-pipeline-objects`): a collection imported whole and by export with a renamed hit group, with its configs combined into the pipeline, traces like the source library on owned and stock. Remaining: collections whose hit groups or functions the pipeline resolves |
+| C6 | State object config flags ALLOW_LOCAL_DEPENDENCIES_ON_EXTERNAL_DEFINITIONS, ALLOW_EXTERNAL_DEPENDENCIES_ON_LOCAL_DEFINITIONS and ALLOW_STATE_OBJECT_ADDITIONS, and the node mask subobject (DeviceFunctions.cpp:5733-5743) | Covered under the gate (slices 3 and 6; `-graphics-rt-pipeline-objects`): ALLOW_STATE_OBJECT_ADDITIONS gates `AddToStateObject`; a collection with ALLOW_LOCAL_DEPENDENCIES_ON_EXTERNAL_DEFINITIONS holds a hit group whose closest and any-hit shaders a pipeline supplies, a collection with ALLOW_EXTERNAL_DEPENDENCIES_ON_LOCAL_DEFINITIONS supplies a shader to a pipeline hit group, and the pipeline carries node mask 1; both resolved hit groups trace, on owned and stock |
+| C7 | Existing collections, whole or by export with renames, including collections with unresolved hit groups and functions that the pipeline resolves; pipeline config, shader config and flags combine with the collection's (DeviceFunctions.cpp:4772-4886) | Covered under the gate (slices 3 and 6; `-graphics-rt-pipeline-objects`, `warp-compiler-raytracing.hlsl`): collections imported whole and by export with a renamed hit group and combined configs; collection hit groups that the pipeline resolves (C6); a closest-hit shader that calls a function another library of the pipeline defines, or that a collection defines; and a collection whose shader calls a function defined only in the importing pipeline, which stock creates but whose import the runtime refuses with E_INVALIDARG. FeMe matches each answer |
 | C8 | `CalcPrivateAddToStateObjectSize` and `AddToStateObject` (`D3D12DDIARG_ADD_TO_STATE_OBJECT_0072`; Device.cpp:15804-15861): the child inherits every export of the parent (DeviceFunctions.cpp:5704-5720), and parent and child can be used and destroyed independently | Covered under the gate (slice 3; `-graphics-rt-pipeline-objects`): the child inherits every parent export and adds its own, the parent does not see the child's, the parent's identifiers are unchanged in the child, and parent and child dispatch independently (the child also after the parent is released) on owned and stock |
 | C9 | `GetShaderIdentifier` (DeviceFunctions.cpp:5860-5876): 32-byte identifiers for shaders and hit groups, unknown names give null, and an export's identifier is the same in collections, pipelines and `AddToStateObject` children. At dispatch an all-zero identifier is a no-op, and a malformed or wrong-kind identifier is reported and skipped (`HW\raytracing.cpp`:2885-2944) | Covered under the gate (slice 3): nonzero, distinct 32-byte identifiers, stable across queries; null for unknown names; all-zero hit, miss and ray generation records are no-ops (`-graphics-rt-pipeline-trace` "null * record"). FeMe identifiers are process-unique keys assigned when a library or hit group is added, so they are the same in collections, pipelines that import them (also under a rename) and `AddToStateObject` children; stock gives the same answers (measured: "identifier stability: collection to pipeline same, renamed import same") |
 | C10 | Stack sizes: `GetShaderStackSize` returns 0 and `GetPipelineStackSize` returns the last `SetPipelineStackSize` value, starting at 0 (DeviceFunctions.cpp:5878-5895). FeMe matches these answers | Covered under the gate (slice 3; `-graphics-rt-pipeline-objects`): shader stack sizes are 0 for every export and hit group stage, the pipeline stack size starts at 0 and returns the last value set, on owned and stock |
@@ -7787,7 +7789,8 @@ every row is Covered on the production service package.
 2. **`RayQuery`** (F1 to F7), which turns B2 to B13's white-box traversal
    into end-to-end hits.
 3. **State objects, dispatch and ray shaders** (A2, A3, C1 to C10, D1 to
-   D3, E1 to E8, G1, G2): done; slice 4 adds C5's local root arguments.
+   D3, E1 to E8, G1, G2): done; slice 4 adds C5's local root arguments
+   and slice 6 C6 and C7's collection dependencies and library functions.
 4. **Indirect dispatch, limits and graphics queries** (D4, G3, F7): D4 and
    G3 are done (slice 5).
 5. **Caps, corpus, gap report and close** (A1, A2, H1 to H4).
@@ -7911,6 +7914,18 @@ addresses in `FeMeWarpDispatchRaysDesc::RecordBindings`. The runtime links a
 group per bound record and fails the dispatch if a local-argument group is
 reached through a record it was not given.
 
+Library functions (C6, C7, slice 6): a DXIL library can call functions that
+another library defines. Each state object keeps copies of its libraries,
+its collections' and its parent's, and the UMD compiles each library export
+with the others appended to the program buffer. When the library declares
+external functions, the compiler imports the following libraries in turn
+and links only the needed definitions with `llvm::Linker::LinkOnlyNeeded`
+(after dropping their named metadata, so their entries and resources stay
+out). In a collection that allows local dependencies on external
+definitions, an export that fails to compile is left out instead of
+failing the collection, as stock creates such a collection; the runtime
+refuses a pipeline that imports it.
+
 `ExecuteIndirect` with a DISPATCH_RAYS signature (D4, slice 5) records an
 indirect ray dispatch that keeps the pipeline's local root signatures; at
 execution each command applies its root constants and descriptors, reads its
@@ -7929,7 +7944,12 @@ library through the compiler ABI with and without the gate.
 Empirical stock findings: identifiers are the same for a collection's
 export in the collection, a pipeline that imports it and a renamed
 import; the runtime and stock accept a 32-byte attribute size and refuse
-36 and a recursion depth of 32.
+36 and a recursion depth of 32. Stock links functions across the libraries
+of one pipeline and from a collection that defines them (with
+ALLOW_EXTERNAL_DEPENDENCIES_ON_LOCAL_DEFINITIONS); it creates a collection
+whose shader calls an undefined function (with
+ALLOW_LOCAL_DEPENDENCIES_ON_EXTERNAL_DEFINITIONS), but the runtime refuses
+a pipeline that imports it and defines the function (E_INVALIDARG).
 
 ### W6 finite acceptance list (from stock WARP)
 

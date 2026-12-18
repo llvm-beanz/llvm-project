@@ -37,9 +37,11 @@
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PassManager.h"
+#include "llvm/Linker/Linker.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/Transforms/Utils/Cloning.h"
 
 #include <algorithm>
 #include <atomic>
@@ -566,6 +568,62 @@ feme::warp::compileRawDXBC(const std::uint32_t *Tokens, std::uint32_t Count,
                       std::move(LookupSymbol));
 }
 
+// Links the definitions of the external functions that a DXIL library calls
+// from the other libraries of its state object (DXR library linking). Only
+// the needed functions and their callees are linked; the other libraries'
+// entry points and metadata are not.
+static std::int32_t linkLibraryFunctions(llvm::Module &Destination,
+                                         llvm::ArrayRef<std::uint32_t> Others,
+                                         const feme::DXILImporter &Importer,
+                                         feme::Context &Context) {
+  auto Unresolved = [&] {
+    return llvm::any_of(Destination, [](const llvm::Function &F) {
+      return F.isDeclaration() && !F.isIntrinsic() && !F.use_empty() &&
+             !F.getName().starts_with("dx.");
+    });
+  };
+  constexpr std::size_t BitcodeBase =
+      offsetof(llvm::dxbc::ProgramHeader, Bitcode);
+  while (!Others.empty() && Unresolved()) {
+    llvm::dxbc::ProgramHeader Header;
+    if (Others.size() < sizeof(Header) / sizeof(Others[0])) {
+      llvm::errs() << "FeMe WARP DXIL compiler: invalid linked library\n";
+      return InvalidArgument;
+    }
+    std::memcpy(&Header, Others.data(), sizeof(Header));
+    std::size_t Bytes =
+        static_cast<std::size_t>(Header.Size) * sizeof(Others[0]);
+    if (Header.Size < 6 || Header.Size > Others.size() ||
+        Header.ShaderKind != 6 || Header.getMajorVersion() != 6 ||
+        Header.Unused || std::memcmp(Header.Bitcode.Magic, "DXIL", 4) ||
+        Header.Bitcode.MajorVersion != 1 || Header.Bitcode.Unused ||
+        Header.Bitcode.Offset < sizeof(Header.Bitcode) ||
+        Header.Bitcode.Offset > Bytes - BitcodeBase || !Header.Bitcode.Size ||
+        Header.Bitcode.Size > Bytes - BitcodeBase - Header.Bitcode.Offset) {
+      llvm::errs() << "FeMe WARP DXIL compiler: invalid linked library\n";
+      return InvalidArgument;
+    }
+    auto *Data = reinterpret_cast<const char *>(Others.data()) + BitcodeBase +
+                 Header.Bitcode.Offset;
+    auto Source = Importer.import(
+        llvm::MemoryBufferRef(llvm::StringRef(Data, Header.Bitcode.Size),
+                              "WARP DDI linked DXIL library"),
+        {}, Context);
+    if (!Source)
+      return report(Source.takeError());
+    auto Clone = llvm::CloneModule(Source->getLLVMModule());
+    while (!Clone->named_metadata_empty())
+      Clone->eraseNamedMetadata(&*Clone->named_metadata_begin());
+    if (llvm::Linker::linkModules(Destination, std::move(Clone),
+                                  llvm::Linker::LinkOnlyNeeded)) {
+      llvm::errs() << "FeMe WARP DXIL compiler: library linking failed\n";
+      return CompileFailure;
+    }
+    Others = Others.drop_front(Header.Size);
+  }
+  return 0;
+}
+
 std::int32_t feme::warp::compileDXILProgram(
     const std::uint32_t *Program, std::uint32_t Count, void **Compiled,
     FeMeWarpCompiledShaderInfo *Info,
@@ -584,11 +642,16 @@ std::int32_t feme::warp::compileDXILProgram(
   std::memcpy(&Header, Program, sizeof(Header));
   constexpr std::size_t BitcodeBase =
       offsetof(llvm::dxbc::ProgramHeader, Bitcode);
-  std::size_t Bytes = static_cast<std::size_t>(Count) * sizeof(*Program);
+  std::size_t Bytes =
+      static_cast<std::size_t>(std::min(Header.Size, Count)) * sizeof(*Program);
   // Libraries (kind 6) carry ray-tracing exports, behind the experimental
   // ray-tracing gate.
   bool Library = Header.ShaderKind == 6;
-  if (Header.Size != Count || Header.getMajorVersion() != 6 ||
+  // A library may be followed by the other DXIL libraries of its state
+  // object, which define the external functions that it calls.
+  if ((Library ? Header.Size > Count || Header.Size < 6
+               : Header.Size != Count) ||
+      Header.getMajorVersion() != 6 ||
       (Header.ShaderKind > 6 && Header.ShaderKind != 13 &&
        Header.ShaderKind != 14) ||
       (Library && !FeMeWarpExperimentalRayTracing()) || Header.Unused ||
@@ -611,6 +674,13 @@ std::int32_t feme::warp::compileDXILProgram(
       {}, Context);
   if (!Module)
     return report(Module.takeError());
+  if (Library && Header.Size < Count) {
+    if (auto Result = linkLibraryFunctions(
+            Module->getLLVMModule(),
+            llvm::ArrayRef(Program + Header.Size, Count - Header.Size),
+            Importer, Context))
+      return Result;
+  }
   auto *Model = Module->getLLVMModule().getNamedMetadata("dx.shaderModel");
   auto *Description =
       Model && Model->getNumOperands() == 1 ? Model->getOperand(0) : nullptr;
