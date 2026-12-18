@@ -49,6 +49,121 @@ VkResult enumerate(uint32_t TrueCount, const T *Source, uint32_t *pCount,
   return ToCopy < TrueCount ? VK_INCOMPLETE : VK_SUCCESS;
 }
 
+/// (roadmap J2/K5) The single source of truth for every
+/// `VkPhysicalDeviceDescriptorIndexingFeatures` member. Both the aggregate
+/// `VkPhysicalDeviceVulkan12Features` struct and the pre-promotion
+/// `VK_EXT_descriptor_indexing` struct use these exact member names, and
+/// `dEQP-VK.api.info.vulkan1p2.feature_extensions_consistency` requires the
+/// two to agree, so both cases fill through this one template.
+///
+/// Every member is `VK_TRUE`, which (together with
+/// `VkPhysicalDeviceVulkan12Features::descriptorIndexing`, set separately by
+/// its caller) satisfies the spec's "Feature Requirements" list for the
+/// aggregate `descriptorIndexing` feature, required by
+/// `VK_KHR_acceleration_structure`:
+///  - Dynamic and non-uniform array indexing: a resource-array index is
+///    carried as an ordinary SSA value into the bound-resource heap lookup
+///    (`SPIRVResourceLowering.cpp`'s `BoundHandle`). In a SIMD stage,
+///    `WaveUniformity` classifies that index (and therefore every resource
+///    access fed by it) by its own data dependences, independently of the
+///    SPIR-V `NonUniform` decoration, and `SIMDizePass` scalarizes a
+///    resource/image call with any divergent operand per lane, so each lane
+///    resolves its own descriptor (FeMeVulkanDesign.md "Descriptor Model").
+///  - Update-after-bind / update-unused-while-pending: descriptor sets are
+///    read when a submission executes, not when commands are recorded, and
+///    `DescriptorSet` storage is mutex-guarded (roadmap L228(j)).
+///  - Partially bound / variable count / runtime arrays: unwritten
+///    descriptors are zero-filled and never dereferenced unless dynamically
+///    used; `materializeHeap` clamps to the real element count (L12c).
+template <typename T> void fillDescriptorIndexingFeatures(T &Features) {
+  Features.shaderInputAttachmentArrayDynamicIndexing = VK_TRUE;
+  Features.shaderUniformTexelBufferArrayDynamicIndexing = VK_TRUE;
+  Features.shaderStorageTexelBufferArrayDynamicIndexing = VK_TRUE;
+  Features.shaderUniformBufferArrayNonUniformIndexing = VK_TRUE;
+  Features.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+  Features.shaderStorageBufferArrayNonUniformIndexing = VK_TRUE;
+  Features.shaderStorageImageArrayNonUniformIndexing = VK_TRUE;
+  Features.shaderInputAttachmentArrayNonUniformIndexing = VK_TRUE;
+  Features.shaderUniformTexelBufferArrayNonUniformIndexing = VK_TRUE;
+  Features.shaderStorageTexelBufferArrayNonUniformIndexing = VK_TRUE;
+  Features.descriptorBindingUniformBufferUpdateAfterBind = VK_TRUE;
+  Features.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+  Features.descriptorBindingStorageImageUpdateAfterBind = VK_TRUE;
+  Features.descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
+  Features.descriptorBindingUniformTexelBufferUpdateAfterBind = VK_TRUE;
+  Features.descriptorBindingStorageTexelBufferUpdateAfterBind = VK_TRUE;
+  Features.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
+  Features.descriptorBindingPartiallyBound = VK_TRUE;
+  Features.descriptorBindingVariableDescriptorCount = VK_TRUE;
+  Features.runtimeDescriptorArray = VK_TRUE;
+}
+
+/// (roadmap J2/K5) The single source of truth for every
+/// `VkPhysicalDeviceDescriptorIndexingProperties` member, shared (like
+/// `fillDescriptorIndexingFeatures`) by the aggregate
+/// `VkPhysicalDeviceVulkan12Properties` struct and the pre-promotion
+/// `VK_EXT_descriptor_indexing` struct, which
+/// `dEQP-VK.api.info.vulkan1p2.property_extensions_consistency` requires to
+/// agree.
+///
+/// Once `descriptorIndexing` is advertised, the spec's "Required Limits"
+/// table raises most update-after-bind limits to at least 500000 and every
+/// one of them must also be at least its non-update-after-bind counterpart
+/// in `VkPhysicalDeviceLimits` (`PhysicalDeviceInfo.cpp`). This ICD has no
+/// fixed-size descriptor heap: a set's bindings are ordinary host vectors
+/// and the per-dispatch FeMe heap is sized from the pipeline's own binding
+/// map, so `MaxUpdateAfterBind` (2^20) is a genuine, uncapped answer for the
+/// unbounded classes. The small classes report exactly their
+/// non-update-after-bind limits.
+///
+/// Every `*NonUniformIndexingNative` bit is `VK_FALSE`: a non-uniform index
+/// is honored by per-lane scalarization, not natively. `quadDivergent
+/// ImplicitLod` is `VK_FALSE` too: no test establishes well-defined
+/// implicit-LOD results when the lanes of one quad select different
+/// image/sampler descriptors, so the spec's always-conformant "undefined"
+/// answer is the honest one.
+template <typename T>
+void fillDescriptorIndexingProperties(const VkPhysicalDeviceLimits &Limits,
+                                      T &Props) {
+  constexpr uint32_t MaxUpdateAfterBind = MaxUpdateAfterBindDescriptors;
+  Props.maxUpdateAfterBindDescriptorsInAllPools = MaxUpdateAfterBind;
+  Props.shaderUniformBufferArrayNonUniformIndexingNative = VK_FALSE;
+  Props.shaderSampledImageArrayNonUniformIndexingNative = VK_FALSE;
+  Props.shaderStorageBufferArrayNonUniformIndexingNative = VK_FALSE;
+  Props.shaderStorageImageArrayNonUniformIndexingNative = VK_FALSE;
+  Props.shaderInputAttachmentArrayNonUniformIndexingNative = VK_FALSE;
+  // (roadmap H136) `robustBufferAccess` is unconditional, software
+  // bounds-checked descriptor access with no per-pipeline opt-out, used
+  // regardless of whether the descriptor was bound normally or via
+  // update-after-bind. Leaving this `VK_FALSE` while advertising both
+  // `robustBufferAccess` and update-after-bind would make enabling every
+  // advertised feature illegal (`VUID-VkDeviceCreateInfo-robustBufferAccess-
+  // 10247`).
+  Props.robustBufferAccessUpdateAfterBind = VK_TRUE;
+  Props.quadDivergentImplicitLod = VK_FALSE;
+  Props.maxPerStageDescriptorUpdateAfterBindSamplers = MaxUpdateAfterBind;
+  Props.maxPerStageDescriptorUpdateAfterBindUniformBuffers =
+      Limits.maxPerStageDescriptorUniformBuffers;
+  Props.maxPerStageDescriptorUpdateAfterBindStorageBuffers = MaxUpdateAfterBind;
+  Props.maxPerStageDescriptorUpdateAfterBindSampledImages = MaxUpdateAfterBind;
+  Props.maxPerStageDescriptorUpdateAfterBindStorageImages = MaxUpdateAfterBind;
+  Props.maxPerStageDescriptorUpdateAfterBindInputAttachments =
+      Limits.maxPerStageDescriptorInputAttachments;
+  Props.maxPerStageUpdateAfterBindResources = MaxUpdateAfterBind;
+  Props.maxDescriptorSetUpdateAfterBindSamplers = MaxUpdateAfterBind;
+  Props.maxDescriptorSetUpdateAfterBindUniformBuffers =
+      Limits.maxDescriptorSetUniformBuffers;
+  Props.maxDescriptorSetUpdateAfterBindUniformBuffersDynamic =
+      Limits.maxDescriptorSetUniformBuffersDynamic;
+  Props.maxDescriptorSetUpdateAfterBindStorageBuffers = MaxUpdateAfterBind;
+  Props.maxDescriptorSetUpdateAfterBindStorageBuffersDynamic =
+      Limits.maxDescriptorSetStorageBuffersDynamic;
+  Props.maxDescriptorSetUpdateAfterBindSampledImages = MaxUpdateAfterBind;
+  Props.maxDescriptorSetUpdateAfterBindStorageImages = MaxUpdateAfterBind;
+  Props.maxDescriptorSetUpdateAfterBindInputAttachments =
+      Limits.maxDescriptorSetInputAttachments;
+}
+
 } // namespace
 
 VKAPI_ATTR VkResult VKAPI_CALL feme::vulkan::vkCreateInstance(
@@ -427,8 +542,7 @@ void fillProperties2Chain(const PhysicalDeviceInfo &Info, void *pNext) {
       // for the same guard-pattern reason `VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_
       // VULKAN_1_2_FEATURES` documents. Most of these reflect no real
       // capability this ICD implements (no explicit SPIR-V float-controls
-      // handling beyond the two exceptions below, no
-      // `VK_EXT_descriptor_indexing`), so every one of those is the
+      // handling beyond the two exceptions below), so every one of those is the
       // conservative "least capable, always-safe" value rather than an
       // aspirational one -- `VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE`
       // (every bit width must share the same float-controls execution
@@ -465,57 +579,7 @@ void fillProperties2Chain(const PhysicalDeviceInfo &Info, void *pNext) {
       Props12->shaderRoundingModeRTZFloat16 = VK_FALSE;
       Props12->shaderRoundingModeRTZFloat32 = VK_FALSE;
       Props12->shaderRoundingModeRTZFloat64 = VK_FALSE;
-      // (roadmap L12b) Now that several `descriptorBinding*UpdateAfterBind`
-      // bits above are true, these companion limits below must be raised
-      // to match the plain (non-update-after-bind) limits
-      // `PhysicalDeviceInfo.cpp` already reports for the same descriptor-
-      // type buckets -- a zero limit here would make update-after-bind
-      // unusable in practice even though the feature bit claims support.
-      // Samplers/sampled images share a bucket with
-      // `descriptorBindingSampledImageUpdateAfterBind` per the spec's own
-      // per-type table (`VK_DESCRIPTOR_TYPE_SAMPLER`/
-      // `COMBINED_IMAGE_SAMPLER`/`SAMPLED_IMAGE`, plus uniform texel
-      // buffers counted against the same bucket for limit-accounting
-      // purposes); storage images share a bucket with storage texel
-      // buffers the same way, even though the storage-*image* feature bit
-      // itself stays false. `maxUpdateAfterBindDescriptorsInAllPools` and
-      // `maxPerStageUpdateAfterBindResources` are set to the same modest,
-      // internally-consistent values this software device already uses
-      // for the non-update-after-bind pool/per-stage totals.
-      Props12->maxUpdateAfterBindDescriptorsInAllPools = 4096;
-      Props12->shaderUniformBufferArrayNonUniformIndexingNative = VK_FALSE;
-      Props12->shaderSampledImageArrayNonUniformIndexingNative = VK_FALSE;
-      Props12->shaderStorageBufferArrayNonUniformIndexingNative = VK_FALSE;
-      Props12->shaderStorageImageArrayNonUniformIndexingNative = VK_FALSE;
-      Props12->shaderInputAttachmentArrayNonUniformIndexingNative = VK_FALSE;
-      // (roadmap H136) `robustBufferAccess` is unconditional, software
-      // bounds-checked descriptor access with no per-pipeline opt-out (see
-      // the `Info.Features.robustBufferAccess` comment in
-      // PhysicalDeviceInfo.cpp) -- the same bounds-checked load/store path
-      // is used regardless of whether the descriptor was bound normally or
-      // via update-after-bind, so combining `robustBufferAccess` with any
-      // `descriptorBinding*UpdateAfterBind` feature is genuinely safe here.
-      // Leaving this `VK_FALSE` while advertising both features `VK_TRUE`
-      // makes any device-creation request that enables all advertised
-      // features illegal per `VUID-VkDeviceCreateInfo-robustBufferAccess-
-      // 10247`.
-      Props12->robustBufferAccessUpdateAfterBind = VK_TRUE;
-      Props12->quadDivergentImplicitLod = VK_FALSE;
-      Props12->maxPerStageDescriptorUpdateAfterBindSamplers = 16;
-      Props12->maxPerStageDescriptorUpdateAfterBindUniformBuffers = 12;
-      Props12->maxPerStageDescriptorUpdateAfterBindStorageBuffers = 4;
-      Props12->maxPerStageDescriptorUpdateAfterBindSampledImages = 16;
-      Props12->maxPerStageDescriptorUpdateAfterBindStorageImages = 4;
-      Props12->maxPerStageDescriptorUpdateAfterBindInputAttachments = 0;
-      Props12->maxPerStageUpdateAfterBindResources = 128;
-      Props12->maxDescriptorSetUpdateAfterBindSamplers = 96;
-      Props12->maxDescriptorSetUpdateAfterBindUniformBuffers = 72;
-      Props12->maxDescriptorSetUpdateAfterBindUniformBuffersDynamic = 0;
-      Props12->maxDescriptorSetUpdateAfterBindStorageBuffers = 24;
-      Props12->maxDescriptorSetUpdateAfterBindStorageBuffersDynamic = 0;
-      Props12->maxDescriptorSetUpdateAfterBindSampledImages = 96;
-      Props12->maxDescriptorSetUpdateAfterBindStorageImages = 24;
-      Props12->maxDescriptorSetUpdateAfterBindInputAttachments = 0;
+      fillDescriptorIndexingProperties(Info.Properties.limits, *Props12);
       Props12->supportedDepthResolveModes = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
       Props12->supportedStencilResolveModes = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
       Props12->independentResolveNone = VK_FALSE;
@@ -558,31 +622,7 @@ void fillProperties2Chain(const PhysicalDeviceInfo &Info, void *pNext) {
       auto *Props =
           reinterpret_cast<VkPhysicalDeviceDescriptorIndexingPropertiesEXT *>(
               Base);
-      Props->maxUpdateAfterBindDescriptorsInAllPools = 4096;
-      Props->shaderUniformBufferArrayNonUniformIndexingNative = VK_FALSE;
-      Props->shaderSampledImageArrayNonUniformIndexingNative = VK_FALSE;
-      Props->shaderStorageBufferArrayNonUniformIndexingNative = VK_FALSE;
-      Props->shaderStorageImageArrayNonUniformIndexingNative = VK_FALSE;
-      Props->shaderInputAttachmentArrayNonUniformIndexingNative = VK_FALSE;
-      // See the matching `Props12->robustBufferAccessUpdateAfterBind`
-      // comment above -- this pre-promotion struct must agree exactly.
-      Props->robustBufferAccessUpdateAfterBind = VK_TRUE;
-      Props->quadDivergentImplicitLod = VK_FALSE;
-      Props->maxPerStageDescriptorUpdateAfterBindSamplers = 16;
-      Props->maxPerStageDescriptorUpdateAfterBindUniformBuffers = 12;
-      Props->maxPerStageDescriptorUpdateAfterBindStorageBuffers = 4;
-      Props->maxPerStageDescriptorUpdateAfterBindSampledImages = 16;
-      Props->maxPerStageDescriptorUpdateAfterBindStorageImages = 4;
-      Props->maxPerStageDescriptorUpdateAfterBindInputAttachments = 0;
-      Props->maxPerStageUpdateAfterBindResources = 128;
-      Props->maxDescriptorSetUpdateAfterBindSamplers = 96;
-      Props->maxDescriptorSetUpdateAfterBindUniformBuffers = 72;
-      Props->maxDescriptorSetUpdateAfterBindUniformBuffersDynamic = 0;
-      Props->maxDescriptorSetUpdateAfterBindStorageBuffers = 24;
-      Props->maxDescriptorSetUpdateAfterBindStorageBuffersDynamic = 0;
-      Props->maxDescriptorSetUpdateAfterBindSampledImages = 96;
-      Props->maxDescriptorSetUpdateAfterBindStorageImages = 24;
-      Props->maxDescriptorSetUpdateAfterBindInputAttachments = 0;
+      fillDescriptorIndexingProperties(Info.Properties.limits, *Props);
       break;
     }
     // (roadmap E2) The aggregate `VkPhysicalDeviceVulkan13Properties`
@@ -629,10 +669,9 @@ void fillProperties2Chain(const PhysicalDeviceInfo &Info, void *pNext) {
       // dedicated `VkPhysicalDeviceInlineUniformBlockProperties` case
       // below, exactly like `subgroupSizeControl`'s four fields above. The
       // two `UpdateAfterBind` variants equal their non-`UpdateAfterBind`
-      // counterparts (rather than `0`) even though
-      // `descriptorBindingInlineUniformBlockUpdateAfterBind` stays
-      // `VK_FALSE` below: per spec, both are required limits independent
-      // of that feature bit --
+      // counterparts (rather than `0`): per spec, both are required limits
+      // independent of `descriptorBindingInlineUniformBlockUpdateAfterBind`
+      // --
       // `dEQP-VK.api.info.vulkan1p2_limits_validation.ext_inline_uniform_
       // block` enforces the same `>= 4` floor on them unconditionally
       // once this extension is advertised, `0` or not.
@@ -1727,111 +1766,11 @@ void fillFeatures2Chain(void *pNext) {
       // for any other LLVM-native scalar type.
       Features->shaderFloat16 = VK_TRUE;
       Features->shaderInt8 = VK_TRUE;
-      // (roadmap L12b) `descriptorIndexing` itself, plus every
-      // `shader*ArrayNonUniformIndexing` bit below, stay false: the spec's
-      // own "Feature Requirements" for `descriptorIndexing` require nearly
-      // all of the NonUniformIndexing sub-features too, and a shader that
-      // actually uses non-uniform array indexing needs the SPIR-V
-      // `NonUniform` decoration, which the importer does not yet handle at
-      // all (roadmap L7's own "unhandled Decoration : 'NonUniform'" gap).
-      Features->descriptorIndexing = VK_FALSE;
-      // (roadmap L12b) "Dynamic" indexing (an ordinary, non-constant SSA
-      // index, as opposed to a `NonUniform`-decorated one) already works
-      // end to end for every array-of-resource-handle kind these three
-      // cover: L12a's `ResourceArrayAccessChainPattern` threads any index
-      // value (not just a compile-time constant) through to
-      // `llvm.spv.resource.handlefrombinding`, `isResourcePointer`
-      // (`SPIRVToLLVMPatterns.cpp`) matches every image `Dim` including
-      // `Buffer` (texel buffers) and `SubpassData` (input attachments), and
-      // `SPIRVResourceLowering.cpp`'s `BoundHandle` deliberately re-reads
-      // (rather than caches) the index at lowering time specifically
-      // because it may be dynamic. Confirmed for the texel-buffer case by a
-      // real dispatch (`CommandBufferTest.cpp`'s
-      // `TexelBufferArrayDynamicIndexDispatchTest`); the input-attachment
-      // case is left false pending a similar direct confirmation once a
-      // multi-attachment-array test fixture exists.
-      Features->shaderInputAttachmentArrayDynamicIndexing = VK_FALSE;
-      Features->shaderUniformTexelBufferArrayDynamicIndexing = VK_TRUE;
-      Features->shaderStorageTexelBufferArrayDynamicIndexing = VK_TRUE;
-      Features->shaderUniformBufferArrayNonUniformIndexing = VK_FALSE;
-      Features->shaderSampledImageArrayNonUniformIndexing = VK_FALSE;
-      Features->shaderStorageBufferArrayNonUniformIndexing = VK_FALSE;
-      Features->shaderStorageImageArrayNonUniformIndexing = VK_FALSE;
-      Features->shaderInputAttachmentArrayNonUniformIndexing = VK_FALSE;
-      Features->shaderUniformTexelBufferArrayNonUniformIndexing = VK_FALSE;
-      Features->shaderStorageTexelBufferArrayNonUniformIndexing = VK_FALSE;
-      // (roadmap L12b) Command interpretation
-      // (`executeCommandsInto`/`runDispatch`/`buildBoundResources`,
-      // `CommandBuffer.cpp`) happens at submission time, not at record
-      // time, and (previously) `vkQueueSubmit` executed every submission
-      // fully synchronously on the calling thread, so there was never a
-      // real "pending" window during which a concurrent descriptor update
-      // could race with in-flight use: any `vkUpdateDescriptorSets` call
-      // made any time before `vkQueueSubmit` returned was guaranteed
-      // visible to that submission, matching this project's existing
-      // "vacuously true" precedent (e.g. `shaderSubgroupExtendedTypes`).
-      // Confirmed by a real dispatch (`CommandBufferTest.cpp`'s
-      // `DescriptorUpdatedAfterBindingIsVisibleAtSubmission`) for every
-      // descriptor type below that is otherwise genuinely usable today.
-      //
-      // (Roadmap L228(h)/(i)) `vkQueueSubmit` now enqueues a submission
-      // onto its `VkQueue`'s own dedicated `QueueExecutor` worker thread
-      // and returns immediately (`Sync.h`'s file comment) -- the actual
-      // update-after-bind pattern this feature bit exists for (an
-      // application calling `vkUpdateDescriptorSets` *after*
-      // `vkQueueSubmit` returns, while that submission may still be
-      // executing on its own worker thread) briefly became a genuine data
-      // race once that change landed, since `DescriptorSet`
-      // (`Descriptor.h`) had no locking of its own and its
-      // `bindingArray`/`imageBindingArray`/`inlineUniformBlockData`
-      // getters returned live `ArrayRef`s into its storage rather than
-      // copies. (Roadmap L228(j)) **Fixed**: `DescriptorSet` now guards
-      // its binding storage with its own `std::mutex`, and the three
-      // getters above return snapshot-copy `std::vector`s taken under
-      // that lock instead of live references, so a concurrent
-      // `vkUpdateDescriptorSets` can no longer race with an in-flight
-      // submission's read of the same set. Regression-tested by
-      // `DescriptorTest.cpp`'s
-      // `ConcurrentUpdateDescriptorSetsDoesNotRaceWithDispatchRead`
-      // (confirmed to fail reliably without the fix, and clean under
-      // Helgrind with it). `descriptorBindingStorageImageUpdateAfterBind`
-      // stays false because
-      // storage images are not usable at all yet -- `Format.cpp` never
-      // sets `VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT` on any format, so no
-      // `VK_DESCRIPTOR_TYPE_STORAGE_IMAGE` descriptor can ever be created.
-      Features->descriptorBindingUniformBufferUpdateAfterBind = VK_TRUE;
-      Features->descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
-      Features->descriptorBindingStorageImageUpdateAfterBind = VK_FALSE;
-      Features->descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
-      Features->descriptorBindingUniformTexelBufferUpdateAfterBind = VK_TRUE;
-      Features->descriptorBindingStorageTexelBufferUpdateAfterBind = VK_TRUE;
-      // (roadmap L12b) Same reasoning as the update-after-bind cluster
-      // above applies here too; the `L228(j)` locking fix covers this
-      // path as well -- `DescriptorSet`'s storage (`Descriptor.h`) is now
-      // mutex-guarded, so even an "unused" binding's update no longer
-      // races with a different, in-flight binding's read at the
-      // container level.
-      // `descriptorBindingUpdateUnusedWhilePending` promises an *unused*
-      // binding may be updated while other bindings are in use -- true for
-      // every *sequential* update-then-submit ordering, which is all any
-      // existing test exercises.
-      // `descriptorBindingPartiallyBound` promises a statically-declared
-      // binding may have some invalid/unwritten elements, which
-      // `Descriptor.h`'s own zero-fill-on-unwritten behavior already
-      // satisfies (confirmed for the array case by a real dispatch,
-      // `UnwrittenArrayElementReadsAsZeroInsteadOfCrashing`).
-      Features->descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
-      Features->descriptorBindingPartiallyBound = VK_TRUE;
-      // (roadmap L12c) `VkDescriptorSetLayoutBindingFlagsCreateInfo`'s
-      // `VARIABLE_DESCRIPTOR_COUNT_BIT` and
-      // `VkDescriptorSetVariableDescriptorCountAllocateInfo` are now
-      // implemented end to end (`Descriptor.h`/`.cpp`), and a shader-side
-      // unbounded (`RuntimeDescriptorArray`) resource-array declaration now
-      // compiles and dispatches correctly too (`patchUnboundedResourceRanges`
-      // in Pipeline.h/.cpp) -- confirmed by a real
-      // `overflow-unbounded-array.test` dispatch.
-      Features->descriptorBindingVariableDescriptorCount = VK_TRUE;
-      Features->runtimeDescriptorArray = VK_TRUE;
+      // (roadmap J2/K5) Every sub-feature the spec's "Feature Requirements"
+      // list for `descriptorIndexing` names is genuinely supported -- see
+      // `fillDescriptorIndexingFeatures`.
+      Features->descriptorIndexing = VK_TRUE;
+      fillDescriptorIndexingFeatures(*Features);
       // (roadmap K6g) `Sampler`'s constructor (Image.cpp) now parses a
       // chained `VkSamplerReductionModeCreateInfo` and the CPU runtime's
       // own bilinear/trilinear (and cube-seamless) blend sites
@@ -1884,28 +1823,7 @@ void fillFeatures2Chain(void *pNext) {
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceDescriptorIndexingFeaturesEXT *>(
               Base);
-      Features->shaderInputAttachmentArrayDynamicIndexing = VK_FALSE;
-      Features->shaderUniformTexelBufferArrayDynamicIndexing = VK_TRUE;
-      Features->shaderStorageTexelBufferArrayDynamicIndexing = VK_TRUE;
-      Features->shaderUniformBufferArrayNonUniformIndexing = VK_FALSE;
-      Features->shaderSampledImageArrayNonUniformIndexing = VK_FALSE;
-      Features->shaderStorageBufferArrayNonUniformIndexing = VK_FALSE;
-      Features->shaderStorageImageArrayNonUniformIndexing = VK_FALSE;
-      Features->shaderInputAttachmentArrayNonUniformIndexing = VK_FALSE;
-      Features->shaderUniformTexelBufferArrayNonUniformIndexing = VK_FALSE;
-      Features->shaderStorageTexelBufferArrayNonUniformIndexing = VK_FALSE;
-      Features->descriptorBindingUniformBufferUpdateAfterBind = VK_TRUE;
-      Features->descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
-      Features->descriptorBindingStorageImageUpdateAfterBind = VK_FALSE;
-      Features->descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
-      Features->descriptorBindingUniformTexelBufferUpdateAfterBind = VK_TRUE;
-      Features->descriptorBindingStorageTexelBufferUpdateAfterBind = VK_TRUE;
-      Features->descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
-      Features->descriptorBindingPartiallyBound = VK_TRUE;
-      // (roadmap L12c) Mirrors the aggregate `VkPhysicalDeviceVulkan12Features`
-      // case above -- see its own comment.
-      Features->descriptorBindingVariableDescriptorCount = VK_TRUE;
-      Features->runtimeDescriptorArray = VK_TRUE;
+      fillDescriptorIndexingFeatures(*Features);
       break;
     }
     // (roadmap E1) The aggregate `VkPhysicalDeviceVulkan13Features` struct:
@@ -1921,14 +1839,14 @@ void fillFeatures2Chain(void *pNext) {
       // implements `VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK`, so this bit
       // -- like `dynamicRendering` above -- must agree with the dedicated
       // `VkPhysicalDeviceInlineUniformBlockFeatures` struct case below.
-      // `descriptorBindingInlineUniformBlockUpdateAfterBind` stays
-      // `VK_FALSE`: it only matters once a binding can be marked
-      // `VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT`
-      // (`VkDescriptorSetLayoutBindingFlagsCreateInfo`), and no
-      // update-after-bind/descriptor-indexing mechanism exists in this ICD
-      // at all yet (`descriptorIndexing` below is likewise `VK_FALSE`).
+      // `descriptorBindingInlineUniformBlockUpdateAfterBind` is required
+      // once both `inlineUniformBlock` and `descriptorIndexing` are
+      // advertised (`dEQP-VK.info.device_mandatory_features`). An inline
+      // block's bytes are snapshotted by `buildBoundResources` when a
+      // submission executes, exactly like every other descriptor, so a
+      // write after binding is honored the same way.
       Features->inlineUniformBlock = VK_TRUE;
-      Features->descriptorBindingInlineUniformBlockUpdateAfterBind = VK_FALSE;
+      Features->descriptorBindingInlineUniformBlockUpdateAfterBind = VK_TRUE;
       // (roadmap E9) `Pipeline.cpp`/`GraphicsPipeline.cpp` honor
       // `VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT`, and
       // `PipelineCache.{h,cpp}` honors `VK_PIPELINE_CACHE_CREATE_
@@ -2174,14 +2092,13 @@ void fillFeatures2Chain(void *pNext) {
     // (roadmap E14) `VK_EXT_inline_uniform_block`'s own feature struct,
     // whose 1.3 core and `EXT` spellings share one `sType`, exactly like
     // `subgroupSizeControl` above.
-    // `descriptorBindingInlineUniformBlockUpdateAfterBind` stays
-    // `VK_FALSE` here too, for the same reason the aggregate
-    // `VkPhysicalDeviceVulkan13Features` case documents.
+    // `descriptorBindingInlineUniformBlockUpdateAfterBind` matches the
+    // aggregate `VkPhysicalDeviceVulkan13Features` case.
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INLINE_UNIFORM_BLOCK_FEATURES: {
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceInlineUniformBlockFeatures *>(Base);
       Features->inlineUniformBlock = VK_TRUE;
-      Features->descriptorBindingInlineUniformBlockUpdateAfterBind = VK_FALSE;
+      Features->descriptorBindingInlineUniformBlockUpdateAfterBind = VK_TRUE;
       break;
     }
     // (roadmap E5) `VK_KHR_maintenance5`'s own feature struct. Unlike

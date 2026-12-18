@@ -20,6 +20,7 @@
 
 #include "ExecutionLifetime.h"
 #include "Format.h"
+#include "LiveObjectRegistry.h"
 #include "Memory.h"
 #include "MemoryBinding.h"
 #include "VirtualAddressReservation.h"
@@ -44,7 +45,8 @@ namespace feme::vulkan {
 /// pointer with no keep-alive, so a `vkDestroyBuffer` call made right
 /// after `vkQueueSubmit` returns, with no wait at all, can otherwise race
 /// a still-pending `QueueExecutor` task's own read of it.
-class Buffer : public PendingExecutionRefCounted {
+class Buffer : public PendingExecutionRefCounted,
+               public LiveObjectTracked<Buffer> {
 public:
   Buffer(VkDeviceSize Size, VkBufferUsageFlags Usage)
       : Size(Size), Usage(Usage) {}
@@ -168,7 +170,8 @@ private:
 /// `L409`/`L410` fixed for directly-recorded resource types, reached here
 /// only indirectly through `DescriptorSet`'s own retain sweep
 /// (`Sync.cpp`'s `collectDescriptorSetRefs`).
-class BufferView : public PendingExecutionRefCounted {
+class BufferView : public PendingExecutionRefCounted,
+                   public LiveObjectTracked<BufferView> {
 public:
   BufferView(Buffer *Buf, feme::cpu::ResourceFormat Format, VkDeviceSize Offset,
              VkDeviceSize Range)

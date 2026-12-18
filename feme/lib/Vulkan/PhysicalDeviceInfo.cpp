@@ -289,19 +289,25 @@ PhysicalDeviceInfo feme::vulkan::computePhysicalDeviceInfo() {
   Limits.bufferImageGranularity = 4096;
   Limits.sparseAddressSpaceSize = 0; // No sparse binding support.
   Limits.maxBoundDescriptorSets = 7;
-  Limits.maxPerStageDescriptorSamplers = 16;
+  // The sampler/sampled-image/storage-buffer descriptor counts below are
+  // raised past the profile minima: descriptor arrays are plain
+  // `std::vector`s (see above), and `descriptorIndexing`'s CTS coverage
+  // (`dEQP-VK.descriptor_indexing.misc.misc_common_nonuniform_index_*`,
+  // `min_non_uniform.non_uniform_atomics`) needs up to 192 sampled images
+  // and 256 storage buffers per stage.
+  Limits.maxPerStageDescriptorSamplers = 256;
   Limits.maxPerStageDescriptorUniformBuffers = 15;
-  Limits.maxPerStageDescriptorStorageBuffers = 4;
-  Limits.maxPerStageDescriptorSampledImages = 16;
+  Limits.maxPerStageDescriptorStorageBuffers = 256;
+  Limits.maxPerStageDescriptorSampledImages = 256;
   Limits.maxPerStageDescriptorStorageImages = 4;
   Limits.maxPerStageDescriptorInputAttachments = 4;
-  Limits.maxPerStageResources = 200;
-  Limits.maxDescriptorSetSamplers = 96;
+  Limits.maxPerStageResources = 1024;
+  Limits.maxDescriptorSetSamplers = 1536;
   Limits.maxDescriptorSetUniformBuffers = 90;
   Limits.maxDescriptorSetUniformBuffersDynamic = 8;
-  Limits.maxDescriptorSetStorageBuffers = 96;
+  Limits.maxDescriptorSetStorageBuffers = 1536;
   Limits.maxDescriptorSetStorageBuffersDynamic = 4;
-  Limits.maxDescriptorSetSampledImages = 96;
+  Limits.maxDescriptorSetSampledImages = 1536;
   Limits.maxDescriptorSetStorageImages = 144;
   Limits.maxDescriptorSetInputAttachments = 4;
   Limits.maxVertexInputAttributes = 16;
@@ -1363,6 +1369,13 @@ feme::vulkan::getSupportedDeviceExtensions() {
       // this ICD genuinely implements what it declares.
       {VK_EXT_INLINE_UNIFORM_BLOCK_EXTENSION_NAME,
        VK_EXT_INLINE_UNIFORM_BLOCK_SPEC_VERSION},
+      // (roadmap J2/K5) Every `VkPhysicalDeviceDescriptorIndexingFeatures`
+      // bit and the aggregate Vulkan 1.2 `descriptorIndexing` feature are
+      // supported (EntryPoints.cpp's `fillDescriptorIndexingFeatures`).
+      // `dEQP-VK.descriptor_indexing.*` and `VK_KHR_acceleration_structure`
+      // (which lists this extension as a dependency) require it by name.
+      {VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME,
+       VK_EXT_DESCRIPTOR_INDEXING_SPEC_VERSION},
       // (roadmap E18) `storageTexelBufferOffsetAlignmentBytes`/
       // `uniformTexelBufferOffsetAlignmentBytes` (and their
       // `SingleTexelAlignment` companions) are now real, non-placeholder

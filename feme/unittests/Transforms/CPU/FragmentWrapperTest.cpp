@@ -11,12 +11,12 @@
 #include "feme/Core/Signature.h"
 #include "feme/Core/StageOps.h"
 #include "feme/Transforms/CPU/Linearize.h"
-#include "llvm/IR/Constants.h"
 #include "feme/Transforms/CPU/SIMDize.h"
 #include "feme/Transforms/CPU/WaveLowering.h"
 #include "feme/Transforms/DXIL/SignatureImport.h"
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/AsmParser/Parser.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
@@ -26,6 +26,8 @@
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/SourceMgr.h"
 #include "gtest/gtest.h"
+#include <optional>
+#include <set>
 
 using namespace feme;
 using namespace feme::cpu;
@@ -782,6 +784,94 @@ TEST(FragmentWrapperTest,
          "direct-depth/-stencil tail-slot collision";
 }
 
+// `descriptorIndexing`'s `shaderInputAttachmentArrayNonUniformIndexing`: a
+// divergently indexed `subpassInput` array reaches the wrapper with a
+// per-lane `<W x i32>` attachment index and resolved image-heap index
+// (`SIMDizeTest`'s `WidensDivergentSubpassLoadAttachmentAndResolvedIndex`).
+// Each lane must then run its own `is_mapped` query and reserved-tail
+// bounds check against, and fall back to the image heap at, its own lane
+// of those vectors -- not one shared answer for the whole wave.
+TEST(FragmentWrapperTest, LowersDivergentlyIndexedSubpassLoadPerLane) {
+  LLVMContext Ctx;
+  std::unique_ptr<Module> M = parseIR(Ctx, R"(
+    define void @ps_main(ptr %resource_heap, i32 %resource_heap_count,
+                        ptr %sampler_heap, i32 %sampler_heap_count,
+                        ptr %root_constants, i32 %root_constant_size,
+                        ptr %image_heap, i32 %image_heap_count,
+                        ptr %subpass_input_heap, i32 %subpass_input_heap_count) #0 {
+      %i = call i32 @feme.stage.input.load.i32(i32 0, i32 0, i32 0, i32 0)
+      %att = add i32 1, %i
+      %res = add i32 %att, 10
+      %v = call float @feme.stage.subpass.load.resolved.f32(
+          i32 %att, i32 0, i32 0, i32 %res)
+      call void @feme.stage.output.store.f32(i32 1, i32 0, i32 0, float %v, i32 0)
+      ret void
+    }
+    declare i32 @feme.stage.input.load.i32(i32, i32, i32, i32)
+    declare float @feme.stage.subpass.load.resolved.f32(i32, i32, i32, i32)
+    declare void @feme.stage.output.store.f32(i32, i32, i32, float, i32)
+    attributes #0 = { "feme.shader.stage"="fragment" "feme.cpu.wavesize"="4" }
+  )");
+  ASSERT_TRUE(M);
+
+  EntrySignature Sig;
+  SignatureElement In;
+  In.ElementID = 0;
+  In.Direction = SignatureDirection::Input;
+  In.ComponentType = SignatureComponentType::UInt;
+  SignatureElement Out = In;
+  Out.ElementID = 1;
+  Out.Direction = SignatureDirection::Output;
+  Out.ComponentType = SignatureComponentType::Float;
+  Sig.Elements = {In, Out};
+  dxil::setEntrySignature(*M->getFunction("ps_main"), Sig);
+
+  ModuleAnalysisManager MAM;
+  LinearizePass().run(*M, MAM);
+  SIMDizePass(4).run(*M, MAM);
+  WaveLoweringPass().run(*M, MAM);
+  FragmentWrapperPass().run(*M, MAM);
+
+  EXPECT_FALSE(verifyModule(*M, &errs()));
+
+  // Every `is_mapped` query and every `image_heap` fallback read must be
+  // indexed by a distinct lane extracted from a per-lane vector.
+  auto LaneOf = [](Value *V) -> std::optional<uint64_t> {
+    auto *EE = dyn_cast<ExtractElementInst>(V);
+    if (!EE || !EE->getVectorOperandType()->getElementType()->isIntegerTy(32))
+      return std::nullopt;
+    auto *Lane = dyn_cast<ConstantInt>(EE->getIndexOperand());
+    if (!Lane)
+      return std::nullopt;
+    return Lane->getZExtValue();
+  };
+  std::set<uint64_t> IsMappedLanes, FallbackLanes;
+  unsigned IsMappedCount = 0;
+  for (Function &F : *M) {
+    Argument *ImageHeapArg = nullptr;
+    for (Argument &Arg : F.args())
+      if (Arg.getName() == "image_heap")
+        ImageHeapArg = &Arg;
+    for (Instruction &I : instructions(F)) {
+      auto *CI = dyn_cast<CallInst>(&I);
+      if (!CI || !CI->getCalledFunction())
+        continue;
+      StringRef Name = CI->getCalledFunction()->getName();
+      if (Name == "feme.cpu.image.is_mapped.i1") {
+        ++IsMappedCount;
+        if (std::optional<uint64_t> Lane = LaneOf(CI->getArgOperand(2)))
+          IsMappedLanes.insert(*Lane);
+      } else if (Name == "feme.cpu.image.load.2d.v4f32" && ImageHeapArg &&
+                 CI->getArgOperand(0) == ImageHeapArg) {
+        if (std::optional<uint64_t> Lane = LaneOf(CI->getArgOperand(2)))
+          FallbackLanes.insert(*Lane);
+      }
+    }
+  }
+  EXPECT_EQ(IsMappedCount, 4u);
+  EXPECT_EQ(IsMappedLanes, (std::set<uint64_t>{0, 1, 2, 3}));
+  EXPECT_EQ(FallbackLanes, (std::set<uint64_t>{0, 1, 2, 3}));
+}
 // Roadmap `ENV6(b)(2)(a)`: `lowerFragmentInterpolateAt()`'s `AtCentroid`
 // case previously always used the plain pixel center as the centroid
 // location -- a known-wrong simplification for partial-coverage (edge)

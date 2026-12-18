@@ -591,6 +591,12 @@ and Vulkan 1.4 aggregate queries agree. Independent float64, denormal and
 rounding-mode properties retain their existing gates; no extension names
 changed.
 
+The descriptor-indexing follow-up (roadmap J2/K5) exposes Vulkan 1.2
+`descriptorIndexing`, every remaining descriptor-indexing feature bit and
+`VK_EXT_descriptor_indexing`, plus the then-mandatory 1.3
+`descriptorBindingInlineUniformBlockUpdateAfterBind`. Rows were edited by hand
+to match the updated `AdvertisedPromoted*.txt` manifests.
+
 Regenerate after changing feature or promoted-extension support:
 
 ```shell
@@ -718,20 +724,20 @@ capability-manifest.test` for how its diff logic is tested.
 | feature | VK_VERSION_1_2 | `shaderSharedInt64Atomics` | no |  |
 | feature | VK_VERSION_1_2 | `shaderFloat16` | yes | roadmap L98(a): float16 arithmetic uses LLVM half; this does not imply the separate 16-bit buffer-storage features |
 | feature | VK_VERSION_1_2 | `shaderInt8` | yes |  |
-| feature | VK_VERSION_1_2 | `descriptorIndexing` | no |  |
-| feature | VK_VERSION_1_2 | `shaderInputAttachmentArrayDynamicIndexing` | no |  |
+| feature | VK_VERSION_1_2 | `descriptorIndexing` | yes |  |
+| feature | VK_VERSION_1_2 | `shaderInputAttachmentArrayDynamicIndexing` | yes |  |
 | feature | VK_VERSION_1_2 | `shaderUniformTexelBufferArrayDynamicIndexing` | yes |  |
 | feature | VK_VERSION_1_2 | `shaderStorageTexelBufferArrayDynamicIndexing` | yes |  |
-| feature | VK_VERSION_1_2 | `shaderUniformBufferArrayNonUniformIndexing` | no |  |
-| feature | VK_VERSION_1_2 | `shaderSampledImageArrayNonUniformIndexing` | no |  |
-| feature | VK_VERSION_1_2 | `shaderStorageBufferArrayNonUniformIndexing` | no |  |
-| feature | VK_VERSION_1_2 | `shaderStorageImageArrayNonUniformIndexing` | no |  |
-| feature | VK_VERSION_1_2 | `shaderInputAttachmentArrayNonUniformIndexing` | no |  |
-| feature | VK_VERSION_1_2 | `shaderUniformTexelBufferArrayNonUniformIndexing` | no |  |
-| feature | VK_VERSION_1_2 | `shaderStorageTexelBufferArrayNonUniformIndexing` | no |  |
+| feature | VK_VERSION_1_2 | `shaderUniformBufferArrayNonUniformIndexing` | yes |  |
+| feature | VK_VERSION_1_2 | `shaderSampledImageArrayNonUniformIndexing` | yes |  |
+| feature | VK_VERSION_1_2 | `shaderStorageBufferArrayNonUniformIndexing` | yes |  |
+| feature | VK_VERSION_1_2 | `shaderStorageImageArrayNonUniformIndexing` | yes |  |
+| feature | VK_VERSION_1_2 | `shaderInputAttachmentArrayNonUniformIndexing` | yes |  |
+| feature | VK_VERSION_1_2 | `shaderUniformTexelBufferArrayNonUniformIndexing` | yes |  |
+| feature | VK_VERSION_1_2 | `shaderStorageTexelBufferArrayNonUniformIndexing` | yes |  |
 | feature | VK_VERSION_1_2 | `descriptorBindingUniformBufferUpdateAfterBind` | yes |  |
 | feature | VK_VERSION_1_2 | `descriptorBindingSampledImageUpdateAfterBind` | yes |  |
-| feature | VK_VERSION_1_2 | `descriptorBindingStorageImageUpdateAfterBind` | no |  |
+| feature | VK_VERSION_1_2 | `descriptorBindingStorageImageUpdateAfterBind` | yes |  |
 | feature | VK_VERSION_1_2 | `descriptorBindingStorageBufferUpdateAfterBind` | yes |  |
 | feature | VK_VERSION_1_2 | `descriptorBindingUniformTexelBufferUpdateAfterBind` | yes |  |
 | feature | VK_VERSION_1_2 | `descriptorBindingStorageTexelBufferUpdateAfterBind` | yes |  |
@@ -756,7 +762,7 @@ capability-manifest.test` for how its diff logic is tested.
 | feature | VK_VERSION_1_2 | `shaderOutputViewportIndex` | yes |  |
 | feature | VK_VERSION_1_2 | `shaderOutputLayer` | yes |  |
 | feature | VK_VERSION_1_2 | `subgroupBroadcastDynamicId` | yes |  |
-| extension | VK_VERSION_1_2 | `VK_EXT_descriptor_indexing` | no |  |
+| extension | VK_VERSION_1_2 | `VK_EXT_descriptor_indexing` | yes | roadmap J2/K5: advertised by name (PhysicalDeviceInfo.cpp's getSupportedDeviceExtensions); every descriptor-indexing feature bit is reported, with non-uniform indices lowered per lane (WaveUniformity/SIMDize) |
 | extension | VK_VERSION_1_2 | `VK_EXT_host_query_reset` | yes | core, not advertised by name: roadmap C6, vkResetQueryPool (QueryPool.cpp) |
 | extension | VK_VERSION_1_2 | `VK_EXT_sampler_filter_minmax` | yes | roadmap K6g: advertised by name (PhysicalDeviceInfo.cpp's getSupportedDeviceExtensions, for a custom device created below this extension's 1.2 core-promotion point); `Sampler`'s constructor (Image.cpp) now parses a chained `VkSamplerReductionModeCreateInfo` and the CPU runtime's own bilinear/trilinear/cube-seamless blend sites (FeMeRuntimeCPU.c) reduce via component-wise min/max instead of blending, confirmed against a real dEQP-VK.pipeline.monolithic.sampler.view_type.*.{mag,min}_reduce CTS run |
 | extension | VK_VERSION_1_2 | `VK_EXT_scalar_block_layout` | yes | core, not advertised by name: roadmap K6i-K6m, declared scalar offsets and nested array/matrix strides |
@@ -782,7 +788,7 @@ capability-manifest.test` for how its diff logic is tested.
 | extension | VK_VERSION_1_2 | `VK_KHR_vulkan_memory_model` | no |  |
 | feature | VK_VERSION_1_3 | `robustImageAccess` | yes |  |
 | feature | VK_VERSION_1_3 | `inlineUniformBlock` | yes |  |
-| feature | VK_VERSION_1_3 | `descriptorBindingInlineUniformBlockUpdateAfterBind` | no |  |
+| feature | VK_VERSION_1_3 | `descriptorBindingInlineUniformBlockUpdateAfterBind` | yes |  |
 | feature | VK_VERSION_1_3 | `pipelineCreationCacheControl` | yes |  |
 | feature | VK_VERSION_1_3 | `privateData` | yes |  |
 | feature | VK_VERSION_1_3 | `shaderDemoteToHelperInvocation` | yes |  |

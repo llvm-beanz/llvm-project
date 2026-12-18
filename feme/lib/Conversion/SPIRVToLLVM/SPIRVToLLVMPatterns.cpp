@@ -9565,22 +9565,23 @@ using ImageFetchPattern = ImageLoadPattern<mlir::spirv::ImageFetchOp>;
 /// uAttachments[K];`), first exercised by this project's own
 /// `descriptorset_random` CTS coverage (roadmap L178). Per the Vulkan
 /// input-attachment model, array element `i` reads attachment index
-/// `N + i` -- a compile-time-constant per-element offset, unlike an
-/// ordinary image array's own genuinely dynamic per-lane index -- so only
-/// a compile-time-constant array-selecting index is recovered
-/// (`getConstantMemberIndex`, despite its name generic over any single
-/// `spirv.AccessChain` index, constant or not); a genuinely dynamic array
-/// index is declined (returns `std::nullopt`) rather than miscompiled,
-/// since `feme::StageOpKind::SubpassLoad`'s own `AttachmentIndex` operand
-/// is itself always a compile-time constant (`createStageSubpassLoad`) and
-/// has no way to carry a dynamic one yet.
+/// `N + i`. A compile-time-constant array-selecting index is folded into
+/// `ArrayIndexOffset`; a dynamic (possibly `NonUniform`, i.e. per-lane
+/// divergent -- `descriptorIndexing`'s
+/// `shaderInputAttachmentArrayDynamicIndexing`/`NonUniformIndexing`) one
+/// is returned as `DynamicIndex` instead, and `SubpassLoadPattern` adds it
+/// to the decoration's base at runtime: `feme::StageOpKind::SubpassLoad`'s
+/// `attachment_index` operand may be a runtime (and, after
+/// `feme::cpu::SIMDizePass`, per-lane) value.
 struct SubpassVariableAccess {
   mlir::spirv::GlobalVariableOp Global;
   /// The array-selecting index's value (0 for a plain, non-arrayed
-  /// subpassInput), added to the variable's own `InputAttachmentIndex`
-  /// decoration to get the real attachment index this specific read
-  /// selects.
+  /// subpassInput, or for a dynamic index), added to the variable's own
+  /// `InputAttachmentIndex` decoration to get the real attachment index
+  /// this specific read selects.
   uint32_t ArrayIndexOffset = 0;
+  /// The (unconverted SPIR-V) dynamic array-selecting index, if any.
+  mlir::Value DynamicIndex;
 };
 
 std::optional<SubpassVariableAccess> getSubpassVariable(mlir::Value Image) {
@@ -9589,14 +9590,15 @@ std::optional<SubpassVariableAccess> getSubpassVariable(mlir::Value Image) {
     return std::nullopt;
   mlir::Value Pointer = Load.getPtr();
   uint32_t ArrayIndexOffset = 0;
+  mlir::Value DynamicIndex;
   if (auto AccessChain = Pointer.getDefiningOp<mlir::spirv::AccessChainOp>()) {
     if (AccessChain.getIndices().size() != 1)
       return std::nullopt;
-    std::optional<uint64_t> Index =
-        getConstantMemberIndex(AccessChain.getIndices()[0]);
-    if (!Index)
-      return std::nullopt;
-    ArrayIndexOffset = static_cast<uint32_t>(*Index);
+    mlir::Value IndexValue = AccessChain.getIndices()[0];
+    if (std::optional<uint64_t> Index = getConstantMemberIndex(IndexValue))
+      ArrayIndexOffset = static_cast<uint32_t>(*Index);
+    else
+      DynamicIndex = IndexValue;
     Pointer = AccessChain.getBasePtr();
   }
   auto AddrOf = Pointer.getDefiningOp<mlir::spirv::AddressOfOp>();
@@ -9605,7 +9607,7 @@ std::optional<SubpassVariableAccess> getSubpassVariable(mlir::Value Image) {
   mlir::spirv::GlobalVariableOp Global = getReferencedGlobal(AddrOf);
   if (!Global)
     return std::nullopt;
-  return SubpassVariableAccess{Global, ArrayIndexOffset};
+  return SubpassVariableAccess{Global, ArrayIndexOffset, DynamicIndex};
 }
 
 /// Declares (or finds) the `feme.stage.subpass.load.<suffix>` function
@@ -9770,6 +9772,10 @@ public:
     mlir::spirv::GlobalVariableOp Global = SubpassAccess->Global;
     auto IndexAttr =
         Global->getAttrOfType<mlir::IntegerAttr>("input_attachment_index");
+    if (SubpassAccess->DynamicIndex && !IndexAttr)
+      return Rewriter.notifyMatchFailure(
+          Op, "dynamically indexed subpass array has no "
+              "InputAttachmentIndex decoration");
 
     mlir::Type ResultType = getTypeConverter()->convertType(Op.getType());
     if (!ResultType)
@@ -9804,6 +9810,24 @@ public:
     mlir::Value IndexConst = mlir::LLVM::ConstantOp::create(
         Rewriter, Loc, Rewriter.getI32Type(),
         Rewriter.getI32IntegerAttr(static_cast<int32_t>(IndexValue)));
+    if (SubpassAccess->DynamicIndex) {
+      mlir::Value Dynamic =
+          Rewriter.getRemappedValue(SubpassAccess->DynamicIndex);
+      auto DynamicTy =
+          Dynamic ? mlir::dyn_cast<mlir::IntegerType>(Dynamic.getType())
+                  : mlir::IntegerType();
+      if (!DynamicTy)
+        return Rewriter.notifyMatchFailure(
+            Op, "dynamic subpass array index is not a converted integer");
+      if (DynamicTy.getWidth() > 32)
+        Dynamic = mlir::LLVM::TruncOp::create(Rewriter, Loc,
+                                              Rewriter.getI32Type(), Dynamic);
+      else if (DynamicTy.getWidth() < 32)
+        Dynamic = mlir::LLVM::ZExtOp::create(Rewriter, Loc,
+                                             Rewriter.getI32Type(), Dynamic);
+      IndexConst =
+          mlir::LLVM::AddOp::create(Rewriter, Loc, IndexConst, Dynamic);
+    }
     mlir::Value SampleVal =
         HasSample ? Adaptor.getOperandArguments()[0]
                   : mlir::LLVM::ConstantOp::create(

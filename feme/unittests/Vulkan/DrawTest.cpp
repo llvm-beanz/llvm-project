@@ -4440,8 +4440,9 @@ TEST_F(DrawTest, AdvertisesDynamicRenderingExtension) {
   ASSERT_EQ(
       vkEnumerateDeviceExtensionProperties(Physical, nullptr, &Count, nullptr),
       VK_SUCCESS);
-  // Roadmap K6h added VK_KHR_draw_indirect_count to the advertised list.
-  ASSERT_EQ(Count, 47u);
+  // Roadmap K6h added VK_KHR_draw_indirect_count and J2/K5 added
+  // VK_EXT_descriptor_indexing to the advertised list.
+  ASSERT_EQ(Count, 48u);
   std::vector<VkExtensionProperties> Properties(Count);
   ASSERT_EQ(vkEnumerateDeviceExtensionProperties(Physical, nullptr, &Count,
                                                  Properties.data()),

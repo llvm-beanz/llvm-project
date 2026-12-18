@@ -15,6 +15,7 @@
 
 #include "gtest/gtest.h"
 
+#include <cstddef>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -627,6 +628,158 @@ TEST_F(
   EXPECT_EQ(DescIndexProps.robustBufferAccessUpdateAfterBind, VK_TRUE);
   EXPECT_EQ(Props12.robustBufferAccessUpdateAfterBind, VK_TRUE);
 }
+/// Applies `Check(Member)` to every `VkPhysicalDeviceDescriptorIndexing
+/// Features` member, which `VkPhysicalDeviceVulkan12Features` repeats under
+/// the same names.
+#define FEME_FOR_EACH_DESCRIPTOR_INDEXING_FEATURE(Check)                       \
+  Check(shaderInputAttachmentArrayDynamicIndexing);                            \
+  Check(shaderUniformTexelBufferArrayDynamicIndexing);                         \
+  Check(shaderStorageTexelBufferArrayDynamicIndexing);                         \
+  Check(shaderUniformBufferArrayNonUniformIndexing);                           \
+  Check(shaderSampledImageArrayNonUniformIndexing);                            \
+  Check(shaderStorageBufferArrayNonUniformIndexing);                           \
+  Check(shaderStorageImageArrayNonUniformIndexing);                            \
+  Check(shaderInputAttachmentArrayNonUniformIndexing);                         \
+  Check(shaderUniformTexelBufferArrayNonUniformIndexing);                      \
+  Check(shaderStorageTexelBufferArrayNonUniformIndexing);                      \
+  Check(descriptorBindingUniformBufferUpdateAfterBind);                        \
+  Check(descriptorBindingSampledImageUpdateAfterBind);                         \
+  Check(descriptorBindingStorageImageUpdateAfterBind);                         \
+  Check(descriptorBindingStorageBufferUpdateAfterBind);                        \
+  Check(descriptorBindingUniformTexelBufferUpdateAfterBind);                   \
+  Check(descriptorBindingStorageTexelBufferUpdateAfterBind);                   \
+  Check(descriptorBindingUpdateUnusedWhilePending);                            \
+  Check(descriptorBindingPartiallyBound);                                      \
+  Check(descriptorBindingVariableDescriptorCount);                             \
+  Check(runtimeDescriptorArray)
+
+TEST_F(PhysicalDeviceProperties2Test,
+       DescriptorIndexingIsFullyAdvertisedForAccelerationStructure) {
+  // (roadmap J2/K5/L7) `VK_KHR_acceleration_structure` requires the
+  // aggregate Vulkan 1.2 `descriptorIndexing` feature, which in turn
+  // requires every sub-feature in the spec's "Feature Requirements" list
+  // (`dEQP-VK.info.device_mandatory_features`). This ICD advertises all of
+  // them, including the two optional ones the list leaves out
+  // (`shaderInputAttachmentArrayNonUniformIndexing`,
+  // `descriptorBindingUniformBufferUpdateAfterBind`). The pre-promotion
+  // `VK_EXT_descriptor_indexing` struct must agree member-for-member
+  // (`dEQP-VK.api.info.vulkan1p2.feature_extensions_consistency`), and the
+  // extension itself must be enumerated.
+  VkPhysicalDeviceDescriptorIndexingFeatures ExtFeatures{};
+  ExtFeatures.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+  VkPhysicalDeviceVulkan12Features Features12{};
+  Features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+  ExtFeatures.pNext = &Features12;
+  VkPhysicalDeviceFeatures2 Features2{};
+  Features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+  Features2.pNext = &ExtFeatures;
+  vkGetPhysicalDeviceFeatures2(Physical, &Features2);
+
+  EXPECT_EQ(Features12.descriptorIndexing, VK_TRUE);
+#define CHECK_FEATURE(Member)                                                  \
+  EXPECT_EQ(Features12.Member, VK_TRUE) << #Member;                            \
+  EXPECT_EQ(ExtFeatures.Member, VK_TRUE) << #Member
+  FEME_FOR_EACH_DESCRIPTOR_INDEXING_FEATURE(CHECK_FEATURE);
+#undef CHECK_FEATURE
+
+  bool FoundExtension = false;
+  for (const VkExtensionProperties &Extension :
+       feme::vulkan::getSupportedDeviceExtensions())
+    if (std::strcmp(Extension.extensionName,
+                    VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME) == 0)
+      FoundExtension = true;
+  EXPECT_TRUE(FoundExtension);
+}
+
+TEST_F(PhysicalDeviceProperties2Test,
+       DescriptorIndexingPropertiesMeetRequiredLimitsAndMatchExtension) {
+  // With `descriptorIndexing` advertised, the spec's "Required Limits"
+  // table (checked by `dEQP-VK.api.info.vulkan1p2_limits_validation`)
+  // raises most update-after-bind limits to 500000, sets small floors for
+  // the rest, and requires each one to be at least its
+  // non-update-after-bind counterpart in `VkPhysicalDeviceLimits`.
+  VkPhysicalDeviceDescriptorIndexingProperties ExtProps{};
+  ExtProps.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES;
+  VkPhysicalDeviceVulkan12Properties Props12{};
+  Props12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
+  ExtProps.pNext = &Props12;
+  VkPhysicalDeviceProperties2 Props2{};
+  Props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+  Props2.pNext = &ExtProps;
+  vkGetPhysicalDeviceProperties2(Physical, &Props2);
+  const VkPhysicalDeviceLimits &L = Props2.properties.limits;
+  const VkPhysicalDeviceVulkan12Properties &P = Props12;
+
+  EXPECT_GE(P.maxUpdateAfterBindDescriptorsInAllPools, 500000u);
+  EXPECT_GE(P.maxPerStageDescriptorUpdateAfterBindSamplers, 500000u);
+  EXPECT_GE(P.maxPerStageDescriptorUpdateAfterBindUniformBuffers, 12u);
+  EXPECT_GE(P.maxPerStageDescriptorUpdateAfterBindStorageBuffers, 500000u);
+  EXPECT_GE(P.maxPerStageDescriptorUpdateAfterBindSampledImages, 500000u);
+  EXPECT_GE(P.maxPerStageDescriptorUpdateAfterBindStorageImages, 500000u);
+  EXPECT_GE(P.maxPerStageDescriptorUpdateAfterBindInputAttachments, 4u);
+  EXPECT_GE(P.maxPerStageUpdateAfterBindResources, 500000u);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindSamplers, 500000u);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindUniformBuffers, 72u);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindUniformBuffersDynamic, 8u);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindStorageBuffers, 500000u);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindStorageBuffersDynamic, 4u);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindSampledImages, 500000u);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindStorageImages, 500000u);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindInputAttachments, 4u);
+
+  EXPECT_GE(P.maxPerStageDescriptorUpdateAfterBindSamplers,
+            L.maxPerStageDescriptorSamplers);
+  EXPECT_GE(P.maxPerStageDescriptorUpdateAfterBindUniformBuffers,
+            L.maxPerStageDescriptorUniformBuffers);
+  EXPECT_GE(P.maxPerStageDescriptorUpdateAfterBindStorageBuffers,
+            L.maxPerStageDescriptorStorageBuffers);
+  EXPECT_GE(P.maxPerStageDescriptorUpdateAfterBindSampledImages,
+            L.maxPerStageDescriptorSampledImages);
+  EXPECT_GE(P.maxPerStageDescriptorUpdateAfterBindStorageImages,
+            L.maxPerStageDescriptorStorageImages);
+  EXPECT_GE(P.maxPerStageDescriptorUpdateAfterBindInputAttachments,
+            L.maxPerStageDescriptorInputAttachments);
+  EXPECT_GE(P.maxPerStageUpdateAfterBindResources, L.maxPerStageResources);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindSamplers,
+            L.maxDescriptorSetSamplers);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindUniformBuffers,
+            L.maxDescriptorSetUniformBuffers);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindUniformBuffersDynamic,
+            L.maxDescriptorSetUniformBuffersDynamic);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindStorageBuffers,
+            L.maxDescriptorSetStorageBuffers);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindStorageBuffersDynamic,
+            L.maxDescriptorSetStorageBuffersDynamic);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindSampledImages,
+            L.maxDescriptorSetSampledImages);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindStorageImages,
+            L.maxDescriptorSetStorageImages);
+  EXPECT_GE(P.maxDescriptorSetUpdateAfterBindInputAttachments,
+            L.maxDescriptorSetInputAttachments);
+
+  // Non-uniform indexing is emulated by per-lane scalarization, never
+  // native, and implicit LOD across a quad whose lanes select different
+  // descriptors is not guaranteed.
+  EXPECT_EQ(P.shaderSampledImageArrayNonUniformIndexingNative, VK_FALSE);
+  EXPECT_EQ(P.quadDivergentImplicitLod, VK_FALSE);
+
+  // The `VK_EXT_descriptor_indexing` struct must agree field-for-field
+  // (`dEQP-VK.api.info.vulkan1p2.property_extensions_consistency`). Both
+  // structs lay these members out in the same order, starting at
+  // `maxUpdateAfterBindDescriptorsInAllPools`.
+  constexpr size_t ExtBegin =
+      offsetof(VkPhysicalDeviceDescriptorIndexingProperties,
+               maxUpdateAfterBindDescriptorsInAllPools);
+  constexpr size_t Size =
+      offsetof(VkPhysicalDeviceDescriptorIndexingProperties,
+               maxDescriptorSetUpdateAfterBindInputAttachments) +
+      sizeof(uint32_t) - ExtBegin;
+  EXPECT_EQ(std::memcmp(reinterpret_cast<const char *>(&ExtProps) + ExtBegin,
+                        &P.maxUpdateAfterBindDescriptorsInAllPools, Size),
+            0);
+}
 
 TEST(PhysicalDeviceInfo, IsDeterministic) {
   PhysicalDeviceInfo A = computePhysicalDeviceInfo();
@@ -740,11 +893,9 @@ TEST_F(PhysicalDeviceProperties2Test,
   // `InlineUniformBlockPropertiesMatchDedicatedStruct` below for the
   // dedicated-struct cross-check these must agree with. The two
   // `UpdateAfterBind` variants equal their non-`UpdateAfterBind`
-  // counterparts, not `0`, even though
-  // `descriptorBindingInlineUniformBlockUpdateAfterBind` stays `VK_FALSE`
-  // (no update-after-bind/descriptor-indexing mechanism exists in this
-  // ICD at all yet): per spec both are required limits independent of
-  // that feature bit -- found by a targeted CTS run of
+  // counterparts, not `0`: per spec both are required limits independent
+  // of `descriptorBindingInlineUniformBlockUpdateAfterBind` -- found by a
+  // targeted CTS run of
   // `dEQP-VK.api.info.vulkan1p2_limits_validation.ext_inline_uniform_block`,
   // which enforces the same `>= 4` floor on them unconditionally once
   // this extension is advertised.
@@ -991,12 +1142,12 @@ TEST_F(PhysicalDeviceProperties2Test,
   // Roadmap E14: now genuinely implemented (Descriptor.{h,cpp}'s byte-blob
   // descriptor storage), and must agree with the dedicated
   // `VK_EXT_inline_uniform_block` struct case below.
-  // `descriptorBindingInlineUniformBlockUpdateAfterBind` stays `VK_FALSE`:
-  // no update-after-bind/descriptor-indexing mechanism exists in this ICD
-  // at all yet.
+  // `descriptorBindingInlineUniformBlockUpdateAfterBind` is mandatory once
+  // `descriptorIndexing` is also advertised
+  // (`dEQP-VK.info.device_mandatory_features`).
   EXPECT_EQ(Features13.inlineUniformBlock, VK_TRUE);
   EXPECT_EQ(Features13.descriptorBindingInlineUniformBlockUpdateAfterBind,
-            VK_FALSE);
+            VK_TRUE);
   // Roadmap E9: now genuinely implemented (Pipeline.cpp/GraphicsPipeline.cpp
   // honor VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT,
   // PipelineCache.{h,cpp} honors VK_PIPELINE_CACHE_CREATE_EXTERNALLY_
@@ -1108,7 +1259,7 @@ TEST_F(
   EXPECT_EQ(InlineUniformBlockFeatures.inlineUniformBlock, VK_TRUE);
   EXPECT_EQ(InlineUniformBlockFeatures
                 .descriptorBindingInlineUniformBlockUpdateAfterBind,
-            VK_FALSE);
+            VK_TRUE);
 
   VkPhysicalDeviceInlineUniformBlockProperties InlineUniformBlockProps{};
   InlineUniformBlockProps.sType =

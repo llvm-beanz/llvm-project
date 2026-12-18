@@ -629,15 +629,17 @@ Value *lowerFragmentSubpassLoad(CallInst &CI, Function &F,
   // `VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT` descriptor must instead be read
   // directly out of the regular image heap, at this resolved index --
   // `feme::cpu::ImageCallKind::IsMapped` (`ImageCalls.h`) is how this
-  // decides which heap to actually read from. Computed once, outside the
-  // lane loop below, rather than once per lane: `AttachmentIndex` and
-  // `SubpassInputHeap`'s own contents are both uniform across every lane
-  // of one fragment-shader invocation, so whether this slot is mapped
-  // cannot itself be per-lane divergent.
-  Value *ResolvedImageHeapIndex = nullptr;
-  Value *SubpassInputIsMapped = nullptr;
-  if (!DirectAttachmentIndex &&
-      CI.getArgOperand(CI.arg_size() - 1)->getType()->isIntegerTy(32)) {
+  // decides which heap to actually read from. Both the attachment index
+  // and the resolved index are wave-uniform scalars for a plain
+  // `subpassInput`, but per-lane `<W x i32>` vectors for a divergently
+  // indexed `subpassInput` array (`descriptorIndexing`'s
+  // `NonUniformIndexing`, see `SubpassLoadPattern`), so the mapping check
+  // is built per lane (`computeIsMapped`).
+  Value *ResolvedImageHeapIndexOperand = nullptr;
+  if (!DirectAttachmentIndex && CI.getArgOperand(CI.arg_size() - 1)
+                                    ->getType()
+                                    ->getScalarType()
+                                    ->isIntegerTy(32)) {
     if (!ImageHeap || !ImageHeapCount) {
       F.getContext().emitError(
           &CI, "feme-cpu-wrap-fragment: resolved subpass load with no "
@@ -645,13 +647,14 @@ Value *lowerFragmentSubpassLoad(CallInst &CI, Function &F,
                "did not run?)");
       return nullptr;
     }
-    ResolvedImageHeapIndex = CI.getArgOperand(CI.arg_size() - 1);
+    ResolvedImageHeapIndexOperand = CI.getArgOperand(CI.arg_size() - 1);
+  }
+  auto ComputeIsMapped = [&](Value *AttachmentIndex) {
     feme::cpu::ImageCallEnv SubpassEnv;
     SubpassEnv.ImageHeap = SubpassInputHeap;
     SubpassEnv.ImageHeapCount = SubpassInputHeapCount;
-    SubpassInputIsMapped =
-        feme::cpu::createIsMapped(Builder, SubpassEnv, CI.getArgOperand(0),
-                                  "subpass.is_mapped");
+    Value *SubpassInputIsMapped = feme::cpu::createIsMapped(
+        Builder, SubpassEnv, AttachmentIndex, "subpass.is_mapped");
     // Roadmap ENV6(b)(1): `buildSubpassInputHeap` (CommandBuffer.cpp)
     // always appends its own two direct-depth/-stencil placeholder slots
     // at the *tail* of `SubpassInputHeap` -- `SubpassInputHeapCount - 2`/
@@ -676,10 +679,10 @@ Value *lowerFragmentSubpassLoad(CallInst &CI, Function &F,
     Value *ReservedTailStart =
         Builder.CreateSub(SubpassInputHeapCount, Builder.getInt32(2));
     Value *NotReservedTail = Builder.CreateICmpULT(
-        CI.getArgOperand(0), ReservedTailStart, "subpass.not_reserved_tail");
-    SubpassInputIsMapped = Builder.CreateAnd(
-        SubpassInputIsMapped, NotReservedTail, "subpass.is_mapped.indexed");
-  }
+        AttachmentIndex, ReservedTailStart, "subpass.not_reserved_tail");
+    return Builder.CreateAnd(SubpassInputIsMapped, NotReservedTail,
+                             "subpass.is_mapped.indexed");
+  };
   Value *Result = PoisonValue::get(CI.getType());
   for (unsigned Lane = 0; Lane != WaveSize; ++Lane) {
     Value *Active =
@@ -709,7 +712,10 @@ Value *lowerFragmentSubpassLoad(CallInst &CI, Function &F,
     // per-format load intrinsics to read the texel back with.
     bool IsIntFormat = CI.getType()->getScalarType()->isIntegerTy();
     Value *Texel;
-    if (ResolvedImageHeapIndex) {
+    if (ResolvedImageHeapIndexOperand) {
+      Value *ResolvedImageHeapIndex =
+          extractLaneOrScalar(Builder, ResolvedImageHeapIndexOperand, Lane);
+      Value *SubpassInputIsMapped = ComputeIsMapped(AttachmentIndex);
       // Roadmap `ENV6(b)(1)`: mask each of the two candidate reads by
       // `Active` *and* `SubpassInputIsMapped` (or its negation), exactly
       // mirroring the existing `Active`-only masking convention this

@@ -203,6 +203,14 @@ FunctionCallee feme::getOrInsertStageOp(Module &M, StageOpKind Kind,
     else if (Kind == StageOpKind::SubpassLoad && ArgTys.size() > 3) {
       Name.push_back('.');
       appendTypeSuffix(Name, ArgTys[3]);
+      // A divergently indexed `subpassInput` array's `attachment_index`
+      // (`ArgTys[0]`) is widened to a per-lane vector (SIMDize.cpp's
+      // `widenStageOp`) independently of the other operands, so it needs
+      // its own suffix too; the common scalar case keeps its old name.
+      if (ArgTys[0]->isVectorTy()) {
+        Name.append(".idx");
+        appendTypeSuffix(Name, ArgTys[0]);
+      }
     }
   }
   FunctionType *FTy = FunctionType::get(ResultTy, ArgTys, /*isVarArg=*/false);

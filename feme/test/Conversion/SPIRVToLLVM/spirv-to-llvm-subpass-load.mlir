@@ -128,16 +128,20 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, InputAttachment]
 
 // -----
 
-// A non-constant array index into a subpassInput array is declined
-// (`getSubpassVariable` returns `std::nullopt`) rather than miscompiled --
-// `feme::StageOpKind::SubpassLoad`'s own `AttachmentIndex` operand is a
-// host-side constant with no dynamic-index overload (see
-// `getSubpassVariable`'s own comment) -- so `ImageReadPattern`'s ordinary,
-// generic resource-image lowering handles this read instead.
+// `descriptorIndexing`'s `shaderInputAttachmentArrayDynamicIndexing`/
+// `NonUniformIndexing`: a non-constant array index into a subpassInput
+// array (`uAttachments[nonuniformEXT(i)]`) still reads through
+// `feme.stage.subpass.load`, whose attachment-index operand becomes the
+// runtime sum `InputAttachmentIndex + index` (here `1 + %idx`) instead of a
+// folded constant -- not `ImageReadPattern`'s generic resource-image
+// lowering, which cannot read a render-pass input attachment.
 
-// CHECK-LABEL: llvm.func @load_subpass_array_dynamic
-// CHECK-NOT: llvm.call @feme.stage.subpass.load
-// CHECK: llvm.call_intrinsic "llvm.spv.resource.getpointer"
+// CHECK-LABEL: llvm.func @load_subpass_array_dynamic(
+// CHECK-SAME: %[[IDX:.*]]: i32
+// CHECK: %[[BASE:.*]] = llvm.mlir.constant(1 : i32)
+// CHECK: %[[ATT:.*]] = llvm.add %[[BASE]], %[[IDX]] : i32
+// CHECK: llvm.call @feme.stage.subpass.load.f32(%[[ATT]], %{{.*}}, %{{.*}}, %{{.*}}) : (i32, i32, i32, !llvm.target<"spirv.Image", f32, 6, 0, 0, 0, 2, 0>) -> f32
+// CHECK-NOT: llvm.call_intrinsic "llvm.spv.resource.getpointer"
 spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, InputAttachment], []> {
   spirv.GlobalVariable @in_color_array_dyn bind(0, 0) {input_attachment_index = 1 : i32} : !spirv.ptr<!spirv.array<3 x !spirv.image<f32, SubpassData, NoDepth, NonArrayed, SingleSampled, NoSampler, Unknown>>, UniformConstant>
   spirv.func @load_subpass_array_dynamic(%idx : i32) -> f32 "None" {
