@@ -514,7 +514,7 @@ exceptions.
 | ~~W2 — Binding, resources, synchronization~~ | **Complete** | Closed 2026-12-15 against the [finite acceptance list](#w2-finite-acceptance-list-from-stock-warp) derived from stock WARP: binding, resources/views/formats, bounded residency admission, synchronization, queries, predication and indirect dispatch are Covered with owned and stock-reference controls. DDI-gated items (a2, a7, R9G9B9E5/A4B4G4R4 typed UAVs) move to W6/W7; graphics, tiled and presentation items move to W3, W4 and W6. |
 | ~~W3 — Conventional graphics~~ | **Complete** | Closed 2026-12-16 against the [finite acceptance list](#w3-finite-acceptance-list-from-stock-warp) derived from stock WARP: PSOs with every stage, input assembly, rasterization, interpolation, depth/stencil, blending, logic ops, MSAA, geometry shaders, stream output, tessellation, graphics queries, predication, indirect draws, bundles, pipeline libraries, graphics caps and an off-screen corpus are Covered with owned and stock-reference controls. Advanced features (conservative rasterization, depth bounds, VRS, ROVs, tiled resources, sampler feedback) move to W4; SM 6.6 items to W6; feature level 11_1, DDI-gated options and formats, and the Vulkan corpus comparison to W7. |
 | ~~W4 — FL 12_2 advanced graphics/resources~~ | **Complete** | Closed 2026-12-17 against the [finite acceptance list](#w4-finite-acceptance-list-from-stock-warp) derived from stock WARP: DDI 0110, SM 6.5, depth bounds, conservative rasterization tier 3, ROVs, view instancing, VRS tier 1, tiled resources tier 3, mesh and amplification shaders, sampler feedback, the OPTIONS14 to 19 features, cross-driver MS sharing, the machine-readable gap report and an off-screen W4 corpus are Covered with owned and stock-reference controls. DXR moves to W5; SM 6.6 and later, enhanced barriers and work graphs to W6; feature level 12_2 reporting, the non-W4 options and bit-exact sloped depth to W7. VRS tier 2, per-primitive shading rate and 40-bit resource addresses are stock limitations that FeMe matches. |
-| W5 — DXR 1.1 | **Open** | Portable acceleration-structure planning exists; no BVH/ray execution, DXR objects, or ray conformance evidence. |
+| W5 — DXR 1.1 | **In progress** | Opened with a 54-row acceptance list from stock WARP (tier 1.1, gated by `FEME_WARP_EXPERIMENTAL_RAYTRACING=1` until close); every row is a Gap ([finite acceptance list](#w5-finite-acceptance-list-from-stock-warp)). |
 | ~~W6 — Presentation and modern options~~ | **Complete (E6 work graphs deferred to after W5)** | Closed 2026-12-17 against the [finite acceptance list](#w6-finite-acceptance-list-from-stock-warp) derived from stock WARP: enhanced barriers with layouts, queues and relaxed casting, DXGI presentation, shader models 6.6 to 6.8 without DXR, the W6 gap report and an off-screen W6 corpus are Covered with owned and stock-reference controls ([W6 caps, corpus, gap report and close](#w6-caps-corpus-gap-report-and-close)). Work graphs (E6) follow W5 (W6-D2) and DXR operations stay W5; feature level 12_x reporting, the OPTIONS13 fields and the 0102 heap sizes stay W7. |
 | W7 — Product/conformance evidence | **Open** | No complete capability profile, applicable Direct3D conformance result, or release evidence. |
 
@@ -7659,6 +7659,131 @@ Row IDs G10 to G14 are unused.
 8. **Caps, gap report and close** (H3, H4): the generated gap report, the
    corpus extension and a final comparison of every W4 option with
    stock's. Done ([W4 caps, gap report and close](#w4-caps-gap-report-and-close)).
+
+### W5 finite acceptance list (from stock WARP)
+
+**W5 in progress.** Every row below is a Gap. FeMe reports
+`RaytracingTier` NOT_SUPPORTED, fills every DXR DDI with an `E_NOTIMPL`
+stub (`WarpTableEntries.def` lines 114-125, 131 and 194-198), refuses the
+`RAYTRACING_ACCELERATION_STRUCTURE` resource state (`WarpHeap.cpp`:1366)
+and refuses acceleration-structure SRVs (`WarpHeap.cpp`:3936, 4143).
+
+Opened 2026-12-17 (autopilot). W5 is the DXR 1.1 milestone. It takes over
+the DXR items that W4 (B4, H2) and W6 (W6-D1) deferred. Citations are
+file:line in `src\warp\warp10\UMDriver`; those prefixed `JIT\` or `HW\` are
+relative to `src\warp\warp10`, and those prefixed `Common\` are relative to
+`src\Common`. DDI struct names are from `d3d12umddi.h` (Windows SDK
+10.0.28000.0). The stock values are the installed binary's answers on the
+inbox runtime at DDI 0110, the highest DDI the runtime negotiates (W4 DDI
+findings). Each row is tested by an owned and a stock-reference probe twin
+(`os-routed-warp-compiler-owned-*` and `-reference-*`) with an analytic
+oracle, plus a deliberate-break check. The shared ray tracing engine and
+its rules are in the ray tracing context (RT-D1 to RT-D4). W5 closes when
+every row is Covered on the production service package.
+
+**Decisions.**
+
+- **W5-D1: the target is the installed stock binary, which reports tier
+  1.1.** The current source sets `RaytracingTier` to TIER_1_2, or TIER_2_0
+  under `DIRECT3D_RAYTRACING2` (Adapter.cpp:3753-3757). The first source
+  (`f71dee5cb`, April 2024) set TIER_1_1. The change to 1.2 (`d5e891626`,
+  January 2025) also added a runtime clamp that reports 1.2 drivers as 1.1
+  to apps ("Switch to 1.2 once ready to ship it") while still sizing DDI
+  structs from the driver's value. The current runtime source has no clamp
+  (`Common\Inc\D3D12DDIVersionedShaderModel.cpp`:615-632, 689-695). The
+  installed pair (d3d10warp 10.0.26100.9711, D3D12Core 10.0.26100.9549) is
+  the 26100 branch and reports 1.1 to apps: either the binary predates
+  `d5e891626` or the inbox runtime has the clamp. FeMe reports DDI TIER_1_1
+  and so matches the installed answer either way. Opacity micromaps (tier
+  1.2, the `_0110` OMM build type, flags and postbuild/copy paths) and
+  shader execution reordering (`HitObject_*`, DXIL ops 262 and later,
+  SM 6.9) are excluded: the installed stock does not expose them, and SM
+  6.9 needs a DDI above FeMe's 0110 ceiling. They are reconsidered only if
+  the installed stock starts to report them (RT-D4).
+- **W5-D2: FeMe's execution model is its own.** Stock converts every ray
+  stage to a pixel-JIT shader, runs waves of rays and buckets lanes by
+  shader record (`HW\raytracing.cpp`:3318-3410). FeMe follows RT-D2
+  instead: ray stages run at wave width 1, `TraceRay` and `CallShader` are
+  runtime calls that recurse on the native stack bounded by the pipeline's
+  `MaxTraceRecursionDepth` (at most 31), and inline `RayQuery` ops are
+  per-lane scalar calls. The acceptance rows test observable results, not
+  stock's internals. BVH layout, scratch use and serialized bytes are
+  FeMe's own; only sizes and round trips are compared.
+- **W5-D3: DXR is gated during development.** Until W5 closes,
+  `RaytracingTier` stays NOT_SUPPORTED and the DXR DDIs keep refusing
+  unless `FEME_WARP_EXPERIMENTAL_RAYTRACING=1` is set (RT-D3). Owned probes
+  set the variable; stock-reference probes do not need it. The default
+  flips to on when the close rows (H1 to H4) pass, and the variable is then
+  removed.
+
+| ID | Stock WARP behavior (citation) | Status |
+|---|---|---|
+| A1 | `OPTIONS5.RaytracingTier` reports TIER_1_1 on the installed binary (W5-D1; Adapter.cpp:3753-3757; probe `WarpGraphicsCorpusProbe.cpp`:760-761 records stock 1.1). `OPTIONS5.RenderPassesTier` stays 0 (Adapter.cpp:3752; `GraphicsCapsOptions.inc`:24). FeMe reports DDI `D3D12DDI_RAYTRACING_TIER_1_1` (`d3d12umddi.h`:7703-7709) only with W5-D3's gate | Gap |
+| A2 | Shader model gating: the runtime refuses a tier above 1.0 without SM 6.5, and any tier without SM 6.3 (`Common\Inc\D3D12DDIVersionedShaderModel.cpp`:615-632, 673-688). With the tier reported, `lib_6_3` to `lib_6_8` DXIL libraries and the six ray shader kinds are accepted (W4 B4 deferral) and the `-graphics-pipeline-sm65-refusals` probes (`WarpGraphicsShaderModelProbe.cpp`:840-885) become acceptances | Gap |
+| A3 | DDI tables at 0110: the device table fills `CalcPrivateStateObjectSize`, `CreateStateObject`, `DestroyStateObject`, `GetRaytracingAccelerationStructurePrebuildInfo`, `CheckDriverMatchingIdentifier`, `GetShaderIdentifier`, `GetShaderStackSize`, `GetPipelineStackSize`, `SetPipelineStackSize`, `CalcPrivateAddToStateObjectSize` and `AddToStateObject` (DeviceDDITables12.cpp:4415-4425); the command-list and bundle tables fill `BuildRaytracingAccelerationStructure`, `EmitRaytracingAccelerationStructurePostbuildInfo`, `CopyRaytracingAccelerationStructure`, `SetPipelineState1` and `DispatchRays` (DeviceDDITables12.cpp:1335-1339) | Gap |
+| A4 | `CheckDriverMatchingIdentifier` for `D3D12DDI_SERIALIZED_DATA_RAYTRACING_ACCELERATION_STRUCTURE`: unknown GUID gives UNRECOGNIZED, wrong version gives INCOMPATIBLE_VERSION, a match gives COMPATIBLE_WITH_DEVICE; other types give UNSUPPORTED_TYPE (Device.cpp:15955-15977). FeMe returns UNSUPPORTED_TYPE for all (`WarpTablesTests.cpp`:155) | Gap |
+| B1 | `GetRaytracingAccelerationStructurePrebuildInfo` (`D3D12DDI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0054`): result, scratch and update-scratch sizes for BLAS (from primitive and triangle counts) and TLAS (from instance count), for both `DescsLayout` values (Device.cpp:15896-15953), aligned to the 256-byte AS alignment (Device.cpp:18228, 18251). Sizes are FeMe's own (W5-D2) but must be nonzero, aligned and sufficient for every later row | Gap |
+| B2 | BLAS triangle build (`D3D12DDIARG_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_0054`; CommandList.cpp:2490-2587; Context.cpp:13839-14140): index formats R16_UINT, R32_UINT and UNKNOWN (`HW\raytracing.cpp`:526-528); the 13 tier 1.1 vertex formats R32G32_FLOAT, R32G32B32_FLOAT, R16G16_FLOAT, R16G16B16A16_FLOAT, R16G16_SNORM, R16G16B16A16_SNORM, R16G16_UNORM, R16G16B16A16_UNORM, R10G10B10A2_UNORM, R8G8B8A8_UNORM, R8G8_UNORM, R8G8B8A8_SNORM and R8G8_SNORM (`HW\raytracing.cpp`:503-517); vertex stride; optional `Transform3x4` (`HW\raytracing.cpp`:297-316); geometry flags OPAQUE and NO_DUPLICATE_ANYHIT_INVOCATION | Gap |
+| B3 | BLAS procedural build: AABB geometry with `AABBs.StrideInBytes` (`HW\raytracing.cpp`:552-617), with several AABB geometries per BLAS in `GeometryIndex` order (all geometries in one BLAS share a type) | Gap |
+| B4 | TLAS build from `D3D12_RAYTRACING_INSTANCE_DESC` with ARRAY and ARRAY_OF_POINTERS layouts (`HW\raytracing.cpp`:273-295): `Transform`, 24-bit `InstanceID`, 8-bit `InstanceMask`, 24-bit `InstanceContributionToHitGroupIndex` and the instance flags; a null `AccelerationStructure` makes the instance inactive (`HW\raytracing.cpp`:188-271) | Gap |
+| B5 | Build flags: ALLOW_UPDATE and PERFORM_UPDATE are honored, and an update refits the existing tree (Context.cpp:13839-14140); an update with a different source and destination clones first (Context.cpp:13960-13990). PREFER_FAST_TRACE, PREFER_FAST_BUILD, MINIMIZE_MEMORY and ALLOW_COMPACTION are accepted and change nothing observable | Gap |
+| B6 | Postbuild info requested inline in `BuildRaytracingAccelerationStructure` is written after the build completes (CommandList.cpp:2567-2586) | Gap |
+| B7 | `EmitRaytracingAccelerationStructurePostbuildInfo` (CommandList.cpp:2589-2609; Context.cpp:14166) for COMPACTED_SIZE and CURRENT_SIZE: stock writes the full size for both, so compaction never shrinks (`HW\raytracing.cpp`:1221-1224). FeMe's compacted size must be at most its current size | Gap |
+| B8 | Postbuild TOOLS_VISUALIZATION: decoded size from header, geometry descs and triangle or AABB data for a BLAS, or header and instance descs for a TLAS (`HW\raytracing.cpp`:1250-1258, 1284-1310) | Gap |
+| B9 | Postbuild SERIALIZATION: `SerializedSizeInBytes` and `NumBottomLevelAccelerationStructurePointers` (the TLAS instance count; zero for a BLAS) (`HW\raytracing.cpp`:1237-1248, 1268-1282) | Gap |
+| B10 | `CopyRaytracingAccelerationStructure` CLONE and COMPACT (CommandList.cpp:2611-2628; Context.cpp:14203): stock treats them the same (`HW\raytracing.cpp`:1571-1578); traces against the copy match the source | Gap |
+| B11 | Copy SERIALIZE and DESERIALIZE (`HW\raytracing.cpp`:1579, 1751): the serialized header carries the driver-matching identifier checked by A4 and the BLAS pointers, and deserializing to a new address and tracing gives the original results | Gap |
+| B12 | Copy VISUALIZATION_DECODE_FOR_TOOLS (`HW\raytracing.cpp`:1921): a BLAS decodes to R32G32B32_FLOAT triangles without an index buffer (`HW\raytracing.cpp`:2012-2014) and a TLAS decodes to instance descs | Gap |
+| B13 | Acceleration-structure SRVs: `CreateShaderResourceView` with the RAYTRACING_ACCELERATION_STRUCTURE dimension stores the GPU address (Device.cpp:2324, 2474-2484; ResourceViews.cpp:731, 774, 798, 964, 1095), and a root SRV binds the address directly | Gap |
+| B14 | Resource state and barriers: buffers in the RAYTRACING_ACCELERATION_STRUCTURE state (CommandList.cpp:666), UAV barriers ordering build, copy, postbuild and trace, and the enhanced-barrier AS sync and access bits (Context.cpp:8608-8612). Builds on direct and compute queues | Gap |
+| C1 | `CreateStateObject` and `DestroyStateObject` for RAYTRACING_PIPELINE and COLLECTION types (`D3D12DDIARG_CREATE_STATE_OBJECT_0054`; Device.cpp:15753-15895); destruction is deferred while the context is busy (Device.cpp:15863-15893) | Gap |
+| C2 | DXIL library subobjects with export lists and renames; ray generation, intersection, any-hit, closest-hit, miss and callable entry points are compiled, and other exports stay functions (DeviceFunctions.cpp:4889-5031) | Gap |
+| C3 | Hit groups (`D3D12DDI_HIT_GROUP_DESC_0054`) of TRIANGLES and PROCEDURAL_PRIMITIVE type with any subset of closest-hit, any-hit and intersection imports (DeviceFunctions.cpp:5034-5061, 5774-5789) | Gap |
+| C4 | Shader config (payload and attribute sizes) and pipeline config (`MaxTraceRecursionDepth`) and pipeline config1 (`D3D12DDI_RAYTRACING_PIPELINE_CONFIG_0075` flags SKIP_TRIANGLES and SKIP_PROCEDURAL_PRIMITIVES, which apply to every `TraceRay`) (DeviceFunctions.cpp:5745-5760; `JIT\ShaderInstructions.cpp`:16155-16161) | Gap |
+| C5 | Global and local root signatures associated by subobject-to-exports and DXIL subobject-to-exports associations, which the runtime resolves into the export summary (DeviceFunctions.cpp:4976-4987); local root arguments read from each shader record (`HW\raytracing.cpp`:2950) | Gap |
+| C6 | State object config flags ALLOW_LOCAL_DEPENDENCIES_ON_EXTERNAL_DEFINITIONS, ALLOW_EXTERNAL_DEPENDENCIES_ON_LOCAL_DEFINITIONS and ALLOW_STATE_OBJECT_ADDITIONS, and the node mask subobject (DeviceFunctions.cpp:5733-5743) | Gap |
+| C7 | Existing collections, whole or by export with renames, including collections with unresolved hit groups and functions that the pipeline resolves; pipeline config, shader config and flags combine with the collection's (DeviceFunctions.cpp:4772-4886) | Gap |
+| C8 | `CalcPrivateAddToStateObjectSize` and `AddToStateObject` (`D3D12DDIARG_ADD_TO_STATE_OBJECT_0072`; Device.cpp:15804-15861): the child inherits every export of the parent (DeviceFunctions.cpp:5704-5720), and parent and child can be used and destroyed independently | Gap |
+| C9 | `GetShaderIdentifier` (DeviceFunctions.cpp:5860-5876): 32-byte identifiers for shaders and hit groups, unknown names give null, and an export's identifier is the same in collections, pipelines and `AddToStateObject` children. At dispatch an all-zero identifier is a no-op, and a malformed or wrong-kind identifier is reported and skipped (`HW\raytracing.cpp`:2885-2944) | Gap |
+| C10 | Stack sizes: `GetShaderStackSize` returns 0 and `GetPipelineStackSize` returns the last `SetPipelineStackSize` value, starting at 0 (DeviceFunctions.cpp:5878-5895). FeMe matches these answers | Gap |
+| D1 | `SetPipelineState1` (CommandList.cpp:2630-2645; Context.cpp:2305) on direct and compute lists and bundles, with the global root signature bound through the compute root signature | Gap |
+| D2 | `DispatchRays` (`D3D12DDIARG_DISPATCH_RAYS_0054`; CommandList.cpp:2647-2660; Context.cpp:6671; `HW\raytracing.cpp`:2976-3065): 1D, 2D and 3D dimensions, the ray generation record and its local root arguments, on direct and compute lists and bundles | Gap |
+| D3 | Shader tables: miss, hit group and callable records at `StrideInBytes` (including stride 0) (`HW\raytracing.cpp`:3370-3395); the hit group index is `RayContributionToHitGroupIndex + MultiplierForGeometryContributionToHitGroupIndex * GeometryIndex + InstanceContributionToHitGroupIndex`; a record past `SizeInBytes` is skipped (`HW\raytracing.cpp`:3404-3410) | Gap |
+| D4 | `ExecuteIndirect` with D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS (Device.cpp:10420; Context.cpp:6699, 9100, 9156, 9273, 10021; `HW\raytracing.cpp`:3001), with and without a count buffer | Gap |
+| E1 | `TraceRay` (DXIL op 157; `JIT\ShaderInstructions.cpp`:5552, 16389) from ray generation, closest-hit and miss shaders: instance mask, miss index and every ray flag (FORCE_OPAQUE, FORCE_NON_OPAQUE, ACCEPT_FIRST_HIT_AND_END_SEARCH, SKIP_CLOSEST_HIT_SHADER, CULL_BACK_FACING and CULL_FRONT_FACING_TRIANGLES, CULL_OPAQUE, CULL_NON_OPAQUE, SKIP_TRIANGLES, SKIP_PROCEDURAL_PRIMITIVES) with the instance flags TRIANGLE_CULL_DISABLE, TRIANGLE_FRONT_COUNTERCLOCKWISE, FORCE_OPAQUE and FORCE_NON_OPAQUE (`JIT\RaytracingJIT.cpp`:142-224, 475-605, 863; `JIT\ShaderInstructions.cpp`:16328-16341) | Gap |
+| E2 | Hit control: `ReportHit` (158) in intersection shaders with its t-range check and any-hit call, `IgnoreHit` (155) and `AcceptHitAndEndSearch` (156) in any-hit shaders (`JIT\ShaderInstructions.cpp`:16614, 16685, 16699), and closest-hit selection by nearest t | Gap |
+| E3 | `CallShader` (159; `JIT\ShaderInstructions.cpp`:5554, 16590) from ray generation, closest-hit, miss and callable shaders, with the callable parameter in and out | Gap |
+| E4 | Dispatch values `DispatchRaysIndex` (145) and `DispatchRaysDimensions` (146) (`JIT\ShaderInstructions.cpp`:16713) | Gap |
+| E5 | Ray values `WorldRayOrigin`, `WorldRayDirection`, `ObjectRayOrigin`, `ObjectRayDirection`, `RayTMin`, `RayTCurrent` and `RayFlags` (144, 147-150, 153-154) in the stages the spec allows | Gap |
+| E6 | Hit values `InstanceIndex` (142), `InstanceID` (141), `PrimitiveIndex` (161), `GeometryIndex` (213), `HitKind` (143; `JIT\ShaderInstructions.cpp`:16797) and the triangle barycentrics attribute | Gap |
+| E7 | `ObjectToWorld` (151) and `WorldToObject` (152) (`JIT\ShaderInstructions.cpp`:16827), read as `ObjectToWorld3x4`, `ObjectToWorld4x3`, `WorldToObject3x4` and `WorldToObject4x3` | Gap |
+| E8 | SM 6.7 payload access qualifiers: stock applies them only on its SER path (`JIT\ShaderInstructions.cpp`:16395-16425) and otherwise passes the whole payload. FeMe accepts PAQ-annotated libraries and passes the whole payload, which gives the same results for conforming shaders | Gap |
+| F1 | `AllocateRayQuery` (178) with template ray flags and `TraceRayInline` (179) (`JIT\ShaderInstructions.cpp`:5577, 6933, 16877) | Gap |
+| F2 | `Proceed` (180), `Abort` (181) and `CandidateType` (185) (`JIT\ShaderInstructions.cpp`:16928, 17007), including procedural candidates and the ray flags of E1 | Gap |
+| F3 | `CommitNonOpaqueTriangleHit` (182) and `CommitProceduralPrimitiveHit` (183) (`JIT\ShaderInstructions.cpp`:17018) | Gap |
+| F4 | `CommittedStatus` (184) and the committed getters: transforms (188, 189), front face (192), barycentrics (194), t (200), instance index, instance ID, geometry and primitive index (207-210), object ray (211, 212) and instance contribution (215) | Gap |
+| F5 | Candidate getters: transforms (186, 187), procedural non-opaque (190), front face (191), barycentrics (193), triangle t (199), instance index, instance ID, geometry and primitive index (201-204), object ray (205, 206) and instance contribution (214) (`JIT\ShaderInstructions.cpp`:5577-5614) | Gap |
+| F6 | Query values `RayFlags` (195), `WorldRayOrigin` (196), `WorldRayDirection` (197) and `RayTMin` (198) | Gap |
+| F7 | `RayQuery` in every stage that stock's shared op table allows: compute, pixel, vertex, mesh, amplification and the ray stages (`JIT\ShaderInstructions.cpp`:5577-5614) | Gap |
+| G1 | `MaxTraceRecursionDepth` up to 31 (Device.hpp:4874; DeviceFunctions.cpp:5748): recursion to the declared depth works. Stock does not enforce the depth; exceeding it is undefined, so FeMe's native-stack bound (W5-D2) is tested only up to the declared depth | Gap |
+| G2 | Payload and attribute sizes: attributes up to `D3D12_RAYTRACING_MAX_ATTRIBUTE_SIZE_IN_BYTES` (32), payloads up to the declared maximum; collections take the smaller of the declared limits (Device.hpp:4876-4877; DeviceFunctions.cpp:4880-4883) | Gap |
+| G3 | Dispatch and scene limits: the largest `DispatchRays` the runtime allows (width times height times depth at most 2^30), 24-bit instance IDs and contributions, the 256-byte AS alignment and the 32-byte identifier and shader-record alignments | Gap |
+| H1 | Caps match stock with no W5-owned deviations: the W6 F1 deviation for `OPTIONS5.RaytracingTier` (`WarpGraphicsCorpusProbe.cpp`:760-761, 1157-1158) is removed | Gap |
+| H2 | W5 corpus scenes with owned and stock-reference twins: triangle and procedural BLAS, multi-instance TLAS, any-hit alpha test, callable shaders, recursion, refit, compaction and serialization round trips, and `RayQuery` in compute and pixel shaders | Gap |
+| H3 | Generated W5 gap report `feme/docs/WARPW5GapReport.json` with no open rows | Gap |
+| H4 | Close: W5-D3's default flips on, the W4 H2 and W6-D1 deferrals point here as Covered, and the milestone and exit rows are updated | Gap |
+
+**Slice plan.**
+
+1. **Exposure and plumbing** (A3, A4, B13, B14, C1): the W5-D3 gate, the
+   DDI table entries, the AS resource state and SRVs.
+2. **Acceleration structures** (B1 to B12): prebuild sizes, BLAS and TLAS
+   builds, refit, postbuild info and every copy mode.
+3. **State objects** (C2 to C10): libraries, hit groups, configs, root
+   signatures, collections, `AddToStateObject`, identifiers and stack sizes.
+4. **Dispatch and ray shaders** (D1 to D4, E1 to E8, G1 to G3).
+5. **`RayQuery`** (F1 to F7).
+6. **Caps, corpus, gap report and close** (A1, A2, H1 to H4).
 
 ### W6 finite acceptance list (from stock WARP)
 
