@@ -5298,6 +5298,81 @@ TEST(CanonicalizeStageTest, NoBarrierPatchConstantOnlyEntryIsSplitWhole) {
             SignatureSystemValue::TessFactorEdge);
 }
 
+/// A barrier-free control-point body that writes `gl_TessLevelOuter[
+/// gl_InvocationID]` produces one patch factor per control point; the
+/// patch-constant phase has to replay every control point's write.
+TEST(CanonicalizeStageTest, NoBarrierInvocationIndexedPatchWriteReplaysAll) {
+  LLVMContext Ctx;
+  std::unique_ptr<Module> M = parseIR(Ctx, R"(
+    @id = external addrspace(7) constant i32, !spirv.Decorations !2
+    @gl_TessLevelOuter = external addrspace(8) global [4 x float], !spirv.Decorations !0
+    define void @main() #0 {
+      %id = load i32, ptr addrspace(7) @id
+      %p = getelementptr [4 x float], ptr addrspace(8) @gl_TessLevelOuter, i32 0, i32 %id
+      store float 1.000000e+00, ptr addrspace(8) %p
+      ret void
+    }
+    attributes #0 = { "feme.shader.stage"="hull" "feme.tessellation.output_control_points"="4" }
+    !0 = !{!1}
+    !1 = !{i32 11, i32 11}
+    !2 = !{!3}
+    !3 = !{i32 11, i32 8}
+  )");
+  ASSERT_TRUE(M);
+  EXPECT_TRUE(run(*M));
+  EXPECT_FALSE(verifyModule(*M, &errs()));
+
+  Function *PatchConstant = M->getFunction("main.patchconstant");
+  ASSERT_TRUE(PatchConstant);
+  EXPECT_TRUE(
+      PatchConstant->hasFnAttribute(getTessellationPatchProgramAttrName()));
+  std::optional<EntrySignature> PCSig = dxil::getEntrySignature(*PatchConstant);
+  ASSERT_TRUE(PCSig.has_value());
+  ASSERT_EQ(PCSig->Elements.size(), 1u);
+  EXPECT_EQ(PCSig->Elements[0].Direction, SignatureDirection::PatchOutput);
+  EXPECT_EQ(PCSig->Elements[0].SystemValue,
+            SignatureSystemValue::TessFactorEdge);
+}
+
+/// Ray query ops only touch their own private query object; the patch-
+/// constant clone must keep them (erasing `OpRayQueryProceedKHR` would
+/// leave a poison loop condition behind).
+TEST(CanonicalizeStageTest, NoBarrierPatchConstantCloneKeepsRayQueryOps) {
+  LLVMContext Ctx;
+  std::unique_ptr<Module> M = parseIR(Ctx, R"(
+    @pos = external addrspace(8) global <4 x float>, !spirv.Decorations !2
+    @gl_TessLevelOuter = external addrspace(8) global [4 x float], !spirv.Decorations !0
+    define void @main() #0 {
+    entry:
+      %q = alloca i32
+      store <4 x float> zeroinitializer, ptr addrspace(8) @pos
+      br label %loop
+    loop:
+      %more = call i1 @feme.spv.ray.op.4477.0(ptr %q)
+      br i1 %more, label %loop, label %done
+    done:
+      store float 1.000000e+00, ptr addrspace(8) @gl_TessLevelOuter
+      ret void
+    }
+    declare i1 @feme.spv.ray.op.4477.0(ptr)
+    attributes #0 = { "feme.shader.stage"="hull" }
+    !0 = !{!1}
+    !1 = !{i32 11, i32 11}
+    !2 = !{!3}
+    !3 = !{i32 30, i32 0}
+  )");
+  ASSERT_TRUE(M);
+  EXPECT_TRUE(run(*M));
+  EXPECT_FALSE(verifyModule(*M, &errs()));
+  Function *PatchConstant = M->getFunction("main.patchconstant");
+  ASSERT_TRUE(PatchConstant);
+  EXPECT_TRUE(any_of(instructions(PatchConstant), [](Instruction &I) {
+    auto *CI = dyn_cast<CallInst>(&I);
+    return CI && CI->getCalledFunction() &&
+           CI->getCalledFunction()->getName() == "feme.spv.ray.op.4477.0";
+  }));
+}
+
 /// (Roadmap L243) A patch-frequency-only-looking entry (only a
 /// `TessLevelOuter` write, the same shape
 /// `NoBarrierPatchConstantOnlyEntryIsSplitWhole` above exercises) that also

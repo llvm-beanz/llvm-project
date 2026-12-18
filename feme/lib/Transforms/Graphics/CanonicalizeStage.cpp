@@ -2684,6 +2684,21 @@ getDynamicVertexIndexedAccess(Value *Ptr, const DataLayout &DL,
   auto *GEP = dyn_cast<GetElementPtrInst>(Ptr);
   if (!GEP)
     return std::nullopt;
+  // A constant byte offset GEP layered over a collapsed dynamic-vertex GEP
+  // (e.g. `gl_in[i].gl_Position.y` once InstCombine splits it into a
+  // per-vertex `[16 x i8]` GEP plus an `i8` GEP of 4).
+  if (isa<GetElementPtrInst>(GEP->getPointerOperand())) {
+    APInt Offset(DL.getIndexTypeSizeInBits(GEP->getType()), 0);
+    if (!GEP->accumulateConstantOffset(DL, Offset) || Offset.isNegative())
+      return std::nullopt;
+    std::optional<DynamicVertexIndexedAccess> Inner =
+        getDynamicVertexIndexedAccess(GEP->getPointerOperand(), DL, Stage);
+    if (!Inner || Inner->RowIndex || Inner->Component ||
+        !Inner->RowTerms.empty())
+      return std::nullopt;
+    Inner->ByteOffset += Offset.getZExtValue();
+    return Inner;
+  }
   auto *GV = dyn_cast<GlobalVariable>(GEP->getPointerOperand());
   unsigned AddrSpace = 0;
   if (!isDynamicIndexedArrayGlobal(GV, AddrSpace, Stage))
@@ -3880,6 +3895,15 @@ bool hasInitializedPatchOutputGlobal(Module &M) {
   return false;
 }
 
+/// A SPIR-V ray query op (imported as a `feme.spv.ray.op.*` call) only
+/// reads and writes its own invocation-private query object, so it is not
+/// an externally visible side effect. Erasing one would also leave its
+/// result (e.g. `OpRayQueryProceedKHR`'s loop condition) as poison.
+bool isRayQueryStateCall(const CallInst &CI) {
+  const Function *Callee = CI.getCalledFunction();
+  return Callee && Callee->getName().starts_with("feme.spv.ray.op.");
+}
+
 TessControlOutputFrequencies classifyTessControlOutputs(Function &F) {
   TessControlOutputFrequencies Result;
   const DataLayout &DL = F.getParent()->getDataLayout();
@@ -4045,7 +4069,8 @@ bool hasNonStageIOSideEffect(Function &F) {
       return true;
     }
     if (auto *CI = dyn_cast<CallInst>(&I)) {
-      if (isStageOpCall(*CI) || CI->onlyReadsMemory())
+      if (isStageOpCall(*CI) || CI->onlyReadsMemory() ||
+          isRayQueryStateCall(*CI))
         continue;
       return true;
     }
@@ -4090,7 +4115,8 @@ void pruneNonStageIOSideEffects(Function &Fn) {
       continue;
     }
     if (auto *CI = dyn_cast<CallInst>(&I)) {
-      if (isStageOpCall(*CI) || CI->onlyReadsMemory())
+      if (isStageOpCall(*CI) || CI->onlyReadsMemory() ||
+          isRayQueryStateCall(*CI))
         continue;
       ToErase.push_back(CI);
     }
@@ -4102,6 +4128,10 @@ void pruneNonStageIOSideEffects(Function &Fn) {
   }
   pruneDeadStageInputLoads(Fn);
 }
+
+bool buildTessellationPatchProgram(Function &F,
+                                   SmallVectorImpl<CallInst *> &Barriers,
+                                   Function *&PatchConstantPhase);
 
 /// (Roadmap H4f/H9c) `splitTessellationControlEntry`'s own barrier-based
 /// split has nothing to split when \p F has no group-sync barrier at all,
@@ -4149,6 +4179,25 @@ bool splitBarrierlessTessellationControlEntry(Function &F,
   TessControlOutputFrequencies Freq = classifyTessControlOutputs(F);
   if (!Freq.SawPatchOutput)
     return true;
+
+  // A patch-frequency store whose address is computed at run time (e.g.
+  // `gl_TessLevelOuter[gl_InvocationID] = 1`) needs every control point's
+  // write, not just the one a single patch-constant invocation would
+  // replay. Serialize the patch's invocations when the body allows it.
+  const DataLayout &DL = F.getParent()->getDataLayout();
+  bool HasDynamicPatchStore = any_of(instructions(F), [&](Instruction &I) {
+    auto *SI = dyn_cast<StoreInst>(&I);
+    if (!SI || isa<Constant>(SI->getPointerOperand()))
+      return false;
+    std::optional<bool> IsPatch =
+        classifyTessControlOutputStoreFrequency(*SI, DL);
+    return IsPatch && *IsPatch;
+  });
+  if (HasDynamicPatchStore) {
+    SmallVector<CallInst *, 1> NoBarriers;
+    if (buildTessellationPatchProgram(F, NoBarriers, PatchConstantPhase))
+      return true;
+  }
 
   // (Roadmap L243) Checked on `F` before any cloning/pruning below --
   // `hasNonStageIOSideEffect` only needs to see `F`'s own original body,
@@ -4383,7 +4432,7 @@ bool buildTessellationPatchProgram(Function &F,
   llvm::sort(Barriers, [&](CallInst *A, CallInst *B) {
     return A != B && DT.dominates(A, B);
   });
-  for (unsigned I = 1; I != Barriers.size(); ++I)
+  for (unsigned I = 1; I < Barriers.size(); ++I)
     if (!DT.dominates(Barriers[I - 1], Barriers[I]))
       return false;
 
