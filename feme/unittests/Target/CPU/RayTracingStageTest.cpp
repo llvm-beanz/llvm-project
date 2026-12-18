@@ -832,4 +832,37 @@ TEST_F(RayPipelineTest, StackBudgetRefusesNestedCalls) {
   EXPECT_EQ(launch(0)[0], 0u) << "the primary trace was refused";
 }
 
+TEST_F(RayPipelineTest, PerEntryResourcesOverrideTraceResources) {
+  // Both intersection groups write through their own bindings.
+  std::vector<uint32_t> Other(Output.size(), 0);
+  FemeDescriptor OtherDescriptor = uavOver(Other);
+  DispatchResources Resources;
+  Resources.ResourceHeap = {&OtherDescriptor, 1};
+  PreparedDispatch OtherPrepared = PreparedDispatch::create(
+      Stages[8]->getResourceInfo(), Resources, {1, 1, 1});
+  FemeShaderResources OtherResources =
+      OtherPrepared.argsFor({0, 0, 0}, {}).Resources;
+  Pipeline.Groups[7].IntersectionResources = &OtherResources;
+  Pipeline.Groups[8].IntersectionResources = &OtherResources;
+  ASSERT_THAT_ERROR(dispatchRays(Pipeline, Trace), Succeeded());
+  EXPECT_EQ(Output[60], 0u);
+  EXPECT_EQ(Other[60], 4u);
+  EXPECT_EQ(Other[61], 0u);
+  // Everything else still used the trace's bindings.
+  EXPECT_EQ(launch(3)[0], 2u);
+  EXPECT_EQ(launch(0)[6], 227u);
+}
+
+TEST_F(RayPipelineTest, PipelineRayFlagsApplyToEveryTrace) {
+  Pipeline.RayFlags = RayFlagSkipProceduralPrimitives;
+  ASSERT_THAT_ERROR(dispatchRays(Pipeline, Trace), Succeeded());
+  // The procedural instances are skipped; their intersection stage never
+  // runs. Triangles still hit.
+  EXPECT_EQ(launch(3)[0], 100u);
+  EXPECT_EQ(launch(4)[0], 100u);
+  EXPECT_EQ(Output[60], 0u);
+  EXPECT_EQ(launch(0)[0], 1u);
+  EXPECT_EQ(launch(0)[6], 227u);
+}
+
 } // namespace
