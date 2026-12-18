@@ -782,7 +782,7 @@ changing that historical inventory coverage.
 | `VK_EXT_zero_initialize_device_memory` | Not implemented | S |  |
 | `VK_KHR_16bit_storage` | Planned (in scope, not implemented) | N/A | core-promoted into Vulkan 1.1: part of the mandatory floor a 1.4 claim inherits (roadmap 1.9.10, K-series) |
 | `VK_KHR_8bit_storage` | Planned (in scope, not implemented) | N/A | core-promoted into Vulkan 1.2: part of the mandatory floor a 1.4 claim inherits (roadmap 1.9.10, K-series) |
-| `VK_KHR_acceleration_structure` | Planned (in scope, not implemented) | XL | roadmap J4 |
+| `VK_KHR_acceleration_structure` | Planned (in scope, not implemented) | S | roadmap J4: API implemented but gated -- advertised only with FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1 until ray query or ray tracing pipelines can consume it (FeMeVulkanDesign.md, "Acceleration structures") |
 | `VK_KHR_android_surface` | Not implemented | L |  |
 | `VK_KHR_bind_memory2` | Implemented (core, not advertised by name) | N/A | vkBindBufferMemory2/vkBindImageMemory2 implemented (Buffer.cpp, Image.cpp) |
 | `VK_KHR_buffer_device_address` | Planned (in scope, not implemented) | N/A | roadmap J1 |
@@ -793,7 +793,7 @@ changing that historical inventory coverage.
 | `VK_KHR_copy_memory_indirect` | Not implemented | M |  |
 | `VK_KHR_create_renderpass2` | Advertised | N/A | roadmap L412(d): render-pass-2 entry points, also available to sub-1.2 devices |
 | `VK_KHR_dedicated_allocation` | Planned (in scope, not implemented) | M | core-promoted into Vulkan 1.1: part of the mandatory floor a 1.4 claim inherits (roadmap 1.9.10, K-series) |
-| `VK_KHR_deferred_host_operations` | Planned (in scope, not implemented) | M | roadmap J3 |
+| `VK_KHR_deferred_host_operations` | Planned (in scope, not implemented) | S | roadmap J3: implemented but gated with VK_KHR_acceleration_structure behind FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1 |
 | `VK_KHR_depth_clamp_zero_one` | Not implemented | S |  |
 | `VK_KHR_depth_stencil_resolve` | Advertised | N/A | roadmap K6/L412(d): sample-zero resolve, also available to sub-1.2 devices |
 | `VK_KHR_descriptor_update_template` | Implemented (core, not advertised by name) | N/A | descriptor-set update templates implemented; the push-descriptor template type is explicitly rejected as the separate, unimplemented VK_KHR_push_descriptor (Descriptor.cpp's vkCreateDescriptorUpdateTemplate/vkUpdateDescriptorSetWithTemplate) |
@@ -863,7 +863,7 @@ changing that historical inventory coverage.
 | `VK_KHR_present_wait2` | Not implemented | M |  |
 | `VK_KHR_push_descriptor` | Advertised | N/A |  |
 | `VK_KHR_ray_query` | Planned (in scope, not implemented) | XL | roadmap J5 |
-| `VK_KHR_ray_tracing_maintenance1` | Planned (in scope, not implemented) | XL | roadmap J7 |
+| `VK_KHR_ray_tracing_maintenance1` | Planned (in scope, not implemented) | XL | roadmap J7: its acceleration-structure query types are implemented (gated); the extension needs vkCmdTraceRaysIndirect2KHR and stays unadvertised |
 | `VK_KHR_ray_tracing_pipeline` | Planned (in scope, not implemented) | XL | roadmap J6 |
 | `VK_KHR_ray_tracing_position_fetch` | Planned (in scope, not implemented) | XL | roadmap J8 |
 | `VK_KHR_relaxed_block_layout` | Implemented (core, not advertised by name) | N/A | SPIR-V block access uses each member's declared offset/stride rather than imposing or validating a std140 re-layout (SPIRVToLLVMPatterns.cpp's getUniformBlockElement) |

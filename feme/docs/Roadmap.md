@@ -328,10 +328,10 @@ ray-linked libraries are a different remaining contract.
 
 | Remaining item | Work |
 |---|---|
-| J1(b) | Address stability for future sparse rebinding and ray build-input/device-address contracts. |
+| J1(b) | Ray build-input/device-address contract done (gated): a per-device registry resolves addresses only inside live, bound, addressable buffers and validated acceleration structures (FeMeVulkanDesign.md "Device addresses"). Remaining: address stability for future sparse rebinding and the shader-binding-table consumer. |
 | J2 / K5 | Complete remaining aggregate/nonuniform descriptor indexing, input-attachment dynamic indexing and storage-image update-after-bind. Runtime arrays, partially-bound/variable-count descriptors and several other update-after-bind classes already work. |
-| J3 | Deferred host operations and ownership/error/lifetime behavior. |
-| J4 / R36 | Shared-engine half done (RT-D1: `FeMeRayTracing` provides the canonical blob, prebuild/build/refit/clone/compact/serialize and ray-query/trace traversal; see FeMeGraphicsDesign.md "Acceleration structures and ray execution"). Remaining: the Vulkan acceleration-structure API objects, build/update/copy/query commands, device-address resolution and serialization headers that call that engine. |
+| J3 | Done, gated behind `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1` (FeMeVulkanDesign.md "Deferred host operations"). Remaining: lift the gate with J5/J6; ray pipeline creation will reuse it. |
+| J4 / R36 | Shared-engine half done (RT-D1: `FeMeRayTracing` provides the canonical blob, prebuild/build/refit/clone/compact/serialize and ray-query/trace traversal; see FeMeGraphicsDesign.md "Acceleration structures and ray execution"). Vulkan API half done, gated behind `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1`: objects, device/indirect/host build and update, copy/compact/serialize/deserialize with the specification's serialization header, all four property queries, compatibility, acceleration-structure descriptors, vertex-format feature bits and a fuzzer over build inputs (FeMeVulkanDesign.md "Acceleration structures"). Remaining: lift the gate once J5 or J6 consumes the structures, and the shader-visible CTS groups that need them. |
 | J5 | SPIR-V ray-query lowering and execution. |
 | J6 / R37 | All ray stage kinds, hit groups, pipelines, shader tables/dispatch and continuation semantics. |
 | J7 | Ray pipeline-library linkage and maintenance semantics. |

@@ -146,14 +146,14 @@ VK_EXT_zero_initialize_device_memory = S
 
 VK_KHR_16bit_storage = N/A
 VK_KHR_8bit_storage = N/A
-VK_KHR_acceleration_structure = XL
+VK_KHR_acceleration_structure = S
 VK_KHR_android_surface = L
 VK_KHR_buffer_device_address = N/A
 VK_KHR_calibrated_timestamps = S
 VK_KHR_cooperative_matrix = L
 VK_KHR_copy_memory_indirect = M
 VK_KHR_dedicated_allocation = M
-VK_KHR_deferred_host_operations = M
+VK_KHR_deferred_host_operations = S
 VK_KHR_depth_clamp_zero_one = S
 VK_KHR_device_address_commands = L
 VK_KHR_device_fault = M

@@ -3173,6 +3173,90 @@ owned here:
   records requires the same checked arithmetic the pipeline-cache blob parser
   uses, and a malformed table must fail the trace, not index out of the buffer.
 
+**Status (roadmap J1(b)/J3/J4 API half):** `VK_KHR_deferred_host_operations`
+and the whole `VK_KHR_acceleration_structure` command set are implemented
+but exposed only when the environment variable
+`FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1` is set (roadmap RT-D3). With it
+unset nothing changes: neither extension is advertised, their entry points
+are not returned by `vkGet*ProcAddr`, the acceleration-structure features
+are false, the acceleration-structure descriptor and query types are
+rejected and no format reports
+`VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR`. The gate
+stays until ray query (J5) or ray tracing pipelines (J6) can consume the
+structures; until then the extensions are recorded as planned, not
+supported, in VulkanExtensionInventory.md.
+
+### Device addresses
+
+A buffer device address is the host pointer of the buffer's bound data, so
+an application-supplied address could be dereferenced directly. API-side
+consumers never do: acceleration-structure build inputs, instance BLAS
+references, indirect build ranges and serialized data (and later the shader
+binding table) resolve every address through the per-device
+`DeviceAddressRegistry` (`DeviceAddress.h`). It records the bound range of
+every buffer created with `SHADER_DEVICE_ADDRESS` or
+`ACCELERATION_STRUCTURE_STORAGE` usage when it is bound, and drops it when
+the buffer is destroyed or its memory freed. A lookup succeeds only if one
+registered range covers the whole request (checked arithmetic, no wrap), so
+stale, forged and out-of-bounds addresses resolve to nothing. Aliased
+buffers are all registered; any one covering the range suffices. Lookups
+hold the registry's shared lock for as long as the caller uses the bytes,
+and bind/destroy/free take it exclusively, so memory cannot be released
+under a running build. `RegistryAddressResolver` is the shared engine's
+`AddressResolver` over it: an instance reference resolves only to the start
+of a live acceleration structure whose blob header validates.
+
+Every allocation is aligned to 256 bytes, so offset 0 of any allocation
+satisfies the largest alignment a resource reports (storage buffers,
+acceleration structures, serialization destinations).
+
+### Deferred host operations
+
+`VkDeferredOperationKHR` (`DeferredOperation.h`) holds at most one deferred
+host command. A host acceleration-structure command given an operation
+returns `VK_OPERATION_DEFERRED_KHR` and stores its work; the first
+`vkDeferredOperationJoinKHR` runs it to completion on the joining thread and
+returns `VK_SUCCESS`, and a concurrent joiner gets `VK_THREAD_DONE_KHR`
+(the work is not divisible, so `vkGetDeferredOperationMaxConcurrencyKHR` is
+1 while pending and 0 otherwise). `vkGetDeferredOperationResultKHR` reports
+`VK_NOT_READY` until the work finishes, then its result; destroying an
+operation waits for a running join. Ray pipeline creation will reuse it.
+
+### Acceleration structures
+
+A `VkAccelerationStructureKHR` (`AccelerationStructure.h`) is a window onto
+a 256-byte-aligned buffer range holding a canonical `FeMeRayTracing` blob;
+its device address is the address of that range. Builds (device, indirect
+and host; build and update modes; triangles in every vertex format the
+shared builder decodes, `NONE`/`UINT8`/`UINT16`/`UINT32` indices,
+transforms, AABBs, instances including `arrayOfPointers`), copies (clone,
+compact, serialize, deserialize) and property queries (compacted size,
+serialization size and ray_tracing_maintenance1's size and bottom-level
+pointer count) translate the Vulkan inputs with checked arithmetic and call
+the shared engine. Device commands are recorded as one snapshot each and
+run on the queue thread; host commands run the same code on the calling
+thread or a joining thread. An input a device command cannot reject (bad
+address, misalignment, undersized destination, corrupt source) never
+touches memory outside registered ranges and leaves the destination with a
+zeroed header that every later consumer rejects; host commands report it
+as `VK_ERROR_UNKNOWN`. Scratch memory is never touched (the engine builds
+in host memory); build sizes pass through the engine's prebuild scratch
+estimates, and `minAccelerationStructureScratchOffsetAlignment` is 128.
+
+Serialized data starts with the specification's header: the driver UUID
+(the pipeline-cache UUID), a compatibility UUID naming the blob format
+version, the serialized size, the deserialized size and the handle count,
+followed by the referenced bottom-level addresses and the engine payload.
+`vkGetDeviceAccelerationStructureCompatibilityKHR` compares both UUIDs.
+
+The acceleration-structure descriptor stores the structure's buffer range,
+so a shader-side consumer reads it as the structure's 64-bit device
+address; a null handle writes a null descriptor. Limits follow the engine:
+`maxGeometryCount` and `maxInstanceCount` are 2^24-1, `maxPrimitiveCount` is
+2^29-1, and the per-stage and per-set descriptor limits are 16.
+Capture/replay and update-after-bind for this descriptor type are not
+supported.
+
 ## Error Handling and Security
 
 Vulkan applications supply untrusted SPIR-V, object counts, offsets, indirect
