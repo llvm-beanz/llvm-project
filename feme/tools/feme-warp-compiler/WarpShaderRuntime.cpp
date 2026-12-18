@@ -21,6 +21,7 @@
 #include "feme/Image/BlockGeometry.h"
 #include "feme/Image/ViewMaterialization.h"
 #include "feme/RayTracing/Executor.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -30,6 +31,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <deque>
 #include <limits>
 #include <new>
 #include <optional>
@@ -3819,6 +3821,7 @@ struct feme::warp::RayPipelineState {
   struct Group {
     std::uint64_t Identifier;
     std::array<std::int32_t, 4> Shaders; // General, ClosestHit, AnyHit, Is.
+    bool LocalArguments;
   };
   std::vector<Group> Groups;
   feme::raytracing::RayPipelineLimits Limits;
@@ -3843,15 +3846,30 @@ public:
   explicit RayRecordResolver(const RayPipelineState &State) : State(State) {}
   std::optional<std::uint32_t>
   resolveShaderGroup(const std::uint8_t *Record) const override {
+    if (auto Found = RecordGroups.find(Record); Found != RecordGroups.end())
+      return Found->second;
     std::uint64_t Key;
     std::memcpy(&Key, Record, sizeof(Key));
     if (!Key)
       return std::nullopt;
     for (auto [Index, Group] : llvm::enumerate(State.Groups))
       if (Group.Identifier == Key)
+        // A group taking local root arguments has no bindings without its
+        // record's: name no group, which fails the dispatch.
+        return Group.LocalArguments ? UINT32_MAX
+                                    : static_cast<std::uint32_t>(Index);
+    return std::nullopt;
+  }
+  /// The group index of \p Key, if any.
+  std::optional<std::uint32_t> group(std::uint64_t Key) const {
+    for (auto [Index, Group] : llvm::enumerate(State.Groups))
+      if (Group.Identifier == Key)
         return static_cast<std::uint32_t>(Index);
     return std::nullopt;
   }
+
+  /// Records with their own bindings, each mapped to a copy of its group.
+  llvm::DenseMap<const std::uint8_t *, std::uint32_t> RecordGroups;
 
 private:
   const RayPipelineState &State;
@@ -3914,7 +3932,8 @@ std::int32_t FeMeWarpCreateRayPipeline(const FeMeWarpRayPipelineDesc *Desc,
                                    ShaderStage::Miss, ShaderStage::Callable}),
          AddExport(Group.ClosestHit, {ShaderStage::ClosestHit}),
          AddExport(Group.AnyHit, {ShaderStage::AnyHit}),
-         AddExport(Group.Intersection, {ShaderStage::Intersection})}};
+         AddExport(Group.Intersection, {ShaderStage::Intersection})},
+        Group.LocalArguments != 0};
     bool General = Linked.Shaders[0] >= 0;
     bool Hit = Linked.Shaders[1] >= 0 || Linked.Shaders[2] >= 0 ||
                Linked.Shaders[3] >= 0;
@@ -3974,20 +3993,28 @@ static std::int32_t dispatchRays(const RayPipelineState &State,
   };
   if (auto Result = ExecutionStatus())
     return Result;
-  auto Count = State.Exports.size();
-  std::vector<std::unique_ptr<CompilerDispatchWorkspace>> Storage(Count);
-  std::vector<std::vector<FeMeWarpRuntimeBindingExtent>> Extents(Count);
-  std::vector<FeMeWarpDispatchDesc> Descs(Count, *Desc);
-  std::vector<std::optional<feme::cpu::PreparedDispatch>> Prepared(Count);
-  std::vector<feme::cpu::FemeShaderResources> Resources(Count);
+  // Bindings prepared for one export from one binding set: the dispatch's
+  // global bindings, or a record's global and local bindings together.
+  struct ExportBindings {
+    CompilerDispatchWorkspace Storage;
+    std::vector<FeMeWarpRuntimeBindingExtent> Extents;
+    FeMeWarpDispatchDesc Desc;
+    std::optional<feme::cpu::PreparedDispatch> Prepared;
+    feme::cpu::FemeShaderResources Resources;
+  };
+  std::deque<ExportBindings> Prepared;
   std::atomic<std::int32_t> AccessFailure{0};
   feme::warp::BridgeResolver Resolver(Desc->RayResolver);
   feme::raytracing::RayQueryContext RayQueries(&Resolver);
-  for (std::size_t I = 0; I < Count; ++I) {
-    const auto Info = State.Exports[I]->Storage->Stage->getResourceInfo();
+  auto Prepare =
+      [&](std::size_t Export, const FeMeWarpDispatchDesc &Source,
+          const feme::cpu::FemeShaderResources *&Out) -> std::int32_t {
+    const auto Info = State.Exports[Export]->Storage->Stage->getResourceInfo();
+    auto &Bindings = Prepared.emplace_back();
+    Bindings.Desc = Source;
     // Each export receives the runtime extents of its own unbounded ranges.
     for (const auto &Extent :
-         llvm::ArrayRef(Desc->RuntimeExtents, Desc->RuntimeExtentCount))
+         llvm::ArrayRef(Source.RuntimeExtents, Source.RuntimeExtentCount))
       if (llvm::any_of(Info.BoundRanges, [&](const auto &Range) {
             auto Namespace =
                 Range.Class == feme::cpu::BoundResourceClass::Sampler
@@ -3999,31 +4026,42 @@ static std::int32_t dispatchRays(const RayPipelineState &State,
                        std::tuple{Extent.Class, Extent.Namespace, Extent.Space,
                                   Extent.Register};
           }))
-        Extents[I].push_back(Extent);
-    Descs[I].RuntimeExtents = Extents[I].data();
-    Descs[I].RuntimeExtentCount = static_cast<std::uint32_t>(Extents[I].size());
-    Storage[I] = std::make_unique<CompilerDispatchWorkspace>();
+        Bindings.Extents.push_back(Extent);
+    Bindings.Desc.RuntimeExtents = Bindings.Extents.data();
+    Bindings.Desc.RuntimeExtentCount =
+        static_cast<std::uint32_t>(Bindings.Extents.size());
     feme::cpu::DispatchResources Bound;
-    if (auto Result = prepareStageBindings(Info, &Descs[I], nullptr,
-                                           *Storage[I], AccessFailure, Bound))
+    if (auto Result =
+            prepareStageBindings(Info, &Bindings.Desc, nullptr,
+                                 Bindings.Storage, AccessFailure, Bound))
       return Result;
     Bound.RayContext = RayQueries.get();
     auto Dispatch =
         feme::cpu::PreparedDispatch::createChecked(Info, Bound, {1, 1, 1});
     if (!Dispatch)
       return report(Dispatch.takeError());
-    Prepared[I].emplace(std::move(*Dispatch));
-    auto Args = Prepared[I]->argsFor({0, 0, 0}, {});
-    Resources[I] = Args.Resources;
-    Resources[I].BoundRanges = Args.BoundRanges;
-    Resources[I].BoundRangeCount = Args.BoundRangeCount;
-  }
-  if (!Rays->Width || !Rays->Height || !Rays->Depth)
+    Bindings.Prepared.emplace(std::move(*Dispatch));
+    auto Args = Bindings.Prepared->argsFor({0, 0, 0}, {});
+    Bindings.Resources = Args.Resources;
+    Bindings.Resources.BoundRanges = Args.BoundRanges;
+    Bindings.Resources.BoundRangeCount = Args.BoundRangeCount;
+    Out = &Bindings.Resources;
     return 0;
+  };
+  // Exports of groups without local root arguments bind the global set.
+  std::vector<const feme::cpu::FemeShaderResources *> Global(
+      State.Exports.size());
+  for (const auto &Group : State.Groups)
+    for (auto Index : Group.Shaders)
+      if (Index >= 0 && !Group.LocalArguments && !Global[Index])
+        if (auto Result = Prepare(Index, *Desc, Global[Index]))
+          return Result;
+  RayRecordResolver Records(State);
   feme::raytracing::RayPipeline Pipeline;
   Pipeline.Limits = State.Limits;
   Pipeline.RayFlags = State.RayFlags;
-  for (const auto &Group : State.Groups) {
+  auto Link = [&](const RayPipelineState::Group &Group,
+                  const FeMeWarpDispatchDesc *Local) -> std::int32_t {
     feme::raytracing::RayShaderGroup Linked;
     std::array<feme::raytracing::RayStageEntryFn *, 4> Entries{
         &Linked.General, &Linked.ClosestHit, &Linked.AnyHit,
@@ -4035,11 +4073,34 @@ static std::int32_t dispatchRays(const RayPipelineState &State,
       if (auto Index = Group.Shaders[Slot]; Index >= 0) {
         *Entries[Slot] = reinterpret_cast<feme::raytracing::RayStageEntryFn>(
             State.Exports[Index]->Storage->Stage->EntryFn);
-        *Bound[Slot] = &Resources[Index];
+        if (!Local)
+          *Bound[Slot] = Global[Index];
+        else if (auto Result = Prepare(Index, *Local, *Bound[Slot]))
+          return Result;
       }
     Pipeline.Groups.push_back(Linked);
+    return 0;
+  };
+  for (const auto &Group : State.Groups)
+    if (auto Result = Link(Group, nullptr))
+      return Result;
+  for (const auto &Record :
+       llvm::ArrayRef(Rays->RecordBindings, Rays->RecordBindingCount)) {
+    std::uint64_t Key;
+    std::memcpy(&Key, Record.Record, sizeof(Key));
+    auto Group = Records.group(Key);
+    if (!Group || !Record.Dispatch ||
+        Records.RecordGroups.count(Record.Record)) {
+      llvm::errs() << "FeMe WARP dispatch rays: invalid record bindings\n";
+      return InvalidArgument;
+    }
+    Records.RecordGroups[Record.Record] =
+        static_cast<std::uint32_t>(Pipeline.Groups.size());
+    if (auto Result = Link(State.Groups[*Group], Record.Dispatch))
+      return Result;
   }
-  RayRecordResolver Records(State);
+  if (!Rays->Width || !Rays->Height || !Rays->Depth)
+    return 0;
   feme::raytracing::PreparedTrace Trace;
   auto Region = [](const FeMeWarpRayTable &Table) {
     return feme::raytracing::ShaderTableRegion{Table.Base, Table.Stride,
@@ -4052,7 +4113,8 @@ static std::int32_t dispatchRays(const RayPipelineState &State,
   Trace.RecordDataOffset = FeMeWarpRayIdentifierSize;
   Trace.Records = &Records;
   Trace.Resolver = &Resolver;
-  Trace.Resources = Resources.front();
+  if (!Prepared.empty())
+    Trace.Resources = Prepared.front().Resources;
   Trace.LaunchSize = {Rays->Width, Rays->Height, Rays->Depth};
   if (auto Error = feme::raytracing::dispatchRays(Pipeline, Trace))
     return report(std::move(Error));

@@ -37,6 +37,7 @@
 #include <string>
 #include <tuple>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -593,6 +594,10 @@ struct RootSignature {
   std::array<BufferRootParameter, MaxRootParameters> Parameters{};
   UINT RangeCount = 0;
   FeMeWarpBindingStorage<BufferTableRange> Ranges{};
+  // Where each parameter's argument sits in a shader record's local root
+  // arguments: constants 4-byte and descriptors and tables 8-byte aligned.
+  std::array<UINT, MaxRootParameters> RecordOffsets{};
+  UINT RecordSize = 0;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   UINT64 Identity = 0;
   UINT StaticSamplerCount = 0;
@@ -1303,6 +1308,12 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
       State->Parameters[I].ConstantOffset = ConstantOffset;
       ConstantOffset += Parameter.Constants.Num32BitValues;
     }
+    bool Constants =
+        Parameter.ParameterType == D3D12DDI_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    UINT Offset = Constants ? State->RecordSize : (State->RecordSize + 7) & ~7u;
+    State->RecordOffsets[I] = Offset;
+    State->RecordSize =
+        Offset + (Constants ? Parameter.Constants.Num32BitValues * 4 : 8);
   }
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   State->StaticSamplerCount = Args->pRootSignature_1_2->NumStaticSamplers;
@@ -3491,10 +3502,27 @@ UINT64 rayIdentifierKey(const RayIdentifier &Identifier) {
   return Key;
 }
 
+// A snapshot of the local root signature associated with a shader export:
+// its parameters and where each argument sits after a record's identifier.
+struct RayLocalRoot {
+  UINT Count = 0;
+  std::array<BufferRootParameter, MaxRootParameters> Parameters{};
+  std::array<UINT, MaxRootParameters> RecordOffsets{};
+  UINT RecordSize = 0;
+  std::vector<BufferTableRange> Ranges;
+  std::vector<StaticSamplerState> StaticSamplers;
+};
+
+// Ray generation, miss, callable and hit group identifier keys whose
+// records carry local root arguments.
+using RayLocalRoots =
+    std::vector<std::pair<UINT64, std::shared_ptr<const RayLocalRoot>>>;
+
 struct StateObjectShader {
   std::wstring Name;
   std::shared_ptr<RayExportCode> Code;
   RayIdentifier Identifier{};
+  std::shared_ptr<const RayLocalRoot> LocalRoot;
 };
 
 struct StateObjectHitGroup {
@@ -3506,6 +3534,7 @@ struct StateObjectHitGroup {
   // keeps even when it does not import the shaders themselves.
   std::array<std::shared_ptr<RayExportCode>, 3> Code;
   RayIdentifier Identifier{};
+  std::shared_ptr<const RayLocalRoot> LocalRoot;
 };
 
 struct StateObject {
@@ -3520,6 +3549,7 @@ struct StateObject {
   UINT MaxRecursionDepth = 0, PipelineFlags = 0;
   // The linked runtime ray pipeline of a RAYTRACING_PIPELINE.
   void *Pipeline = nullptr;
+  std::shared_ptr<const RayLocalRoots> LocalRoots;
   std::atomic<UINT> StackSize{0};
   feme::probe::WarpMemoryReservation Charge{};
 
@@ -3655,10 +3685,15 @@ HRESULT resolveHitGroups(StateObject &Object, bool Complete) {
 // and its hit groups into a runtime ray pipeline.
 HRESULT linkRayPipeline(StateObject &Object) {
   std::vector<FeMeWarpRayGroupDesc> Groups;
-  auto Add = [&](const FeMeWarpRayGroupDesc &Group) {
+  auto Roots = std::make_shared<RayLocalRoots>();
+  auto Add = [&](FeMeWarpRayGroupDesc Group,
+                 const std::shared_ptr<const RayLocalRoot> &Root) {
     for (const auto &Existing : Groups)
       if (Existing.Identifier == Group.Identifier)
         return;
+    Group.LocalArguments = Root != nullptr;
+    if (Root)
+      Roots->emplace_back(Group.Identifier, Root);
     Groups.push_back(Group);
   };
   for (const auto &Shader : Object.Shaders) {
@@ -3669,7 +3704,7 @@ HRESULT linkRayPipeline(StateObject &Object) {
     FeMeWarpRayGroupDesc Group;
     Group.Identifier = rayIdentifierKey(Shader.Identifier);
     Group.General = Shader.Code->Compiled;
-    Add(Group);
+    Add(Group, Shader.LocalRoot);
   }
   for (const auto &HitGroup : Object.HitGroups) {
     FeMeWarpRayGroupDesc Group;
@@ -3685,8 +3720,10 @@ HRESULT linkRayPipeline(StateObject &Object) {
     // A hit group with no shaders still names a valid (empty) record.
     if (!Group.ClosestHit && !Group.AnyHit && !Group.Intersection)
       continue;
-    Add(Group);
+    Add(Group, HitGroup.LocalRoot);
   }
+  if (!Roots->empty())
+    Object.LocalRoots = std::move(Roots);
   if (Groups.empty())
     return S_OK;
   FeMeWarpRayPipelineDesc Desc;
@@ -3704,6 +3741,25 @@ HRESULT linkRayPipeline(StateObject &Object) {
   return HRESULT(FeMeWarpCreateRayPipeline(&Desc, &Object.Pipeline));
 }
 
+// The caller holds RootSignatureLock. Root signatures without parameters or
+// static samplers take no local arguments and snapshot as null.
+std::shared_ptr<const RayLocalRoot>
+snapshotLocalRoot(const RootSignature &Root) {
+  if (!Root.Count && !Root.StaticSamplerCount)
+    return nullptr;
+  auto Local = std::make_shared<RayLocalRoot>();
+  Local->Count = Root.Count;
+  Local->Parameters = Root.Parameters;
+  Local->RecordOffsets = Root.RecordOffsets;
+  Local->RecordSize = Root.RecordSize;
+  Local->Ranges.assign(Root.Ranges.data(),
+                       Root.Ranges.data() + Root.RangeCount);
+  Local->StaticSamplers.assign(Root.StaticSamplers.data(),
+                               Root.StaticSamplers.data() +
+                                   Root.StaticSamplerCount);
+  return Local;
+}
+
 HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
                          const D3D12DDI_STATE_SUBOBJECT_0054 *Subobjects,
                          const StateObject *Parent, StateObject &Out) {
@@ -3713,6 +3769,8 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
   if (NumSubobjects && !Subobjects)
     return E_INVALIDARG;
   Out.Type = Type;
+  std::vector<std::pair<std::wstring, std::shared_ptr<const RayLocalRoot>>>
+      LocalRoots;
   if (Parent) {
     Out.Shaders = Parent->Shaders;
     Out.HitGroups = Parent->HitGroups;
@@ -3770,17 +3828,19 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
     case D3D12DDI_STATE_SUBOBJECT_TYPE_NODE_MASK:
       break;
     case D3D12DDI_STATE_SUBOBJECT_TYPE_SHADER_EXPORT_SUMMARY: {
-      // Local root arguments are not implemented (W5 row C5): refuse an
-      // export associated with a local root signature that has parameters
-      // rather than run it with unbound arguments. Empty local root
-      // signatures are accepted.
+      // The runtime resolves associations (explicit, default and from
+      // collections) into one summary entry per export.
       const auto *Summary =
           static_cast<const D3D12DDI_FUNCTION_SUMMARY_0054 *>(Subobject.pDesc);
       if (!Summary || !Out.Owner)
         break;
+      if (Summary->NumExportedFunctions && !Summary->pSummaries)
+        return E_INVALIDARG;
       RegistryReadAccess Access(Out.Owner->RootSignatureLock);
       for (UINT J = 0; J < Summary->NumExportedFunctions; ++J) {
         const auto &Node = Summary->pSummaries[J];
+        if (Node.NumAssociatedSubobjects && !Node.ppAssociatedSubobjects)
+          return E_INVALIDARG;
         for (UINT K = 0; K < Node.NumAssociatedSubobjects; ++K) {
           const auto *Associated = Node.ppAssociatedSubobjects[K];
           if (!Associated || !Associated->pDesc ||
@@ -3792,16 +3852,10 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
                        static_cast<const D3D12DDI_LOCAL_ROOT_SIGNATURE_0054 *>(
                            Associated->pDesc)
                            ->hLocalRootSignature);
-          if (Root && (Root->Count || Root->StaticSamplerCount)) {
-            std::fprintf(stderr,
-                         "FeMe WARP state object: export %ls uses local root "
-                         "arguments, which are not supported\n",
-                         Node.ExportNameUnmangled ? Node.ExportNameUnmangled
-                                                  : L"");
-            // The runtime removes the device for any other failure, so the
-            // refusal reports E_OUTOFMEMORY like unsupported shaders.
-            return E_OUTOFMEMORY;
-          }
+          if (!Root)
+            return E_INVALIDARG;
+          LocalRoots.emplace_back(unmangledExportName(Node.ExportNameUnmangled),
+                                  snapshotLocalRoot(*Root));
         }
       }
       break;
@@ -3875,6 +3929,29 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
   bool Pipeline = Type == D3D12DDI_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE;
   if (HRESULT Result = resolveHitGroups(Out, Pipeline); FAILED(Result))
     return Result;
+  // Exports keep the local root signature associated with them; a hit group
+  // takes its own association or else its shaders'.
+  auto Associated = [&](const std::wstring &Name)
+      -> const std::shared_ptr<const RayLocalRoot> * {
+    for (const auto &[Export, Root] : LocalRoots)
+      if (Export == Name)
+        return &Root;
+    return nullptr;
+  };
+  for (auto &Shader : Out.Shaders)
+    if (const auto *Root = Associated(Shader.Name))
+      Shader.LocalRoot = *Root;
+  for (auto &Group : Out.HitGroups) {
+    if (const auto *Root = Associated(Group.Name); Root && *Root) {
+      Group.LocalRoot = *Root;
+      continue;
+    }
+    for (const auto &Import : Group.Imports)
+      if (const auto *Shader =
+              Import.empty() ? nullptr : findRayShader(Out, Import);
+          Shader && Shader->LocalRoot && !Group.LocalRoot)
+        Group.LocalRoot = Shader->LocalRoot;
+  }
   return Pipeline ? linkRayPipeline(Out) : S_OK;
 }
 
@@ -3946,6 +4023,7 @@ HRESULT createStateObjectFrom(D3D12DDI_HDEVICE Device,
     Object->MaxRecursionDepth = Pending->MaxRecursionDepth;
     Object->PipelineFlags = Pending->PipelineFlags;
     Object->Pipeline = std::exchange(Pending->Pipeline, nullptr);
+    Object->LocalRoots = std::move(Pending->LocalRoots);
     Object->Charge.swap(Charge);
     Object->Next = StateObjects;
     StateObjects = Object;
@@ -4246,6 +4324,9 @@ struct RecordedBinding {
   UINT SamplerMode = UINT_MAX;
   UINT ComponentType = 0;
   bool RuntimeExtent = false;
+  // Root constants read from elsewhere than the command's RootConstants:
+  // a shader record's local arguments.
+  const UINT *ConstantData = nullptr;
 };
 
 struct BufferAccessSpan {
@@ -4727,6 +4808,8 @@ struct RecordedCommand : RecordedCommandData {
   std::unique_ptr<GraphicsCommand> Graphics;
   std::unique_ptr<feme::probe::WarpTileMappingOp> Mapping;
   std::unique_ptr<AccelerationStructureCommand> RayTracing;
+  // DispatchRays: the local root signatures of the pipeline's records.
+  std::shared_ptr<const RayLocalRoots> LocalRoots;
   // Draws snapshot root bindings per graphics stage.
   // Vertex, pixel, geometry, then for patch-list draws the hull
   // control-point phase, hull patch-constant function and domain stage.
@@ -5059,6 +5142,7 @@ struct CommandList {
   bool GraphicsMesh = false;
   // Pipeline is a ray tracing pipeline set by SetPipelineState1.
   bool RayPipeline = false;
+  std::shared_ptr<const RayLocalRoots> LocalRoots;
   GraphicsBindings Graphics{};
   UINT ActiveQueries = 0;
   RootBindingState ComputeRoot{}, GraphicsRoot{};
@@ -5084,6 +5168,7 @@ struct CommandList {
     GraphicsStreamOutput = false;
     GraphicsMesh = false;
     RayPipeline = false;
+    LocalRoots.reset();
     Graphics = {};
     ThreadsPerGroup = 0;
     ActiveQueries = 0;
@@ -6214,14 +6299,18 @@ HRESULT validateRootAddress(const RecordedCommand &Command, UINT Namespace,
                    Command.Pipeline, Namespace, Space, Register, Address);
 }
 
-// Snapshot the root arguments visible to the command's shader stage.
-HRESULT prepareBindings(const CommandList &List, const RootBindingState &Root,
-                        RecordedCommand *Command,
-                        const IndirectDispatchLayout *Indirect) {
+// Snapshot the root arguments visible to the command's shader stage. Without
+// HeapEntries, SM 6.6 heap-direct indexing entries are left to the caller.
+HRESULT prepareBindings(feme::probe::WarpDeviceState *Owner,
+                        D3D12DDI_HDESCRIPTORHEAP DescriptorHeap,
+                        D3D12DDI_HDESCRIPTORHEAP SamplerHeap,
+                        const RootBindingState &Root, RecordedCommand *Command,
+                        const IndirectDispatchLayout *Indirect,
+                        bool HeapEntries = true) {
   HRESULT Result = S_OK;
   Command->RootConstants = Root.RootConstants;
-  Command->DescriptorHeap = List.DescriptorHeap;
-  Command->SamplerHeap = List.SamplerHeap;
+  Command->DescriptorHeap = DescriptorHeap;
+  Command->SamplerHeap = SamplerHeap;
   for (UINT I = 0; I < Root.RootCount; ++I) {
     const auto &Parameter = Root.RootParameters[I];
     if (!visibleTo(*Command, Parameter.Visibility))
@@ -6231,8 +6320,8 @@ HRESULT prepareBindings(const CommandList &List, const RootBindingState &Root,
         continue;
       DescriptorAccess Access;
       auto *Heap = *findDescriptorHeap(
-          Parameter.Namespace == 4 ? List.SamplerHeap : List.DescriptorHeap);
-      if (!Heap || Heap->Owner != List.Owner)
+          Parameter.Namespace == 4 ? SamplerHeap : DescriptorHeap);
+      if (!Heap || Heap->Owner != Owner)
         return E_INVALIDARG;
       for (UINT J = 0; J < Parameter.RangeCount; ++J) {
         const auto &Range = Root.RootRanges[Parameter.RangeBase + J];
@@ -6364,8 +6453,7 @@ HRESULT prepareBindings(const CommandList &List, const RootBindingState &Root,
       if (FAILED(Result))
         return Result;
       Result = feme::probe::getWarpBufferAddress(
-          List.Owner, Root.RootAddresses[I], Data, Size,
-          Parameter.Namespace == 2);
+          Owner, Root.RootAddresses[I], Data, Size, Parameter.Namespace == 2);
       if (FAILED(Result))
         return Result;
       Binding.Address = Root.RootAddresses[I];
@@ -6438,6 +6526,8 @@ HRESULT prepareBindings(const CommandList &List, const RootBindingState &Root,
                                       }) -
                           First);
   }
+  if (!HeapEntries)
+    return S_OK;
   // SM 6.6 heap-direct indexing sees the whole bound heap: one entry per slot
   // in FeMeWarpDescriptorHeapSpace for each heap class the shader indexes,
   // resolved from the live slot at execution.
@@ -6458,9 +6548,8 @@ HRESULT prepareBindings(const CommandList &List, const RootBindingState &Root,
   for (UINT Class = 0; Class != 3; ++Class) {
     if (!HeapClasses[Class])
       continue;
-    auto *Heap = *findDescriptorHeap(Class == 2 ? List.SamplerHeap
-                                                : List.DescriptorHeap);
-    if (!Heap || Heap->Owner != List.Owner)
+    auto *Heap = *findDescriptorHeap(Class == 2 ? SamplerHeap : DescriptorHeap);
+    if (!Heap || Heap->Owner != Owner)
       return E_INVALIDARG;
     auto Base = reinterpret_cast<UINT64>(Heap->Slots.get());
     if (Heap->Desc.NumDescriptors && !descriptorTableSlot(Heap, Base, 0))
@@ -6484,6 +6573,13 @@ HRESULT prepareBindings(const CommandList &List, const RootBindingState &Root,
     }
   }
   return S_OK;
+}
+
+HRESULT prepareBindings(const CommandList &List, const RootBindingState &Root,
+                        RecordedCommand *Command,
+                        const IndirectDispatchLayout *Indirect) {
+  return prepareBindings(List.Owner, List.DescriptorHeap, List.SamplerHeap,
+                         Root, Command, Indirect);
 }
 
 HRESULT prepareDispatch(CommandList *State,
@@ -6562,6 +6658,7 @@ void APIENTRY setPipelineState1(D3D12DDI_HCOMMANDLIST List,
       Object->Pipeline
           ? FeMeWarpRetainComputePipeline(Object->Pipeline, &Retained)
           : S_OK;
+  auto LocalRoots = Object->LocalRoots;
   Access.unlock();
   if (FAILED(Result)) {
     reportObjectError(List, Result);
@@ -6572,6 +6669,7 @@ void APIENTRY setPipelineState1(D3D12DDI_HCOMMANDLIST List,
   State->Pipeline = Retained;
   State->ThreadsPerGroup = 0;
   State->RayPipeline = true;
+  State->LocalRoots = std::move(LocalRoots);
   if (State->GraphicsPipeline)
     FeMeWarpDestroyGraphicsPipeline(State->GraphicsPipeline);
   State->GraphicsPipeline = nullptr;
@@ -6591,6 +6689,7 @@ void APIENTRY dispatchRays(D3D12DDI_HCOMMANDLIST List,
   }
   Command->Type = RecordedCommand::Kind::DispatchRays;
   Command->Rays = *Args;
+  Command->LocalRoots = State->LocalRoots;
   State->append(Command.release());
 }
 
@@ -8854,7 +8953,10 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
     }
     if (Binding.ConstantCount) {
       Span.InlineConstants = true;
-      Buffer.Data = Prepared.RootConstants.data() + Binding.ConstantOffset;
+      Buffer.Data =
+          Binding.ConstantData
+              ? const_cast<UINT *>(Binding.ConstantData)
+              : Prepared.RootConstants.data() + Binding.ConstantOffset;
       Buffer.SizeInBytes = UINT64(Binding.ConstantCount) * sizeof(UINT);
       continue;
     }
@@ -9802,6 +9904,159 @@ HRESULT rayTables(feme::probe::WarpBufferAccess &Access,
   Out.Height = Args.Height;
   Out.Depth = Args.Depth;
   return Result;
+}
+
+// Bindings for the records of a DispatchRays whose shaders take local root
+// arguments, read from the live shader tables: each record binds the
+// dispatch's global bindings plus its own arguments, interpreted through the
+// local root signature of the shaders it names.
+struct RayRecordBindings {
+  std::vector<std::unique_ptr<RecordedCommand>> Commands;
+  std::vector<FeMeWarpRayRecordBindings> Records;
+};
+
+HRESULT prepareRayRecord(CommandQueue *State, const RecordedCommand &Command,
+                         feme::probe::WarpBufferAccess &Access,
+                         const DispatchBindings &Global,
+                         const RayLocalRoot &Local, const std::uint8_t *Record,
+                         RayRecordBindings &Out) {
+  std::unique_ptr<RecordedCommand> Bound;
+  HRESULT Result = allocateRecordedCommand(Bound);
+  if (SUCCEEDED(Result))
+    Result = FeMeWarpRetainComputePipeline(Command.Pipeline, &Bound->Pipeline);
+  if (FAILED(Result))
+    return Result;
+  Bound->DescriptorHeap = Command.DescriptorHeap;
+  Bound->SamplerHeap = Command.SamplerHeap;
+  auto Root = std::make_unique<RootBindingState>();
+  Root->RootCount = Local.Count;
+  Root->RootParameters = Local.Parameters;
+  Root->StaticSamplerCount = static_cast<UINT>(Local.StaticSamplers.size());
+  Result = allocateBindingStorage(Root->RootRanges, Root->RangesCharge,
+                                  Local.Ranges.size());
+  if (SUCCEEDED(Result))
+    Result = allocateBindingStorage(Root->StaticSamplers, Root->SamplersCharge,
+                                    Local.StaticSamplers.size());
+  if (FAILED(Result))
+    return Result;
+  std::copy(Local.Ranges.begin(), Local.Ranges.end(), Root->RootRanges.data());
+  std::copy(Local.StaticSamplers.begin(), Local.StaticSamplers.end(),
+            Root->StaticSamplers.data());
+  const std::uint8_t *Arguments = Record + FeMeWarpRayIdentifierSize;
+  for (UINT I = 0; I < Local.Count; ++I) {
+    auto &Parameter = Root->RootParameters[I];
+    const std::uint8_t *Argument = Arguments + Local.RecordOffsets[I];
+    // Constants are read in place: their offset becomes the record dword.
+    if (Parameter.ConstantCount)
+      Parameter.ConstantOffset = Local.RecordOffsets[I] / sizeof(UINT);
+    else if (Parameter.RangeCount)
+      std::memcpy(&Root->RootTables[I], Argument, sizeof(UINT64));
+    else
+      std::memcpy(&Root->RootAddresses[I], Argument, sizeof(UINT64));
+  }
+  Result = prepareBindings(State->Owner, Command.DescriptorHeap,
+                           Command.SamplerHeap, *Root, Bound.get(), nullptr,
+                           /*HeapEntries=*/false);
+  if (FAILED(Result))
+    return Result;
+  for (UINT I = 0; I < Bound->BindingCount; ++I)
+    if (Bound->Bindings[I].ConstantCount)
+      Bound->Bindings[I].ConstantData =
+          reinterpret_cast<const UINT *>(Arguments) +
+          Bound->Bindings[I].ConstantOffset;
+  // Then the global bindings, constants as resolved for this dispatch.
+  for (UINT I = 0; I < Command.BindingCount; ++I) {
+    if (Bound->BindingCount == Bound->Bindings.size()) {
+      Result = growBindingStorage(Bound->Bindings, Bound->BindingsCharge,
+                                  Bound->BindingCount);
+      if (FAILED(Result))
+        return Result;
+    }
+    auto &Binding = Bound->Bindings[Bound->BindingCount++];
+    Binding = Command.Bindings[I];
+    if (Binding.ConstantCount && !Binding.ConstantData)
+      Binding.ConstantData =
+          Global.RootConstants.data() + Binding.ConstantOffset;
+  }
+  for (UINT I = 0; I < Command.RuntimeExtentCount; ++I) {
+    if (Bound->RuntimeExtentCount == Bound->RuntimeExtents.size()) {
+      Result = growBindingStorage(Bound->RuntimeExtents, Bound->ExtentsCharge,
+                                  Bound->RuntimeExtentCount);
+      if (FAILED(Result))
+        return Result;
+    }
+    Bound->RuntimeExtents[Bound->RuntimeExtentCount++] =
+        Command.RuntimeExtents[I];
+  }
+  if (Command.StaticSamplerCount) {
+    feme::probe::WarpMemoryReservation Charge;
+    FeMeWarpBindingStorage<FeMeWarpSamplerBinding> Samplers;
+    Result = allocateBindingStorage(Samplers, Charge,
+                                    std::size_t{Bound->StaticSamplerCount} +
+                                        Command.StaticSamplerCount);
+    if (FAILED(Result))
+      return Result;
+    std::copy_n(Bound->StaticSamplers.data(), Bound->StaticSamplerCount,
+                Samplers.data());
+    std::copy_n(Command.StaticSamplers.data(), Command.StaticSamplerCount,
+                Samplers.data() + Bound->StaticSamplerCount);
+    Bound->StaticSamplerCount += Command.StaticSamplerCount;
+    Bound->StaticSamplers = std::move(Samplers);
+    Bound->SamplersCharge.swap(Charge);
+  }
+  Result = allocateDispatchWorkspace(Bound.get());
+  if (FAILED(Result))
+    return Result;
+  if (!Bound->Workspace)
+    return E_INVALIDARG;
+  Result = resolveDispatchBindings(State, Bound.get(), Access,
+                                   Bound->Workspace->Prepared, nullptr);
+  if (FAILED(Result))
+    return Result;
+  Out.Records.push_back({Record, &Bound->Workspace->Prepared.Dispatch});
+  Out.Commands.push_back(std::move(Bound));
+  return S_OK;
+}
+
+HRESULT prepareRayRecords(CommandQueue *State, const RecordedCommand &Command,
+                          feme::probe::WarpBufferAccess &Access,
+                          const DispatchBindings &Global,
+                          FeMeWarpDispatchRaysDesc &Rays,
+                          RayRecordBindings &Out) {
+  if (!Command.LocalRoots)
+    return S_OK;
+  std::unordered_set<const std::uint8_t *> Seen;
+  for (const auto *Table :
+       {&Rays.RayGeneration, &Rays.Miss, &Rays.HitGroup, &Rays.Callable}) {
+    UINT64 Count = Table == &Rays.RayGeneration || !Table->Stride
+                       ? 1
+                       : (Table->Size + Table->Stride - 1) / Table->Stride;
+    for (UINT64 Index = 0; Index < Count; ++Index) {
+      UINT64 Offset = Table == &Rays.RayGeneration ? 0 : Index * Table->Stride;
+      if (!Table->Base || Table->Size < FeMeWarpRayIdentifierSize ||
+          Offset > Table->Size - FeMeWarpRayIdentifierSize)
+        break;
+      const std::uint8_t *Record = Table->Base + Offset;
+      UINT64 Key;
+      std::memcpy(&Key, Record, sizeof(Key));
+      const RayLocalRoot *Local = nullptr;
+      for (const auto &[Identifier, Root] : *Command.LocalRoots)
+        if (Identifier == Key)
+          Local = Root.get();
+      if (!Local || !Seen.insert(Record).second)
+        continue;
+      // The arguments must lie within the table.
+      if (Local->RecordSize > Table->Size - Offset - FeMeWarpRayIdentifierSize)
+        return E_INVALIDARG;
+      HRESULT Result =
+          prepareRayRecord(State, Command, Access, Global, *Local, Record, Out);
+      if (FAILED(Result))
+        return Result;
+    }
+  }
+  Rays.RecordBindingCount = static_cast<std::uint32_t>(Out.Records.size());
+  Rays.RecordBindings = Out.Records.data();
+  return S_OK;
 }
 
 FeMeWarpRTResolver asResolver(feme::probe::WarpBufferAccess &Access) {
@@ -10771,10 +11026,14 @@ HRESULT executeRecording(CommandQueue *State,
               Result = E_INVALIDARG;
         }
         FeMeWarpDispatchRaysDesc Rays;
+        RayRecordBindings Records;
         Prepared.Dispatch.Rays = nullptr;
         if (SUCCEEDED(Result) &&
             Command->Type == RecordedCommand::Kind::DispatchRays) {
           Result = rayTables(Access, Command->Rays, Rays);
+          if (SUCCEEDED(Result))
+            Result = prepareRayRecords(State, *Command, Access, Prepared, Rays,
+                                       Records);
           Prepared.Dispatch.Rays = &Rays;
         }
         if (SUCCEEDED(Result))

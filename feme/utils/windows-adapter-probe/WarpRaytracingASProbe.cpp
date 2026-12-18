@@ -3077,28 +3077,69 @@ void exercisePipelineObjects(Probe &P) {
   Max.global(T.Global.Get());
   T.create(Max);
 
-  // C5: local root arguments are a FeMe gap. Stock accepts an export
-  // associated with a nonempty local root signature; FeMe refuses the state
-  // object with E_OUTOFMEMORY (the runtime removes the device for any other
-  // driver failure) and stays healthy rather than run the export with
-  // unbound arguments.
+  // C5: local root arguments. LocalGen, LocalMiss and LocalHit (through
+  // the triangle hit group LocalGroup) take root constant b1 and root SRV
+  // t1 from their shader records (constant at +0, SRV address at +8), and
+  // write LocalValue + LocalWords[1]. Two hit records share LocalGroup with
+  // different arguments; the other hit records need none.
   P.Case = "objects local root signature";
   Subobjects WithLocal;
   T.standard(WithLocal, T.Lib);
-  WithLocal.library(T.Lib, {{L"LocalGen", nullptr}});
-  WithLocal.associate(WithLocal.local(T.Local.Get()), {L"LocalGen"});
+  WithLocal.library(T.Lib, {{L"LocalGen", nullptr},
+                            {L"LocalHit", nullptr},
+                            {L"LocalMiss", nullptr}});
+  WithLocal.hitGroup(L"LocalGroup", D3D12_HIT_GROUP_TYPE_TRIANGLES, nullptr,
+                     L"LocalHit");
+  WithLocal.associate(WithLocal.local(T.Local.Get()),
+                      {L"LocalGen", L"LocalMiss", L"LocalHit"});
   WithLocal.configs(20, 8, 31);
   WithLocal.global(T.Global.Get());
-  auto LocalDesc = WithLocal.desc(D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE);
-  ComPtr<ID3D12StateObject> LocalObject;
-  HRESULT LocalHr =
-      T.Device7->CreateStateObject(&LocalDesc, IID_PPV_ARGS(&LocalObject));
-  if (P.Owned ? LocalHr != E_OUTOFMEMORY : FAILED(LocalHr))
-    P.fail("CreateStateObject returned 0x%08lx",
-           static_cast<unsigned long>(LocalHr));
-  if (!P.Owned && SUCCEEDED(LocalHr) &&
-      !PipelineTracer::id(LocalObject.Get(), L"LocalGen"))
-    P.fail("no identifier for LocalGen");
+  auto LocalObject = T.create(WithLocal);
+  if (!LocalObject)
+    return;
+  std::uint32_t Words[] = {0, 1000, 2000, 3000, 4000};
+  UINT64 WordsVA = P.upload(Words, sizeof(Words));
+  auto LocalArgs = [](UINT Value, UINT64 Address) {
+    Bytes Args(16);
+    std::memcpy(Args.data(), &Value, sizeof(Value));
+    std::memcpy(Args.data() + 8, &Address, sizeof(Address));
+    return Args;
+  };
+  ShaderTables Local;
+  Local.RayGen = PipelineTracer::id(LocalObject.Get(), L"LocalGen");
+  Local.RayGenArguments = LocalArgs(7, WordsVA);
+  Local.Miss.Ids = {PipelineTracer::id(LocalObject.Get(), L"LocalMiss")};
+  Local.Miss.Arguments = {LocalArgs(11, WordsVA + 12)};
+  const void *LocalGroup = PipelineTracer::id(LocalObject.Get(), L"LocalGroup");
+  Local.Hit.Ids = {PipelineTracer::id(LocalObject.Get(), L"ProcGroup"),
+                   PipelineTracer::id(LocalObject.Get(), L"ProcGroup2"),
+                   LocalGroup, LocalGroup};
+  Local.Hit.Arguments = {Bytes(), Bytes(), LocalArgs(9, WordsVA + 8),
+                         LocalArgs(5, WordsVA + 4)};
+  if (!Local.RayGen || !Local.Miss.Ids[0] || !LocalGroup)
+    return P.fail("no identifier for a Local export");
+  // Ray 0 hits geometry 1 of instance 1 (record 3); ray 1 misses.
+  RayParams LocalParams;
+  LocalParams.Step = 100;
+  auto R = T.run(LocalObject.Get(), Local, LocalParams, 2);
+  for (UINT Ray = 0; Ray < 2; ++Ray)
+    expectWord(P, "LocalGen value", recordAt(R, Ray), RLocal, 7 + 1000);
+  expectWord(P, "LocalHit tag (record 3)", recordAt(R, 0), RTag,
+             200 + 5 + 2000);
+  expectWord(P, "LocalMiss tag", recordAt(R, 1), RTag, 300 + 11 + 4000);
+  // A zero geometry multiplier selects record 2: same group, other args.
+  LocalParams.Multiplier = 0;
+  R = T.run(LocalObject.Get(), Local, LocalParams);
+  expectWord(P, "LocalHit tag (record 2)", recordAt(R, 0), RTag,
+             200 + 9 + 3000);
+  // Compute lists and bundles bind the same local arguments.
+  for (auto Kind : {ListKind::Compute, ListKind::Bundle}) {
+    R = T.run(LocalObject.Get(), Local, LocalParams, 1, 1, 1, Kind);
+    expectWord(P, "LocalHit tag (list kind)", recordAt(R, 0), RTag,
+               200 + 9 + 3000);
+    expectWord(P, "LocalGen value (list kind)", recordAt(R, 0), RLocal,
+               7 + 1000);
+  }
   P.ok("Device health", P.Device->GetDeviceRemovedReason());
 }
 

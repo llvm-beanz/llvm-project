@@ -5716,6 +5716,12 @@ Deferred:
   resolver (compiler ABI 42; [W5 inline ray
   queries](WARPRoadmap.md#w5-inline-ray-queries)). Graphics-stage queries
   remain.
+- Slices 3 and 4 (state objects, ray dispatch and local root arguments) are
+  done behind the same gate: the UMD compiles each ray export of a DXIL
+  library, links hit groups into the shared engine's `RayPipeline`, binds
+  global and per-record local root arguments, and runs `DispatchRays` through
+  `dispatchRays` (compiler ABI 44; [W5 state objects and ray
+  dispatch](WARPRoadmap.md#w5-state-objects-and-ray-dispatch)).
 - Run the feature-level runtime conformance tests and report feature level 12_2
   only when W1-W5 and every generated capability-profile check pass.
 

@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 43;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 44;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -668,6 +668,9 @@ struct FeMeWarpRayGroupDesc {
   void *ClosestHit = nullptr;
   void *AnyHit = nullptr;
   void *Intersection = nullptr;
+  /// Nonzero when the group's shaders take local root arguments: its records
+  /// run only with FeMeWarpDispatchRaysDesc::RecordBindings.
+  std::uint32_t LocalArguments = 0;
 };
 
 struct FeMeWarpRayPipelineDesc {
@@ -689,11 +692,22 @@ struct FeMeWarpRayTable {
   std::uint64_t Size = 0;
 };
 
+/// The bindings of one shader record whose shaders take local root arguments:
+/// Dispatch supplies the global and the record's local bindings together, and
+/// replaces the outer dispatch's bindings for every shader the record runs.
+/// Record is the record's address within one of the host table views.
+struct FeMeWarpRayRecordBindings {
+  const std::uint8_t *Record = nullptr;
+  const FeMeWarpDispatchDesc *Dispatch = nullptr;
+};
+
 struct FeMeWarpDispatchRaysDesc {
   std::uint32_t Size = sizeof(FeMeWarpDispatchRaysDesc);
   std::uint32_t Version = FeMeWarpCompilerBridgeVersion;
   FeMeWarpRayTable RayGeneration, Miss, HitGroup, Callable;
   std::uint32_t Width = 0, Height = 0, Depth = 0;
+  std::uint32_t RecordBindingCount = 0;
+  const FeMeWarpRayRecordBindings *RecordBindings = nullptr;
 };
 
 /// Immutable input capacities and range extents for prepared native dispatch.
