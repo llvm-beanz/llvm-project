@@ -363,10 +363,12 @@ PreparedDispatch::createChecked(ResourceInfoView Info,
       Info.BoundRanges, BoundResourceClass::Sampler,
       Info.ReservedSamplerHeapSize, Resources.BoundSamplers,
       Resources.SamplerHeap, Sizes->Samplers, BoundRanges);
-  return PreparedDispatch(std::move(Buffers), std::move(Images),
-                          std::move(Samplers), std::move(BoundRanges),
-                          Resources.RootConstants, GroupCount,
-                          Resources.ExecutionGuard);
+  PreparedDispatch Prepared(std::move(Buffers), std::move(Images),
+                            std::move(Samplers), std::move(BoundRanges),
+                            Resources.RootConstants, GroupCount,
+                            Resources.ExecutionGuard);
+  Prepared.RayContext = Resources.RayContext;
+  return Prepared;
 }
 
 Expected<PreparedDispatch> PreparedDispatch::createBorrowedChecked(
@@ -405,8 +407,10 @@ Expected<PreparedDispatch> PreparedDispatch::createBorrowedChecked(
       Info.BoundRanges, BoundResourceClass::Sampler,
       Info.ReservedSamplerHeapSize, Resources.BoundSamplers,
       Resources.SamplerHeap, Storage.SamplerHeap, Storage.BoundRanges);
-  return PreparedDispatch(Storage, Resources.RootConstants, GroupCount,
-                          Resources.ExecutionGuard);
+  PreparedDispatch Prepared(Storage, Resources.RootConstants, GroupCount,
+                            Resources.ExecutionGuard);
+  Prepared.RayContext = Resources.RayContext;
+  return Prepared;
 }
 
 FemeDispatchArgs
@@ -437,6 +441,7 @@ PreparedDispatch::argsFor(std::array<uint32_t, 3> GroupID,
   Args.GroupID[2] = GroupID[2];
   Args.GroupShared = GroupShared.data();
   Args.ExecutionGuard = ExecutionGuard;
+  Args.RayContext = RayContext;
   auto Ranges = getBoundResourceRanges();
   Args.BoundRanges = Ranges.data();
   Args.BoundRangeCount = static_cast<uint32_t>(Ranges.size());

@@ -19,6 +19,7 @@
 #include "feme/Transforms/CPU/BoundResourceNormalization.h"
 #include "feme/Transforms/CPU/EntryWrapper.h"
 #include "feme/Transforms/CPU/Prepare.h"
+#include "feme/Transforms/CPU/RayLowering.h"
 #include "feme/Transforms/CPU/ReferenceEntryWrapper.h"
 #include "feme/Transforms/CPU/ReferenceLowering.h"
 #include "feme/Transforms/CPU/ResourceLowering.h"
@@ -297,8 +298,11 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
     if (Error E = selectRootSignatureConstants(**Entry, Stage))
       return std::move(E);
 
+  // A ray-tracing stage is always one scalar invocation per call, and has
+  // no separate reference form: `runPipeline` compiles it the same way.
+  bool IsRayStage = isRayTracingStage(Stage);
   unsigned WaveSize = 1;
-  if (!Reference) {
+  if (!Reference && !IsRayStage) {
     Expected<unsigned> ResolvedWaveSize = resolveWaveSize(
         RequestedWaveSize ? std::optional<unsigned>(RequestedWaveSize)
                           : std::nullopt,
@@ -310,7 +314,7 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
   }
 
   std::string WrapperName;
-  if (Reference) {
+  if (Reference && !IsRayStage) {
     PassBuilder PB(Mod.getContext());
     LoopAnalysisManager LAM;
     FunctionAnalysisManager FAM;
@@ -350,6 +354,7 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
 
     ModulePassManager MPM;
     MPM.addPass(ResourceLoweringPass());
+    MPM.addPass(RayLoweringPass());
     MPM.addPass(ReferenceLoweringPass());
     MPM.addPass(ReferenceEntryWrapperPass());
     MPM.run(Mod, MAM);

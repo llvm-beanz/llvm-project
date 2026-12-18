@@ -81,6 +81,7 @@
 #include "feme/Transforms/CPU/BuiltinCalls.h"
 #include "feme/Transforms/CPU/ImageCalls.h"
 #include "feme/Transforms/CPU/MaskIntrinsics.h"
+#include "feme/Transforms/CPU/RayCalls.h"
 #include "feme/Transforms/CPU/ResourceCalls.h"
 #include "feme/Transforms/CPU/WaveCalls.h"
 
@@ -1028,6 +1029,7 @@ private:
                          IRBuilder<> &Builder);
   void widenImageCall(CallInst &CI, const MatchedImageCall &Matched,
                       IRBuilder<> &Builder);
+  void widenRayQueryCall(CallInst &CI, RayQueryOp Op, IRBuilder<> &Builder);
   void widenMaskAny(CallInst &CI, IRBuilder<> &Builder);
   void widenMaskedLoad(CallInst &CI, const MatchedMaskedMemOp &Matched,
                        IRBuilder<> &Builder);
@@ -3608,6 +3610,54 @@ void FunctionWidener::widenImageCall(CallInst &CI,
   ToErase.push_back(&CI);
 }
 
+void FunctionWidener::widenRayQueryCall(CallInst &CI, RayQueryOp Op,
+                                        IRBuilder<> &Builder) {
+  // A lowered inline ray-query call (`feme::cpu::RayLoweringPass`) is
+  // always scalarized: every lane owns its own query state slot, so even a
+  // fully uniform call must run once per active lane against that lane's
+  // own slot. Operands are (Ctx, State, Q, <op operands>, i1 Active); Ctx
+  // and State are entry-point values and so never divergent.
+  unsigned MaskIdx = CI.arg_size() - 1;
+  Value *Ctx = CI.getArgOperand(0);
+  Value *State = CI.getArgOperand(1);
+  SmallVector<Value *, 12> WideArgs(MaskIdx, nullptr);
+  for (unsigned I = 2; I != MaskIdx; ++I)
+    if (Widened.count(CI.getArgOperand(I)))
+      WideArgs[I] = getWidened(CI.getArgOperand(I), Builder);
+  Value *Mask = CI.getArgOperand(MaskIdx);
+  Value *LaneMaskBase = Env.EntryMask;
+  if (Mask != Builder.getTrue())
+    LaneMaskBase = Builder.CreateAnd(LaneMaskBase, getWidened(Mask, Builder),
+                                     "ray.query.mask");
+
+  Value *Result = nullptr;
+  if (!CI.getType()->isVoidTy())
+    Result = PoisonValue::get(FixedVectorType::get(CI.getType(), WaveSize));
+  for (unsigned Lane = 0; Lane != WaveSize; ++Lane) {
+    auto laneArg = [&](unsigned I) -> Value * {
+      return WideArgs[I] ? Builder.CreateExtractElement(WideArgs[I],
+                                                        Builder.getInt32(Lane),
+                                                        "lane.ray.arg")
+                         : CI.getArgOperand(I);
+    };
+    SmallVector<Value *, 12> OpArgs;
+    for (unsigned I = 3; I != MaskIdx; ++I)
+      OpArgs.push_back(laneArg(I));
+    Value *Slot =
+        emitRayQueryStatePtr(Builder, State, laneArg(2), WaveSize, Lane);
+    Value *LaneMask = Builder.CreateExtractElement(
+        LaneMaskBase, Builder.getInt32(Lane), "lane.mask");
+    Value *LaneResult =
+        emitRayQueryHostCall(Builder, Op, Ctx, Slot, LaneMask, OpArgs);
+    if (Result)
+      Result = Builder.CreateInsertElement(Result, LaneResult,
+                                           Builder.getInt32(Lane));
+  }
+  if (Result)
+    Widened[&CI] = Result;
+  ToErase.push_back(&CI);
+}
+
 void FunctionWidener::widenMaskAny(CallInst &CI, IRBuilder<> &Builder) {
   // `feme.cpu.mask.any` is uniform (see `feme::cpu::WaveTTIImpl`), so the
   // generic `!UI.isDivergentAtDef` rule in `widenInstruction` would leave it
@@ -5654,6 +5704,10 @@ bool FunctionWidener::widenInstruction(Instruction &I, IRBuilder<> &Builder) {
     }
     if (std::optional<MatchedImageCall> Matched = matchImageCall(*CI)) {
       widenImageCall(*CI, *Matched, Builder);
+      return true;
+    }
+    if (std::optional<RayQueryOp> Op = matchLoweredRayQueryCall(*CI)) {
+      widenRayQueryCall(*CI, *Op, Builder);
       return true;
     }
     if (isMaskAnyCall(*CI)) {
