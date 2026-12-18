@@ -283,11 +283,9 @@ struct OwnedOption {
   std::uint64_t Value;
 };
 const OwnedOption OwnedOptions[] = {
-    // DDI 0110 options FeMe answers as unsupported (OPTIONS_0091 and
-    // _0093, W7; W6 for SM 6.7 writeable MSAA textures).
+    // DDI 0110 options FeMe answers as unsupported (OPTIONS_0091, W7).
     {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 0},
     {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 0},
-    {"OPTIONS14.WriteableMSAATexturesSupported", 0},
 };
 // Empty while every format answer matches stock.
 const std::vector<FormatCaps> OwnedFormats = {
@@ -372,12 +370,12 @@ struct DDICap {
 };
 const DDICap DDICaps[] = {
     // FeMe stays at feature level 11_1, which rasterizer ordered views need,
-    // until W7 and at shader model 6.6 (W6 rows C1 to C9) until W5 adds the
-    // DXR library targets and W6 shader models 6.7 and 6.8.
+    // until W7 and at shader model 6.7 (W6 rows D1 to D6) until W5 adds the
+    // DXR library targets and W6 shader model 6.8.
     {"FEATURE_LEVELS.MaxSupportedFeatureLevel", D3D_FEATURE_LEVEL_12_1,
      D3D_FEATURE_LEVEL_11_1},
     {"SHADER_MODEL.HighestShaderModel", D3D_SHADER_MODEL_6_8,
-     D3D_SHADER_MODEL_6_6},
+     D3D_SHADER_MODEL_6_7},
     // Shader model 6.6 64-bit atomics (W6 row C3) and mesh and amplification
     // derivatives (W6 row C7).
     {"OPTIONS9.AtomicInt64OnTypedResourceSupported", 1, 1},
@@ -405,9 +403,9 @@ const DDICap DDICaps[] = {
     {"OPTIONS13.InvertedViewportDepthFlipsZSupported", 0, 0},
     {"OPTIONS13.AlphaBlendFactorSupported", 1, 1},
     // OPTIONS_0093: SM 6.7 advanced texture ops and writeable MSAA
-    // textures (W6).
-    {"OPTIONS14.AdvancedTextureOpsSupported", 1, 0},
-    {"OPTIONS14.WriteableMSAATexturesSupported", 1, 0},
+    // textures (W6 rows D1 and D2).
+    {"OPTIONS14.AdvancedTextureOpsSupported", 1, 1},
+    {"OPTIONS14.WriteableMSAATexturesSupported", 1, 1},
     // Forced on by the runtime at DDI 0110; W4 rows A8 to A13 implement
     // them.
     {"OPTIONS14.IndependentFrontAndBackStencilRefMaskSupported", 1, 1},
@@ -706,7 +704,7 @@ const GapRequirement GapRequirements[] = {
     {"FEATURE_LEVELS.MaxSupportedFeatureLevel", "12_2", D3D_FEATURE_LEVEL_12_2,
      false, D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_11_1, "H1", "W7"},
     {"SHADER_MODEL.HighestShaderModel", "6.5", D3D_SHADER_MODEL_6_5, false,
-     D3D_SHADER_MODEL_6_8, D3D_SHADER_MODEL_6_6, "B1", nullptr},
+     D3D_SHADER_MODEL_6_8, D3D_SHADER_MODEL_6_7, "B1", nullptr},
     {"OPTIONS5.RaytracingTier", "1.1", D3D12_RAYTRACING_TIER_1_1, false,
      D3D12_RAYTRACING_TIER_1_1, D3D12_RAYTRACING_TIER_NOT_SUPPORTED, "H2",
      "W5"},

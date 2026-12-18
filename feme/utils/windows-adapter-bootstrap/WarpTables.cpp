@@ -2114,9 +2114,11 @@ bool imageKindMatches(UINT Kind, const DescriptorSlot &Slot) {
                                  : Slot.ImageView.Tex2D.ArraySize) == 1);
   case 3:
   case 8:
-    return Dimension == D3D12DDI_RD_TEXTURE2D && Slot.Namespace == 1 &&
-           Slot.TargetSamples > 1 &&
-           (Kind == 8 || Slot.ImageView.Tex2D.ArraySize == 1);
+    // Shader model 6.7 adds writeable multisampled textures.
+    return Dimension == D3D12DDI_RD_TEXTURE2D && Slot.TargetSamples > 1 &&
+           (Kind == 8 ||
+            (Slot.Namespace == 2 ? Slot.UAVImageView.Tex2D.ArraySize
+                                 : Slot.ImageView.Tex2D.ArraySize) == 1);
   case 4:
     return Dimension == D3D12DDI_RD_TEXTURE3D;
   case 5:
@@ -2446,6 +2448,7 @@ createUAV(D3D12DDI_HDEVICE Device,
     Value.Image = true;
     Value.UAVImageView = *Desc;
     Value.Namespace = 2;
+    Value.TargetSamples = Image.SampleCount;
   }
   if (FAILED(Result)) {
     reportError(Device, Result);

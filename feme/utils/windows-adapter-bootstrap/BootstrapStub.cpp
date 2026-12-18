@@ -1575,7 +1575,7 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
         Models->pShaderModelsSupported ? *Models->pNumShaderModelsSupported : 0;
     constexpr UINT ModelCount =
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-        8;
+        9;
 #else
         1;
 #endif
@@ -1586,7 +1586,7 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
       Models->pShaderModelsSupported[0] =
           D3D12DDI_SHADER_MODEL_5_1_RELEASE_0011;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-      // Shader models 6.1 to 6.6 without the DXR library targets (W5).
+      // Shader models 6.1 to 6.7 without the DXR library targets (W5).
       Models->pShaderModelsSupported[1] =
           D3D12DDI_SHADER_MODEL_6_0_RELEASE_0011;
       Models->pShaderModelsSupported[2] =
@@ -1601,6 +1601,8 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
           D3D12DDI_SHADER_MODEL_6_5_RELEASE_0071;
       Models->pShaderModelsSupported[7] =
           D3D12DDI_SHADER_MODEL_6_6_RELEASE_0082;
+      Models->pShaderModelsSupported[8] =
+          D3D12DDI_SHADER_MODEL_6_7_RELEASE_0093;
 #endif
     }
     return RecordResult(S_OK);
@@ -1626,8 +1628,16 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
   }
   case D3D12DDICAPS_TYPE_OPTIONS_0091:
     return Options(D3D12DDI_OPTIONS_DATA_0091{});
-  case D3D12DDICAPS_TYPE_OPTIONS_0093:
-    return Options(D3D12DDI_OPTIONS_DATA_0093{});
+  case D3D12DDICAPS_TYPE_OPTIONS_0093: {
+    // Shader Model 6.7's advanced texture operations and writeable
+    // multisampled UAVs, as stock reports.
+    D3D12DDI_OPTIONS_DATA_0093 Value{};
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    Value.AdvancedTextureOpsSupported = TRUE;
+    Value.WriteableMSAATexturesSupported = TRUE;
+#endif
+    return Options(Value);
+  }
   case D3D12DDICAPS_TYPE_OPTIONS_0102: {
     // Rendering without outputs at every sample count, as stock does, and
     // the heap sizes descriptor-heap creation enforces. Static samplers are

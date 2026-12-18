@@ -7709,12 +7709,12 @@ is the highest DDI the runtime negotiates (W4 DDI findings).
 | C7 | Derivatives and implicit-LOD sampling in compute, mesh and amplification shaders (`DerivativesInMeshAndAmplificationShadersSupported`, Adapter.cpp:3283; W4 row B10) | Covered (slice 3): `-graphics-sm66-derivatives` checks fine and coarse derivatives, implicit-LOD `Sample`, `SampleBias` and `CalculateLevelOfDetail` over 2x2 and linear quads in compute, mesh and amplification shaders. FeMe reports the cap, as stock does |
 | C8 | SM 6.6 float bitwise atomics (`InterlockedCompareStoreFloatBitwise`, `InterlockedCompareExchangeFloatBitwise`) | Covered (slice 3): `-graphics-sm66-float-atomics` covers raw, structured, groupshared, typed and heap-indexed R32_FLOAT targets, signed zeros and NaN bit patterns, and `InterlockedExchange` on floats |
 | C9 | `SHADER_MODELS` lists 6.6 (Adapter.cpp:4250-4269) | Covered (slice 3): FeMe reports 6.6 (W6-D1); `-graphics-caps`, `-graphics-ddi-caps` and `-graphics-gap-report` match the new values |
-| D1 | Advanced texture ops (`AdvancedTextureOpsSupported` 1, Adapter.cpp:3411-3420): `TextureGatherRaw`, `SampleCmpLevel`, non-immediate texel offsets and integer-format sampling (JIT\ShaderInstructions.cpp:5626-5627, 12298, 12335) | Gap |
-| D2 | Writeable MSAA textures (`WriteableMSAATexturesSupported` 1): `TextureStoreSample` and `RWTexture2DMS`/`RWTexture2DMSArray` (JIT\ShaderInstructions.cpp:5628, 12838-12871) | Gap |
-| D3 | `QuadVote` (`QuadAny`, `QuadAll`; JIT\ShaderInstructions.cpp:5625, 15627-15645) | Gap |
-| D4 | The `WaveOpsIncludeHelperLanes` entry attribute | Gap |
-| D5 | Executing the 0096 sampler flags (W4 row A12): UINT border colours and non-normalized coordinates, on dynamic and static samplers | Gap |
-| D6 | `SHADER_MODELS` lists 6.7 | Gap |
+| D1 | Advanced texture ops (`AdvancedTextureOpsSupported` 1, Adapter.cpp:3411-3420): `TextureGatherRaw`, `SampleCmpLevel`, non-immediate texel offsets and integer-format sampling (JIT\ShaderInstructions.cpp:5626-5627, 12298, 12335) | Covered (slice 4, [W6 SM 6.7](#w6-sm-67)): `-graphics-sm67-texture-ops` checks 16-, 32- and 64-bit `GatherRaw`, `SampleCmpLevel` at explicit LODs, dynamic offsets outside [-8, 7] on `Load`, `SampleLevel`, `SampleGrad`, `SampleCmpLevel`, `Gather` and `GatherRaw`, and UINT `Sample`, `SampleBias`, `SampleLevel` and `SampleGrad`. FeMe reports the cap, as stock does |
+| D2 | Writeable MSAA textures (`WriteableMSAATexturesSupported` 1): `TextureStoreSample` and `RWTexture2DMS`/`RWTexture2DMSArray` (JIT\ShaderInstructions.cpp:5628, 12838-12871) | Covered (slice 4): `-graphics-sm67-msaa-uav` stores and loads every sample of 4x `RWTexture2DMS` and `RWTexture2DMSArray` UAVs and reads them back through MS SRVs. FeMe reports the cap, as stock does |
+| D3 | `QuadVote` (`QuadAny`, `QuadAll`; JIT\ShaderInstructions.cpp:5625, 15627-15645) | Covered (slice 4): `-graphics-sm67-quad-vote` votes over per-lane patterns in compute quads and in a pixel shader |
+| D4 | The `WaveOpsIncludeHelperLanes` entry attribute | Covered (slice 4): `-graphics-sm67-helper-lanes` counts and sums wave lanes in a one-pixel quad with and without the attribute |
+| D5 | Executing the 0096 sampler flags (W4 row A12): UINT border colours and non-normalized coordinates, on dynamic and static samplers | Covered (slice 4): with shader model 6.7 reported, the owned `-graphics-sampler-flags` twin now runs its static and descriptor sampler cases instead of the refusal path and matches stock |
+| D6 | `SHADER_MODELS` lists 6.7 | Covered (slice 4): FeMe reports 6.7 (W6-D1); `-graphics-caps`, `-graphics-ddi-caps` and `-graphics-gap-report` match the new values |
 | E1 | `SampleCmpGrad` and `SampleCmpBias` (`SampleCmpGradientAndBiasSupported` 1; JIT\ShaderInstructions.cpp:5661-5662, 12374-12381) | Gap |
 | E2 | `StartVertexLocation` and `StartInstanceLocation` (`ExtendedCommandInfoSupported` 1; JIT\ShaderInstructions.cpp:5663-5664, 18063-18080) | Gap |
 | E3 | The `WaveSizeRange` entry attribute | Gap |
@@ -8039,6 +8039,104 @@ caps twins pass; the package filter
 passes 273/273; the full package lit passes 11337/11342 with only the
 known private-ordinal/public-exports/reference-forwarding failures and
 the two stride-2048 load timeouts; check-feme passes 4649 tests.
+
+### W6 SM 6.7
+
+W6 slice 4 closes rows D1 to D6 of the
+[W6 finite acceptance list](#w6-finite-acceptance-list-from-stock-warp),
+and with them the deferred execution half of W4 row A12. FeMe reports
+shader model 6.7 (W6-D1), `AdvancedTextureOpsSupported` and
+`WriteableMSAATexturesSupported`, as stock does. The OPTIONS13 fields and
+the 0102 heap sizes stay in W7 (W6-D3).
+
+**Stock behavior.** Measured through the public API on stock WARP:
+
+- The runtime only creates a multisampled UAV when the resource also
+  allows render targets, even when it is never bound as one.
+- Dynamic texel offsets wrap: `Load` and the sample operations keep the
+  low four bits of each component as a signed value, and `Gather` and
+  `GatherRaw` keep the low six bits.
+- The runtime refuses device creation when `AdvancedTextureOpsSupported`
+  is reported without shader model 6.7.
+
+**Design.**
+
+- D1: `TextureGatherRaw` raises to a gather that returns the raw texel
+  bits (16, 32 or 64 bits wide). `SampleCmpLevel` raises to an explicit
+  LOD compare sample. Non-constant offsets are allowed; CPU resource
+  lowering wraps them with `shl` and `ashr` by 28 (26 for gathers), and
+  an undefined component is 0. Implicit 2D samples with a non-zero offset
+  take the generic path with synthesized derivatives, and an implicit LOD
+  with zero derivatives is -inf. Integer-format views may use `Sample`,
+  `SampleBias` and `SampleGrad`, which lower to the integer image samples.
+- D2: `TextureStoreSample` raises to a per-sample image store when every
+  component is written; a partial mask stays unraised and is refused.
+  The bootstrap accepts multisampled UAV descriptors, records their sample
+  count, and the runtime stores into and loads from the addressed sample.
+- D3: `QuadVote` raises to `QuadAny` and `QuadAll` over the four lanes of
+  each quad, using the same quad layout as the quad reads.
+- D4: DXIL metadata raising marks every pixel entry without
+  `WaveOpsIncludeHelperLanes` with `feme.wave.exclude-helper-lanes`.
+  SIMDize removes helper lanes from the wave mask of such entries, and
+  keeps them for entries that carry the attribute.
+- D5: the bootstrap already translated
+  `D3D12_SAMPLER_FLAG_UINT_BORDER_COLOR` and
+  `D3D12_SAMPLER_FLAG_NON_NORMALIZED_COORDINATES` into the compiler ABI's
+  sampler flags for descriptor and static samplers, but the runtime only
+  passes the flags to the driver at shader model 6.7. Reporting 6.7 makes
+  them execute; no new code was needed.
+- D6: `SHADER_MODELS` and `HighestShaderModel` report 6.7. The owned caps
+  deviation tables in `WarpGraphicsCorpusProbe.cpp` and the W4 gap
+  report lose their advanced texture ops and writeable MSAA entries.
+
+**Tests.** Each mode has an owned and a stock-reference twin
+(`os-routed-warp-compiler-{owned,reference}-graphics-sm67-*`), compiled
+at 6.7 from `GraphicsSM67.hlsl` and checked against an analytic model:
+
+- `sm67-texture-ops` (D1): 16-, 32- and 64-bit `GatherRaw`,
+  `SampleCmpLevel` with point and linear comparison samplers at explicit
+  LODs, dynamic offsets outside [-8, 7] on `Load`, `SampleLevel`,
+  `SampleGrad`, `SampleCmpLevel`, `Gather` and `GatherRaw`, and UINT
+  `Sample`, `SampleBias`, `SampleLevel` and `SampleGrad`.
+- `sm67-msaa-uav` (D2): every sample of 4x `RWTexture2DMS` and
+  `RWTexture2DMSArray` UAVs is stored, read back by another thread, and
+  read again through multisampled SRVs in a second dispatch.
+- `sm67-quad-vote` (D3): `QuadAny` and `QuadAll` over per-lane patterns
+  in compute quads, in a pixel shader, and over helper lanes.
+- `sm67-helper-lanes` (D4): `WaveActiveCountBits` and `WaveActiveSum`
+  in a one-pixel quad with and without `WaveOpsIncludeHelperLanes`.
+- `-graphics-sampler-flags` (D5): the owned twin now runs its static and
+  descriptor sampler cases instead of the refusal path.
+- `-graphics-caps`, `-graphics-ddi-caps` and `-graphics-gap-report` (D6).
+- feme-opt lit tests: `dxil-raise-sm67-ops.ll` (quad votes, raw gathers,
+  `SampleCmpLevel`, full and partial `TextureStoreSample` and integer
+  `SampleBias` raising), `dxil-raise-metadata-helper-lanes.ll` (the
+  helper-lane attribute) and `dxil-resource-lowering-sm67.ll` (offset
+  wrapping, per-sample stores and integer samples). The existing
+  resource-lowering tests that expected dynamic offsets to be refused now
+  check the wrapped offsets.
+
+Deliberate breaks:
+
+- D1: dropping the offset wrap failed `sm67-texture-ops` on the
+  out-of-range offsets.
+- D2: forcing the sample index to 0 failed `sm67-msaa-uav` on the
+  multisampled loads.
+- D3: swapping `QuadAny` and `QuadAll` failed `sm67-quad-vote`.
+- D4: never excluding helper lanes failed `sm67-helper-lanes`
+  (`WaveActiveCountBits` gave 4, not 1).
+- D5: dropping `NON_NORMALIZED_COORDINATES` failed
+  `-graphics-sampler-flags` on the descriptor samplers.
+- D6: restoring the slice 3 caps (6.6, no advanced texture ops or
+  writeable MSAA) failed `-graphics-caps` and `-graphics-ddi-caps`.
+  Removing only 6.7 made device creation fail, as described above.
+
+All breaks were reverted and the owned modes passed again.
+
+Results: the eight new twins and the caps, sampler-flags and corpus
+twins pass; the package filter
+`admission|quota|dispatch|graphics|barrier|castable|enhanced|present|sm66|sm67|sampler`
+passes 4809/4809; the full package lit passes 11345/11350 with only the known private-ordinal/public-exports/reference-forwarding failures and the two stride-2048 load timeouts; warp-compiler lit passes 25/25; check-feme passes 4639 tests with no failures (13 feme-run admission tests that only checked rejection of dynamic texel offsets were removed, the nine bias-LOD runtime unit tests now use unit derivatives because a zero-derivative implicit LOD is -inf, and the UnsupportedOps unit tests now expect dynamic offsets to be admitted).
 Root-signature lifecycle, pipeline admission, indirect signature admission
 and compute root binding check the live root registry. Shader creation and
 destruction check live registration and device ownership. Pipeline sizing

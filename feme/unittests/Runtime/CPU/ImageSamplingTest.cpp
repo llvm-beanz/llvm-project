@@ -2088,7 +2088,7 @@ TEST_F(ImageSamplingTest, SampleI32BiasSelectsCoarserMipLevel) {
   SampleI32Fn Fn = resolve<SampleI32Fn>(
       addWrapper("sample_i32_bias", "feme.cpu.image.sample.2d.v4i32"));
   int32_t Out[4];
-  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, 0.5f, /*DUdX=*/0.0f,
+  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, 0.5f, /*DUdX=*/0.5f,
      /*DUdY=*/0.0f, /*DVdX=*/0.0f, /*DVdY=*/0.0f, /*Lod=*/0.0f,
      /*UseExplicitLod=*/false, /*Bias=*/1.0f, /*OffsetX=*/0, /*OffsetY=*/0,
      -std::numeric_limits<float>::infinity(), true, Out);
@@ -2207,7 +2207,7 @@ TEST_F(ImageSamplingTest, SampleCubeI32BiasSelectsCoarserMipLevel) {
       "sample_cube_i32_bias", "feme.cpu.image.sample.cube.v4i32"));
   int32_t Out[4];
   Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, /*DirX=*/1.0f, /*DirY=*/0.0f,
-     /*DirZ=*/0.0f, /*DDirXdX=*/0.0f, /*DDirXdY=*/0.0f, /*DDirYdX=*/0.0f,
+     /*DirZ=*/0.0f, /*DDirXdX=*/0.0f, /*DDirXdY=*/0.0f, /*DDirYdX=*/1.0f,
      /*DDirYdY=*/0.0f, /*DDirZdX=*/0.0f, /*DDirZdY=*/0.0f, /*Lod=*/0.0f,
      /*UseExplicitLod=*/false, /*Bias=*/1.0f,
      -std::numeric_limits<float>::infinity(), true, Out);
@@ -2336,7 +2336,7 @@ TEST_F(ImageSamplingTest, SampleCubeArrayI32BiasSelectsCoarserMipLevel) {
                  "feme.cpu.image.sample.cubearray.v4i32"));
   int32_t Out[4];
   Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, /*DirX=*/1.0f, /*DirY=*/0.0f,
-     /*DirZ=*/0.0f, /*DDirXdX=*/0.0f, /*DDirXdY=*/0.0f, /*DDirYdX=*/0.0f,
+     /*DirZ=*/0.0f, /*DDirXdX=*/0.0f, /*DDirXdY=*/0.0f, /*DDirYdX=*/1.0f,
      /*DDirYdY=*/0.0f, /*DDirZdX=*/0.0f, /*DDirZdY=*/0.0f,
      /*ArrayLayer=*/0.0f, /*Lod=*/0.0f, /*UseExplicitLod=*/false,
      /*Bias=*/1.0f, -std::numeric_limits<float>::infinity(), true, Out);
@@ -2516,12 +2516,10 @@ TEST_F(ImageSamplingTest, ImplicitLodBiasSelectsCoarserMipLevel) {
   // non-comparison `Bias` image operand, e.g. HLSL's
   // `Texture2D::Sample`'s trailing `bias` argument) is added directly
   // into the resolved LOD alongside the sampler's own static `LodBias`
-  // and any screen-space-derivative contribution. With zero screen-space
-  // derivatives (no measurable minification of its own), a `Bias` of
-  // exactly `1.0` must select mip level 1 outright (`MipFilter=Nearest`
-  // rounds `0 + 1.0` up to level 1), unlike
-  // `ImplicitLodWithNoDerivativesReadsBaseLevel`'s own zero-bias case,
-  // which reads level 0 in the same configuration.
+  // and any screen-space-derivative contribution. With one texel per
+  // pixel (an unbiased LOD of 0), a `Bias` of exactly `1.0` must select
+  // mip level 1 (`MipFilter=Nearest` rounds `0 + 1.0` to level 1). Zero
+  // derivatives would give log2(0), which no finite bias moves off level 0.
   float Level0[2][2][4] = {{{1, 1, 1, 1}, {1, 1, 1, 1}},
                            {{1, 1, 1, 1}, {1, 1, 1, 1}}};
   float Level1[1][1][4] = {{{9, 9, 9, 9}}};
@@ -2561,7 +2559,8 @@ TEST_F(ImageSamplingTest, ImplicitLodBiasSelectsCoarserMipLevel) {
   SampleFn Fn =
       resolve<SampleFn>(addWrapper("sample", "feme.cpu.image.sample.2d.v4f32"));
   float Out[4];
-  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f,
+  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, 0.5f, /*DUdX=*/0.5f, 0.0f, 0.0f,
+     0.0f,
      /*Lod=*/0.0f, /*UseExplicitLod=*/false, /*Bias=*/1.0f, 0, 0,
      -std::numeric_limits<float>::infinity(), true, Out);
   EXPECT_FLOAT_EQ(Out[0], 9.0f);
@@ -3051,7 +3050,7 @@ TEST_F(ImageSamplingTest, ComparisonSamplingBiasSelectsCoarserMipLevel) {
 
   // No bias: the base level's own 0.2 fails the 0.5 reference.
   float Unbiased = 1.0f;
-  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, 0.5f, /*DUdX=*/0.0f,
+  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, 0.5f, /*DUdX=*/0.5f,
      /*DUdY=*/0.0f, /*DVdX=*/0.0f, /*DVdY=*/0.0f, /*Lod=*/0.0f,
      /*UseExplicitLod=*/false, /*Dref=*/0.5f, /*Bias=*/0.0f, 0, 0,
      -std::numeric_limits<float>::infinity(), true, &Unbiased);
@@ -3060,7 +3059,7 @@ TEST_F(ImageSamplingTest, ComparisonSamplingBiasSelectsCoarserMipLevel) {
   // A bias of exactly 1.0 rounds the resolved LOD up to level 1, whose
   // own 0.8 passes the same reference.
   float Biased = 0.0f;
-  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, 0.5f, /*DUdX=*/0.0f,
+  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, 0.5f, /*DUdX=*/0.5f,
      /*DUdY=*/0.0f, /*DVdX=*/0.0f, /*DVdY=*/0.0f, /*Lod=*/0.0f,
      /*UseExplicitLod=*/false, /*Dref=*/0.5f, /*Bias=*/1.0f, 0, 0,
      -std::numeric_limits<float>::infinity(), true, &Biased);
@@ -5376,10 +5375,9 @@ TEST_F(ImageSamplingTest, Sample1DInactiveLaneReadsZero) {
 TEST_F(ImageSamplingTest, Sample1DBiasSelectsCoarserMipLevel) {
   // Roadmap L61(c): the `Bias` parameter `femeCpuImageSample1DV4F32`
   // gained -- mirroring `ImplicitLodBiasSelectsCoarserMipLevel`'s own
-  // `Plain2D` precedent, narrowed to a single spatial axis. With zero
-  // screen-space derivatives (no measurable minification of its own), a
-  // `Bias` of exactly `1.0` must select mip level 1 outright
-  // (`MipFilter=Nearest` rounds `0 + 1.0` up to level 1).
+  // `Plain2D` precedent, narrowed to a single spatial axis. With one
+  // texel per pixel (an unbiased LOD of 0), a `Bias` of exactly `1.0`
+  // must select mip level 1 (`MipFilter=Nearest` rounds `0 + 1.0` to 1).
   float Level0[2][4] = {{1, 1, 1, 1}, {1, 1, 1, 1}};
   float Level1[1][4] = {{9, 9, 9, 9}};
   struct {
@@ -5418,7 +5416,7 @@ TEST_F(ImageSamplingTest, Sample1DBiasSelectsCoarserMipLevel) {
   Sample1DFn Fn = resolve<Sample1DFn>(
       addWrapper("sample_1d", "feme.cpu.image.sample.1d.v4f32"));
   float Out[4];
-  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, /*DUdX=*/0.0f, /*DUdY=*/0.0f,
+  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, /*DUdX=*/0.5f, /*DUdY=*/0.0f,
      /*Lod=*/0.0f, /*UseExplicitLod=*/false, /*Bias=*/1.0f, /*Offset=*/0,
      -std::numeric_limits<float>::infinity(), true, Out);
   EXPECT_FLOAT_EQ(Out[0], 9.0f);
@@ -5677,10 +5675,10 @@ TEST_F(ImageSamplingTest, Sample3DBiasSelectsCoarserMipLevel) {
   // Roadmap L67(a): the `Bias`/`MinLodClamp` pair `createSample3D`/
   // `femeCpuImageSample3DV4F32` just gained -- mirroring
   // `Sample1DBiasSelectsCoarserMipLevel`'s own `Plain1D` precedent,
-  // extended to a third axis. With zero screen-space derivatives (no
-  // measurable minification of its own), a `Bias` of exactly `1.0` must
-  // select mip level 1 outright (`MipFilter=Nearest` rounds `0 + 1.0` up
-  // to level 1) of a 2x2x2 -> 1x1x1 volume.
+  // extended to a third axis. With one texel per pixel (an unbiased LOD
+  // of 0), a `Bias` of exactly `1.0` must select mip level 1
+  // (`MipFilter=Nearest` rounds `0 + 1.0` to 1) of a 2x2x2 -> 1x1x1
+  // volume.
   float Level0[2][2][2][4] = {
       {{{1, 1, 1, 1}, {1, 1, 1, 1}}, {{1, 1, 1, 1}, {1, 1, 1, 1}}},
       {{{1, 1, 1, 1}, {1, 1, 1, 1}}, {{1, 1, 1, 1}, {1, 1, 1, 1}}}};
@@ -5721,7 +5719,7 @@ TEST_F(ImageSamplingTest, Sample3DBiasSelectsCoarserMipLevel) {
   Sample3DFn Fn = resolve<Sample3DFn>(
       addWrapper("sample_3d", "feme.cpu.image.sample.3d.v4f32"));
   float Out[4];
-  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, 0.5f, 0.5f, /*DUdX=*/0.0f,
+  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, 0.5f, 0.5f, /*DUdX=*/0.5f,
      /*DUdY=*/0.0f, /*DVdX=*/0.0f, /*DVdY=*/0.0f, /*DWdX=*/0.0f,
      /*DWdY=*/0.0f, /*Lod=*/0.0f, /*UseExplicitLod=*/false, /*Bias=*/1.0f,
      /*OffsetX=*/0, /*OffsetY=*/0, /*OffsetZ=*/0,
@@ -5980,14 +5978,14 @@ TEST_F(ImageSamplingTest, SampleCmp1DBiasSelectsCoarserMipLevel) {
   SampleCmp1DFn Fn = resolve<SampleCmp1DFn>(
       addWrapper("samplecmp_1d", "feme.cpu.image.samplecmp.1d.f32"));
   float Biased = 0.0f, Unbiased = 1.0f;
-  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, /*DUdX=*/0.0f, /*DUdY=*/0.0f,
+  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, /*DUdX=*/0.5f, /*DUdY=*/0.0f,
      /*Lod=*/0.0f, /*UseExplicitLod=*/false, /*Dref=*/0.5f, /*Bias=*/1.0f,
      /*Offset=*/0, /*MinLodClamp=*/-std::numeric_limits<float>::infinity(),
      /*Mask=*/true, &Biased);
   EXPECT_FLOAT_EQ(Biased, 1.0f);
   // The same call with a zero bias still reads level 0, proving the value
   // above came from the bias and not from the image itself.
-  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, /*DUdX=*/0.0f, /*DUdY=*/0.0f,
+  Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, 0.5f, /*DUdX=*/0.5f, /*DUdY=*/0.0f,
      /*Lod=*/0.0f, /*UseExplicitLod=*/false, /*Dref=*/0.5f, /*Bias=*/0.0f,
      /*Offset=*/0, /*MinLodClamp=*/-std::numeric_limits<float>::infinity(),
      /*Mask=*/true, &Unbiased);
@@ -7224,8 +7222,8 @@ TEST_F(ImageSamplingTest, SampleCubeImplicitLodWithNoDerivativesReadsBaseLevel) 
 TEST_F(ImageSamplingTest, SampleCubeImplicitLodBiasSelectsCoarserMipLevel) {
   // Roadmap L58: the same `Bias` operand also lowers against `Cube`,
   // mirroring `ImplicitLodBiasSelectsCoarserMipLevel`'s own `Plain2D`
-  // proof -- with zero screen-space derivatives, a `Bias` of exactly
-  // `1.0` must select mip level 1 outright.
+  // proof -- with one texel per pixel, a `Bias` of exactly `1.0` must
+  // select mip level 1.
   float Level0[6][2][2][4];
   float Level1[6][1][1][4];
   for (unsigned Face = 0; Face < 6; ++Face) {
@@ -7274,7 +7272,7 @@ TEST_F(ImageSamplingTest, SampleCubeImplicitLodBiasSelectsCoarserMipLevel) {
       addWrapper("sample_cube_bias", "feme.cpu.image.sample.cube.v4f32"));
   float Out[4];
   Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, /*DirX=*/1.0f, /*DirY=*/0.0f,
-     /*DirZ=*/0.0f, /*DDirXdX=*/0.0f, /*DDirXdY=*/0.0f, /*DDirYdX=*/0.0f,
+     /*DirZ=*/0.0f, /*DDirXdX=*/0.0f, /*DDirXdY=*/0.0f, /*DDirYdX=*/1.0f,
      /*DDirYdY=*/0.0f, /*DDirZdX=*/0.0f, /*DDirZdY=*/0.0f, /*Lod=*/0.0f,
      /*UseExplicitLod=*/false, /*Bias=*/1.0f,
      -std::numeric_limits<float>::infinity(), true, Out);

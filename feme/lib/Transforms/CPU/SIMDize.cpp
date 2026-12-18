@@ -2525,6 +2525,11 @@ void FunctionWidener::widenWaveCall(CallInst &CI, WaveCallKind Kind,
   // kind.
   Value *WideMask =
       Kind == WaveCallKind::GetLaneCount ? nullptr : Env.EntryMask;
+  // A D3D pixel shader's wave operations skip helper lanes unless it opts in
+  // with [WaveOpsIncludeHelperLanes]; `SideEffectMask` is `EntryMask` without
+  // them.
+  if (WideMask && NewF->hasFnAttribute("feme.wave.exclude-helper-lanes"))
+    WideMask = Env.SideEffectMask;
 
   // (Roadmap H149, extended by L152) `IsFirstLane` has no operand of its
   // own for `feme::cpu::LinearizePass` to narrow the way `Ballot`'s

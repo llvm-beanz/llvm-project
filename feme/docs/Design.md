@@ -1764,7 +1764,7 @@ Base dimension raising requires an unused/zero mip operand; sampled
 1D/array, 2D/array, 3D or cube/array explicit mips/counts retain the live mip through the
 two-/three-/four-component intrinsic. 1D/2D (including arrays), 3D and sampled cube/array base/explicit
 heap-backed FP32/i32 queries lower to shared CPU metadata helpers, as do
-sampled 2DMS/array dimensions/sample counts.
+2DMS/array dimensions/sample counts, sampled or (since SM 6.7) writable.
 Other shapes and bound/static image queries remain outside that CPU path.
 Before adding comparison mapping, `Sample`,
 `SampleLevel`, `TextureLoad` and `getDimensions` were the only texture

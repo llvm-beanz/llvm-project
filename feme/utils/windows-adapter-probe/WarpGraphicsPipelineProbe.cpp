@@ -99,6 +99,9 @@ HRESULT exerciseGraphicsShaderModel(ID3D12Device *Device,
 bool isGraphicsSM66Mode(const wchar_t *Mode);
 HRESULT exerciseGraphicsSM66(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                              const wchar_t *Mode, const wchar_t *Prefix);
+bool isGraphicsSM67Mode(const wchar_t *Mode);
+HRESULT exerciseGraphicsSM67(ID3D12Device *Device, ID3D12CommandQueue *Queue,
+                             const wchar_t *Mode, const wchar_t *Prefix);
 
 namespace {
 constexpr UINT TargetSize = 32;
@@ -1520,6 +1523,8 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
     Result = exerciseGraphicsPresent(Device, Ctx.Queue.Get(), Mode, Prefix);
   else if (isGraphicsSM66Mode(Mode))
     Result = exerciseGraphicsSM66(Device, Ctx.Queue.Get(), Mode, Prefix);
+  else if (isGraphicsSM67Mode(Mode))
+    Result = exerciseGraphicsSM67(Device, Ctx.Queue.Get(), Mode, Prefix);
   else
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))

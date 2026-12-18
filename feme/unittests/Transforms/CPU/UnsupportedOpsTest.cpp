@@ -70,12 +70,7 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupportedFragmentComparison) {
   ASSERT_NE(Sample, nullptr);
   Value *Offset = Sample->getArgOperand(4);
   Sample->setArgOperand(4, Main->getArg(0));
-  EXPECT_THAT_ERROR(
-      checkSupportedRaisedOps(*M),
-      Failed<StringError>(testing::Property(
-          &StringError::getMessage,
-          testing::HasSubstr(
-              "1D/2D/cube (including array) fragment comparison sampling"))));
+  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
   Sample->setArgOperand(4, Offset);
   Main->addFnAttr("feme.shader.stage", "compute");
   EXPECT_THAT_ERROR(
@@ -109,7 +104,7 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupportedFragmentArrayComparison) {
   ASSERT_NE(Sample, nullptr);
   Value *Offset = Sample->getArgOperand(4);
   Sample->setArgOperand(4, Main->getArg(0));
-  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
   Sample->setArgOperand(4, Offset);
   Main->addFnAttr("feme.shader.stage", "compute");
   EXPECT_THAT_ERROR(
@@ -152,7 +147,7 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupportedFragment1DComparisons) {
     ASSERT_NE(Sample, nullptr);
     Value *Offset = Sample->getArgOperand(4);
     Sample->setArgOperand(4, F->getArg(0));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(4, Offset);
     F->addFnAttr("feme.shader.stage", "compute");
     EXPECT_THAT_ERROR(
@@ -237,9 +232,9 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupportedFragmentBiasedSampling) {
   auto *Sample = cast<CallInst>(F->back().getTerminator()->getOperand(0));
   Value *Offset = Sample->getArgOperand(4);
   Sample->setArgOperand(4, F->getArg(0));
-  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
   Sample->setArgOperand(4, UndefValue::get(Offset->getType()));
-  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
   Sample->setArgOperand(4, Offset);
   F->addFnAttr("feme.shader.stage", "compute");
   EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
@@ -269,9 +264,9 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupportedFragmentArrayBiasedSampling) {
   auto *Sample = cast<CallInst>(F->back().getTerminator()->getOperand(0));
   Value *Offset = Sample->getArgOperand(4);
   Sample->setArgOperand(4, F->getArg(0));
-  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
   Sample->setArgOperand(4, UndefValue::get(Offset->getType()));
-  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
   Sample->setArgOperand(4, Offset);
   F->addFnAttr("feme.shader.stage", "compute");
   EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
@@ -356,11 +351,11 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupportedFragment1DBiasedSampling) {
     auto *Sample = cast<CallInst>(F->back().getTerminator()->getOperand(0));
     Value *Offset = Sample->getArgOperand(4);
     Sample->setArgOperand(4, F->getArg(0));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(4, UndefValue::get(Offset->getType()));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(4, PoisonValue::get(Offset->getType()));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(4, Offset);
     F->addFnAttr("feme.shader.stage", "compute");
     EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
@@ -391,17 +386,17 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupportedFragment3DBiasedSampling) {
   auto *Sample = cast<CallInst>(F->back().getTerminator()->getOperand(0));
   Value *Offset = Sample->getArgOperand(4);
   Sample->setArgOperand(4, F->getArg(0));
-  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
   Sample->setArgOperand(4, UndefValue::get(Offset->getType()));
-  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
   Sample->setArgOperand(4, PoisonValue::get(Offset->getType()));
-  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+  EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
   for (unsigned I = 0; I < 3; ++I) {
     SmallVector<Constant *, 3> Components(
         3, ConstantInt::get(Type::getInt32Ty(Ctx), 0));
     Components[I] = UndefValue::get(Type::getInt32Ty(Ctx));
     Sample->setArgOperand(4, ConstantVector::get(Components));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
   }
   Sample->setArgOperand(4, Offset);
   F->addFnAttr("feme.shader.stage", "compute");
@@ -437,7 +432,7 @@ TEST(UnsupportedOpsTest, RejectsNonHeapBiasedSamplingInEveryStage) {
           checkSupportedRaisedOps(*M),
           Failed<StringError>(testing::Property(
               &StringError::getMessage,
-              testing::HasSubstr("requires heap-backed FP32 "
+              testing::HasSubstr("requires heap-backed FP32/i32 "
                                  "1D/2D/3D/cube (including array) fragment "
                                  "biased sampling"))));
     }
@@ -474,11 +469,11 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupportedFragment1DSampling) {
     auto *Sample = cast<CallInst>(F->back().getTerminator()->getOperand(0));
     Value *Offset = Sample->getArgOperand(3);
     EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
-    Value *BadOffsets[] = {F->getArg(0), UndefValue::get(Offset->getType()),
-                           PoisonValue::get(Offset->getType())};
-    for (Value *Bad : BadOffsets) {
-      Sample->setArgOperand(3, Bad);
-      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    Value *DynamicOffsets[] = {F->getArg(0), UndefValue::get(Offset->getType()),
+                               PoisonValue::get(Offset->getType())};
+    for (Value *Dynamic : DynamicOffsets) {
+      Sample->setArgOperand(3, Dynamic);
+      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     }
     Sample->setArgOperand(3, Offset);
     for (StringRef Stage : {"", "vertex", "compute"}) {
@@ -540,11 +535,12 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupported2DLoadsInEveryStage) {
       if (!Stage.empty())
         F->addFnAttr("feme.shader.stage", Stage);
       EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
-      Value *BadOffsets[] = {F->getArg(2), UndefValue::get(Offset->getType()),
-                             PoisonValue::get(Offset->getType())};
-      for (Value *Bad : BadOffsets) {
-        Load->setArgOperand(3, Bad);
-        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+      Value *DynamicOffsets[] = {F->getArg(2),
+                                 UndefValue::get(Offset->getType()),
+                                 PoisonValue::get(Offset->getType())};
+      for (Value *Dynamic : DynamicOffsets) {
+        Load->setArgOperand(3, Dynamic);
+        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
       }
       for (unsigned Axis = 0; Axis < 2; ++Axis)
         for (bool Poison : {false, true}) {
@@ -553,11 +549,7 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupported2DLoadsInEveryStage) {
           Components[Axis] = Poison ? PoisonValue::get(Type::getInt32Ty(Ctx))
                                     : UndefValue::get(Type::getInt32Ty(Ctx));
           Load->setArgOperand(3, ConstantVector::get(Components));
-          EXPECT_THAT_ERROR(
-              checkSupportedRaisedOps(*M),
-              Failed<StringError>(testing::Property(
-                  &StringError::getMessage,
-                  testing::HasSubstr("FP32/i32 2D/array texel loading"))));
+          EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
         }
       Load->setArgOperand(3, Offset);
     }
@@ -607,11 +599,12 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupportedMSLoadsInEveryStage) {
       if (!Stage.empty())
         F->addFnAttr("feme.shader.stage", Stage);
       EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
-      Value *BadOffsets[] = {F->getArg(2), UndefValue::get(Offset->getType()),
-                             PoisonValue::get(Offset->getType())};
-      for (Value *Bad : BadOffsets) {
-        Load->setArgOperand(3, Bad);
-        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+      Value *DynamicOffsets[] = {F->getArg(2),
+                                 UndefValue::get(Offset->getType()),
+                                 PoisonValue::get(Offset->getType())};
+      for (Value *Dynamic : DynamicOffsets) {
+        Load->setArgOperand(3, Dynamic);
+        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
       }
       for (unsigned Axis = 0; Axis < 2; ++Axis)
         for (bool Poison : {false, true}) {
@@ -620,11 +613,7 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupportedMSLoadsInEveryStage) {
           Components[Axis] = Poison ? PoisonValue::get(Type::getInt32Ty(Ctx))
                                     : UndefValue::get(Type::getInt32Ty(Ctx));
           Load->setArgOperand(3, ConstantVector::get(Components));
-          EXPECT_THAT_ERROR(
-              checkSupportedRaisedOps(*M),
-              Failed<StringError>(testing::Property(
-                  &StringError::getMessage,
-                  testing::HasSubstr("FP32/i32 2DMS/array texel loading"))));
+          EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
         }
       Load->setArgOperand(3, Offset);
     }
@@ -674,15 +663,12 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupported1DLoadsInEveryStage) {
       if (!Stage.empty())
         F->addFnAttr("feme.shader.stage", Stage);
       EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
-      Value *BadOffsets[] = {F->getArg(2), UndefValue::get(Offset->getType()),
-                             PoisonValue::get(Offset->getType())};
-      for (Value *Bad : BadOffsets) {
-        Load->setArgOperand(3, Bad);
-        EXPECT_THAT_ERROR(
-            checkSupportedRaisedOps(*M),
-            Failed<StringError>(testing::Property(
-                &StringError::getMessage,
-                testing::HasSubstr("FP32/i32 1D/array texel loading"))));
+      Value *DynamicOffsets[] = {F->getArg(2),
+                                 UndefValue::get(Offset->getType()),
+                                 PoisonValue::get(Offset->getType())};
+      for (Value *Dynamic : DynamicOffsets) {
+        Load->setArgOperand(3, Dynamic);
+        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
       }
       Load->setArgOperand(3, Offset);
     }
@@ -720,11 +706,12 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupported3DLoadsInEveryStage) {
         F->addFnAttr("feme.shader.stage", Stage);
       Load->setArgOperand(3, Offset);
       EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
-      Value *BadOffsets[] = {F->getArg(2), UndefValue::get(Offset->getType()),
-                             PoisonValue::get(Offset->getType())};
-      for (Value *Bad : BadOffsets) {
-        Load->setArgOperand(3, Bad);
-        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+      Value *DynamicOffsets[] = {F->getArg(2),
+                                 UndefValue::get(Offset->getType()),
+                                 PoisonValue::get(Offset->getType())};
+      for (Value *Dynamic : DynamicOffsets) {
+        Load->setArgOperand(3, Dynamic);
+        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
       }
       for (unsigned Axis = 0; Axis < 3; ++Axis) {
         Constant *Components[] = {Offset->getAggregateElement(0u),
@@ -732,15 +719,10 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupported3DLoadsInEveryStage) {
                                   Offset->getAggregateElement(2u)};
         Components[Axis] = UndefValue::get(Type::getInt32Ty(Ctx));
         Load->setArgOperand(3, ConstantVector::get(Components));
-        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
         Components[Axis] = PoisonValue::get(Type::getInt32Ty(Ctx));
         Load->setArgOperand(3, ConstantVector::get(Components));
-        EXPECT_THAT_ERROR(
-            checkSupportedRaisedOps(*M),
-            Failed<StringError>(testing::Property(
-                &StringError::getMessage,
-                testing::HasSubstr(
-                    "3D texel loading with three-component i32"))));
+        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
       }
     }
     Load->setArgOperand(3, Offset);
@@ -766,11 +748,11 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupportedFragment3DSampling) {
   auto *Sample = cast<CallInst>(F->back().getTerminator()->getOperand(0));
   auto *Offset = cast<Constant>(Sample->getArgOperand(3));
   EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
-  Value *BadOffsets[] = {F->getArg(0), UndefValue::get(Offset->getType()),
-                         PoisonValue::get(Offset->getType())};
-  for (Value *Bad : BadOffsets) {
-    Sample->setArgOperand(3, Bad);
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+  Value *DynamicOffsets[] = {F->getArg(0), UndefValue::get(Offset->getType()),
+                             PoisonValue::get(Offset->getType())};
+  for (Value *Dynamic : DynamicOffsets) {
+    Sample->setArgOperand(3, Dynamic);
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
   }
   for (unsigned I = 0; I < 3; ++I) {
     Constant *Components[] = {Offset->getAggregateElement(0u),
@@ -778,10 +760,10 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupportedFragment3DSampling) {
                               Offset->getAggregateElement(2u)};
     Components[I] = PoisonValue::get(Type::getInt32Ty(Ctx));
     Sample->setArgOperand(3, ConstantVector::get(Components));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Components[I] = UndefValue::get(Type::getInt32Ty(Ctx));
     Sample->setArgOperand(3, ConstantVector::get(Components));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
   }
   Sample->setArgOperand(3, Offset);
   for (StringRef Stage : {"", "vertex", "compute"}) {
@@ -821,14 +803,11 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupported3DLevelSamplingInEveryStage) {
     if (!Stage.empty())
       F->addFnAttr("feme.shader.stage", Stage);
     EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
-    Value *BadOffsets[] = {F->getArg(0), UndefValue::get(Offset->getType()),
-                           PoisonValue::get(Offset->getType())};
-    for (Value *Bad : BadOffsets) {
-      Sample->setArgOperand(4, Bad);
-      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M),
-                        Failed<StringError>(testing::Property(
-                            &StringError::getMessage,
-                            testing::HasSubstr("3D explicit-LOD sampling"))));
+    Value *DynamicOffsets[] = {F->getArg(0), UndefValue::get(Offset->getType()),
+                               PoisonValue::get(Offset->getType())};
+    for (Value *Dynamic : DynamicOffsets) {
+      Sample->setArgOperand(4, Dynamic);
+      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     }
     for (unsigned I = 0; I < 3; ++I) {
       Constant *Components[] = {Offset->getAggregateElement(0u),
@@ -836,10 +815,10 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupported3DLevelSamplingInEveryStage) {
                                 Offset->getAggregateElement(2u)};
       Components[I] = PoisonValue::get(Type::getInt32Ty(Ctx));
       Sample->setArgOperand(4, ConstantVector::get(Components));
-      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
       Components[I] = UndefValue::get(Type::getInt32Ty(Ctx));
       Sample->setArgOperand(4, ConstantVector::get(Components));
-      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     }
     Sample->setArgOperand(4, Offset);
     EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
@@ -929,25 +908,22 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupported2DLevelSamplingInEveryStage) {
       if (!Stage.empty())
         F->addFnAttr("feme.shader.stage", Stage);
       EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
-      Value *BadOffsets[] = {F->getArg(0), UndefValue::get(Offset->getType()),
-                             PoisonValue::get(Offset->getType())};
-      for (Value *Bad : BadOffsets) {
-        Sample->setArgOperand(4, Bad);
-        EXPECT_THAT_ERROR(
-            checkSupportedRaisedOps(*M),
-            Failed<StringError>(testing::Property(
-                &StringError::getMessage,
-                testing::HasSubstr("2D/array explicit-LOD sampling"))));
+      Value *DynamicOffsets[] = {F->getArg(0),
+                                 UndefValue::get(Offset->getType()),
+                                 PoisonValue::get(Offset->getType())};
+      for (Value *Dynamic : DynamicOffsets) {
+        Sample->setArgOperand(4, Dynamic);
+        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
       }
       for (unsigned I = 0; I < 2; ++I) {
         Constant *Components[] = {Offset->getAggregateElement(0u),
                                   Offset->getAggregateElement(1u)};
         Components[I] = UndefValue::get(Type::getInt32Ty(Ctx));
         Sample->setArgOperand(4, ConstantVector::get(Components));
-        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
         Components[I] = PoisonValue::get(Type::getInt32Ty(Ctx));
         Sample->setArgOperand(4, ConstantVector::get(Components));
-        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
       }
       Sample->setArgOperand(4, Offset);
       EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
@@ -986,15 +962,12 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupported1DLevelSamplingInEveryStage) {
       if (!Stage.empty())
         F->addFnAttr("feme.shader.stage", Stage);
       EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
-      Value *BadOffsets[] = {F->getArg(0), UndefValue::get(Offset->getType()),
-                             PoisonValue::get(Offset->getType())};
-      for (Value *Bad : BadOffsets) {
-        Sample->setArgOperand(4, Bad);
-        EXPECT_THAT_ERROR(
-            checkSupportedRaisedOps(*M),
-            Failed<StringError>(testing::Property(
-                &StringError::getMessage,
-                testing::HasSubstr("1D/array explicit-LOD sampling"))));
+      Value *DynamicOffsets[] = {F->getArg(0),
+                                 UndefValue::get(Offset->getType()),
+                                 PoisonValue::get(Offset->getType())};
+      for (Value *Dynamic : DynamicOffsets) {
+        Sample->setArgOperand(4, Dynamic);
+        EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
       }
       Sample->setArgOperand(4, Offset);
       EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
@@ -1025,11 +998,11 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupported2DGradientSamplingInEveryStage) {
       F->addFnAttr("feme.shader.stage", Stage);
     EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(5, F->getArg(0));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(5, UndefValue::get(Offset->getType()));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(5, PoisonValue::get(Offset->getType()));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(5, Offset);
     EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
   }
@@ -1058,15 +1031,15 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupportedArrayGradientSamplingInEveryStage) {
       F->addFnAttr("feme.shader.stage", Stage);
     EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(5, F->getArg(0));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(5, UndefValue::get(Offset->getType()));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(5, PoisonValue::get(Offset->getType()));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(
         5, ConstantVector::get({ConstantInt::get(Type::getInt32Ty(Ctx), 1),
                                 UndefValue::get(Type::getInt32Ty(Ctx))}));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(5, Offset);
     EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
   }
@@ -1150,11 +1123,11 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupported1DGradientSamplingInEveryStage) {
         F->addFnAttr("feme.shader.stage", Stage);
       EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
       Sample->setArgOperand(5, F->getArg(0));
-      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
       Sample->setArgOperand(5, UndefValue::get(Offset->getType()));
-      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
       Sample->setArgOperand(5, PoisonValue::get(Offset->getType()));
-      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
       Sample->setArgOperand(5, Offset);
       EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     }
@@ -1184,17 +1157,17 @@ TEST(UnsupportedOpsTest, AdmitsOnlySupported3DGradientSamplingInEveryStage) {
       F->addFnAttr("feme.shader.stage", Stage);
     EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(5, F->getArg(0));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(5, UndefValue::get(Offset->getType()));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     Sample->setArgOperand(5, PoisonValue::get(Offset->getType()));
-    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+    EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     for (unsigned I = 0; I < 3; ++I) {
       SmallVector<Constant *, 3> Components(
           3, ConstantInt::get(Type::getInt32Ty(Ctx), 0));
       Components[I] = UndefValue::get(Type::getInt32Ty(Ctx));
       Sample->setArgOperand(5, ConstantVector::get(Components));
-      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Failed());
+      EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
     }
     Sample->setArgOperand(5, Offset);
     EXPECT_THAT_ERROR(checkSupportedRaisedOps(*M), Succeeded());
@@ -1227,8 +1200,8 @@ TEST(UnsupportedOpsTest, RejectsNonHeapGradientSamplingInEveryStage) {
           Failed<StringError>(testing::Property(
               &StringError::getMessage,
               testing::HasSubstr(
-                  "requires heap-backed FP32 1D/2D/3D/cube (including array) "
-                  "explicit-gradient sampling"))));
+                  "requires heap-backed FP32/i32 1D/2D/3D/cube (including "
+                  "array) explicit-gradient sampling"))));
     }
     F->eraseFromParent();
   }

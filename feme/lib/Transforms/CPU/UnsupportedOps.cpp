@@ -70,6 +70,28 @@ Error checkSupportedRaisedOps(const Module &M) {
           "LLVM IR before reaching the FeMe CPU target",
           F.getName().str().c_str());
 
+    if (F.getName().starts_with("feme.dx.resource.samplecmplevel.") ||
+        F.getName().starts_with("feme.dx.resource.storesample.")) {
+      bool IsStore = F.getName().starts_with("feme.dx.resource.storesample.");
+      if (llvm::all_of(F.users(), [&](const User *U) {
+            const auto *CI = dyn_cast<CallInst>(U);
+            return CI && (IsStore ? isSupportedDXILStoreSample(*CI)
+                                  : isSupportedDXILSampleCmpLevel(*CI));
+          }))
+        continue;
+      return createStringError(
+          inconvertibleErrorCode(),
+          IsStore ? "unsupported raised operation: '%s' requires heap-backed "
+                    "writable FP32/i32 2DMS/array texture stores with "
+                    "shape-matched i32 coordinates, the declared texel type "
+                    "and an i32 sample index"
+                  : "unsupported raised operation: '%s' requires scalar FP32 "
+                    "1D/2D/cube comparison sampling with heap handles, "
+                    "shape-matched coordinates, supported offsets and an "
+                    "FP32 LOD",
+          F.getName().str().c_str());
+    }
+
     switch (F.getIntrinsicID()) {
     case Intrinsic::dx_resource_getpointer:
       for (const User *U : F.users()) {
@@ -108,7 +130,7 @@ Error checkSupportedRaisedOps(const Module &M) {
               "plain 2D explicit-mip/count queries, or 2D-array base/sampled "
               "explicit-mip/count queries, or 3D base/sampled "
               "explicit-mip/count queries, sampled cube-array dimensions, "
-              "or sampled 2DMS/array dimensions/sample counts",
+              "or 2DMS/array dimensions/sample counts",
               F.getName().str().c_str());
       }
       continue;
@@ -133,7 +155,7 @@ Error checkSupportedRaisedOps(const Module &M) {
               inconvertibleErrorCode(),
               "unsupported raised operation: '%s' requires heap-backed "
               "FP32/i32 2DMS/array texel loading with paired/three-component "
-              "i32 coordinates, an i32 sample index and constant signed "
+              "i32 coordinates, an i32 sample index and signed "
               "XY offsets",
               F.getName().str().c_str());
       }
@@ -158,7 +180,7 @@ Error checkSupportedRaisedOps(const Module &M) {
               inconvertibleErrorCode(),
               "unsupported raised operation: '%s' requires heap-backed "
               "FP32/i32 %s texel loading with %s i32 coordinates, an i32 "
-              "mip and constant signed %s offsets",
+              "mip and signed %s offsets",
               F.getName().str().c_str(),
               Is1D   ? "1D/array"
               : Is2D ? "2D/array"
@@ -195,7 +217,8 @@ Error checkSupportedRaisedOps(const Module &M) {
                   : isSupportedDXILSampleLevel(*CI)))
           return createStringError(
               inconvertibleErrorCode(),
-              "unsupported raised operation: '%s' requires heap-backed FP32 "
+              "unsupported raised operation: '%s' requires heap-backed "
+              "FP32/i32 "
               "%s %s sampling with a default sampler, "
               "shape-matched coordinates and %s offsets",
               F.getName().str().c_str(),
@@ -208,10 +231,10 @@ Error checkSupportedRaisedOps(const Module &M) {
                   ? "fragment implicit"
                   : "explicit-LOD",
               IsCube ? "unused (zero/undef/poison) scalar"
-              : Is2D ? "constant signed XY"
+              : Is2D ? "signed XY"
               : Ty->getDimension() == dxil::ResourceKind::Texture3D
-                  ? "constant signed XYZ"
-                  : "constant signed scalar");
+                  ? "signed XYZ"
+                  : "signed scalar");
       }
       continue;
     case Intrinsic::dx_resource_samplebias:
@@ -223,7 +246,7 @@ Error checkSupportedRaisedOps(const Module &M) {
         continue;
       return createStringError(
           inconvertibleErrorCode(),
-          "unsupported raised operation: '%s' requires heap-backed FP32 "
+          "unsupported raised operation: '%s' requires heap-backed FP32/i32 "
           "1D/2D/3D/cube (including array) fragment biased sampling with a "
           "default "
           "sampler, "
@@ -239,11 +262,11 @@ Error checkSupportedRaisedOps(const Module &M) {
         continue;
       return createStringError(
           inconvertibleErrorCode(),
-          "unsupported raised operation: '%s' requires heap-backed FP32 "
+          "unsupported raised operation: '%s' requires heap-backed FP32/i32 "
           "1D/2D/3D/cube (including array) explicit-gradient sampling with a "
           "default "
           "sampler, shape-matched coordinates/gradients and supported offsets "
-          "(constant signed 1D/2D/3D or unused zero/undef/poison cube); "
+          "(signed 1D/2D/3D or unused zero/undef/poison cube); "
           "other shapes are not yet supported",
           F.getName().str().c_str());
     case Intrinsic::dx_resource_samplecmp:

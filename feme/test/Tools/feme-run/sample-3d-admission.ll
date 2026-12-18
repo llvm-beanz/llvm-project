@@ -6,7 +6,7 @@
 ; See https://llvm.org/LICENSE.txt for license information.
 ; SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 ; Even valid constant-offset 3D implicit samples require a fragment stage.
-; CHECK: requires heap-backed FP32 3D fragment implicit sampling with a default sampler, shape-matched coordinates and constant signed XYZ offsets
+; CHECK: requires heap-backed FP32/i32 3D fragment implicit sampling with a default sampler, shape-matched coordinates and signed XYZ offsets
 define void @main() #0 {
   %t = call target("dx.Texture", float, 0, 0, 0, 4) @llvm.dx.resource.handlefromheap.tdx.Texture_f32_0_0_0_4t(i32 0)
   %s = call target("dx.Sampler", 0) @llvm.dx.resource.handlefromheap.tdx.Sampler_0t(i32 0)

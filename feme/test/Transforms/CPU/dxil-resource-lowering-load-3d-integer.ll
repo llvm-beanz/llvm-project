@@ -10,12 +10,6 @@
 ; CHECK-LABEL: define <4 x i32> @too_wide(
 ; CHECK: call <4 x i32> @llvm.dx.resource.load.level
 ; CHECK-NOT: @feme.cpu.image.load
-; CHECK-LABEL: define i32 @dynamic_offset(
-; CHECK: call i32 @llvm.dx.resource.load.level
-; CHECK-NOT: @feme.cpu.image.load
-; CHECK-LABEL: define i32 @partial_offset(
-; CHECK: call i32 @llvm.dx.resource.load.level
-; CHECK-NOT: @feme.cpu.image.load
 ; CHECK-LABEL: define i32 @non_heap(
 ; CHECK: call i32 @llvm.dx.resource.load.level
 ; CHECK-NOT: @feme.cpu.image.load
@@ -73,7 +67,13 @@ define i32 @non_heap(target("dx.Texture", <4 x i32>, 0, 0, 0, 4) %t) {
   %r = call i32 @llvm.dx.resource.load.level.i32.tdx.Texture_v4i32_0_0_0_4t.v3i32.i32.v3i32(target("dx.Texture", <4 x i32>, 0, 0, 0, 4) %t, <3 x i32> zeroinitializer, i32 0, <3 x i32> zeroinitializer)
   ret i32 %r
 }
-; CHECK: !feme.cpu.resources = !{![[SCALAR:[0-9]+]], ![[VECTOR:[0-9]+]]}
+; CHECK-LABEL: define i32 @dynamic_offset(
+; CHECK: shl i32 {{%.*}}, 28
+; CHECK: ashr i32 {{%.*}}, 28
+; CHECK: call {{.*}} @feme.cpu.image.
+; CHECK-LABEL: define i32 @partial_offset(
+; CHECK: call {{.*}} @feme.cpu.image.
+; CHECK: !feme.cpu.resources = !{![[SCALAR:[0-9]+]], ![[VECTOR:[0-9]+]], !{{[0-9]+}}, !{{[0-9]+}}}
 ; CHECK: ![[SCALAR]] = !{!"scalar", i32 0, i1 false
 ; CHECK: ![[VECTOR]] = !{!"vector", i32 0, i1 false
 declare target("dx.Texture", <4 x i32>, 0, 0, 0, 4) @llvm.dx.resource.handlefromheap.tdx.Texture_v4i32_0_0_0_4t(i32)

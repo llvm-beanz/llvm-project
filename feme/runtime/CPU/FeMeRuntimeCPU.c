@@ -6227,7 +6227,9 @@ femeRTPlanImplicitLod(const FemeRTImageDescriptor *Img,
 
   float Lod;
   if (Pmax <= 0.0f) {
-    Lod = 0.0f; // No measurable minification (e.g. no derivatives at all).
+    // log2(0): with no derivatives at all, as in a uniform compute-shader
+    // coordinate, a positive bias still selects the most detailed level.
+    Lod = -__builtin_inff();
   } else {
     _Bool AnisoEnabled =
         (Samp->Flags & 2u) != 0 && // FEME_SAMPLER_ANISOTROPY_ENABLE.
@@ -6288,7 +6290,7 @@ femeRTPlanImplicitLod1D(const FemeRTImageDescriptor *Img, float DUdX,
   float AbsUx = Ux < 0.0f ? -Ux : Ux;
   float AbsUy = Uy < 0.0f ? -Uy : Uy;
   float Pmax = AbsUx > AbsUy ? AbsUx : AbsUy;
-  return Pmax <= 0.0f ? 0.0f : femeRTFastLog2(Pmax);
+  return Pmax <= 0.0f ? -__builtin_inff() : femeRTFastLog2(Pmax);
 }
 
 // The four address-mode-resolved texel corners and fractional weights a 2D
@@ -6832,7 +6834,7 @@ femeRTPlanImplicitLod3D(const FemeRTImageDescriptor *Img, float DUdX,
   float Px = __builtin_sqrtf(Ux * Ux + Vx * Vx + Wx * Wx);
   float Py = __builtin_sqrtf(Uy * Uy + Vy * Vy + Wy * Wy);
   float Pmax = Px > Py ? Px : Py;
-  return Pmax <= 0.0f ? 0.0f : femeRTFastLog2(Pmax);
+  return Pmax <= 0.0f ? -__builtin_inff() : femeRTFastLog2(Pmax);
 }
 
 // `feme.cpu.image.sample.3d.v4f32` (roadmap L66(a), extended with a real

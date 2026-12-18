@@ -18,7 +18,7 @@ define void @late() {
 }
 
 ; CHECK: attributes [[EARLY]] = { "feme.dxil.shader_model"="6.0" "feme.fragment.early_fragment_tests" "feme.shader.stage"="fragment"
-; CHECK: attributes [[LATE]] = { "feme.dxil.shader_model"="6.0" "feme.shader.stage"="fragment" "hlsl.shader"="pixel" }
+; CHECK: attributes [[LATE]] = { "feme.dxil.shader_model"="6.0" "feme.shader.stage"="fragment" "feme.wave.exclude-helper-lanes" "hlsl.shader"="pixel" }
 
 !dx.shaderModel = !{!0}
 !dx.entryPoints = !{!1, !3}

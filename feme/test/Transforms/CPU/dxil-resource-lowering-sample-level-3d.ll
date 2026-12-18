@@ -10,12 +10,6 @@
 ; CHECK-LABEL: define float @short_offset(
 ; CHECK: call float @llvm.dx.resource.samplelevel
 ; CHECK-NOT: @feme.cpu.image.sample
-; CHECK-LABEL: define float @dynamic_offset(
-; CHECK: call float @llvm.dx.resource.samplelevel
-; CHECK-NOT: @feme.cpu.image.sample
-; CHECK-LABEL: define float @partial_offset(
-; CHECK: call float @llvm.dx.resource.samplelevel
-; CHECK-NOT: @feme.cpu.image.sample
 ; CHECK-LABEL: define <4 x float> @too_wide(
 ; CHECK: call <4 x float> @llvm.dx.resource.samplelevel
 ; CHECK-NOT: @feme.cpu.image.sample
@@ -102,7 +96,13 @@ define float @implicit_unchanged() #1 {
   %r = call float @llvm.dx.resource.sample.f32.tdx.Texture_v4f32_0_0_0_4t.tdx.Sampler_0t.v3f32.v3i32(target("dx.Texture", <4 x float>, 0, 0, 0, 4) %t, target("dx.Sampler", 0) %s, <3 x float> zeroinitializer, <3 x i32> zeroinitializer)
   ret float %r
 }
-; CHECK: !feme.cpu.resources = !{![[PLAIN:[0-9]+]], ![[VECTOR:[0-9]+]]}
+; CHECK-LABEL: define float @dynamic_offset(
+; CHECK: shl i32 {{%.*}}, 28
+; CHECK: ashr i32 {{%.*}}, 28
+; CHECK: call {{.*}} @feme.cpu.image.
+; CHECK-LABEL: define float @partial_offset(
+; CHECK: call {{.*}} @feme.cpu.image.
+; CHECK: !feme.cpu.resources = !{![[PLAIN:[0-9]+]], ![[VECTOR:[0-9]+]], !{{[0-9]+}}, !{{[0-9]+}}}
 ; CHECK: ![[PLAIN]] = !{!"plain", i32 0, i1 true
 ; CHECK: ![[VECTOR]] = !{!"vector", i32 0, i1 true
 declare target("dx.Texture", <4 x float>, 0, 0, 0, 4) @llvm.dx.resource.handlefromheap.tdx.Texture_v4f32_0_0_0_4t(i32)

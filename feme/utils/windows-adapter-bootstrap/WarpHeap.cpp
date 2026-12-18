@@ -1612,14 +1612,15 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     // Like stock, one quality level plus the standard and center patterns.
     // The runtime requires the render-target or depth-stencil bit, which
-    // allocation-info queries strip before describing storage.
+    // allocation-info queries strip before describing storage. Like stock
+    // (WriteableMSAATexturesSupported), multisampled resources may also be
+    // unordered-access.
     UINT Quality = Args->SampleDesc.Quality;
     if (!warpMultisampleQualityLevels(Args->Format, Samples) ||
         (Quality && Quality != WarpStandardSamplePattern &&
          Quality != WarpCenterSamplePattern) ||
         Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->MipLevels != 1 ||
-        Args->pRowMajorLayout ||
-        (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
+        Args->pRowMajorLayout)
       return E_INVALIDARG;
 #else
     return E_INVALIDARG;
@@ -4032,7 +4033,8 @@ HRESULT WarpBufferAccess::imageView(
     if (MipCount > Desc.MipLevels - FirstMip)
       return E_INVALIDARG;
     if (Desc.SampleDesc.Count > 1) {
-      if (UnorderedAccess || View.ResourceDimension != D3D12DDI_RD_TEXTURE2D ||
+      // Multisampled UAVs (RWTexture2DMS) arrive as 2D views too.
+      if (View.ResourceDimension != D3D12DDI_RD_TEXTURE2D ||
           !warpMultisampleLoadFormat(View.Format))
         return E_INVALIDARG;
       Image.Dimension = LayerCount > 1

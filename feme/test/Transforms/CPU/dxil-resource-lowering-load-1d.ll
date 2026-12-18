@@ -10,12 +10,6 @@
 ; CHECK-LABEL: define float @vector_offset(
 ; CHECK: call float @llvm.dx.resource.load.level
 ; CHECK-NOT: @feme.cpu.image.load
-; CHECK-LABEL: define float @dynamic_offset(
-; CHECK: call float @llvm.dx.resource.load.level
-; CHECK-NOT: @feme.cpu.image.load
-; CHECK-LABEL: define float @poison_offset(
-; CHECK: call float @llvm.dx.resource.load.level
-; CHECK-NOT: @feme.cpu.image.load
 ; CHECK-LABEL: define <4 x float> @too_wide(
 ; CHECK: call <4 x float> @llvm.dx.resource.load.level
 ; CHECK-NOT: @feme.cpu.image.load
@@ -83,7 +77,13 @@ define float @non_heap(target("dx.Texture", <4 x float>, 0, 0, 0, 1) %t) {
   %r = call float @llvm.dx.resource.load.level.f32.tdx.Texture_v4f32_0_0_0_1t.i32.i32.i32(target("dx.Texture", <4 x float>, 0, 0, 0, 1) %t, i32 0, i32 0, i32 0)
   ret float %r
 }
-; CHECK: !feme.cpu.resources = !{![[PLAIN:[0-9]+]], ![[ARRAY:[0-9]+]]}
+; CHECK-LABEL: define float @dynamic_offset(
+; CHECK: shl i32 {{%.*}}, 28
+; CHECK: ashr i32 {{%.*}}, 28
+; CHECK: call {{.*}} @feme.cpu.image.
+; CHECK-LABEL: define float @poison_offset(
+; CHECK: call {{.*}} @feme.cpu.image.
+; CHECK: !feme.cpu.resources = !{![[PLAIN:[0-9]+]], ![[ARRAY:[0-9]+]], !{{[0-9]+}}, !{{[0-9]+}}}
 ; CHECK: ![[PLAIN]] = !{!"plain", i32 0, i1 false
 ; CHECK: ![[ARRAY]] = !{!"array", i32 0, i1 false
 declare target("dx.Texture", <4 x float>, 0, 0, 0, 1) @llvm.dx.resource.handlefromheap.tdx.Texture_v4f32_0_0_0_1t(i32)

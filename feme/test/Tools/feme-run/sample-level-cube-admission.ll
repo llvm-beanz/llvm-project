@@ -6,7 +6,7 @@
 ; See https://llvm.org/LICENSE.txt for license information.
 ; SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 ; A zero vector offset cannot bypass the shared cube matcher via legacy lowering.
-; CHECK: requires heap-backed FP32 cube/array explicit-LOD sampling with a default sampler, shape-matched coordinates and unused (zero/undef/poison) scalar offsets
+; CHECK: requires heap-backed FP32/i32 cube/array explicit-LOD sampling with a default sampler, shape-matched coordinates and unused (zero/undef/poison) scalar offsets
 define void @main() #0 {
   %t = call target("dx.Texture", <4 x float>, 0, 0, 0, 5) @llvm.dx.resource.handlefromheap.tdx.Texture_v4f32_0_0_0_5t(i32 0)
   %s = call target("dx.Sampler", 0) @llvm.dx.resource.handlefromheap.tdx.Sampler_0t(i32 0)

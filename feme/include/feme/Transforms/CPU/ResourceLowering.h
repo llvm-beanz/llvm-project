@@ -117,8 +117,9 @@ bool isSupportedDXILImageAtomic(const llvm::CallInst &CI);
 bool isSupportedDXILGetDimensions(const llvm::CallInst &CI);
 
 /// Tests heap-backed FP32/i32 1D/2D (including array) or 3D loading in any
-/// stage with shape-matched i32 coordinates, an i32 mip, constant signed
-/// spatial offsets (scalar for 1D, XY for 2D, XYZ for 3D) and scalar/vector
+/// stage with shape-matched i32 coordinates, an i32 mip, signed spatial offsets
+/// (scalar for 1D, XY for 2D, XYZ for 3D; non-immediate ones wrap to four bits
+/// as in Shader Model 6.7) and scalar/vector
 /// results up to the declared texel width (at most four). Array layers are
 /// passed separately.
 /// FP32/i32 2DMS/array loads instead carry an i32 sample index and use mip
@@ -129,12 +130,19 @@ bool isSupportedDXILLoad(const llvm::CallInst &CI);
 /// stores with shape-matched i32 coordinates and the declared texel type.
 bool isSupportedDXILStore(const llvm::CallInst &CI);
 
-/// Tests heap-backed FP32 1D/2D/3D/cube (including array) biased sampling in a
-/// fragment stage, with scalar/vector results, supported offsets and optional
-/// MinLod clamp.
+/// Tests a Shader Model 6.7 `feme.dx.resource.storesample` call (raised from
+/// `TextureStoreSample`): a heap-backed writable FP32/i32 2DMS/array store with
+/// shape-matched i32 coordinates, the declared texel type and an i32 sample.
+bool isSupportedDXILStoreSample(const llvm::CallInst &CI);
+
+/// Tests heap-backed FP32 or (Shader Model 6.7) i32 1D/2D/3D/cube (including
+/// array) biased sampling in a fragment stage, with scalar/vector results,
+/// supported offsets and optional MinLod clamp. Offsets other than a cube's
+/// may be non-immediate, as in Shader Model 6.7, and wrap to four bits; the
+/// same applies to the other sampling and comparison predicates below.
 bool isSupportedDXILSampleBias(const llvm::CallInst &CI);
 
-/// Tests heap-backed FP32 1D/2D/3D/cube (including array) explicit-gradient
+/// Tests heap-backed FP32/i32 1D/2D/3D/cube (including array) explicit-gradient
 /// sampling with a default sampler, spatial/direction gradients excluding array
 /// elements, scalar/vector results, supported offsets and optional MinLod
 /// clamp. 1D gradients/offsets are scalar; 3D uses three-component spatial
@@ -142,22 +150,29 @@ bool isSupportedDXILSampleBias(const llvm::CallInst &CI);
 /// (zero/undef/poison) scalar offset. No fragment-stage restriction is needed.
 bool isSupportedDXILSampleGrad(const llvm::CallInst &CI);
 
-/// Tests heap-backed FP32 1D/2D/3D/cube (including array) explicit-LOD sampling
-/// with a default sampler, shape-matched coordinates, scalar/vector results and
-/// constant signed spatial offsets (scalar for 1D, XY for 2D, XYZ for 3D).
+/// Tests heap-backed FP32/i32 1D/2D/3D/cube (including array) explicit-LOD
+/// sampling with a default sampler, shape-matched coordinates, scalar/vector
+/// results and signed spatial offsets (scalar for 1D, XY for 2D, XYZ for 3D).
 /// Cubes use direction coordinates and an unused zero/undef/poison scalar
 /// offset. Other ordinary sampling/loading eligibility is unchanged.
 bool isSupportedDXILSampleLevel(const llvm::CallInst &CI);
 
 /// Tests heap-backed FP32 1D/array or 3D implicit sampling in a fragment stage
 /// with a default sampler, shape-matched coordinates, scalar/vector results and
-/// constant signed spatial offsets (scalar for 1D, three components for 3D).
-/// Other ordinary shapes/loading are unchanged.
+/// signed spatial offsets (scalar for 1D, three components for 3D). Also
+/// accepts 2D/array implicit sampling with an offset that is not zero, and
+/// i32 (Shader Model 6.7) implicit sampling of any of these shapes or a
+/// cube/array; FP32 zero-offset 2D and cube samples use the dedicated
+/// implicit-sample lowering instead.
 bool isSupportedDXILSample(const llvm::CallInst &CI);
 
 /// Tests the scalar FP32 heap-backed 1D/2D/cube comparison forms supported by
 /// both early CPU admission and resource lowering.
 bool isSupportedDXILSampleCmpLevelZero(const llvm::CallInst &CI);
+
+/// Tests a Shader Model 6.7 `feme.dx.resource.samplecmplevel` call (raised from
+/// `SampleCmpLevel`): the `samplecmplevelzero` forms with an explicit FP32 LOD.
+bool isSupportedDXILSampleCmpLevel(const llvm::CallInst &CI);
 
 /// Tests heap-backed scalar FP32 1D/2D/cube (including array) implicit
 /// comparison in a fragment stage, with optional MinLod clamp and supported
@@ -167,7 +182,8 @@ bool isSupportedDXILSampleCmp(const llvm::CallInst &CI);
 /// Tests heap-backed FP32/i32 2D/array or cube/array `gather` and FP32
 /// `gather_cmp` with a matching sampler kind, shape-matched coordinates, a
 /// four-wide result and XY offsets (any i32 values, so programmable offsets
-/// qualify) or, for cubes, an unused offset.
+/// qualify) or, for cubes, an unused offset. A 16-bit integer texture's
+/// non-comparison gather returns 32-bit words (Shader Model 6.7 raw gathers).
 bool isSupportedDXILGather(const llvm::CallInst &CI);
 
 /// Canonicalizes a raised shader's descriptor-heap resource access into

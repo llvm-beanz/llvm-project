@@ -813,6 +813,28 @@ bool isZeroOffset(const Value *Offset) {
   return C && C->isNullValue();
 }
 
+/// Returns component \p Axis of a sample or load texel offset wrapped to its
+/// low four bits, sign-extended to [-8, 7], as D3D defines programmable
+/// (Shader Model 6.7, non-immediate) offsets; an immediate offset is already
+/// in range and folds unchanged, and an undefined component is zero.
+Value *wrapTexelOffset(IRBuilderBase &Builder, Value *Offset, unsigned Axis) {
+  Value *C = Offset->getType()->isVectorTy()
+                 ? Builder.CreateExtractElement(Offset, uint64_t{Axis})
+                 : Offset;
+  if (isa<UndefValue>(C))
+    return Builder.getInt32(0);
+  return Builder.CreateAShr(Builder.CreateShl(C, 28), 28);
+}
+
+/// Returns whether \p CI calls a FeMe-private `feme.dx.resource.<Op>.*`
+/// operation `feme::dxil::OpRaisingPass` raises a DXIL op without an LLVM
+/// intrinsic into.
+bool isFemeDXResourceCall(const CallInst &CI, StringRef Op) {
+  const Function *Callee = CI.getCalledFunction();
+  return Callee &&
+         Callee->getName().starts_with(("feme.dx.resource." + Op + ".").str());
+}
+
 unsigned getTexelWidth(Type *Ty, Type *ScalarTy) {
   if (Ty == ScalarTy)
     return 1;
@@ -1237,6 +1259,46 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
       Changed = true;
       continue;
     }
+    if (isSupportedDXILStoreSample(*CI)) {
+      IRBuilder<> Builder(CI);
+      auto *Image = cast<CallInst>(CI->getArgOperand(0));
+      bool IsArray =
+          cast<dxil::MSTextureExtType>(Image->getType())->getDimension() ==
+          dxil::ResourceKind::Texture2DMSArray;
+      Value *Coord = CI->getArgOperand(1);
+      Value *Texel = CI->getArgOperand(2);
+      Type *ScalarTy = Texel->getType()->getScalarType();
+      unsigned Width = getTexelWidth(Texel->getType(), ScalarTy);
+      if (Width != 4) {
+        Value *Padded =
+            Constant::getNullValue(FixedVectorType::get(ScalarTy, 4));
+        for (unsigned C = 0; C < Width; ++C)
+          Padded = Builder.CreateInsertElement(
+              Padded,
+              Texel->getType()->isVectorTy()
+                  ? Builder.CreateExtractElement(Texel, uint64_t{C})
+                  : Texel,
+              C);
+        Texel = Padded;
+      }
+      bool Integer = ScalarTy->isIntegerTy(32);
+      Value *Index = Image->getArgOperand(0);
+      Value *X = Builder.CreateExtractElement(Coord, uint64_t{0});
+      Value *Y = Builder.CreateExtractElement(Coord, uint64_t{1});
+      Value *Sample = CI->getArgOperand(3);
+      if (IsArray)
+        (Integer ? createStore2DArrayMSI32 : createStore2DArrayMS)(
+            Builder, Env, Index, X, Y,
+            Builder.CreateExtractElement(Coord, uint64_t{2}), Sample, Texel,
+            Builder.getTrue(), "");
+      else
+        (Integer ? createStore2DMSI32 : createStore2DMS)(
+            Builder, Env, Index, X, Y, Sample, Texel, Builder.getTrue(), "");
+      CI->eraseFromParent();
+      SampleHandles.insert(Image);
+      Changed = true;
+      continue;
+    }
     if (isSupportedDXILLoad(*CI)) {
       IRBuilder<> Builder(CI);
       auto *Image = cast<CallInst>(CI->getArgOperand(0));
@@ -1254,7 +1316,7 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
         for (unsigned Axis = 0; Axis < 3; ++Axis)
           XYZ[Axis] = Builder.CreateAdd(
               Builder.CreateExtractElement(Coord, uint64_t{Axis}),
-              cast<Constant>(Offset)->getAggregateElement(Axis));
+              wrapTexelOffset(Builder, Offset, Axis));
         Loaded =
             IsInteger
                 ? createLoad3DI32(Builder, Env, Image->getArgOperand(0), XYZ[0],
@@ -1268,10 +1330,10 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
                  Kind == dxil::ResourceKind::Texture2DArray || IsMS) {
         Value *X =
             Builder.CreateAdd(Builder.CreateExtractElement(Coord, uint64_t{0}),
-                              cast<Constant>(Offset)->getAggregateElement(0u));
+                              wrapTexelOffset(Builder, Offset, 0));
         Value *Y =
             Builder.CreateAdd(Builder.CreateExtractElement(Coord, uint64_t{1}),
-                              cast<Constant>(Offset)->getAggregateElement(1u));
+                              wrapTexelOffset(Builder, Offset, 1));
         if (Kind == dxil::ResourceKind::Texture2DArray ||
             Kind == dxil::ResourceKind::Texture2DMSArray) {
           Value *Layer = Builder.CreateExtractElement(Coord, uint64_t{2});
@@ -1296,7 +1358,7 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
         Value *X = Coord->getType()->isIntegerTy(32)
                        ? Coord
                        : Builder.CreateExtractElement(Coord, uint64_t{0});
-        X = Builder.CreateAdd(X, Offset);
+        X = Builder.CreateAdd(X, wrapTexelOffset(Builder, Offset, 0));
         if (Kind == dxil::ResourceKind::Texture1DArray) {
           Value *Layer = Builder.CreateExtractElement(Coord, uint64_t{1});
           Loaded =
@@ -1355,6 +1417,7 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
           IsGrad || IsLevel || IsImplicit ? Zero : CI->getArgOperand(3);
       Value *Lod = IsLevel ? CI->getArgOperand(3) : Zero;
       auto Kind = cast<dxil::TextureExtType>(Image->getType())->getDimension();
+      bool Integer = CI->getType()->getScalarType()->isIntegerTy(32);
       Value *Loaded;
       if (Kind == dxil::ResourceKind::Texture1D ||
           Kind == dxil::ResourceKind::Texture1DArray) {
@@ -1365,15 +1428,17 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
                       : getOrSynthesizeSample1DDerivatives(Builder, F, U);
         if (Kind == dxil::ResourceKind::Texture1DArray) {
           Value *Layer = Builder.CreateExtractElement(Coord, uint64_t{1});
-          Loaded = createSample1DArray(
+          Loaded = (Integer ? createSample1DArrayI32 : createSample1DArray)(
               Builder, Env, Image->getArgOperand(0), Sampler->getArgOperand(0),
               U, Layer, D.DUdX, D.DUdY, Lod, Builder.getInt1(IsLevel), Bias,
-              Offset, MinLodClamp, Builder.getTrue(), CI->getName());
+              wrapTexelOffset(Builder, Offset, 0), MinLodClamp,
+              Builder.getTrue(), CI->getName());
         } else {
-          Loaded = createSample1D(
+          Loaded = (Integer ? createSample1DI32 : createSample1D)(
               Builder, Env, Image->getArgOperand(0), Sampler->getArgOperand(0),
-              U, D.DUdX, D.DUdY, Lod, Builder.getInt1(IsLevel), Bias, Offset,
-              MinLodClamp, Builder.getTrue(), CI->getName());
+              U, D.DUdX, D.DUdY, Lod, Builder.getInt1(IsLevel), Bias,
+              wrapTexelOffset(Builder, Offset, 0), MinLodClamp,
+              Builder.getTrue(), CI->getName());
         }
       } else if (Kind == dxil::ResourceKind::TextureCube ||
                  Kind == dxil::ResourceKind::TextureCubeArray) {
@@ -1396,13 +1461,13 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
         }
         if (Kind == dxil::ResourceKind::TextureCubeArray) {
           Value *Layer = Builder.CreateExtractElement(Coord, uint64_t{3});
-          Loaded = createSampleCubeArray(
+          Loaded = (Integer ? createSampleCubeArrayI32 : createSampleCubeArray)(
               Builder, Env, Image->getArgOperand(0), Sampler->getArgOperand(0),
               U, V, Z, D.DDirXdX, D.DDirXdY, D.DDirYdX, D.DDirYdY, D.DDirZdX,
               D.DDirZdY, Layer, Lod, Builder.getInt1(IsLevel), Bias,
               MinLodClamp, Builder.getTrue(), CI->getName());
         } else {
-          Loaded = createSampleCube(
+          Loaded = (Integer ? createSampleCubeI32 : createSampleCube)(
               Builder, Env, Image->getArgOperand(0), Sampler->getArgOperand(0),
               U, V, Z, D.DDirXdX, D.DDirXdY, D.DDirYdX, D.DDirYdY, D.DDirZdX,
               D.DDirZdY, Lod, Builder.getInt1(IsLevel), Bias, MinLodClamp,
@@ -1423,8 +1488,8 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
         } else {
           D = getOrSynthesizeSample2DDerivatives(Builder, F, U, V);
         }
-        Value *OffsetX = Builder.CreateExtractElement(Offset, uint64_t{0});
-        Value *OffsetY = Builder.CreateExtractElement(Offset, uint64_t{1});
+        Value *OffsetX = wrapTexelOffset(Builder, Offset, 0);
+        Value *OffsetY = wrapTexelOffset(Builder, Offset, 1);
         if (Kind == dxil::ResourceKind::Texture3D) {
           Value *W = Builder.CreateExtractElement(Coord, uint64_t{2});
           SampleDerivatives1D WD;
@@ -1438,21 +1503,21 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
           } else {
             WD = getOrSynthesizeSample1DDerivatives(Builder, F, W);
           }
-          Value *OffsetZ = Builder.CreateExtractElement(Offset, uint64_t{2});
-          Loaded = createSample3D(
+          Value *OffsetZ = wrapTexelOffset(Builder, Offset, 2);
+          Loaded = (Integer ? createSample3DI32 : createSample3D)(
               Builder, Env, Image->getArgOperand(0), Sampler->getArgOperand(0),
               U, V, W, D.DUdX, D.DUdY, D.DVdX, D.DVdY, WD.DUdX, WD.DUdY, Lod,
               Builder.getInt1(IsLevel), Bias, OffsetX, OffsetY, OffsetZ,
               MinLodClamp, Builder.getTrue(), CI->getName());
         } else if (Kind == dxil::ResourceKind::Texture2DArray) {
           Value *Layer = Builder.CreateExtractElement(Coord, uint64_t{2});
-          Loaded = createSample2DArray(
+          Loaded = (Integer ? createSample2DArrayI32 : createSample2DArray)(
               Builder, Env, Image->getArgOperand(0), Sampler->getArgOperand(0),
               U, V, Layer, D.DUdX, D.DUdY, D.DVdX, D.DVdY, Lod,
               Builder.getInt1(IsLevel), Bias, OffsetX, OffsetY, MinLodClamp,
               Builder.getTrue(), CI->getName());
         } else {
-          Loaded = createSample2D(
+          Loaded = (Integer ? createSample2DI32 : createSample2D)(
               Builder, Env, Image->getArgOperand(0), Sampler->getArgOperand(0),
               U, V, D.DUdX, D.DUdY, D.DVdX, D.DVdY, Lod,
               Builder.getInt1(IsLevel), Bias, OffsetX, OffsetY, MinLodClamp,
@@ -1548,9 +1613,11 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
     }
     bool IsComparisonImplicit = ID == Intrinsic::dx_resource_samplecmp ||
                                 ID == Intrinsic::dx_resource_samplecmp_clamp;
+    bool IsComparisonLevel = isFemeDXResourceCall(*CI, "samplecmplevel");
     if (ID == Intrinsic::dx_resource_samplecmplevelzero ||
-        IsComparisonImplicit) {
+        IsComparisonImplicit || IsComparisonLevel) {
       if (!(IsComparisonImplicit ? isSupportedDXILSampleCmp(*CI)
+            : IsComparisonLevel  ? isSupportedDXILSampleCmpLevel(*CI)
                                  : isSupportedDXILSampleCmpLevelZero(*CI)))
         continue;
       IRBuilder<> Builder(CI);
@@ -1560,14 +1627,15 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
       Value *Coord = CI->getArgOperand(2);
       Value *Offset = CI->getArgOperand(4);
       Value *Zero = ConstantFP::get(Builder.getFloatTy(), 0.0);
+      // SampleCmpLevel's explicit LOD; the others' LOD operand is ignored or
+      // zero.
+      Value *Lod = IsComparisonLevel ? CI->getArgOperand(5) : Zero;
       Value *ImageIndex = Image->getArgOperand(0);
       Value *SamplerIndex = (*Sampler)->getArgOperand(0);
       Value *U = Coord->getType()->isFloatTy()
                      ? Coord
                      : Builder.CreateExtractElement(Coord, uint64_t{0});
-      Value *OffsetX = Offset->getType()->isIntegerTy(32)
-                           ? Offset
-                           : Builder.CreateExtractElement(Offset, uint64_t{0});
+      Value *OffsetX = wrapTexelOffset(Builder, Offset, 0);
       Value *NoClamp =
           ConstantFP::getInfinity(Builder.getFloatTy(), /*Negative=*/true);
       Value *MinLodClamp = ID == Intrinsic::dx_resource_samplecmp_clamp
@@ -1586,14 +1654,13 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
           Value *Layer = Builder.CreateExtractElement(Coord, uint64_t{3});
           NewCall = createSampleCmpCubeArray(
               Builder, Env, ImageIndex, SamplerIndex, U, V, Z, D.DDirXdX,
-              D.DDirXdY, D.DDirYdX, D.DDirYdY, D.DDirZdX, D.DDirZdY, Layer,
-              Zero, Builder.getInt1(!IsComparisonImplicit),
-              CI->getArgOperand(3), Zero, MinLodClamp, Builder.getTrue(),
-              CI->getName());
+              D.DDirXdY, D.DDirYdX, D.DDirYdY, D.DDirZdX, D.DDirZdY, Layer, Lod,
+              Builder.getInt1(!IsComparisonImplicit), CI->getArgOperand(3),
+              Zero, MinLodClamp, Builder.getTrue(), CI->getName());
         } else {
           NewCall = createSampleCmpCube(
               Builder, Env, ImageIndex, SamplerIndex, U, V, Z, D.DDirXdX,
-              D.DDirXdY, D.DDirYdX, D.DDirYdY, D.DDirZdX, D.DDirZdY, Zero,
+              D.DDirXdY, D.DDirYdX, D.DDirYdY, D.DDirZdX, D.DDirZdY, Lod,
               Builder.getInt1(!IsComparisonImplicit), CI->getArgOperand(3),
               Zero, MinLodClamp, Builder.getTrue(), CI->getName());
         }
@@ -1607,18 +1674,17 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
           Value *Layer = Builder.CreateExtractElement(Coord, uint64_t{1});
           NewCall = createSampleCmpArray1D(
               Builder, Env, ImageIndex, SamplerIndex, U, Layer, D.DUdX, D.DUdY,
-              Zero, Builder.getInt1(!IsComparisonImplicit),
-              CI->getArgOperand(3), Zero, OffsetX, MinLodClamp,
-              Builder.getTrue(), CI->getName());
+              Lod, Builder.getInt1(!IsComparisonImplicit), CI->getArgOperand(3),
+              Zero, OffsetX, MinLodClamp, Builder.getTrue(), CI->getName());
         } else {
           NewCall = createSampleCmp1D(
-              Builder, Env, ImageIndex, SamplerIndex, U, D.DUdX, D.DUdY, Zero,
+              Builder, Env, ImageIndex, SamplerIndex, U, D.DUdX, D.DUdY, Lod,
               Builder.getInt1(!IsComparisonImplicit), CI->getArgOperand(3),
               Zero, OffsetX, MinLodClamp, Builder.getTrue(), CI->getName());
         }
       } else {
         Value *V = Builder.CreateExtractElement(Coord, uint64_t{1});
-        Value *OffsetY = Builder.CreateExtractElement(Offset, uint64_t{1});
+        Value *OffsetY = wrapTexelOffset(Builder, Offset, 1);
         SampleDerivatives D =
             IsComparisonImplicit
                 ? getOrSynthesizeSample2DDerivatives(Builder, F, U, V)
@@ -1627,14 +1693,14 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
           Value *Layer = Builder.CreateExtractElement(Coord, uint64_t{2});
           NewCall = createSampleCmpArray2D(
               Builder, Env, ImageIndex, SamplerIndex, U, V, Layer, D.DUdX,
-              D.DUdY, D.DVdX, D.DVdY, Zero,
+              D.DUdY, D.DVdX, D.DVdY, Lod,
               Builder.getInt1(!IsComparisonImplicit), CI->getArgOperand(3),
               Zero, OffsetX, OffsetY, MinLodClamp, Builder.getTrue(),
               CI->getName());
         } else {
           NewCall = createSampleCmp2D(
               Builder, Env, ImageIndex, SamplerIndex, U, V, D.DUdX, D.DUdY,
-              D.DVdX, D.DVdY, Zero, Builder.getInt1(!IsComparisonImplicit),
+              D.DVdX, D.DVdY, Lod, Builder.getInt1(!IsComparisonImplicit),
               CI->getArgOperand(3), Zero, OffsetX, OffsetY, MinLodClamp,
               Builder.getTrue(), CI->getName());
         }
@@ -1701,7 +1767,8 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
     std::optional<ImageHandle> Img = classifyImageHandle(CI->getArgOperand(0));
     std::optional<CallInst *> Sampler =
         classifySamplerHandle(CI->getArgOperand(1));
-    if (!Img || !Sampler || !isZeroOffset(CI->getArgOperand(3)))
+    if (!Img || !Sampler || !isZeroOffset(CI->getArgOperand(3)) ||
+        !CI->getType()->getScalarType()->isFloatTy())
       continue;
 
     Value *Coord = CI->getArgOperand(2);
@@ -1835,6 +1902,7 @@ bool hasImageAccesses(const Function &F) {
     }
     if (isSupportedDXILImageAtomic(*CI) || isSupportedDXILGetDimensions(*CI) ||
         isSupportedDXILLoad(*CI) || isSupportedDXILStore(*CI) ||
+        isSupportedDXILStoreSample(*CI) || isSupportedDXILSampleCmpLevel(*CI) ||
         isSupportedDXILSampleLevel(*CI) || isSupportedDXILSample(*CI))
       return true;
     if (ID == Intrinsic::dx_resource_samplegrad ||
@@ -1886,7 +1954,8 @@ bool hasImageAccesses(const Function &F) {
     // "per-access" note).
     auto Image = classifyImageHandle(CI->getArgOperand(0));
     if (Image && classifySamplerHandle(CI->getArgOperand(1)) &&
-        isZeroOffset(CI->getArgOperand(3)))
+        isZeroOffset(CI->getArgOperand(3)) &&
+        CI->getType()->getScalarType()->isFloatTy())
       return true;
   }
   return false;
@@ -2048,10 +2117,14 @@ static bool isSupportedDXILFloatingSample(const CallInst &CI,
       SamplerTy->getNumIntParameters() != 1 ||
       SamplerTy->getSamplerType() != dxil::SamplerType::Default)
     return false;
-  Type *FloatTy = Type::getFloatTy(CI.getContext());
+  // Shader Model 6.7 samples integer textures too; the result's scalar is
+  // the texture's own.
+  Type *ScalarTy = TextureTy->getTypeParameter(0)->getScalarType();
+  if (!ScalarTy->isFloatTy() && !ScalarTy->isIntegerTy(32))
+    return false;
   unsigned TextureWidth =
-      getTexelWidth(TextureTy->getTypeParameter(0), FloatTy);
-  unsigned ResultWidth = getTexelWidth(CI.getType(), FloatTy);
+      getTexelWidth(TextureTy->getTypeParameter(0), ScalarTy);
+  unsigned ResultWidth = getTexelWidth(CI.getType(), ScalarTy);
   auto Kind = TextureTy->getDimension();
   unsigned NumCoords;
   switch (Kind) {
@@ -2075,10 +2148,14 @@ static bool isSupportedDXILFloatingSample(const CallInst &CI,
   }
   bool Is1D = Kind == dxil::ResourceKind::Texture1D ||
               Kind == dxil::ResourceKind::Texture1DArray;
-  if (IsImplicit && !Is1D && Kind != dxil::ResourceKind::Texture3D)
-    return false;
   bool IsCube = Kind == dxil::ResourceKind::TextureCube ||
                 Kind == dxil::ResourceKind::TextureCubeArray;
+  // Float implicit 2D and cube samples with a zero offset take the dedicated
+  // implicit-sample lowering instead.
+  if (IsImplicit && !Is1D && Kind != dxil::ResourceKind::Texture3D &&
+      ScalarTy->isFloatTy() &&
+      (IsCube || isZeroOffset(CI.getArgOperand(OffsetIdx))))
+    return false;
   LLVMContext &Ctx = CI.getContext();
   Type *CoordTy = Type::getFloatTy(Ctx);
   if (NumCoords != 1)
@@ -2098,16 +2175,10 @@ static bool isSupportedDXILFloatingSample(const CallInst &CI,
       CI.getArgOperand(2)->getType() != CoordTy ||
       CI.getArgOperand(OffsetIdx)->getType() != OffsetTy)
     return false;
+  // Shader Model 6.7 offsets may be non-immediate; cubes take none.
   auto *Offset = dyn_cast<Constant>(CI.getArgOperand(OffsetIdx));
   if (IsCube)
     return Offset && (isa<UndefValue>(Offset) || Offset->isNullValue());
-  if (Is1D)
-    return isa_and_nonnull<ConstantInt>(Offset);
-  if (!Offset)
-    return false;
-  for (unsigned I = 0; I < NumOffsets; ++I)
-    if (!isa_and_nonnull<ConstantInt>(Offset->getAggregateElement(I)))
-      return false;
   return true;
 }
 
@@ -2153,7 +2224,7 @@ bool feme::cpu::isSupportedDXILGetDimensions(const CallInst &CI) {
       !getTexelWidth(Ty->getTypeParameter(0), ScalarTy))
     return false;
   if (auto *MSTy = dyn_cast<dxil::MSTextureExtType>(Ty)) {
-    if (WithLevels || MSTy->isWriteable())
+    if (WithLevels)
       return false;
     if (MSTy->getDimension() == dxil::ResourceKind::Texture2DMS)
       return ID == Intrinsic::dx_resource_getdimensions_x ||
@@ -2245,14 +2316,7 @@ bool feme::cpu::isSupportedDXILLoad(const CallInst &CI) {
       !CI.getArgOperand(2)->getType()->isIntegerTy(32) ||
       CI.getArgOperand(3)->getType() != OffsetTy)
     return false;
-  auto *Offset = dyn_cast<Constant>(CI.getArgOperand(3));
-  if (Is1D)
-    return isa_and_nonnull<ConstantInt>(Offset);
-  if (!Offset)
-    return false;
-  for (unsigned Axis = 0; Axis < (Is2D ? 2u : 3u); ++Axis)
-    if (!isa_and_nonnull<ConstantInt>(Offset->getAggregateElement(Axis)))
-      return false;
+  // Shader Model 6.7 offsets may be non-immediate.
   return true;
 }
 
@@ -2376,19 +2440,47 @@ static bool isSupportedDXILComparisonSample(const CallInst &CI) {
   if (CI.getArgOperand(2)->getType() != CoordTy ||
       CI.getArgOperand(4)->getType() != OffsetTy)
     return false;
+  // Shader Model 6.7 offsets may be non-immediate; cubes take none.
   auto *Offset = dyn_cast<Constant>(CI.getArgOperand(4));
   if (IsCube)
     return Offset && (isa<UndefValue>(Offset) || Offset->isNullValue());
-  if (Is1D)
-    return isa_and_nonnull<ConstantInt>(Offset);
-  return Offset &&
-         isa_and_nonnull<ConstantInt>(Offset->getAggregateElement(0u)) &&
-         isa_and_nonnull<ConstantInt>(Offset->getAggregateElement(1u));
+  return true;
 }
 
 bool feme::cpu::isSupportedDXILSampleCmpLevelZero(const CallInst &CI) {
   return getIntrinsicID(&CI) == Intrinsic::dx_resource_samplecmplevelzero &&
          CI.arg_size() == 5 && isSupportedDXILComparisonSample(CI);
+}
+
+bool feme::cpu::isSupportedDXILSampleCmpLevel(const CallInst &CI) {
+  return isFemeDXResourceCall(CI, "samplecmplevel") && CI.arg_size() == 6 &&
+         CI.getArgOperand(5)->getType()->isFloatTy() &&
+         isSupportedDXILComparisonSample(CI);
+}
+
+bool feme::cpu::isSupportedDXILStoreSample(const CallInst &CI) {
+  if (!isFemeDXResourceCall(CI, "storesample") || CI.arg_size() != 4)
+    return false;
+  auto *Image = dyn_cast<CallInst>(CI.getArgOperand(0));
+  auto *Ty = dyn_cast<dxil::MSTextureExtType>(CI.getArgOperand(0)->getType());
+  if (!Image ||
+      getIntrinsicID(Image) != Intrinsic::dx_resource_handlefromheap || !Ty ||
+      Ty->getNumTypeParameters() != 1 || Ty->getNumIntParameters() != 4 ||
+      !Ty->isWriteable() ||
+      (Ty->getDimension() != dxil::ResourceKind::Texture2DMS &&
+       Ty->getDimension() != dxil::ResourceKind::Texture2DMSArray))
+    return false;
+  Type *TexelTy = Ty->getResourceType();
+  Type *ScalarTy = TexelTy->getScalarType();
+  return (ScalarTy->isFloatTy() || ScalarTy->isIntegerTy(32)) &&
+         getTexelWidth(TexelTy, ScalarTy) &&
+         CI.getArgOperand(1)->getType() ==
+             FixedVectorType::get(
+                 Type::getInt32Ty(CI.getContext()),
+                 Ty->getDimension() == dxil::ResourceKind::Texture2DMS ? 2
+                                                                       : 3) &&
+         CI.getArgOperand(2)->getType() == TexelTy &&
+         CI.getArgOperand(3)->getType()->isIntegerTy(32);
 }
 
 bool feme::cpu::isSupportedDXILSampleCmp(const CallInst &CI) {
@@ -2424,7 +2516,11 @@ bool feme::cpu::isSupportedDXILGather(const CallInst &CI) {
       !ResultTy || ResultTy->getNumElements() != 4)
     return false;
   Type *ScalarTy = ResultTy->getElementType();
-  if (TextureTy->getTypeParameter(0)->getScalarType() != ScalarTy ||
+  Type *TextureScalarTy = TextureTy->getTypeParameter(0)->getScalarType();
+  // A 16-bit raw gather (Shader Model 6.7) fetches 32-bit words.
+  bool IsI16 =
+      !IsCmp && TextureScalarTy->isIntegerTy(16) && ScalarTy->isIntegerTy(32);
+  if ((TextureScalarTy != ScalarTy && !IsI16) ||
       !(ScalarTy->isFloatTy() || (!IsCmp && ScalarTy->isIntegerTy(32))) ||
       (IsCmp && !CI.getArgOperand(3)->getType()->isFloatTy()))
     return false;

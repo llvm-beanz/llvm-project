@@ -5,9 +5,6 @@
 ; See https://llvm.org/LICENSE.txt for license information.
 ; SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 ;
-; CHECK-LABEL: define float @dynamic_offset(<2 x i32> %offset)
-; CHECK: call float @llvm.dx.resource.samplecmplevelzero
-; CHECK-NOT: call float @feme.cpu.image.samplecmp
 ; CHECK-LABEL: define float @unsupported_3d()
 ; CHECK: call float @llvm.dx.resource.samplecmplevelzero
 ; CHECK-NOT: call float @feme.cpu.image.samplecmp
@@ -42,7 +39,11 @@ define <4 x float> @unsupported_vector() {
   %v = call <4 x float> @llvm.dx.resource.samplecmplevelzero.v4f32.tdx.Texture_v4f32_0_0_1_2t.tdx.Sampler_1t.v2f32.v2i32(target("dx.Texture", <4 x float>, 0, 0, 1, 2) %t, target("dx.Sampler", 1) %s, <2 x float> zeroinitializer, float 0.5, <2 x i32> zeroinitializer)
   ret <4 x float> %v
 }
-; CHECK: !feme.cpu.resources = !{![[RES:[0-9]+]]}
+; CHECK-LABEL: define float @dynamic_offset(
+; CHECK: shl i32 {{%.*}}, 28
+; CHECK: ashr i32 {{%.*}}, 28
+; CHECK: call {{.*}} @feme.cpu.image.
+; CHECK: !feme.cpu.resources = !{![[RES:[0-9]+]], !{{[0-9]+}}}
 ; CHECK: ![[RES]] = !{!"comparison", i32 0, i1 true
 declare target("dx.Texture", <4 x float>, 0, 0, 1, 2) @llvm.dx.resource.handlefromheap.tdx.Texture_v4f32_0_0_1_2t(i32)
 declare target("dx.Texture", <4 x float>, 0, 0, 1, 4) @llvm.dx.resource.handlefromheap.tdx.Texture_v4f32_0_0_1_4t(i32)

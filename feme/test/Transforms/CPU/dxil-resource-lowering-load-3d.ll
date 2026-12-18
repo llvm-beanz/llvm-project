@@ -13,12 +13,6 @@
 ; CHECK-LABEL: define float @wide_mip(
 ; CHECK: call float @llvm.dx.resource.load.level
 ; CHECK-NOT: @feme.cpu.image.load
-; CHECK-LABEL: define float @dynamic_offset(
-; CHECK: call float @llvm.dx.resource.load.level
-; CHECK-NOT: @feme.cpu.image.load
-; CHECK-LABEL: define float @partial_offset(
-; CHECK: call float @llvm.dx.resource.load.level
-; CHECK-NOT: @feme.cpu.image.load
 ; CHECK-LABEL: define <4 x float> @too_wide(
 ; CHECK: call <4 x float> @llvm.dx.resource.load.level
 ; CHECK-NOT: @feme.cpu.image.load
@@ -97,7 +91,13 @@ define i64 @wide_integer_texel() {
   %r = call i64 @llvm.dx.resource.load.level.i64.tdx.Texture_i64_0_0_0_4t.v3i32.i32.v3i32(target("dx.Texture", i64, 0, 0, 0, 4) %t, <3 x i32> zeroinitializer, i32 0, <3 x i32> zeroinitializer)
   ret i64 %r
 }
-; CHECK: !feme.cpu.resources = !{![[SCALAR:[0-9]+]], ![[VECTOR:[0-9]+]]}
+; CHECK-LABEL: define float @dynamic_offset(
+; CHECK: shl i32 {{%.*}}, 28
+; CHECK: ashr i32 {{%.*}}, 28
+; CHECK: call {{.*}} @feme.cpu.image.
+; CHECK-LABEL: define float @partial_offset(
+; CHECK: call {{.*}} @feme.cpu.image.
+; CHECK: !feme.cpu.resources = !{![[SCALAR:[0-9]+]], ![[VECTOR:[0-9]+]], !{{[0-9]+}}, !{{[0-9]+}}}
 ; CHECK: ![[SCALAR]] = !{!"scalar", i32 0, i1 false
 ; CHECK: ![[VECTOR]] = !{!"vector", i32 0, i1 false
 declare target("dx.Texture", <4 x float>, 0, 0, 0, 4) @llvm.dx.resource.handlefromheap.tdx.Texture_v4f32_0_0_0_4t(i32)

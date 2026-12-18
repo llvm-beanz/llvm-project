@@ -10,9 +10,6 @@
 ; CHECK-LABEL: define <4 x i32> @too_wide(
 ; CHECK: call <4 x i32> @llvm.dx.resource.load.level
 ; CHECK-NOT: @feme.cpu.image.load
-; CHECK-LABEL: define i32 @dynamic_offset(
-; CHECK: call i32 @llvm.dx.resource.load.level
-; CHECK-NOT: @feme.cpu.image.load
 ; CHECK-LABEL: define i32 @non_heap(
 ; CHECK: call i32 @llvm.dx.resource.load.level
 ; CHECK-NOT: @feme.cpu.image.load
@@ -59,7 +56,11 @@ define i32 @non_heap(target("dx.Texture", <4 x i32>, 0, 0, 0, 1) %t) {
   %r = call i32 @llvm.dx.resource.load.level.i32.tdx.Texture_v4i32_0_0_0_1t.i32.i32.i32(target("dx.Texture", <4 x i32>, 0, 0, 0, 1) %t, i32 0, i32 0, i32 0)
   ret i32 %r
 }
-; CHECK: !feme.cpu.resources = !{![[PLAIN:[0-9]+]], ![[ARRAY:[0-9]+]]}
+; CHECK-LABEL: define i32 @dynamic_offset(
+; CHECK: shl i32 {{%.*}}, 28
+; CHECK: ashr i32 {{%.*}}, 28
+; CHECK: call {{.*}} @feme.cpu.image.
+; CHECK: !feme.cpu.resources = !{![[PLAIN:[0-9]+]], ![[ARRAY:[0-9]+]], !{{[0-9]+}}}
 ; CHECK: ![[PLAIN]] = !{!"plain", i32 0, i1 false
 ; CHECK: ![[ARRAY]] = !{!"array", i32 0, i1 false
 declare target("dx.Texture", <4 x i32>, 0, 0, 0, 1) @llvm.dx.resource.handlefromheap.tdx.Texture_v4i32_0_0_0_1t(i32)

@@ -7,9 +7,6 @@
 ; CHECK-LABEL: define float @bad_grad(
 ; CHECK: call float @llvm.dx.resource.samplegrad
 ; CHECK-NOT: @feme.cpu.image.sample
-; CHECK-LABEL: define float @dynamic_offset(
-; CHECK: call float @llvm.dx.resource.samplegrad
-; CHECK-NOT: @feme.cpu.image.sample
 ; CHECK-LABEL: define <2 x float> @wide_result(
 ; CHECK: call <2 x float> @llvm.dx.resource.samplegrad
 ; CHECK-NOT: @feme.cpu.image.sample
@@ -61,7 +58,11 @@ define <2 x float> @wide_result() {
   %r = call <2 x float> @llvm.dx.resource.samplegrad.v2f32.tdx.Texture_f32_0_0_0_2t.tdx.Sampler_0t.v2f32.v2f32.v2f32.v2i32(target("dx.Texture", float, 0, 0, 0, 2) %t, target("dx.Sampler", 0) %s, <2 x float> zeroinitializer, <2 x float> zeroinitializer, <2 x float> zeroinitializer, <2 x i32> zeroinitializer)
   ret <2 x float> %r
 }
-; CHECK: !feme.cpu.resources = !{![[PLAIN:[0-9]+]], ![[CLAMP:[0-9]+]]}
+; CHECK-LABEL: define float @dynamic_offset(
+; CHECK: shl i32 {{%.*}}, 28
+; CHECK: ashr i32 {{%.*}}, 28
+; CHECK: call {{.*}} @feme.cpu.image.
+; CHECK: !feme.cpu.resources = !{![[PLAIN:[0-9]+]], ![[CLAMP:[0-9]+]], !{{[0-9]+}}}
 ; CHECK: ![[PLAIN]] = !{!"plain", i32 0, i1 true
 ; CHECK: ![[CLAMP]] = !{!"clamped", i32 0, i1 true
 declare target("dx.Texture", <4 x float>, 0, 0, 0, 2) @llvm.dx.resource.handlefromheap.tdx.Texture_v4f32_0_0_0_2t(i32)

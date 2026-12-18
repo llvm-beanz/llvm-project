@@ -590,6 +590,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsCacheProbe.cpp
     ../windows-adapter-probe/WarpGraphicsShaderModelProbe.cpp
     ../windows-adapter-probe/WarpGraphicsSM66Probe.cpp
+   ../windows-adapter-probe/WarpGraphicsSM67Probe.cpp
     ../../lib/Graphics/D3DTessellator.cpp)
   target_include_directories(warp-compiler-harness PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
@@ -1869,6 +1870,18 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${sm_mode}_source GraphicsSM66.hlsl)
       set(graphics_pipeline_${sm_mode}_model 6_6)
     endforeach()
+    set(graphics_sm67_feature_modes sm67-texture-ops sm67-msaa-uav
+      sm67-quad-vote sm67-helper-lanes)
+    set(graphics_pipeline_sm67-texture-ops_entries TexOpsCS HalfRawCS)
+    set(graphics_pipeline_sm67-msaa-uav_entries MSAAWriteCS MSAAReadCS)
+    set(graphics_pipeline_sm67-quad-vote_entries QuadVoteCS FullVS QuadVotePS
+      HelperVS QuadHelperPS)
+    set(graphics_pipeline_sm67-helper-lanes_entries HelperVS ExcludePS
+      IncludePS)
+    foreach(sm_mode IN LISTS graphics_sm67_feature_modes)
+      set(graphics_pipeline_${sm_mode}_source GraphicsSM67.hlsl)
+      set(graphics_pipeline_${sm_mode}_model 6_7)
+    endforeach()
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)
@@ -1899,6 +1912,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         corpus-w4
         ${graphics_shader_model_modes} ${graphics_sm65_modes}
         ${graphics_sm66_feature_modes} ${graphics_sm66_modes}
+        ${graphics_sm67_feature_modes}
         ${graphics_raster_feature_modes} ${graphics_tiled_modes}
         ${graphics_mesh_modes} ${graphics_feedback_modes}
         ${graphics_barrier_modes} ${graphics_present_modes})

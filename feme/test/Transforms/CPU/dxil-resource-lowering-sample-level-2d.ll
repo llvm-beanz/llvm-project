@@ -9,12 +9,6 @@
 ; CHECK-LABEL: define float @padded_offset(
 ; CHECK: call float @llvm.dx.resource.samplelevel
 ; CHECK-NOT: @feme.cpu.image.sample
-; CHECK-LABEL: define float @dynamic_offset(
-; CHECK: call float @llvm.dx.resource.samplelevel
-; CHECK-NOT: @feme.cpu.image.sample
-; CHECK-LABEL: define float @partial_offset(
-; CHECK: call float @llvm.dx.resource.samplelevel
-; CHECK-NOT: @feme.cpu.image.sample
 ; CHECK-LABEL: define <4 x float> @too_wide(
 ; CHECK: call <4 x float> @llvm.dx.resource.samplelevel
 ; CHECK-NOT: @feme.cpu.image.sample
@@ -23,9 +17,6 @@
 ; CHECK-NOT: @feme.cpu.image.sample
 ; CHECK-LABEL: define float @non_heap(
 ; CHECK: call float @llvm.dx.resource.samplelevel
-; CHECK-NOT: @feme.cpu.image.sample
-; CHECK-LABEL: define float @implicit_unchanged(
-; CHECK: call float @llvm.dx.resource.sample.
 ; CHECK-NOT: @feme.cpu.image.sample
 ; CHECK-LABEL: define float @plain(
 ; CHECK-SAME: ptr %image_heap, i32 %image_heap_count)
@@ -45,6 +36,12 @@
 ; CHECK: call <4 x float> @feme.cpu.image.sample.2darray.v4f32(
 ; CHECK-SAME: float %lod, i1 true, float 0.000000e+00, i32 1, i32 -1, float -inf, i1 true)
 ; CHECK-NOT: call target("dx.
+; CHECK-LABEL: define float @dynamic_offset(
+; CHECK: shl i32 {{%.*}}, 28
+; CHECK: ashr i32 {{%.*}}, 28
+; CHECK: call {{.*}} @feme.cpu.image.
+; CHECK-LABEL: define float @partial_offset(
+; CHECK: call {{.*}} @feme.cpu.image.
 define float @plain(i32 %image, i32 %sampler, <2 x float> %coord, float %lod) {
   %t = call target("dx.Texture", <4 x float>, 0, 0, 0, 2) @llvm.dx.resource.handlefromheap.tdx.Texture_v4f32_0_0_0_2t(i32 %image)
   %s = call target("dx.Sampler", 0) @llvm.dx.resource.handlefromheap.tdx.Sampler_0t(i32 %sampler)
@@ -100,13 +97,7 @@ define float @non_heap(target("dx.Texture", <4 x float>, 0, 0, 0, 2) %t) {
   %r = call float @llvm.dx.resource.samplelevel.f32.tdx.Texture_v4f32_0_0_0_2t.tdx.Sampler_0t.v2f32.v2i32(target("dx.Texture", <4 x float>, 0, 0, 0, 2) %t, target("dx.Sampler", 0) %s, <2 x float> zeroinitializer, float 0.0, <2 x i32> zeroinitializer)
   ret float %r
 }
-define float @implicit_unchanged() #0 {
-  %t = call target("dx.Texture", <4 x float>, 0, 0, 0, 2) @llvm.dx.resource.handlefromheap.tdx.Texture_v4f32_0_0_0_2t(i32 0)
-  %s = call target("dx.Sampler", 0) @llvm.dx.resource.handlefromheap.tdx.Sampler_0t(i32 0)
-  %r = call float @llvm.dx.resource.sample.f32.tdx.Texture_v4f32_0_0_0_2t.tdx.Sampler_0t.v2f32.v2i32(target("dx.Texture", <4 x float>, 0, 0, 0, 2) %t, target("dx.Sampler", 0) %s, <2 x float> zeroinitializer, <2 x i32> <i32 1, i32 -1>)
-  ret float %r
-}
-; CHECK: !feme.cpu.resources = !{![[P:[0-9]+]], ![[A:[0-9]+]]}
+; CHECK: !feme.cpu.resources = !{![[P:[0-9]+]], ![[A:[0-9]+]], !{{[0-9]+}}, !{{[0-9]+}}}
 ; CHECK: ![[P]] = !{!"plain", i32 0, i1 true
 ; CHECK: ![[A]] = !{!"array", i32 0, i1 true
 declare target("dx.Texture", <4 x float>, 0, 0, 0, 2) @llvm.dx.resource.handlefromheap.tdx.Texture_v4f32_0_0_0_2t(i32)
@@ -122,5 +113,4 @@ declare <3 x float> @llvm.dx.resource.samplelevel.v3f32.tdx.Texture_v4f32_0_0_0_
 declare <4 x float> @llvm.dx.resource.samplelevel.v4f32.tdx.Texture_v4f32_0_0_0_7t.tdx.Sampler_0t.v3f32.v2i32(target("dx.Texture", <4 x float>, 0, 0, 0, 7), target("dx.Sampler", 0), <3 x float>, float, <2 x i32>)
 declare <4 x float> @llvm.dx.resource.samplelevel.v4f32.tdx.Texture_f32_0_0_0_2t.tdx.Sampler_0t.v2f32.v2i32(target("dx.Texture", float, 0, 0, 0, 2), target("dx.Sampler", 0), <2 x float>, float, <2 x i32>)
 declare float @llvm.dx.resource.samplelevel.f32.tdx.Texture_v4f32_0_0_0_2t.tdx.Sampler_1t.v2f32.v2i32(target("dx.Texture", <4 x float>, 0, 0, 0, 2), target("dx.Sampler", 1), <2 x float>, float, <2 x i32>)
-declare float @llvm.dx.resource.sample.f32.tdx.Texture_v4f32_0_0_0_2t.tdx.Sampler_0t.v2f32.v2i32(target("dx.Texture", <4 x float>, 0, 0, 0, 2), target("dx.Sampler", 0), <2 x float>, <2 x i32>)
 attributes #0 = { "feme.shader.stage"="fragment" }

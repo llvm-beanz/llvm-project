@@ -637,6 +637,11 @@ PreservedAnalyses MetadataRaisingPass::run(Module &M, ModuleAnalysisManager &) {
       // model, which gates stage-dependent legality, on the entry itself.
       F->addFnAttr("feme.dxil.shader_model",
                    (Twine(SM->Major) + "." + Twine(SM->Minor)).str());
+      // D3D wave operations in a pixel shader skip helper lanes unless the
+      // entry opts in with Shader Model 6.7's [WaveOpsIncludeHelperLanes].
+      if (*Stage == feme::ShaderStage::Fragment &&
+          !F->hasFnAttribute("waveops-include-helper-lanes"))
+        F->addFnAttr("feme.wave.exclude-helper-lanes");
       // Shader Model 6.6 compute, mesh and amplification derivatives form
       // quads from 2x2 tiles of the group when its X and Y sizes are even,
       // else from four consecutive flattened threads.

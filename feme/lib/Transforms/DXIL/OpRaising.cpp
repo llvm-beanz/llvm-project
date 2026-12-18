@@ -659,6 +659,33 @@ bool raiseQuadOpCall(CallInst &CI) {
   return false; // An unrecognized flag value: leave the call as-is.
 }
 
+/// Raises a `dx.op.quadVote` (opcode 222: condition, `QuadVoteOpKind`) call:
+/// QuadAny (0) ORs and QuadAll (1) ANDs the condition across the quad, read
+/// through the three `llvm.dx.quad.read.across.*` lanes.
+bool raiseQuadVoteCall(CallInst &CI) {
+  if (CI.arg_size() != 3 || !CI.getType()->isIntegerTy(1) ||
+      !CI.getArgOperand(1)->getType()->isIntegerTy(1))
+    return false;
+  std::optional<uint64_t> Kind = getConstInt(CI.getArgOperand(2));
+  if (!Kind || *Kind > 1)
+    return false;
+  IRBuilder<> Builder(&CI);
+  Value *Lane = Builder.CreateZExt(CI.getArgOperand(1), Builder.getInt32Ty());
+  Value *Result = Lane;
+  for (const RaisableQuadOp &Op : QuadOps) {
+    Function *ReadFn = Intrinsic::getOrInsertDeclaration(
+        CI.getModule(), Op.ID, {Builder.getInt32Ty()});
+    Value *Other = Builder.CreateCall(ReadFn, {Lane});
+    Result = *Kind ? Builder.CreateAnd(Result, Other)
+                   : Builder.CreateOr(Result, Other);
+  }
+  Value *Vote = Builder.CreateICmpNE(Result, Builder.getInt32(0));
+  Vote->takeName(&CI);
+  CI.replaceAllUsesWith(Vote);
+  CI.eraseFromParent();
+  return true;
+}
+
 /// A DXIL opcode that returns an aggregate (a fixed-shape struct of two or
 /// more scalars) needing `extractvalue` reconstruction, and the single LLVM
 /// intrinsic call it was lowered from -- the general mechanism `IMul`/
@@ -1776,8 +1803,9 @@ bool raiseCalculateLOD(CallInst &CI) {
   return true;
 }
 
-/// Raises FP32 `SampleBias` (61) or `SampleGrad` (63), preserving real MinLod
-/// clamps and either bias or spatial derivatives (never array-layer gradients).
+/// Raises FP32 or i32 `SampleBias` (61) or `SampleGrad` (63), preserving real
+/// MinLod clamps and either bias or spatial derivatives (never array-layer
+/// gradients).
 /// Validate the complete result and operand shapes before adding a sample.
 bool raiseSampleBiasOrGrad(CallInst &CI, bool IsGrad) {
   if (CI.arg_size() != (IsGrad ? 17u : 12u))
@@ -1786,8 +1814,11 @@ bool raiseSampleBiasOrGrad(CallInst &CI, bool IsGrad) {
   if (!RetTy || RetTy->getNumElements() != 5 ||
       !RetTy->getElementType(4)->isIntegerTy(32))
     return false;
+  Type *ValueTy = RetTy->getElementType(0);
+  if (!ValueTy->isFloatTy() && !ValueTy->isIntegerTy(32))
+    return false;
   for (unsigned I = 0; I < 4; ++I)
-    if (!RetTy->getElementType(I)->isFloatTy() ||
+    if (RetTy->getElementType(I) != ValueTy ||
         !CI.getArgOperand(3 + I)->getType()->isFloatTy())
       return false;
   for (unsigned I = 7; I < 10; ++I)
@@ -1829,9 +1860,8 @@ bool raiseSampleBiasOrGrad(CallInst &CI, bool IsGrad) {
   Type *ElemTy = HandleTy->getResourceType();
   auto *VecTy = dyn_cast<FixedVectorType>(ElemTy);
   unsigned Width = VecTy ? VecTy->getNumElements() : 1;
-  if ((!ElemTy->isFloatTy() &&
-       (!VecTy || !VecTy->getElementType()->isFloatTy())) ||
-      Width > 4 || !getResRetExtracts(CI, Width))
+  if (ElemTy->getScalarType() != ValueTy || Width > 4 ||
+      !getResRetExtracts(CI, Width))
     return false;
 
   IRBuilder<> Builder(&CI);
@@ -1930,9 +1960,13 @@ bool raiseSampleLevel(CallInst &CI) {
 }
 
 /// Raises FP32 `SampleCmp` (64)/`SampleCmpLevelZero` (65), preserving the
-/// comparison reference and any real implicit-LOD clamp.
+/// comparison reference and any real implicit-LOD clamp, or SM 6.7
+/// `SampleCmpLevel` (224, \p IsLevel) into `feme.dx.resource.samplecmplevel`
+/// (handle, sampler, coordinate, reference, offset, LOD), which has no LLVM
+/// intrinsic and which ResourceLowering lowers like `samplecmplevelzero` with
+/// the real LOD.
 /// Only result field zero is defined; status/aggregate uses remain unraised.
-bool raiseSampleCmp(CallInst &CI, bool IsLevelZero) {
+bool raiseSampleCmp(CallInst &CI, bool IsLevelZero, bool IsLevel = false) {
   if (CI.arg_size() != (IsLevelZero ? 11u : 12u))
     return false;
   auto *RetTy = dyn_cast<StructType>(CI.getType());
@@ -1977,6 +2011,27 @@ bool raiseSampleCmp(CallInst &CI, bool IsLevelZero) {
   Value *Offset = packTextureVector(Builder, Offsets);
   if (!Offset)
     Offset = PoisonValue::get(Builder.getInt32Ty());
+  if (IsLevel) {
+    Value *Lod = CI.getArgOperand(11);
+    if (isa<UndefValue>(Lod))
+      Lod = ConstantFP::get(Builder.getFloatTy(), 0.0);
+    SmallVector<Value *, 6> Args = {
+        Handle, Sampler, Coord, CI.getArgOperand(10), Offset, Lod};
+    SmallVector<Type *, 6> Types;
+    std::string Name = "feme.dx.resource.samplecmplevel";
+    raw_string_ostream OS(Name);
+    for (Value *Arg : Args) {
+      Types.push_back(Arg->getType());
+      OS << "." << *Arg->getType();
+    }
+    FunctionCallee SampleFn = CI.getModule()->getOrInsertFunction(
+        Name, FunctionType::get(Builder.getFloatTy(), Types, false));
+    Value *Loaded = Builder.CreateCall(SampleFn, Args);
+    if (!replaceResRetExtracts(CI, 1, Loaded, Builder))
+      llvm_unreachable("comparison result uses were validated before mutation");
+    CI.eraseFromParent();
+    return true;
+  }
   bool HasClamp = !IsLevelZero && !isa<UndefValue>(CI.getArgOperand(11));
   Intrinsic::ID ID = IsLevelZero ? Intrinsic::dx_resource_samplecmplevelzero
                      : HasClamp  ? Intrinsic::dx_resource_samplecmp_clamp
@@ -2001,22 +2056,31 @@ bool raiseSampleCmp(CallInst &CI, bool IsLevelZero) {
 /// values -- one per footprint texel -- whatever the texture's own width, so
 /// every value field is accepted; a status read leaves the call unraised.
 /// Offsets are kept as-is, including non-constant (programmable) ones.
-bool raiseTextureGather(CallInst &CI, bool IsCmp) {
+/// SM 6.7 `TextureGatherRaw` (223, \p IsRaw) has no channel operand: it
+/// gathers the raw bits of channel zero of a 16- or 32-bit texture, or of
+/// channels zero and one, combined low-word first, for a 64-bit result.
+bool raiseTextureGather(CallInst &CI, bool IsCmp, bool IsRaw = false) {
   // opcode, Handle, Sampler, Coord0-3, Offset0-1, Channel[, CompareValue]
-  if (CI.arg_size() != (IsCmp ? 11u : 10u))
+  if (CI.arg_size() != (IsRaw ? 9u : IsCmp ? 11u : 10u))
     return false;
   auto *RetTy = dyn_cast<StructType>(CI.getType());
   if (!RetTy || RetTy->getNumElements() != 5 ||
       !RetTy->getElementType(4)->isIntegerTy(32))
     return false;
   Type *ScalarTy = RetTy->getElementType(0);
-  if (!ScalarTy->isFloatTy() && !ScalarTy->isIntegerTy(32))
+  if (IsRaw ? !ScalarTy->isIntegerTy(16) && !ScalarTy->isIntegerTy(32) &&
+                  !ScalarTy->isIntegerTy(64)
+            : !ScalarTy->isFloatTy() && !ScalarTy->isIntegerTy(32))
     return false;
   for (unsigned I = 1; I < 4; ++I)
     if (RetTy->getElementType(I) != ScalarTy)
       return false;
   if (IsCmp && !ScalarTy->isFloatTy())
     return false;
+  // DXC types a 64-bit raw gather's texture as 32-bit.
+  Type *TextureScalarTy = IsRaw && ScalarTy->isIntegerTy(64)
+                              ? Type::getInt32Ty(CI.getContext())
+                              : ScalarTy;
 
   Value *Handle = lookThroughCastHandle(CI.getArgOperand(1));
   auto *HandleTy =
@@ -2029,7 +2093,7 @@ bool raiseTextureGather(CallInst &CI, bool IsCmp) {
       !SamplerTy->getNumIntParameters() ||
       (IsCmp && SamplerTy->getIntParameter(0) !=
                     static_cast<unsigned>(dxil::SamplerType::Comparison)) ||
-      HandleTy->getResourceType()->getScalarType() != ScalarTy)
+      HandleTy->getResourceType()->getScalarType() != TextureScalarTy)
     return false;
   auto Dim = HandleTy->getDimension();
   if (Dim != dxil::ResourceKind::Texture2D &&
@@ -2045,7 +2109,8 @@ bool raiseTextureGather(CallInst &CI, bool IsCmp) {
   for (unsigned I = 0; I != NumOffsets; ++I)
     if (!CI.getArgOperand(7 + I)->getType()->isIntegerTy(32))
       return false;
-  auto *Channel = dyn_cast<ConstantInt>(CI.getArgOperand(9));
+  auto *Channel = IsRaw ? ConstantInt::get(Type::getInt32Ty(CI.getContext()), 0)
+                        : dyn_cast<ConstantInt>(CI.getArgOperand(9));
   if (!Channel || Channel->getZExtValue() > 3 ||
       (IsCmp && !CI.getArgOperand(10)->getType()->isFloatTy()) ||
       !getResRetExtracts(CI, 4))
@@ -2062,17 +2127,30 @@ bool raiseTextureGather(CallInst &CI, bool IsCmp) {
   Value *Offset = packTextureVector(Builder, Offsets);
   if (!Offset)
     Offset = PoisonValue::get(Builder.getInt32Ty());
-  Type *ResultTy = FixedVectorType::get(ScalarTy, 4);
+  // Raw gathers fetch 32-bit words and narrow or widen them afterwards.
+  Type *ResultTy =
+      FixedVectorType::get(IsRaw ? Builder.getInt32Ty() : ScalarTy, 4);
   auto *GatherFn = Intrinsic::getOrInsertDeclaration(
       CI.getModule(),
       IsCmp ? Intrinsic::dx_resource_gather_cmp : Intrinsic::dx_resource_gather,
       {ResultTy, HandleTy, SamplerTy, Coord->getType(), Offset->getType()});
-  SmallVector<Value *, 6> Args = {Handle, Sampler, Coord};
-  if (IsCmp)
-    Args.push_back(CI.getArgOperand(10));
-  Args.push_back(Channel);
-  Args.push_back(Offset);
-  Value *Gathered = Builder.CreateCall(GatherFn, Args);
+  auto Gather = [&](ConstantInt *Component) -> Value * {
+    SmallVector<Value *, 6> Args = {Handle, Sampler, Coord};
+    if (IsCmp)
+      Args.push_back(CI.getArgOperand(10));
+    Args.push_back(Component);
+    Args.push_back(Offset);
+    return Builder.CreateCall(GatherFn, Args);
+  };
+  Value *Gathered = Gather(Channel);
+  if (IsRaw && ScalarTy->isIntegerTy(16)) {
+    Gathered = Builder.CreateTrunc(Gathered, FixedVectorType::get(ScalarTy, 4));
+  } else if (IsRaw && ScalarTy->isIntegerTy(64)) {
+    auto *WideTy = FixedVectorType::get(ScalarTy, 4);
+    Value *High = Builder.CreateZExt(Gather(Builder.getInt32(1)), WideTy);
+    Gathered = Builder.CreateOr(Builder.CreateZExt(Gathered, WideTy),
+                                Builder.CreateShl(High, 32));
+  }
   if (!replaceResRetExtracts(CI, 4, Gathered, Builder))
     llvm_unreachable("gather result uses were validated before mutation");
   CI.eraseFromParent();
@@ -2212,6 +2290,59 @@ bool raiseTextureStore(CallInst &CI) {
       CI.getModule(), Intrinsic::dx_resource_store_texture,
       {HandleTy, Coord->getType(), ElemTy});
   Builder.CreateCall(StoreFn, {Handle, Coord, Stored});
+  CI.eraseFromParent();
+  return true;
+}
+
+/// Raises an SM 6.7 `dx.op.textureStoreSample` (opcode 225: handle,
+/// Coord0-2, Val0-3, mask, sample index) to a writeable multisampled texture
+/// into `feme.dx.resource.storesample` (handle, coordinate, texel, sample),
+/// which has no LLVM intrinsic and which ResourceLowering lowers to the
+/// multisampled image stores. The mask rules match `raiseTextureStore`.
+bool raiseTextureStoreSample(CallInst &CI) {
+  if (CI.arg_size() != 11)
+    return false;
+  Value *Handle = lookThroughCastHandle(CI.getArgOperand(1));
+  auto *HandleTy =
+      Handle ? dyn_cast<dxil::MSTextureExtType>(Handle->getType()) : nullptr;
+  if (!HandleTy || !HandleTy->isWriteable() ||
+      (HandleTy->getDimension() != dxil::ResourceKind::Texture2DMS &&
+       HandleTy->getDimension() != dxil::ResourceKind::Texture2DMSArray) ||
+      !CI.getArgOperand(10)->getType()->isIntegerTy(32))
+    return false;
+  unsigned NumCoords =
+      HandleTy->getDimension() == dxil::ResourceKind::Texture2DMS ? 2 : 3;
+  std::optional<uint64_t> Mask = getConstInt(CI.getArgOperand(9));
+  if (!Mask)
+    return false;
+  unsigned Width = getContiguousMaskWidth(*Mask);
+  Type *ElemTy = HandleTy->getResourceType();
+  auto *VecTy = dyn_cast<FixedVectorType>(ElemTy);
+  unsigned ElemWidth = VecTy ? VecTy->getNumElements() : 1;
+  if ((Width != ElemWidth && Width != 4) ||
+      CI.getArgOperand(5)->getType() != ElemTy->getScalarType())
+    return false;
+
+  IRBuilder<> Builder(&CI);
+  SmallVector<Value *, 3> Coords;
+  for (unsigned I = 0; I != NumCoords; ++I)
+    Coords.push_back(CI.getArgOperand(2 + I));
+  Value *Coord = packTextureVector(Builder, Coords);
+  Value *Stored = CI.getArgOperand(5);
+  if (VecTy) {
+    Stored = PoisonValue::get(VecTy);
+    for (unsigned I = 0; I != ElemWidth; ++I)
+      Stored = Builder.CreateInsertElement(Stored, CI.getArgOperand(5 + I),
+                                           Builder.getInt32(I));
+  }
+  std::string Name = "feme.dx.resource.storesample.";
+  raw_string_ostream(Name) << *HandleTy;
+  FunctionCallee StoreFn = CI.getModule()->getOrInsertFunction(
+      Name,
+      FunctionType::get(
+          Builder.getVoidTy(),
+          {HandleTy, Coord->getType(), ElemTy, Builder.getInt32Ty()}, false));
+  Builder.CreateCall(StoreFn, {Handle, Coord, Stored, CI.getArgOperand(10)});
   CI.eraseFromParent();
   return true;
 }
@@ -3079,11 +3210,20 @@ bool raiseResourceOps(Module &M, bool ResidencyStatus) {
   Changed |= forEachDXOpCall(74, [](CallInst &CI) { // TextureGatherCmp
     return raiseTextureGather(CI, /*IsCmp=*/true);
   });
+  Changed |= forEachDXOpCall(223, [](CallInst &CI) { // TextureGatherRaw
+    return raiseTextureGather(CI, /*IsCmp=*/false, /*IsRaw=*/true);
+  });
+  Changed |= forEachDXOpCall(224, [](CallInst &CI) { // SampleCmpLevel
+    return raiseSampleCmp(CI, /*IsLevelZero=*/false, /*IsLevel=*/true);
+  });
   Changed |= forEachDXOpCall(66, [](CallInst &CI) { // TextureLoad
     return raiseTextureLoad(CI);
   });
   Changed |= forEachDXOpCall(67, [](CallInst &CI) { // TextureStore
     return raiseTextureStore(CI);
+  });
+  Changed |= forEachDXOpCall(225, [](CallInst &CI) { // TextureStoreSample
+    return raiseTextureStoreSample(CI);
   });
   Changed |= forEachDXOpCall(72, [](CallInst &CI) { // GetDimensions
     return raiseGetDimensions(CI);
@@ -3414,6 +3554,11 @@ PreservedAnalyses OpRaisingPass::run(Module &M, ModuleAnalysisManager &AM) {
 
       if (Opcode == 123) { // QuadOp
         Changed |= raiseQuadOpCall(*CI);
+        continue;
+      }
+
+      if (Opcode == 222) { // QuadVote
+        Changed |= raiseQuadVoteCall(*CI);
         continue;
       }
 

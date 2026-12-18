@@ -10,9 +10,6 @@
 ; CHECK-LABEL: define float @padded_offset(
 ; CHECK: call float @llvm.dx.resource.load.level
 ; CHECK-NOT: @feme.cpu.image.load
-; CHECK-LABEL: define float @partial_offset(
-; CHECK: call float @llvm.dx.resource.load.level
-; CHECK-NOT: @feme.cpu.image.load
 ; CHECK-LABEL: define i64 @non_32_bit_texel(
 ; CHECK: call i64 @llvm.dx.resource.load.level
 ; CHECK-NOT: @feme.cpu.image.load
@@ -73,7 +70,9 @@ define <4 x float> @too_wide() {
   %r = call <4 x float> @llvm.dx.resource.load.level.v4f32.tdx.Texture_f32_0_0_0_2t.v2i32.i32.v2i32(target("dx.Texture", float, 0, 0, 0, 2) %t, <2 x i32> zeroinitializer, i32 0, <2 x i32> zeroinitializer)
   ret <4 x float> %r
 }
-; CHECK: !feme.cpu.resources = !{![[PLAIN:[0-9]+]], ![[ARRAY:[0-9]+]]}
+; CHECK-LABEL: define float @partial_offset(
+; CHECK: call {{.*}} @feme.cpu.image.
+; CHECK: !feme.cpu.resources = !{![[PLAIN:[0-9]+]], ![[ARRAY:[0-9]+]], !{{[0-9]+}}}
 ; CHECK: ![[PLAIN]] = !{!"plain", i32 0, i1 false
 ; CHECK: ![[ARRAY]] = !{!"array", i32 0, i1 false
 declare target("dx.Texture", <4 x float>, 0, 0, 0, 2) @llvm.dx.resource.handlefromheap.tdx.Texture_v4f32_0_0_0_2t(i32)

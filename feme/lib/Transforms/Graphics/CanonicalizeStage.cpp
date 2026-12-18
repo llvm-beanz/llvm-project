@@ -178,6 +178,30 @@ bool canonicalizeDXILDerivatives(Function &F) {
   return Changed;
 }
 
+/// Renames DXIL's raised `llvm.dx.quad.read.across.*` into
+/// `feme.stage.quad.read`. Like the derivatives, Shader Model 6.6 compute
+/// shaders read across quads too.
+bool canonicalizeDXILQuadReads(Function &F) {
+  static const std::pair<Intrinsic::ID, uint8_t> QuadReadMappings[] = {
+      {Intrinsic::dx_quad_read_across_x, 0},
+      {Intrinsic::dx_quad_read_across_y, 1},
+      {Intrinsic::dx_quad_read_across_diagonal, 2},
+  };
+  bool Changed = false;
+  for (const auto &Mapping : QuadReadMappings) {
+    Intrinsic::ID ID = Mapping.first;
+    uint8_t Direction = Mapping.second;
+    Changed |= forEachIntrinsicCall(F, ID, [&](CallInst &CI) {
+      IRBuilder<> B(&CI);
+      CallInst *New = createStageQuadRead(B, CI.getArgOperand(0), Direction);
+      CI.replaceAllUsesWith(New);
+      CI.eraseFromParent();
+      return true;
+    });
+  }
+  return Changed;
+}
+
 /// Rewrites \p F's `dx.op.loadInput`/`storeOutput` calls (opcodes 4 and 5;
 /// unraised by `feme::dxil::OpRaisingPass`, since they need signature
 /// context that pass does not have) into `feme.stage.input.load`/
@@ -575,23 +599,7 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig,
     return true;
   });
   Changed |= canonicalizeDXILDerivatives(F);
-
-  static const std::pair<Intrinsic::ID, uint8_t> QuadReadMappings[] = {
-      {Intrinsic::dx_quad_read_across_x, 0},
-      {Intrinsic::dx_quad_read_across_y, 1},
-      {Intrinsic::dx_quad_read_across_diagonal, 2},
-  };
-  for (const auto &Mapping : QuadReadMappings) {
-    Intrinsic::ID ID = Mapping.first;
-    uint8_t Direction = Mapping.second;
-    Changed |= forEachIntrinsicCall(F, ID, [&](CallInst &CI) {
-      IRBuilder<> B(&CI);
-      CallInst *New = createStageQuadRead(B, CI.getArgOperand(0), Direction);
-      CI.replaceAllUsesWith(New);
-      CI.eraseFromParent();
-      return true;
-    });
-  }
+  Changed |= canonicalizeDXILQuadReads(F);
   return Changed;
 }
 
@@ -8610,6 +8618,7 @@ PreservedAnalyses CanonicalizeStagePass::run(Module &M,
       Changed |= canonicalizeDXILStage(*F, Sig, *Stage);
     } else if (*Stage == ShaderStage::Compute) {
       Changed |= canonicalizeDXILDerivatives(*F);
+      Changed |= canonicalizeDXILQuadReads(*F);
     }
     if (*Stage == ShaderStage::Hull)
       Changed |= canonicalizeSPIRVHullStage(*F);

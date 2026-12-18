@@ -1287,7 +1287,9 @@ Specific reporting rules include:
   Directly indexed resource/sampler heaps are a separate Shader Model 6.6
   capability, not implied by the feature level 12_2 / Shader Model 6.5 baseline.
   The shared ABI must accommodate them without advertising them prematurely.
-  W6 slice 3 implements them and reports shader model 6.6.
+  W6 slice 3 implements them and reports shader model 6.6. W6 slice 4 adds
+  the 6.7 operations (advanced texture ops, writeable MSAA UAVs, quad votes,
+  `WaveOpsIncludeHelperLanes` and the A12 sampler flags) and reports 6.7.
 - The format table is operation-specific. A format is not advertised for
   sampling, filtering, typed load/store, render target, blend, depth/stencil,
   multisampling, resolve, display, or atomic access until that exact operation
@@ -5674,8 +5676,8 @@ copy stock's view-instancing replay leak, which is a stock bug.
 Deferred:
 - W5: DXR and `RayQuery` (B4, H2).
 - W6: SM 6.6 64-bit atomics and mesh derivatives (B9, B10; closed in W6
-  slice 3); executing
-  A12 sampler flags at SM 6.7; relaxed casting with enhanced barriers
+  slice 3); executing A12 sampler flags at SM 6.7 (closed in W6 slice 4);
+  relaxed casting with enhanced barriers
   (G7); enhanced barriers and work graphs (G10).
 - W7: feature level 12_2 reporting (H1); stock's values for the options
   outside W4 (G10); bit-exact sloped per-sample depth (plane equation

@@ -463,8 +463,7 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
       (!Image.Data != !Image.SizeInBytes) || Image.PlaneCount != 1 ||
       !Image.SampleCount || Image.SampleCount > 32 ||
       (Image.SampleCount & (Image.SampleCount - 1)) ||
-      (!Multisample && Image.SampleCount != 1) ||
-      (Multisample && (Image.Namespace != 1 || Compressed)) ||
+      (!Multisample && Image.SampleCount != 1) || (Multisample && Compressed) ||
       !FeMeWarpValidComponentMapping(Image.Shader4ComponentMapping) ||
       (Image.Namespace == 2 &&
        Image.Shader4ComponentMapping != FeMeWarpDefaultComponentMapping))
