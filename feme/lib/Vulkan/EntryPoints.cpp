@@ -7,6 +7,8 @@
 //===----------------------------------------------------------------------===//
 
 #include "EntryPoints.h"
+#include "AccelerationStructure.h"
+#include "DeviceAddress.h"
 #include "Format.h"
 #include "GraphicsPipeline.h"
 #include "HostImageCopy.h"
@@ -17,6 +19,7 @@
 #include "Surface.h"
 
 #include "feme/Graphics/LineRasterization.h"
+#include "feme/RayTracing/AccelerationStructure.h"
 
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/MathExtras.h"
@@ -1378,6 +1381,23 @@ void fillProperties2Chain(const PhysicalDeviceInfo &Info, void *pNext) {
       Props->meshAndTaskShaderDerivatives = VK_FALSE;
       break;
     }
+    // (roadmap J4) `VK_KHR_acceleration_structure`: the shared builder's
+    // own limits (feme/RayTracing/AccelerationStructure.h). Scratch memory
+    // is never touched (the builder allocates on the host), so its
+    // alignment only has to be a plausible power of two.
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR: {
+      auto *Props = reinterpret_cast<
+          VkPhysicalDeviceAccelerationStructurePropertiesKHR *>(Base);
+      Props->maxGeometryCount = feme::raytracing::MaxGeometryCount;
+      Props->maxInstanceCount = feme::raytracing::MaxInstanceCount;
+      Props->maxPrimitiveCount = feme::raytracing::MaxPrimitiveCount;
+      Props->maxPerStageDescriptorAccelerationStructures = 16;
+      Props->maxPerStageDescriptorUpdateAfterBindAccelerationStructures = 16;
+      Props->maxDescriptorSetAccelerationStructures = 16;
+      Props->maxDescriptorSetUpdateAfterBindAccelerationStructures = 16;
+      Props->minAccelerationStructureScratchOffsetAlignment = 128;
+      break;
+    }
     default:
       break;
     }
@@ -2510,6 +2530,25 @@ void fillFeatures2Chain(void *pNext) {
       Features->computeDerivativeGroupLinear = VK_TRUE;
       break;
     }
+    // (roadmap J4) Builds, copies, queries and host commands are
+    // implemented (AccelerationStructure.cpp) but only exposed under
+    // FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1 (RT-D3); otherwise every bit is
+    // false like any other unadvertised extension's. Capture/replay is not
+    // implemented, and update-after-bind follows `descriptorIndexing`
+    // (false).
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR: {
+      auto *Features =
+          reinterpret_cast<VkPhysicalDeviceAccelerationStructureFeaturesKHR *>(
+              Base);
+      VkBool32 Enabled = isExperimentalRayTracingEnabled() ? VK_TRUE : VK_FALSE;
+      Features->accelerationStructure = Enabled;
+      Features->accelerationStructureCaptureReplay = VK_FALSE;
+      Features->accelerationStructureIndirectBuild = Enabled;
+      Features->accelerationStructureHostCommands = Enabled;
+      Features->descriptorBindingAccelerationStructureUpdateAfterBind =
+          VK_FALSE;
+      break;
+    }
     default:
       break;
     }
@@ -2608,9 +2647,11 @@ bool hasUnsupportedEnabledFeature(const PhysicalDeviceInfo &Info,
       FEME_VALIDATE_FEATURE_STRUCT(
           VkPhysicalDeviceTransformFeedbackFeaturesEXT,
           VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT)
+      FEME_VALIDATE_FEATURE_STRUCT(
+          VkPhysicalDeviceAccelerationStructureFeaturesKHR,
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR)
 #undef FEME_VALIDATE_FEATURE_STRUCT
-    default:
-      break;
+          default : break;
     }
   }
   return false;
@@ -2747,6 +2788,12 @@ VKAPI_ATTR void VKAPI_CALL feme::vulkan::vkGetPhysicalDeviceFormatProperties(
   // every one of these formats' `bufferFeatures` silently short of it.
   if (Format && isVertexBufferFormatSupported(*Format))
     pFormatProperties->bufferFeatures |= VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
+  // (roadmap J4) Exactly the vertex formats the shared acceleration-
+  // structure builder decodes (AccelerationStructure.cpp).
+  if (isExperimentalRayTracingEnabled() &&
+      isAccelerationStructureVertexFormat(format))
+    pFormatProperties->bufferFeatures |=
+        VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR;
 }
 
 VKAPI_ATTR void VKAPI_CALL feme::vulkan::vkGetPhysicalDeviceFormatProperties2(

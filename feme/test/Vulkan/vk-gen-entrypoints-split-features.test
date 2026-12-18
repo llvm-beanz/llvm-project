@@ -39,7 +39,8 @@
 // `VK_KHR_line_rasterization`, roadmap F14's `VK_KHR_map_memory2`, roadmap
 // H6f's `VK_EXT_mesh_shader`, roadmap H7u's `VK_KHR_push_descriptor`,
 // roadmap H10's `VK_KHR_surface`/`VK_EXT_headless_surface`/
-// `VK_KHR_swapchain`, roadmap H21b's `VK_EXT_transform_feedback`).
+// `VK_KHR_swapchain`, roadmap H21b's `VK_EXT_transform_feedback`, roadmap
+// J3/J4's `VK_KHR_deferred_host_operations`/`VK_KHR_acceleration_structure`).
 // CHECK-DAG: FEME_VK_COMMAND(vkCmdBeginRenderingKHR, DEVICE, "VK_KHR_dynamic_rendering")
 // CHECK-DAG: FEME_VK_COMMAND(vkCmdEndRenderingKHR, DEVICE, "VK_KHR_dynamic_rendering")
 // CHECK-DAG: FEME_VK_COMMAND(vkCmdSetCullModeEXT, DEVICE, "VK_EXT_extended_dynamic_state")
@@ -54,6 +55,8 @@
 // CHECK-DAG: FEME_VK_COMMAND(vkCreateHeadlessSurfaceEXT, INSTANCE, "VK_EXT_headless_surface")
 // CHECK-DAG: FEME_VK_COMMAND(vkCreateSwapchainKHR, DEVICE, "VK_KHR_swapchain")
 // CHECK-DAG: FEME_VK_COMMAND(vkCmdBindTransformFeedbackBuffersEXT, DEVICE, "VK_EXT_transform_feedback")
+// CHECK-DAG: FEME_VK_COMMAND(vkCreateDeferredOperationKHR, DEVICE, "VK_KHR_deferred_host_operations")
+// CHECK-DAG: FEME_VK_COMMAND(vkCmdBuildAccelerationStructuresKHR, DEVICE, "VK_KHR_acceleration_structure")
 
 // vkExtCmd sits in a `<require depends="...">` block gated on an optional
 // extension `SUPPORTED_EXTENSIONS` does not list, so it must not appear at

@@ -95,13 +95,16 @@ add_custom_target(FeMeVulkanEntrypointsGen DEPENDS ${feme_vulkan_entrypoints_inc
 # matter what FeMeTargetCPU or anything else in a given link needs.
 add_feme_library(FeMeVulkanCore STATIC
   ASTCDecode.cpp
+  AccelerationStructure.cpp
   BC6HDecode.cpp
   BC7Decode.cpp
   BCDecode.cpp
   BCSamplingBridge.cpp
   Buffer.cpp
   CommandBuffer.cpp
+  DeferredOperation.cpp
   Descriptor.cpp
+  DeviceAddress.cpp
   Diagnostics.cpp
   EntryPoints.cpp
   ETC2Decode.cpp
@@ -142,6 +145,7 @@ add_feme_library(FeMeVulkanCore STATIC
   FeMeGraphics
   FeMeImage
   FeMeImportSPIRV
+  FeMeRayTracing
   FeMeTargetCPU
   FeMeTransformsCPU
   FeMeTransformsGraphics

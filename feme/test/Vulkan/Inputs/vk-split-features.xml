@@ -102,6 +102,14 @@
       <proto><type>void</type><name>vkCmdBindTransformFeedbackBuffersEXT</name></proto>
       <param><type>VkCommandBuffer</type><name>commandBuffer</name></param>
     </command>
+    <command>
+      <proto><type>void</type><name>vkCreateDeferredOperationKHR</name></proto>
+      <param><type>VkDevice</type><name>device</name></param>
+    </command>
+    <command>
+      <proto><type>void</type><name>vkCmdBuildAccelerationStructuresKHR</name></proto>
+      <param><type>VkCommandBuffer</type><name>commandBuffer</name></param>
+    </command>
   </commands>
   <feature api="vulkan" name="VK_BASE_VERSION_1_0" number="1.0">
     <require>
@@ -213,6 +221,18 @@
                supported="vulkan">
       <require>
         <command name="vkCmdBindTransformFeedbackBuffersEXT"/>
+      </require>
+    </extension>
+    <extension name="VK_KHR_deferred_host_operations" number="269"
+               type="device" supported="vulkan">
+      <require>
+        <command name="vkCreateDeferredOperationKHR"/>
+      </require>
+    </extension>
+    <extension name="VK_KHR_acceleration_structure" number="151"
+               type="device" supported="vulkan">
+      <require>
+        <command name="vkCmdBuildAccelerationStructuresKHR"/>
       </require>
     </extension>
   </extensions>

@@ -172,6 +172,12 @@ SUPPORTED_EXTENSIONS = (
     # genuinely advertised now (`getSupportedDeviceExtensions`), like every
     # other entry in this tuple.
     "VK_EXT_transform_feedback",
+    # (roadmap J3/J4) Deferred host operations (DeferredOperation.cpp) and the
+    # acceleration-structure API (AccelerationStructure.cpp). Both are listed
+    # by \getSupportedDeviceExtensions\ and resolvable through ProcAddr.cpp
+    # only while FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1 (roadmap RT-D3).
+    "VK_KHR_deferred_host_operations",
+    "VK_KHR_acceleration_structure",
 )
 
 # First-parameter handle types that make a command dispatched at the

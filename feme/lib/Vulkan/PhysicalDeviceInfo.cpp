@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "PhysicalDeviceInfo.h"
+#include "DeviceAddress.h"
 
 #include "feme/Graphics/LineRasterization.h"
 #include "feme/Target/CPU/WaveSize.h"
@@ -1717,6 +1718,17 @@ feme::vulkan::getSupportedDeviceExtensions() {
       // as the two extensions immediately above.
       {VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME,
        VK_KHR_DRAW_INDIRECT_COUNT_SPEC_VERSION},
+      // (roadmap J3/J4) Must stay last: experimental ray tracing (RT-D3),
+      // listed only while FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1 -- see
+      // ExperimentalRayTracingExtensionCount below.
+      {VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
+       VK_KHR_DEFERRED_HOST_OPERATIONS_SPEC_VERSION},
+      {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+       VK_KHR_ACCELERATION_STRUCTURE_SPEC_VERSION},
   };
-  return Extensions;
+  constexpr size_t ExperimentalRayTracingExtensionCount = 2;
+  llvm::ArrayRef<VkExtensionProperties> All(Extensions);
+  return isExperimentalRayTracingEnabled()
+             ? All
+             : All.drop_back(ExperimentalRayTracingExtensionCount);
 }

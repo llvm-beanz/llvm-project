@@ -47,6 +47,7 @@ class ThreadPoolInterface;
 
 namespace feme::vulkan {
 
+class AccelerationStructureCommand;
 class Buffer;
 class CommandBuffer;
 class Device;
@@ -168,6 +169,9 @@ struct RecordedCommand {
     BeginTransformFeedback,
     EndTransformFeedback,
     DrawIndirectByteCount,
+    // VK_KHR_acceleration_structure build, copy and property-write
+    // commands: \AccelerationStructureOp\ below carries the whole payload.
+    AccelerationStructureOp,
   };
 
   Kind Op;
@@ -403,6 +407,9 @@ struct RecordedCommand {
   std::vector<Buffer *> XfbBuffers;
   std::vector<VkDeviceSize> XfbBufferOffsets;
   std::vector<VkDeviceSize> XfbBufferSizes;
+  /// `AccelerationStructureOp`: the recorded build/copy/property write
+  /// (AccelerationStructure.h). Property writes also set `TargetQueryPool`.
+  std::shared_ptr<const AccelerationStructureCommand> AccelerationStructureOp;
 };
 
 /// A `VkCommandBuffer`: an append-only typed command stream while
@@ -1127,6 +1134,18 @@ public:
     Cmd.FillData = CounterOffset;
     Cmd.DstSize = VertexStride;
     Commands.push_back(Cmd);
+  }
+
+  /// Records one acceleration-structure command; \p Pool is the query pool
+  /// a property write targets (retained like any other query pool).
+  void recordAccelerationStructureCommand(
+      std::shared_ptr<const AccelerationStructureCommand> Op,
+      QueryPool *Pool = nullptr) {
+    RecordedCommand Cmd;
+    Cmd.Op = RecordedCommand::Kind::AccelerationStructureOp;
+    Cmd.AccelerationStructureOp = std::move(Op);
+    Cmd.TargetQueryPool = Pool;
+    Commands.push_back(std::move(Cmd));
   }
 
   llvm::ArrayRef<RecordedCommand> commands() const { return Commands; }

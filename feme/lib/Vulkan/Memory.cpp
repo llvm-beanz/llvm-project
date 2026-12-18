@@ -8,10 +8,12 @@
 //===----------------------------------------------------------------------===//
 
 #include "Memory.h"
+#include "AccelerationStructure.h"
 #include "Icd.h"
 #include "Objects.h"
 #include "VirtualAddressReservation.h"
 
+#include <algorithm>
 #include <cstdlib>
 
 #ifdef _WIN32
@@ -97,7 +99,14 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(
   if (pAllocateInfo->memoryTypeIndex != 0)
     return VK_ERROR_INITIALIZATION_FAILED;
 
-  size_t Alignment = Info.Properties.limits.minMemoryMapAlignment;
+  // Allocations start at the largest alignment any resource reports (256 for
+  // storage buffers and acceleration structures), so offset 0 of every
+  // allocation satisfies it and so do the device addresses derived from it
+  // (e.g. the 256-byte alignment acceleration-structure serialization
+  // requires).
+  size_t Alignment =
+      std::max<size_t>(Info.Properties.limits.minMemoryMapAlignment,
+                       AccelerationStructureOffsetAlignment);
   intptr_t Fd = -1;
   void *Data = allocateShareableDeviceMemory(
       static_cast<size_t>(pAllocateInfo->allocationSize), Alignment, &Fd);
@@ -126,11 +135,14 @@ void releaseDeviceMemoryReference(DeviceMemory *Memory) {
   Allocator(Callbacks).destroy(Memory);
 }
 
-VKAPI_ATTR void VKAPI_CALL vkFreeMemory(
-    VkDevice, VkDeviceMemory memory, const VkAllocationCallbacks *pAllocator) {
+VKAPI_ATTR void VKAPI_CALL
+vkFreeMemory(VkDevice device, VkDeviceMemory memory,
+             const VkAllocationCallbacks *pAllocator) {
   if (!memory)
     return;
   DeviceMemory *Obj = fromHandle<DeviceMemory>(memory);
+  // Addresses of buffers bound to this memory stop resolving now.
+  fromHandle<Device>(device)->getAddressRegistry().unregisterMemory(Obj);
   // (Roadmap L421) Deferred, same as every other `PendingExecutionRefCounted`
   // `vkDestroy*` entry point: only free this memory's backing storage (and
   // the object itself) immediately if no `QueueExecutor` task that read an

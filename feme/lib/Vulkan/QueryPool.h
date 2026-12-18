@@ -249,6 +249,18 @@ public:
     CV.notify_all();
   }
 
+  /// Sets a single-component query's value and makes it available
+  /// (acceleration-structure property queries).
+  void writeValue(uint32_t Query, uint64_t Value) {
+    std::lock_guard<std::mutex> Lock(Mutex);
+    if (Query >= Values.size() || Values[Query].size() != 1)
+      return;
+    Active[Query] = false;
+    Values[Query][0] = Value;
+    Available[Query] = true;
+    CV.notify_all();
+  }
+
   /// Adds \p Samples to occlusion query index \p Query alone -- the one
   /// specific per-view slot a multiview query's own view is accumulating
   /// into, unlike a non-multiview query's single, implicitly-"per-view"

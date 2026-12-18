@@ -18,6 +18,7 @@
 #ifndef FEME_LIB_VULKAN_OBJECTS_H
 #define FEME_LIB_VULKAN_OBJECTS_H
 
+#include "DeviceAddress.h"
 #include "Icd.h"
 #include "PhysicalDeviceInfo.h"
 #include "PipelineCache.h"
@@ -81,6 +82,7 @@ public:
   PhysicalDevice &getPhysicalDevice() const { return Owner; }
   const Allocator &getAllocator() const { return Alloc; }
   llvm::ThreadPoolInterface &getComputePool() { return ComputePool; }
+  DeviceAddressRegistry &getAddressRegistry() { return AddressRegistry; }
 
   /// Creates the device's queues eagerly at `vkCreateDevice` time, matching
   /// every other Vulkan implementation's convention that `vkGetDeviceQueue`
@@ -177,6 +179,7 @@ private:
   // (Roadmap L236) See `enableExtension`/`getEnabledExtensions` above.
   llvm::StringSet<> EnabledExtensions;
   llvm::DefaultThreadPool ComputePool{llvm::hardware_concurrency(4)};
+  DeviceAddressRegistry AddressRegistry;
   // Declared last: destroyed first, so every `QueueExecutor`'s worker
   // thread (which may still be running a task that touches `Lost`/
   // `ImplicitCache` above) is always stopped and joined before those

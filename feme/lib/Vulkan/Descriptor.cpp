@@ -7,7 +7,9 @@
 //===----------------------------------------------------------------------===//
 
 #include "Descriptor.h"
+#include "AccelerationStructure.h"
 #include "Buffer.h"
+#include "DeviceAddress.h"
 #include "Icd.h"
 #include "Image.h"
 #include "Objects.h"
@@ -26,7 +28,9 @@ bool feme::vulkan::isSupportedDescriptorType(VkDescriptorType Type) {
          Type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC ||
          isTexelBufferDescriptorType(Type) || isImageDescriptorType(Type) ||
          Type == VK_DESCRIPTOR_TYPE_SAMPLER ||
-         isInlineUniformBlockDescriptorType(Type);
+         isInlineUniformBlockDescriptorType(Type) ||
+         (Type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR &&
+          isExperimentalRayTracingEnabled());
 }
 
 bool feme::vulkan::isTexelBufferDescriptorType(VkDescriptorType Type) {
@@ -68,7 +72,8 @@ bool feme::vulkan::isReadOnlyDescriptorType(VkDescriptorType Type) {
          // `buildBoundResources` consumes it via
          // `DescriptorSet::inlineUniformBlockData`, resolving to this same
          // `Flags = 0` (never `FEME_DESCRIPTOR_UAV`) shape.
-         isInlineUniformBlockDescriptorType(Type);
+         isInlineUniformBlockDescriptorType(Type) ||
+         Type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
 }
 
 DescriptorSetLayout::DescriptorSetLayout(
@@ -527,10 +532,39 @@ void writeDescriptorFromRaw(DescriptorSet &Set, VkDescriptorType Type,
               Info.imageLayout);
     return;
   }
+  if (Type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
+    // (roadmap J4) Stored as the structure's buffer range, so the bound
+    // descriptor's data pointer is exactly the structure's device address
+    // (the 64-bit value ray-query shaders consume), and the buffer is kept
+    // alive by the same descriptor walk as any other buffer binding. A
+    // null handle (nullDescriptor) stores a null buffer.
+    VkAccelerationStructureKHR Handle;
+    std::memcpy(&Handle, Data, sizeof(Handle));
+    if (!Handle) {
+      Set.write(Binding, ArrayElement, static_cast<Buffer *>(nullptr), 0, 0);
+      return;
+    }
+    const auto *AS = fromHandle<AccelerationStructure>(Handle);
+    Set.write(Binding, ArrayElement, AS->buffer(), AS->offset(), AS->size());
+    return;
+  }
   VkDescriptorBufferInfo Info;
   std::memcpy(&Info, Data, sizeof(Info));
   Set.write(Binding, ArrayElement, fromHandle<Buffer>(Info.buffer), Info.offset,
             Info.range);
+}
+
+/// (roadmap J4) The `VkWriteDescriptorSetAccelerationStructureKHR` chained
+/// onto \p pNext, or null.
+const VkWriteDescriptorSetAccelerationStructureKHR *
+findAccelerationStructureInfo(const void *pNext) {
+  for (const auto *Base = static_cast<const VkBaseInStructure *>(pNext); Base;
+       Base = Base->pNext)
+    if (Base->sType ==
+        VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR)
+      return reinterpret_cast<
+          const VkWriteDescriptorSetAccelerationStructureKHR *>(Base);
+  return nullptr;
 }
 
 /// (roadmap E14) The `VkWriteDescriptorSetInlineUniformBlock` chained onto
@@ -586,6 +620,12 @@ void applyDescriptorWrite(DescriptorSet &Set,
   // per-binding size the same way that loop's `Size` callback does.
   bool IsImageOrSampler = isImageDescriptorType(Write.descriptorType) ||
                           isSamplerDescriptorType(Write.descriptorType);
+  const VkWriteDescriptorSetAccelerationStructureKHR *ASInfo = nullptr;
+  if (Write.descriptorType == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
+    ASInfo = findAccelerationStructureInfo(Write.pNext);
+    if (!ASInfo)
+      return;
+  }
   BindingCursor Cursor{Write.dstBinding, Write.dstArrayElement};
   for (uint32_t J = 0; J != Write.descriptorCount; ++J) {
     if (!Cursor.normalize([&](uint32_t B) {
@@ -594,7 +634,11 @@ void applyDescriptorWrite(DescriptorSet &Set,
         }))
       break;
     const void *Data;
-    if (isTexelBufferDescriptorType(Write.descriptorType))
+    if (ASInfo) {
+      if (J >= ASInfo->accelerationStructureCount)
+        break;
+      Data = &ASInfo->pAccelerationStructures[J];
+    } else if (isTexelBufferDescriptorType(Write.descriptorType))
       Data = &Write.pTexelBufferView[J];
     else if (IsImageOrSampler)
       Data = &Write.pImageInfo[J];

@@ -54,9 +54,20 @@ vkCreateBuffer(VkDevice device, const VkBufferCreateInfo *pCreateInfo,
   if (!isValidBufferCreateInfo(*pCreateInfo))
     return VK_ERROR_INITIALIZATION_FAILED;
 
+  // `VK_KHR_maintenance5`: a chained `VkBufferUsageFlags2CreateInfoKHR`
+  // replaces `usage`. Every bit this ICD acts on is in the low 32 bits.
+  VkBufferUsageFlags Usage = pCreateInfo->usage;
+  for (const auto *Base =
+           static_cast<const VkBaseInStructure *>(pCreateInfo->pNext);
+       Base; Base = Base->pNext)
+    if (Base->sType == VK_STRUCTURE_TYPE_BUFFER_USAGE_FLAGS_2_CREATE_INFO_KHR)
+      Usage = static_cast<VkBufferUsageFlags>(
+          reinterpret_cast<const VkBufferUsageFlags2CreateInfoKHR *>(Base)
+              ->usage);
+
   Allocator Alloc(pAllocator);
   Buffer *Obj = Alloc.create<Buffer>(VK_SYSTEM_ALLOCATION_SCOPE_OBJECT,
-                                     pCreateInfo->size, pCreateInfo->usage);
+                                     pCreateInfo->size, Usage);
   if (!Obj)
     return VK_ERROR_OUT_OF_HOST_MEMORY;
   *pBuffer = toHandle<VkBuffer>(Obj);
@@ -64,10 +75,13 @@ vkCreateBuffer(VkDevice device, const VkBufferCreateInfo *pCreateInfo,
 }
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyBuffer(
-    VkDevice, VkBuffer buffer, const VkAllocationCallbacks *pAllocator) {
+    VkDevice device, VkBuffer buffer, const VkAllocationCallbacks *pAllocator) {
   if (!buffer)
     return;
   Buffer *Buf = fromHandle<Buffer>(buffer);
+  // The buffer's addresses stop resolving now, even if its storage outlives
+  // this call for pending executions.
+  fromHandle<Device>(device)->getAddressRegistry().unregisterBuffer(Buf);
   // (Roadmap L410) See `vkDestroyPipeline`'s identical comment
   // (`Pipeline.cpp`, `L409`) -- defers freeing `Buf` until every
   // `QueueExecutor` task that ever referenced it (as an indirect-draw
@@ -118,11 +132,13 @@ VKAPI_ATTR void VKAPI_CALL vkGetDeviceBufferMemoryRequirements(
   fillMemoryRequirements2PNextChain(pMemoryRequirements->pNext);
 }
 
-VKAPI_ATTR VkResult VKAPI_CALL vkBindBufferMemory(VkDevice, VkBuffer buffer,
+VKAPI_ATTR VkResult VKAPI_CALL vkBindBufferMemory(VkDevice device,
+                                                  VkBuffer buffer,
                                                   VkDeviceMemory memory,
                                                   VkDeviceSize memoryOffset) {
-  fromHandle<Buffer>(buffer)->bind(fromHandle<DeviceMemory>(memory),
-                                   memoryOffset);
+  Buffer *Buf = fromHandle<Buffer>(buffer);
+  Buf->bind(fromHandle<DeviceMemory>(memory), memoryOffset);
+  fromHandle<Device>(device)->getAddressRegistry().registerBuffer(Buf);
   return VK_SUCCESS;
 }
 

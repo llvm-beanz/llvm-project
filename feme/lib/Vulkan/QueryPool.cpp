@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "QueryPool.h"
+#include "DeviceAddress.h"
 #include "Icd.h"
 #include "Objects.h"
 
@@ -19,11 +20,25 @@ namespace feme::vulkan {
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateQueryPool(
     VkDevice, const VkQueryPoolCreateInfo *pCreateInfo,
     const VkAllocationCallbacks *pAllocator, VkQueryPool *pQueryPool) {
-  if (pCreateInfo->queryType != VK_QUERY_TYPE_TIMESTAMP &&
-      pCreateInfo->queryType != VK_QUERY_TYPE_OCCLUSION &&
-      pCreateInfo->queryType != VK_QUERY_TYPE_PIPELINE_STATISTICS &&
-      pCreateInfo->queryType != VK_QUERY_TYPE_PRIMITIVES_GENERATED_EXT)
+  switch (pCreateInfo->queryType) {
+  case VK_QUERY_TYPE_TIMESTAMP:
+  case VK_QUERY_TYPE_OCCLUSION:
+  case VK_QUERY_TYPE_PIPELINE_STATISTICS:
+  case VK_QUERY_TYPE_PRIMITIVES_GENERATED_EXT:
+    break;
+  // (roadmap J4) Acceleration-structure property queries
+  // (`vkCmdWriteAccelerationStructuresPropertiesKHR`), including
+  // VK_KHR_ray_tracing_maintenance1's two; experimental-gated (RT-D3).
+  case VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR:
+  case VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SERIALIZATION_SIZE_KHR:
+  case VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE_KHR:
+  case VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SERIALIZATION_BOTTOM_LEVEL_POINTERS_KHR:
+    if (!isExperimentalRayTracingEnabled())
+      return VK_ERROR_INITIALIZATION_FAILED;
+    break;
+  default:
     return VK_ERROR_INITIALIZATION_FAILED;
+  }
   // (roadmap H9) Every one of the 11 real `VkQueryPipelineStatisticFlagBits`
   // is backed by a real, honestly-computed counter (see `QueryPool.h`'s
   // file comment) -- `pipelineStatisticsQuery`'s own spec text places no

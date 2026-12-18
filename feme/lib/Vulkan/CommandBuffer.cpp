@@ -8,6 +8,7 @@
 
 #include "CommandBuffer.h"
 #include "ASTCDecode.h"
+#include "AccelerationStructure.h"
 #include "BCSamplingBridge.h"
 #include "Buffer.h"
 #include "Descriptor.h"
@@ -135,6 +136,7 @@ const char *recordedCommandKindName(RecordedCommand::Kind K) {
   FEME_RECORDED_COMMAND_KIND(BeginTransformFeedback)
   FEME_RECORDED_COMMAND_KIND(EndTransformFeedback)
   FEME_RECORDED_COMMAND_KIND(DrawIndirectByteCount)
+  FEME_RECORDED_COMMAND_KIND(AccelerationStructureOp)
 #undef FEME_RECORDED_COMMAND_KIND
   }
   return "<unknown RecordedCommand::Kind>";
@@ -3986,6 +3988,15 @@ Error executeCommandsInto(
                                BoundGraphicsSets, PushConstantsGraphics,
                                ActiveOcclusionQueries,
                                ActivePipelineStatsQueries))
+        return E;
+      break;
+    }
+    case RecordedCommand::Kind::AccelerationStructureOp: {
+      if (!ExecutionDevice)
+        return createStringError(
+            inconvertibleErrorCode(),
+            "acceleration-structure command executed without a device");
+      if (Error E = Cmd.AccelerationStructureOp->execute(*ExecutionDevice))
         return E;
       break;
     }
