@@ -4429,6 +4429,7 @@ typedef struct {
   uint32_t RootConstantSize;
   const FemeBoundResourceRange *BoundRanges; // graphics unbounded ranges
   uint32_t BoundRangeCount;
+  const FemeRayContext *RayContext;   // graphics inline ray queries
 } FemeShaderResources;
 
 typedef struct {
@@ -4469,6 +4470,12 @@ instead.
 
 `RayContext` took the last reserved slot (see "Ray tracing"); ray-tracing
 stages use their own `FemeRayStageArgs` instead of this struct.
+
+Graphics stages with inline ray queries read `FemeShaderResources::RayContext`
+instead; compute stages leave it null. Adding that trailing field grew
+`FemeShaderResources` by one pointer, which shifts every later
+`FemeDispatchArgs` field. This is another deliberate ABI break: artifacts
+built against the old layout must be recompiled.
 
 ## JIT Flow
 
@@ -4763,8 +4770,8 @@ and SPIR-V importers raise their ray operations into the canonical
 `feme/include/feme/RayTracing/Executor.h` runs the result on the shared
 `FeMeRayTracing` engine. The execution model is RT-D2:
 
-- Inline ray queries run in compute and ray-tracing stages at the stage's
-  wave width. Each lane has its own query state, and SIMDization emits
+- Inline ray queries run in compute, graphics and ray-tracing stages at the
+  stage's wave width. Each lane has its own query state, and SIMDization emits
   per-lane scalar host calls.
 - Ray-tracing pipeline stages compile at wave width 1. `TraceRay` and
   `CallShader` recurse on the native stack. The pipeline's maximum
@@ -4848,8 +4855,8 @@ conventions.
 - `ignore_hit` or `accept_hit_and_end_search` outside any-hit;
 - non-constant fields;
 - out-of-range element indices;
-- an inline query in a graphics stage, or in a compute stage with group
-  barriers;
+- an inline query in a library-stage module, or in a compute, task or mesh
+  stage with group barriers;
 - query storage over the limit.
 
 Wave operations in a ray stage act on its width-1 wave and are not
@@ -4876,8 +4883,9 @@ feme.cpu.ray.query.<op>(ptr Ctx, ptr State, i32 Q, <operands>, i1 Active)
 lowered call into `W` calls. Each call goes to lane `l`'s state at
 `State + (slot * W + l) * 4096` through the `FemeRayContext` function-pointer
 table, and the result is inserted into lane `l`. `Ctx` comes from
-`FemeDispatchArgs::RayContext`, which is required whenever a compute stage
-uses an inline query; a null context is undefined. The reference (scalar)
+`FemeDispatchArgs::RayContext` in a compute stage, or from
+`FemeShaderResources::RayContext` in a graphics stage. Either is required
+whenever the stage uses an inline query; a null context is undefined. The reference (scalar)
 path uses the same calls with `W = 1`.
 
 The host side is a function-pointer table rather than linked runtime

@@ -37,6 +37,7 @@
 #include "feme/Transforms/CPU/LocalizePrivateGlobals.h"
 #include "feme/Transforms/CPU/MeshOutputWrapper.h"
 #include "feme/Transforms/CPU/Prepare.h"
+#include "feme/Transforms/CPU/RayLowering.h"
 #include "feme/Transforms/CPU/ReferenceEntryWrapper.h"
 #include "feme/Transforms/CPU/ReferenceLowering.h"
 #include "feme/Transforms/CPU/ResourceLowering.h"
@@ -296,6 +297,14 @@ void registerFeMePasses(PassBuilder &PB) {
         if (Name != feme::cpu::SPIRVRayRaisingPass::name())
           return false;
         MPM.addPass(feme::cpu::SPIRVRayRaisingPass());
+        return true;
+      });
+  PB.registerPipelineParsingCallback(
+      [](StringRef Name, ModulePassManager &MPM,
+         ArrayRef<PassBuilder::PipelineElement>) {
+        if (Name != feme::cpu::RayLoweringPass::name())
+          return false;
+        MPM.addPass(feme::cpu::RayLoweringPass(WaveSizeOpt ? WaveSizeOpt : 1));
         return true;
       });
   PB.registerPipelineParsingCallback(

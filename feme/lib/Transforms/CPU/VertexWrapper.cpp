@@ -16,6 +16,7 @@
 #include "feme/Core/StageOps.h"
 #include "feme/Target/CPU/RuntimeABI.h"
 #include "feme/Transforms/CPU/EntryWrapper.h"
+#include "feme/Transforms/CPU/RayCalls.h"
 #include "feme/Transforms/CPU/SIMDize.h"
 #include "feme/Transforms/DXIL/SignatureImport.h"
 
@@ -455,6 +456,8 @@ struct WrapperEnv {
   Value *ImageHeapCount = nullptr;
   Value *BoundRanges = nullptr;
   Value *BoundRangeCount = nullptr;
+  /// `FemeShaderResources::RayContext`, for inline ray queries.
+  Value *RayContext = nullptr;
   Value *InputLayout = nullptr;
   Value *Inputs = nullptr;
   Value *OutputLayout = nullptr;
@@ -512,6 +515,8 @@ WrapperEnv buildWrapperEnv(IRBuilder<> &Builder, StructType *ArgsTy,
   Env.BoundRangeCount =
       loadStructField(Builder, ResourcesTy, Resources,
                       ShaderResourcesFieldBoundRangeCount, I32Ty);
+  Env.RayContext = loadStructField(Builder, ResourcesTy, Resources,
+                                   ShaderResourcesFieldRayContext, PtrTy);
   return Env;
 }
 
@@ -585,6 +590,8 @@ Function *buildWrapper(Function &Body) {
       CallArgs.push_back(Env.BoundRanges);
     else if (Arg.getName() == "wave_bound_range_count")
       CallArgs.push_back(Env.BoundRangeCount);
+    else if (Arg.getName() == RayContextParamName)
+      CallArgs.push_back(Env.RayContext);
     else if (Arg.getName() == "wave_group_id_x" ||
              Arg.getName() == "wave_group_id_y" ||
              Arg.getName() == "wave_group_id_z")

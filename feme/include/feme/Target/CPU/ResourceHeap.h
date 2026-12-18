@@ -216,6 +216,8 @@ struct VertexResources {
   llvm::ArrayRef<FemeImageDescriptor> ImageHeap;
   llvm::ArrayRef<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
+  /// Borrowed; see `FemeShaderResources::RayContext`.
+  const FemeRayContext *RayContext = nullptr;
   const FemeStageLayout *InputLayout = nullptr;
   const void *Inputs = nullptr;
   const FemeStageLayout *OutputLayout = nullptr;
@@ -266,6 +268,8 @@ struct FragmentResources {
   llvm::ArrayRef<FemeImageDescriptor> ImageHeap;
   llvm::ArrayRef<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
+  /// Borrowed; see `FemeShaderResources::RayContext`.
+  const FemeRayContext *RayContext = nullptr;
   const FemeStageLayout *InputLayout = nullptr;
   const void *Inputs = nullptr;
   const FemeStageLayout *OutputLayout = nullptr;
@@ -362,6 +366,8 @@ struct PatchResources {
   llvm::ArrayRef<FemeImageDescriptor> ImageHeap;
   llvm::ArrayRef<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
+  /// Borrowed; see `FemeShaderResources::RayContext`.
+  const FemeRayContext *RayContext = nullptr;
   const FemeStageLayout *InputLayout = nullptr;
   const void *Inputs = nullptr;
   const FemeStageLayout *OutputLayout = nullptr;
@@ -432,6 +438,8 @@ struct PatchConstantResources {
   llvm::ArrayRef<FemeImageDescriptor> ImageHeap;
   llvm::ArrayRef<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
+  /// Borrowed; see `FemeShaderResources::RayContext`.
+  const FemeRayContext *RayContext = nullptr;
   const FemeStageLayout *InputLayout = nullptr;
   const void *Inputs = nullptr;
   const FemeStageLayout *InputPatchLayout = nullptr;
@@ -516,6 +524,8 @@ struct DomainResources {
   llvm::ArrayRef<FemeImageDescriptor> ImageHeap;
   llvm::ArrayRef<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
+  /// Borrowed; see `FemeShaderResources::RayContext`.
+  const FemeRayContext *RayContext = nullptr;
   const FemeStageLayout *InputLayout = nullptr;
   const void *Inputs = nullptr;
   const FemeStageLayout *PatchConstantLayout = nullptr;
@@ -585,6 +595,8 @@ struct GeometryResources {
   llvm::ArrayRef<FemeImageDescriptor> ImageHeap;
   llvm::ArrayRef<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
+  /// Borrowed; see `FemeShaderResources::RayContext`.
+  const FemeRayContext *RayContext = nullptr;
   const FemeStageLayout *InputLayout = nullptr;
   const void *Inputs = nullptr;
   const FemeStageLayout *OutputLayout = nullptr;
@@ -673,6 +685,8 @@ struct MeshResources {
   llvm::ArrayRef<FemeImageDescriptor> ImageHeap;
   llvm::ArrayRef<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
+  /// Borrowed; see `FemeShaderResources::RayContext`.
+  const FemeRayContext *RayContext = nullptr;
   std::array<uint32_t, 3> GroupID{};
   std::array<uint32_t, 3> GroupCount{};
   /// SPIR-V's `DrawIndex` builtin (roadmap H6p); see
@@ -760,6 +774,8 @@ struct TaskResources {
   llvm::ArrayRef<FemeImageDescriptor> ImageHeap;
   llvm::ArrayRef<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
+  /// Borrowed; see `FemeShaderResources::RayContext`.
+  const FemeRayContext *RayContext = nullptr;
   std::array<uint32_t, 3> GroupID{};
   std::array<uint32_t, 3> GroupCount{};
   /// SPIR-V's `DrawIndex` builtin (roadmap H6t); see

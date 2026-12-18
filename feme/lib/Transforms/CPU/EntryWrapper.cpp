@@ -304,8 +304,9 @@ struct WrapperEnv {
   Function *ExecutionContinue = nullptr;
   Value *BoundRanges = nullptr;
   Value *BoundRangeCount = nullptr;
-  /// `FemeDispatchArgs::RayContext`, for a body with inline ray queries
-  /// (see `feme::cpu::RayLoweringPass`); null otherwise.
+  /// `FemeDispatchArgs::RayContext` (or, for a task or mesh entry,
+  /// `FemeShaderResources::RayContext`), for a body with inline ray queries
+  /// (see `feme::cpu::RayLoweringPass`).
   Value *RayContext = nullptr;
   Value *ResourceHeap;
   Value *ResourceHeapCount;
@@ -434,7 +435,10 @@ WrapperEnv buildWrapperEnv(IRBuilder<> &Entry, StructType *ArgsTy, Value *Args,
         Entry, ArgsTy, Args, DispatchArgsField::ExecutionGuard, PtrTy);
     Env.ExecutionContinue = ExecutionContinue;
   }
-  if (!IsMesh && !IsTask)
+  if (IsMesh || IsTask)
+    Env.RayContext = loadResourcesField(Entry, ArgsTy, Args,
+                                        ShaderResourcesFieldRayContext, PtrTy);
+  else
     Env.RayContext = loadArgsField(Entry, ArgsTy, Args,
                                    DispatchArgsField::RayContext, PtrTy);
   Env.ResourceHeap = loadResourcesField(

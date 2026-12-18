@@ -183,13 +183,15 @@ Error validateBindings(ResourceInfoView Info, ArrayRef<BindingT> Bindings,
   return Error::success();
 }
 
-/// Points \p Shader at the extents a graphics stage with runtime-sized ranges
-/// resolves its indices through, laid out as materializeHeapInto lays out the
-/// heaps; stages whose ranges are all finite get none.
+/// Points \p Shader at \p Resources' ray context and at the extents a graphics
+/// stage with runtime-sized ranges resolves its indices through, laid out as
+/// materializeHeapInto lays out the heaps; stages whose ranges are all finite
+/// get none.
 template <typename ResourcesT>
 void attachBoundRanges(ResourceInfoView Info, const ResourcesT &Resources,
                        std::vector<PreparedBoundResourceRange> &Ranges,
                        FemeShaderResources &Shader) {
+  Shader.RayContext = Resources.RayContext;
   if (llvm::none_of(Info.BoundRanges, [](const auto &Range) {
         return Range.RangeSize == UINT32_MAX;
       }))
@@ -902,21 +904,22 @@ PreparedMeshBatch::PreparedMeshBatch(
 
 PreparedMeshBatch PreparedMeshBatch::create(ResourceInfoView Info,
                                             const MeshResources &Resources) {
-  return PreparedMeshBatch(
+  PreparedMeshBatch Batch(
       materializeResourceHeap(Info, Resources.BoundResources,
                               Resources.ResourceHeap),
       materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
       materializeSamplerHeap(Info, Resources.BoundSamplers,
                              Resources.SamplerHeap),
       Resources.RootConstants, Resources.GroupID, Resources.GroupCount,
-      Resources.DrawID,
-      Resources.GroupShared, Resources.MaxOutputVertices,
+      Resources.DrawID, Resources.GroupShared, Resources.MaxOutputVertices,
       Resources.MaxOutputPrimitives, Resources.OutputTopology,
       Resources.VertexOutputLayout, Resources.VertexOutputs,
       Resources.PrimitiveOutputLayout, Resources.PrimitiveOutputs,
       Resources.PrimitiveIndices, Resources.ActualVertexCount,
       Resources.ActualPrimitiveCount, Resources.PayloadLayout,
       Resources.Payload);
+  Batch.ShaderResources.RayContext = Resources.RayContext;
+  return Batch;
 }
 
 FemeMeshArgs PreparedMeshBatch::args() const {
@@ -974,7 +977,7 @@ PreparedTaskBatch::PreparedTaskBatch(
 
 PreparedTaskBatch PreparedTaskBatch::create(ResourceInfoView Info,
                                             const TaskResources &Resources) {
-  return PreparedTaskBatch(
+  PreparedTaskBatch Batch(
       materializeResourceHeap(Info, Resources.BoundResources,
                               Resources.ResourceHeap),
       materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
@@ -983,6 +986,8 @@ PreparedTaskBatch PreparedTaskBatch::create(ResourceInfoView Info,
       Resources.RootConstants, Resources.GroupID, Resources.GroupCount,
       Resources.DrawID, Resources.GroupShared, Resources.Payload,
       Resources.MeshGroupCount);
+  Batch.ShaderResources.RayContext = Resources.RayContext;
+  return Batch;
 }
 
 FemeTaskArgs PreparedTaskBatch::args() const {

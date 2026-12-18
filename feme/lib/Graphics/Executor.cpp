@@ -6020,6 +6020,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         FRes.ImageHeap = FragmentBindings.ImageHeap;
         FRes.SamplerHeap = FragmentBindings.SamplerHeap;
         FRes.RootConstants = FragmentBindings.RootConstants;
+        FRes.RayContext = FragmentBindings.RayContext;
         FRes.SubpassInputHeap = Draw.SubpassInputHeap;
         FRes.InputLayout = &FSInLayout;
         FRes.Inputs = FSInput->Data.data();
@@ -6455,6 +6456,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       MRes.ImageHeap = Draw.Resources.ImageHeap;
       MRes.SamplerHeap = Draw.Resources.SamplerHeap;
       MRes.RootConstants = Draw.Resources.RootConstants;
+      MRes.RayContext = Draw.Resources.RayContext;
       MRes.GroupID = GroupID;
       MRes.GroupCount = DispatchGroupCount;
       MRes.DrawID = DrawID;
@@ -6580,6 +6582,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           TRes.ImageHeap = TaskRes.ImageHeap;
           TRes.SamplerHeap = TaskRes.SamplerHeap;
           TRes.RootConstants = TaskRes.RootConstants;
+          TRes.RayContext = TaskRes.RayContext;
           TRes.GroupID = GroupID;
           TRes.GroupCount = MDC.GroupCount;
           // (roadmap H6t) SPIR-V's `DrawIndex` builtin (`gl_DrawID`),
@@ -7349,6 +7352,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
     VRes.ImageHeap = Draw.Resources.ImageHeap;
     VRes.SamplerHeap = Draw.Resources.SamplerHeap;
     VRes.RootConstants = Draw.Resources.RootConstants;
+    VRes.RayContext = Draw.Resources.RayContext;
     VRes.InputLayout = &VSInLayout;
     VRes.Inputs = VSInput->Data.data();
     VRes.OutputLayout = &VSOutLayout;
@@ -7978,6 +7982,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         GRes.ImageHeap = GSResources.ImageHeap;
         GRes.SamplerHeap = GSResources.SamplerHeap;
         GRes.RootConstants = GSResources.RootConstants;
+        GRes.RayContext = GSResources.RayContext;
         GRes.InputLayout = &GSInLayout;
         GRes.Inputs = GSInput->Data.data();
         GRes.OutputLayout = &GSOutLayout;

@@ -12,12 +12,16 @@
 // * Inline ray queries. Each `feme.ray.query.allocate` becomes a constant
 //   handle `(ConstRayFlags << 16) | Slot`, and the entry block gains one
 //   stack array holding `Slots * WaveSize` `FemeRayQueryStateSize`-byte
-//   query states. In a SIMD compute stage every other query call becomes a
-//   lowered `feme.cpu.ray.query.*` call carrying the context, the storage,
-//   and a trailing `i1` mask `LinearizePass` narrows and `SIMDizePass`
-//   scalarizes per lane; the `ray_context` parameter it reads is
-//   `FemeDispatchArgs::RayContext`. At wave size 1 (a ray stage or
-//   `--reference`) the calls go straight to the `FemeRayContext` table.
+//   query states. In a SIMD compute or graphics stage every other query
+//   call becomes a lowered `feme.cpu.ray.query.*` call carrying the
+//   context, the storage, and a trailing `i1` mask `LinearizePass` narrows
+//   and `SIMDizePass` scalarizes per lane; the `ray_context` parameter it
+//   reads is `FemeDispatchArgs::RayContext` for compute and
+//   `FemeShaderResources::RayContext` for graphics (including task and
+//   mesh) stages. Library stages, and compute, task, or mesh stages with
+//   group barriers, are diagnosed.
+//   At wave size 1 (a ray stage or `--reference`) the calls go straight to
+//   the `FemeRayContext` table.
 //
 // * Ray-tracing stages (ray generation, miss, closest-hit, any-hit,
 //   intersection, callable). The entry gains a `ray_args` parameter (the

@@ -581,21 +581,24 @@ bool RayRaiser::run() {
   if (Calls.empty() && BuiltIns.empty() && !HasIncoming)
     return false;
 
-  Function *Entry = nullptr;
+  // Graphics stages may already be split into several entries (e.g. a
+  // hull shader's control-point and patch-constant phases); ray stages
+  // always have exactly one.
+  SmallVector<Function *, 2> Entries;
   for (Function &F : M)
-    if (!F.isDeclaration() && isShaderEntryPoint(F)) {
-      if (Entry) {
-        diagnose("a module using ray tracing must have one entry point");
-        return true;
-      }
-      Entry = &F;
-    }
-  if (!Entry) {
+    if (!F.isDeclaration() && isShaderEntryPoint(F))
+      Entries.push_back(&F);
+  if (Entries.empty()) {
     diagnose("a module using ray tracing has no entry point");
     return true;
   }
+  Function *Entry = Entries.front();
   std::optional<ShaderStage> Stage = getShaderStage(*Entry);
   bool IsRayStage = Stage && isRayTracingStage(*Stage);
+  if (IsRayStage && Entries.size() != 1) {
+    diagnose("a ray-tracing module must have one entry point");
+    return true;
+  }
   BasicBlock &EntryBB = Entry->getEntryBlock();
 
   // Give every ray-query object its own handle, up front, in the entry
@@ -625,8 +628,14 @@ bool RayRaiser::run() {
   {
     IRBuilder<> B(EntryBB.getFirstInsertionPt());
     for (Value *Obj : QueryObjects) {
+      // A function-local query is initialized where it is allocated; a
+      // module-scope one at the start of every entry.
+      SmallVector<Instruction *, 2> InsertPts;
       if (auto *AI = dyn_cast<AllocaInst>(Obj))
-        B.SetInsertPoint(AI->getNextNode());
+        InsertPts.push_back(AI->getNextNode());
+      else
+        for (Function *E : Entries)
+          InsertPts.push_back(&*E->getEntryBlock().getFirstInsertionPt());
       Type *Ty = isa<GlobalVariable>(Obj)
                      ? cast<GlobalVariable>(Obj)->getValueType()
                      : cast<AllocaInst>(Obj)->getAllocatedType();
@@ -649,11 +658,13 @@ bool RayRaiser::run() {
         }
         return true;
       };
-      if (!Init(Ty)) {
-        diagnose("unsupported ray-query variable type");
-        return true;
+      for (Instruction *IP : InsertPts) {
+        B.SetInsertPoint(IP);
+        if (!Init(Ty)) {
+          diagnose("unsupported ray-query variable type");
+          return true;
+        }
       }
-      B.SetInsertPoint(EntryBB.getFirstInsertionPt());
     }
   }
 

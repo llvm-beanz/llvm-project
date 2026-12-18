@@ -75,6 +75,7 @@ enum ShaderResourcesField : unsigned {
   ShaderResourcesFieldSubpassInputHeapCount = 9,
   ShaderResourcesFieldBoundRanges = 10,
   ShaderResourcesFieldBoundRangeCount = 11,
+  ShaderResourcesFieldRayContext = 12,
 };
 
 enum VertexInvocationField : unsigned {
@@ -268,8 +269,9 @@ inline llvm::StructType *getStageLayoutType(llvm::LLVMContext &Ctx) {
 inline llvm::StructType *getShaderResourcesType(llvm::LLVMContext &Ctx) {
   llvm::Type *PtrTy = llvm::PointerType::get(Ctx, 0);
   llvm::Type *I32Ty = llvm::Type::getInt32Ty(Ctx);
-  return llvm::StructType::get(Ctx, {PtrTy, I32Ty, PtrTy, I32Ty, PtrTy, I32Ty,
-                                     PtrTy, I32Ty, PtrTy, I32Ty, PtrTy, I32Ty});
+  return llvm::StructType::get(Ctx,
+                               {PtrTy, I32Ty, PtrTy, I32Ty, PtrTy, I32Ty, PtrTy,
+                                I32Ty, PtrTy, I32Ty, PtrTy, I32Ty, PtrTy});
 }
 
 inline llvm::StructType *getVertexInvocationType(llvm::LLVMContext &Ctx) {

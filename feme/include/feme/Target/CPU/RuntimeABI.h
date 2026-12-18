@@ -1156,6 +1156,10 @@ struct FemeShaderResources {
   /// pointer-sized slots once reserved here, so the byte size is unchanged.
   const FemeBoundResourceRange *BoundRanges;
   uint32_t BoundRangeCount;
+  /// The ray-tracing context inline ray queries in a graphics stage use
+  /// (see `FemeRayContext`), or null when the stage has none. Compute
+  /// stages use `FemeDispatchArgs::RayContext` instead.
+  const struct FemeRayContext *RayContext;
 };
 
 /// One vertex-stage invocation record. The compiled wrapper uses these fields

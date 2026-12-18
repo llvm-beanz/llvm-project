@@ -166,7 +166,7 @@ typedef struct {
   u32 constant_size;
   void *subpass;
   u32 subpass_count;
-  void *reserved[2];
+  void *reserved[3];
 } Resources;
 typedef struct {
   Resources resources;
