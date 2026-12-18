@@ -1,5 +1,44 @@
 # Vulkan CTS status
 
+## Verified descriptor indexing
+
+FeMe now reports Vulkan 1.2 `descriptorIndexing = VK_TRUE` and advertises
+`VK_EXT_descriptor_indexing`, which `VK_KHR_acceleration_structure`
+requires. All 20 `VkPhysicalDeviceDescriptorIndexingFeatures` bits are true,
+including the optional `shaderInputAttachmentArrayNonUniformIndexing` and
+`descriptorBindingUniformBufferUpdateAfterBind`, as is
+`descriptorBindingInlineUniformBlockUpdateAfterBind`. Non-uniform indices are
+lowered by per-lane scalarization (WaveUniformity + SIMDize), so every
+`*ArrayNonUniformIndexingNative` property and `quadDivergentImplicitLod`
+stay false; `robustBufferAccessUpdateAfterBind` is true. Update-after-bind
+limits are 2^20 for unbounded descriptor classes. Descriptors that name
+destroyed resources are treated as unwritten (partially bound semantics), and
+`vkGetDescriptorSetLayoutSupport` now reports a count-independent
+`maxVariableDescriptorCount` derived from the per-set limits.
+
+Results (snapshots under `vk-gl-cts\run\descidx`):
+
+| Group | Before | After |
+| --- | --- | --- |
+| `dEQP-VK.descriptor_indexing.*` (191) | 191 NotSupported | **191 Pass** |
+| `dEQP-VK.api.info` + `dEQP-VK.info.*` (10,520) | 5,993 Pass, 4,527 NS | **5,994 Pass**, 4,526 NS, 0 Fail |
+| `dEQP-VK.binding_model.*` (2,461) | 910 Pass, 1,551 NS | **1,045 Pass**, 1,416 NS, 0 Fail |
+| `dEQP-VK.api.maintenance3_check.*` (178) | variable-count cases NS | **178 Pass** |
+| inline-uniform-block subset (546) | - | 102 Pass, 444 NS, 0 Fail |
+| random 3,000-case sample | 743 Pass, 2,251 NS, 6 Fail | 749 Pass, 2,244 NS, 7 Fail |
+
+`dEQP-VK.info.device_mandatory_features` now passes. The remaining
+NotSupported results are gated by other extensions (acceleration structure,
+descriptor buffer, device-generated commands, NV ray tracing) or by
+descriptor-set and inline-uniform-block count limits, not by
+descriptor-indexing bits. The six random-sample failures are the pre-existing
+`ssbo.phys.*`, interface-matching and mesh in/out failures; the seventh,
+`dEQP-VK.ssbo.phys.layout.random.16bit.scalar.70`, was previously
+NotSupported because of the storage-buffer-per-set limit and is now reachable
+by the raised limits. It belongs to the known `ssbo.phys` failure class (the
+non-`phys` variant passes).
+
+`check-feme`: 4,703 Pass, 15 Skipped, 11 Unsupported, 0 Fail.
 ## Verified mandatory YCbCr sampling
 
 The last missing mandatory capability now has real consumers:

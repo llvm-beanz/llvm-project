@@ -1337,12 +1337,19 @@ diverging per-lane). The former needs nothing beyond the ordinary
 `base + index` scheme above, since a uniform-within-the-group index is just a
 runtime value read once and applied identically everywhere it is used; it
 does not require any per-lane lowering. The latter additionally requires the
-access to be lowered per lane, and gates advertising any of the
-`shader*ArrayNonUniformIndexing`/`descriptorIndexing` feature bits (roadmap
-L7 tracks the still-missing `NonUniform` decoration support this needs).
-Roadmap L12b advertises the `shader{UniformTexelBuffer,
-StorageTexelBuffer}ArrayDynamicIndexing` bits on this basis, without waiting
-on L7.
+access to be lowered per lane. FeMe does not key that lowering off the
+decoration itself: `WaveUniformity` classifies every descriptor index by data
+flow, and `SIMDize` scalarizes any `feme.cpu.resource.*` (and, for arrayed
+input attachments, `feme.stage.subpass.load`) call whose index is divergent,
+issuing one call per active lane. The `NonUniform` decoration therefore needs
+no importer support of its own -- an index it marks is either provably uniform
+(and the decoration is redundant) or already divergent by analysis. Indexes
+into arrayed input attachments are folded into the attachment index
+(`base + index`) by the SPIR-V importer and lowered per lane by
+`FragmentWrapper`, so `shaderInputAttachmentArray{Dynamic,NonUniform}Indexing`
+are both advertised. All `*ArrayNonUniformIndexingNative` properties and
+`quadDivergentImplicitLod` stay `VK_FALSE`: non-uniform access is emulated, and
+implicit-LOD derivatives are not guaranteed for quad-divergent indices.
 
 **Unbounded arrays and `VARIABLE_DESCRIPTOR_COUNT` (roadmap L12c).** An
 unbounded resource array (HLSL `RWBuffer<int> Buf[]`, SPIR-V's
@@ -1377,15 +1384,36 @@ heap -- a mechanism built for `descriptorBindingPartiallyBound` that
 transparently satisfies `VARIABLE_DESCRIPTOR_COUNT`'s own zero-fill semantics
 for an out-of-range index, for free.
 
-Advertising the extension itself (`VK_EXT_descriptor_indexing`) still waits
-on the aggregate `descriptorIndexing` feature bit, which in turn waits on
-roadmap L7's `NonUniform` SPIR-V decoration support -- unrelated to this
-section's own runtime-array/variable-count plumbing, which is complete and
-independently useful (an application may request the two sub-feature bits
-directly via `VkPhysicalDeviceDescriptorIndexingFeaturesEXT`/the aggregate
-Vulkan 1.2 struct without the extension name itself being enumerable, since
-the ICD does not yet list `VK_EXT_descriptor_indexing` in
-`vkEnumerateDeviceExtensionProperties`).
+**Full `descriptorIndexing` (roadmap J2/K5).** The ICD advertises
+`VK_EXT_descriptor_indexing`, every `VkPhysicalDeviceDescriptorIndexingFeatures`
+bit (including the optional `shaderInputAttachmentArrayNonUniformIndexing` and
+`descriptorBindingUniformBufferUpdateAfterBind`), and the aggregate Vulkan 1.2
+`descriptorIndexing` bit, which `VK_KHR_acceleration_structure` requires. The
+feature and property structs are filled by shared helpers in `EntryPoints.cpp`
+so the Vulkan 1.2 aggregate and the EXT struct cannot drift. Because
+`inlineUniformBlock` is also supported,
+`descriptorBindingInlineUniformBlockUpdateAfterBind` is mandatory and is
+advertised too. Update-after-bind, update-unused-while-pending and
+partially-bound semantics fall out of the existing model: command buffers
+snapshot descriptor contents when they execute (`buildBoundResources`), not when
+`vkCmdBindDescriptorSets` is recorded, so updating a set between bind and
+submit is visible to the submit, and unwritten elements materialize as zeroed
+descriptors. The `maxUpdateAfterBind*` limits equal (or exceed) their core
+counterparts; the core per-stage and per-set sampler, storage-buffer and
+sampled-image limits were raised (256 per stage, 1536 per set, 1024
+`maxPerStageResources`) because the heap has no hardware-imposed size.
+`vkGetDescriptorSetLayoutSupport` reports `maxVariableDescriptorCount` as the
+per-set limit for the variable binding's type (the update-after-bind limit for
+an update-after-bind layout) less what the other bindings consume, or
+`maxInlineUniformBlockSize` bytes for an inline uniform block -- never the
+binding's own declared count, which the spec says must not affect the answer.
+
+Partially-bound sets can legally hold elements whose referent buffer, image or
+view was destroyed after the write, as long as the shader does not use them.
+Descriptor snapshots therefore check each referent against a
+`LiveObjectRegistry` (`LiveObjectTracked<T>` base for `Buffer`, `Image`,
+`ImageView`, `BufferView` and `Sampler`) and treat destroyed referents as unwritten instead
+of dereferencing freed memory.
 
 | Vulkan descriptor type | Initial FeMe representation | Status |
 |---|---|---|

@@ -554,11 +554,16 @@ advertisement, so this table is unaffected.
 
 | Status | Count |
 |---|---:|
-| Advertised | 50 |
+| Advertised | 51 |
 | Implemented (core, not advertised by name) | 19 |
-| Planned (in scope, not implemented) | 39 |
+| Planned (in scope, not implemented) | 38 |
 | Not implemented | 194 |
 | **Total** | **302** |
+
+Roadmap J2/K5 moves `VK_EXT_descriptor_indexing` from planned to advertised
+(51 advertised names; the device enumerator now reports 48 extensions). The
+row was edited by hand: the generator rejects the newer local Windows
+registry for unrelated missing complexities.
 
 The input manifests now include the nine extension names already exposed by
 the driver but omitted from `AdvertisedExtensions.txt`. Render-pass-2 moves
@@ -655,7 +660,7 @@ changing that historical inventory coverage.
 | `VK_EXT_depth_range_unrestricted` | Not implemented | S |  |
 | `VK_EXT_descriptor_buffer` | Not implemented | XL |  |
 | `VK_EXT_descriptor_heap` | Not implemented | XL |  |
-| `VK_EXT_descriptor_indexing` | Planned (in scope, not implemented) | L | roadmap J2: needed in large part by the ray-tracing CTS corpus, independent of ray tracing itself |
+| `VK_EXT_descriptor_indexing` | Advertised | N/A | roadmap J2/K5: descriptor indexing (required by VK_KHR_acceleration_structure) |
 | `VK_EXT_device_address_binding_report` | Not implemented | M |  |
 | `VK_EXT_device_fault` | Not implemented | M |  |
 | `VK_EXT_device_generated_commands` | Not implemented | XL |  |

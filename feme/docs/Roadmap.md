@@ -269,12 +269,12 @@ certification evidence are three different states.
 
 **Completed group:** supported synchronization/dynamic rendering,
 image robustness and other scoped E-series implementation/query work.
-The inventory records 13/15 supported 1.3 fields.
+The inventory records 14/15 supported 1.3 fields.
 
-The two optional false fields are `textureCompressionASTC_HDR` and
-`descriptorBindingInlineUniformBlockUpdateAfterBind`. Retain their
-implementation/verification follow-ups; do not describe the implemented
-inline-uniform-block base or robust image access as missing.
+The one optional false field is `textureCompressionASTC_HDR`. Retain its
+implementation/verification follow-up; do not describe the implemented
+inline-uniform-block base (including update-after-bind, advertised with
+descriptor indexing under J2/K5) or robust image access as missing.
 
 #### 1.9.5 Closing the Vulkan 1.4 mandatory floor (F-series)
 
@@ -326,10 +326,17 @@ Ordinary bound-buffer addresses are complete under J1(a). Capture/replay and
 multi-device address support remain false. Graphics pipeline libraries exist;
 ray-linked libraries are a different remaining contract.
 
+**Completed:** J2/K5 descriptor indexing. `VK_EXT_descriptor_indexing`, every
+descriptor-indexing feature bit (including the optional input-attachment
+non-uniform and uniform-buffer update-after-bind bits) and Vulkan 1.2
+`descriptorIndexing` are advertised; non-uniform indices are lowered per lane
+by `WaveUniformity`/`SIMDize` without needing `NonUniform` decoration support.
+Only the `*NonUniformIndexingNative`/`quadDivergentImplicitLod` properties stay
+false (emulated, not native).
+
 | Remaining item | Work |
 |---|---|
 | J1(b) | Address stability for future sparse rebinding and ray build-input/device-address contracts. |
-| J2 / K5 | Complete remaining aggregate/nonuniform descriptor indexing, input-attachment dynamic indexing and storage-image update-after-bind. Runtime arrays, partially-bound/variable-count descriptors and several other update-after-bind classes already work. |
 | J3 | Deferred host operations and ownership/error/lifetime behavior. |
 | J4 / R36 | Shared-engine half done (RT-D1: `FeMeRayTracing` provides the canonical blob, prebuild/build/refit/clone/compact/serialize and ray-query/trace traversal; see FeMeGraphicsDesign.md "Acceleration structures and ray execution"). Remaining: the Vulkan acceleration-structure API objects, build/update/copy/query commands, device-address resolution and serialization headers that call that engine. |
 | J5 | SPIR-V ray-query lowering and execution. |
@@ -361,7 +368,6 @@ queries also exist; do not reschedule them as missing.
 |---|---|
 | K1/K2: mandatory queries | `vkGetPhysicalDeviceSparseImageFormatProperties2`, `vkGetPhysicalDeviceExternalBufferProperties`, `vkGetPhysicalDeviceExternalFenceProperties` and `vkGetPhysicalDeviceExternalSemaphoreProperties`, including truthful unsupported results and chain handling. |
 | K4: optional widths | Narrow push constants, int64 atomics and remaining int64/float64 shader coverage, including wide stage IO; do not reopen implemented Float16/Int8 or 8-/16-bit ordinary buffer storage. |
-| K5 | Same remaining descriptor-indexing work as J2; one implementation/verification track. |
 | K7(b) | Additional YCbCr formats, filtering/chroma locations, disjoint/array and other binding/view shapes. Mandatory nearest two-/three-plane 8-bit 4:2:0 is complete under K7(a). |
 | K9 | Optional availability/visibility chains; `VolatileTexel` is separately tracked by CTS-MemoryModel-VolatileImages. Protected memory is owned by H47. |
 
