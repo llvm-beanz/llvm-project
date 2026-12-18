@@ -133,6 +133,15 @@ public:
     return Analyzed.count(I->getParent()) && UI.isDivergentTerminator(I);
   }
 
+  /// Like `isDivergentAtDef`, but also reports temporal divergence: a value
+  /// defined in a cycle with divergent exits is divergent at a use outside
+  /// that cycle even when every lane computed it uniformly inside.
+  bool isDivergentAtUse(const Use &U) const {
+    if (isDivergentAtDef(U.get()))
+      return true;
+    return Analyzed.count(U.getUser()) && UI.isDivergentAtUse(U);
+  }
+
   void forgetValue(const Value *V) { UI.forgetValue(V); }
 
 private:
@@ -1527,15 +1536,33 @@ freezeExitRelayValue(BasicBlock *Header, BasicBlock *Latch, Value *V,
   return Frozen;
 }
 
-static void
-freezeLoopCarriedValues(BasicBlock *Header, BasicBlock *Latch, Value *BodyMask,
-                        ArrayRef<PHINode *> MaskPhis,
-                        function_ref<bool(const BasicBlock *)> InLoop,
-                        ArrayRef<PHINode *> RelayCaptured = {},
-                        BasicBlock *ExitBlock = nullptr) {
+static void freezeLoopCarriedValues(
+    BasicBlock *Header, BasicBlock *Latch, Value *BodyMask,
+    ArrayRef<PHINode *> MaskPhis, function_ref<bool(const BasicBlock *)> InLoop,
+    ArrayRef<PHINode *> RelayCaptured = {}, BasicBlock *ExitBlock = nullptr,
+    StableUniformityInfo *UI = nullptr) {
   if (isKnownConstantMask(BodyMask))
     return; // All-active: the unmasked value is already correct.
   IRBuilder<> B(Latch->getTerminator());
+  // When the loop's exits are divergent, a frozen value holds each lane's
+  // own exit-round value, so every outside-the-loop value computed from it
+  // is divergent even if it was uniform inside the loop. \p UI was computed
+  // before masking and only records this as temporal divergence at the
+  // outside uses, not at the values; forget those values' uniformity so a
+  // branch after the loop on one (e.g. a flag carried out of a ray query's
+  // divergent `proceed` loop) is linearized instead of left as a real `br`.
+  // Query each use before it is redirected to a new phi.
+  SmallVector<Value *, 8> NowDivergent;
+  auto CollectTemporallyDivergent = [&](ArrayRef<Use *> Uses) {
+    bool Any = false;
+    if (UI)
+      for (Use *U : Uses)
+        if (UI->isDivergentAtUse(*U)) {
+          NowDivergent.push_back(U->getUser());
+          Any = true;
+        }
+    return Any;
+  };
   // Roadmap ENV3(c)(9): a `FeedsUniformBranch` shadow phi created below
   // (`.frozen.shadow`) is appended to `Header`'s own phi list, and this
   // very `Header->phis()` loop goes on to visit it too, on a later
@@ -1671,6 +1698,7 @@ freezeLoopCarriedValues(BasicBlock *Header, BasicBlock *Latch, Value *BodyMask,
       for (Use &U : I->uses())
         if (!InLoop(cast<Instruction>(U.getUser())->getParent()))
           OutsideUses.push_back(&U);
+      CollectTemporallyDivergent(OutsideUses);
       for (Use *U : OutsideUses)
         U->set(LCSSAPhi);
       ShadowExitFixups.push_back(
@@ -1747,6 +1775,7 @@ freezeLoopCarriedValues(BasicBlock *Header, BasicBlock *Latch, Value *BodyMask,
       if (ExitBlock)
         ShadowExitFixups.push_back(
             {Shadow, OutsideUses, /*FreezeDominatesRegion=*/false});
+      CollectTemporallyDivergent(OutsideUses);
       for (Use *U : OutsideUses)
         U->set(Shadow);
       continue;
@@ -1754,6 +1783,19 @@ freezeLoopCarriedValues(BasicBlock *Header, BasicBlock *Latch, Value *BodyMask,
 
     PN.setIncomingValue(
         Idx, B.CreateSelect(BodyMask, NewValue, &PN, PN.getName() + ".frozen"));
+    if (!IsRelayCaptured && CollectTemporallyDivergent(OutsideUses))
+      UI->forgetValue(&PN);
+  }
+  if (UI) {
+    SmallPtrSet<Value *, 16> Visited;
+    while (!NowDivergent.empty()) {
+      auto *I = cast<Instruction>(NowDivergent.pop_back_val());
+      if (InLoop(I->getParent()) || !Visited.insert(I).second)
+        continue;
+      UI->forgetValue(I);
+      for (User *U : I->users())
+        NowDivergent.push_back(U);
+    }
   }
 
   // Roadmap ENV3(c)(9): resolve each deferred shadow fixup now that every
@@ -8447,8 +8489,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     freezeLoopCarriedValues(
         Header, Latch, MasksNext.Live,
         {cast<PHINode>(Masks.Live), cast<PHINode>(Masks.SideEffect)},
-        [&](const BasicBlock *BB) { return CI.contains(C, BB); }, {},
-        ExitBlock);
+        [&](const BasicBlock *BB) { return CI.contains(C, BB); }, {}, ExitBlock,
+        &UI);
     addLatchIncoming(Masks, MasksNext);
     // Roadmap L282: see the identical comment at the other two success
     // paths' own `return true` -- a single-block loop can never itself be
@@ -10423,7 +10465,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
         [&](const BasicBlock *BB) { return CI.contains(C, BB); },
         SmallVector<PHINode *, 4>(RelayCapturedHeaderPhis.begin(),
                                   RelayCapturedHeaderPhis.end()),
-        ExitBlock);
+        ExitBlock, &UI);
     if (FlattenClosedPrefix)
       accumulateExitMasks(Header, Latch, ExitBlock, EntryMasks,
                           PrefixEntryMasks, Masks);
@@ -10907,7 +10949,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
         [&](const BasicBlock *BB) { return CI.contains(C, BB); },
         SmallVector<PHINode *, 4>(RelayCapturedHeaderPhis.begin(),
                                   RelayCapturedHeaderPhis.end()),
-        ExitBlock);
+        ExitBlock, &UI);
     addLatchIncoming(Masks, *MasksAtLatch);
     // Roadmap L282: see the identical comment at the other two success
     // paths' own `return true`.
@@ -11456,7 +11498,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       [&](const BasicBlock *BB) { return CI.contains(C, BB); },
       SmallVector<PHINode *, 4>(RelayCapturedHeaderPhis.begin(),
                                 RelayCapturedHeaderPhis.end()),
-      ExitBlock);
+      ExitBlock, &UI);
   addLatchIncoming(Masks, MasksAfterLatchCheck);
   // Roadmap L282: see the identical comment at the `DivergentCandidates`
   // branch's own `return true` above.
