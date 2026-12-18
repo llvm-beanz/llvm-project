@@ -4436,7 +4436,10 @@ typedef struct {
   uint32_t GroupID[3];                 // this dispatch item
   uint32_t GroupCount[3];              // full dispatch size
   void    *GroupShared;                // group-shared storage, or null
-  void    *Reserved[4];                // ABI headroom
+  const FemeExecutionGuard *ExecutionGuard;  // cooperative execution
+  const FemeBoundResourceRange *BoundRanges; // compute unbounded ranges
+  uint32_t BoundRangeCount;
+  const FemeRayContext *RayContext;    // inline ray queries, or null
 } FemeDispatchArgs;
 
 void feme_cpu_entry_<name>(const FemeDispatchArgs *Args);
@@ -4463,6 +4466,9 @@ the size (WARPRoadmap.md's "W3 cleanup part A"). Graphics stages that enable
 `feme.cpu.unbounded_bindings` read their reflected bound ranges from them,
 and are null otherwise. Compute stages read `FemeDispatchArgs::BoundRanges`
 instead.
+
+`RayContext` took the last reserved slot (see "Ray tracing"); ray-tracing
+stages use their own `FemeRayStageArgs` instead of this struct.
 
 ## JIT Flow
 
@@ -4747,6 +4753,299 @@ ORC JIT, which links against no such runtime library. `FeMeRuntimeCPU.c`'s
 own bitcode-compile step (`feme/runtime/CPU/CMakeLists.txt`) now passes
 `-mno-outline-atomics` when the host is AArch64 to force inline atomic
 instructions instead.
+
+## Ray tracing
+
+Ray tracing has one shader-side contract for both API frontends. The DXIL
+and SPIR-V importers raise their ray operations into the canonical
+`feme.ray.*` calls (`feme/include/feme/Transforms/CPU/RayCalls.h`).
+`feme::cpu::RayLoweringPass` lowers them, and the executor in
+`feme/include/feme/RayTracing/Executor.h` runs the result on the shared
+`FeMeRayTracing` engine. The execution model is RT-D2:
+
+- Inline ray queries run in compute and ray-tracing stages at the stage's
+  wave width. Each lane has its own query state, and SIMDization emits
+  per-lane scalar host calls.
+- Ray-tracing pipeline stages compile at wave width 1. `TraceRay` and
+  `CallShader` recurse on the native stack. The pipeline's maximum
+  recursion depth and a checked stack budget bound the recursion.
+
+FeMeGraphicsDesign.md's "Ray-tracing stage model" still describes the
+continuation-frame alternative. That remains a possible later optimization,
+not the current ABI.
+
+### Acceleration-structure handles
+
+An acceleration structure is an opaque `i64` address in IR. The host
+resolves it through the `feme::rt::AddressResolver` the frontend supplies.
+Both APIs produce this form:
+
+- **D3D12.** An SRV of kind `RAYTRACING_ACCELERATION_STRUCTURE` or a root SRV
+  yields the structure's GPU virtual address. The importer loads it from the
+  descriptor or root argument and passes it through unchanged.
+- **Vulkan.** An `ACCELERATION_STRUCTURE_KHR` descriptor yields the
+  structure's device address. `OpConvertUToAccelerationStructureKHR` is the
+  identity on the `i64`.
+
+Zero or an unresolvable address traverses nothing.
+
+### Canonical calls
+
+All raised calls are scalar and describe one invocation. Operands that the
+table marks as constant must be compile-time constants.
+
+| Call | Signature | Meaning |
+| --- | --- | --- |
+| `feme.ray.query.allocate` | `i32 (i32 ConstRayFlags)` | New query handle; constant flags are ORed into every trace |
+| `feme.ray.query.trace_inline` | `void (i32 Q, i64 AS, i32 Flags, i32 CullMask, float OX, OY, OZ, TMin, DX, DY, DZ, TMax)` | Initialize the query |
+| `feme.ray.query.proceed` | `i1 (i32 Q)` | Advance; true while a candidate awaits a decision |
+| `feme.ray.query.abort` | `void (i32 Q)` | End traversal |
+| `feme.ray.query.commit_triangle` | `void (i32 Q)` | Commit the non-opaque triangle candidate |
+| `feme.ray.query.commit_procedural` | `void (i32 Q, float T)` | Commit the procedural candidate at `T` |
+| `feme.ray.query.get.i32` / `.f32` | `(i32 Q, i32 RayQueryField, i32 Index)` | Read a query value; field and index are constant |
+| `feme.ray.trace` | `void (i64 AS, i32 Flags, i32 CullMask, i32 SbtOffset, i32 SbtStride, i32 MissIndex, float OX, OY, OZ, TMin, DX, DY, DZ, TMax, ptr Payload, i32 PayloadSize)` | `TraceRay`; payload updated in place |
+| `feme.ray.report_hit` | `i1 (float T, i32 HitKind, ptr Attr, i32 AttrSize)` | Intersection stages; true if accepted |
+| `feme.ray.ignore_hit` | `void ()` | Any-hit: reject the candidate and return |
+| `feme.ray.accept_hit_and_end_search` | `void ()` | Any-hit: commit, end the search and return |
+| `feme.ray.call_shader` | `void (i32 Index, ptr Data, i32 DataSize)` | Run a callable shader; data updated in place |
+| `feme.ray.sysval.i32` / `.f32` | `(i32 RaySystemValue, i32 Index)` | A ray-stage system value; both operands constant |
+| `feme.ray.incoming` | `ptr (i32 RayIncoming)` | 0 is the payload or callable data, 1 the hit attributes, 2 the shader record's local data |
+
+The rest of a stage's code after `ignore_hit` or `accept_hit_and_end_search`
+is unreachable. The importer should end the block with `ret` (or
+`unreachable`). The lowering writes `FemeRayStageArgs::Status` and returns.
+
+`RayQueryField` (in `RuntimeABI.h`) has two groups of codes:
+
+- **Query-wide codes.** `CommittedStatus` 0, `CandidateType` 1, `RayFlags` 2,
+  `CullMask` 3, `WorldRayOrigin` 4, `WorldRayDirection` 5, `RayTMin` 6.
+- **Hit codes.** These read the committed hit, or the candidate hit when
+  `Candidate` (`0x100`) is ORed in. The codes are `T` 0x10, `Barycentrics`
+  0x11, `FrontFace` 0x12, `InstanceIndex` 0x13, `InstanceId` 0x14,
+  `SbtRecordOffset` 0x15, `GeometryIndex` 0x16, `PrimitiveIndex` 0x17,
+  `ObjectRayOrigin` 0x18, `ObjectRayDirection` 0x19, `ObjectToWorld` 0x1A,
+  `WorldToObject` 0x1B, `TrianglePositions` 0x1C, `NonOpaque` 0x1D (the
+  procedural candidate's non-opacity) and `HitKind` 0x1E.
+
+Matrices are 3x4 row-major, where `Index = row * 4 + column`. The 4x3
+element at (r, c) is therefore `Index = c * 4 + r`. `TrianglePositions` uses
+`vertex * 3 + component`.
+
+`RaySystemValue` uses these codes: `LaunchIndex` 0, `LaunchSize` 1,
+`WorldRayOrigin` 2, `WorldRayDirection` 3, `RayTMin` 4, `RayTCurrent` 5,
+`ObjectRayOrigin` 6, `ObjectRayDirection` 7, `IncomingRayFlags` 8,
+`CullMask` 9, `InstanceIndex` 10, `InstanceId` 11, `GeometryIndex` 12,
+`PrimitiveIndex` 13, `HitKind` 14, `ObjectToWorld` 15, `WorldToObject` 16 and
+`TrianglePositions` 17. They use the same matrix and element-index
+conventions.
+
+`RayLoweringPass` diagnoses these errors:
+
+- a pipeline call outside a ray-tracing stage;
+- `feme.ray.trace` outside raygen, closest-hit or miss;
+- `call_shader` outside raygen, closest-hit, miss or callable;
+- `report_hit` outside intersection;
+- `ignore_hit` or `accept_hit_and_end_search` outside any-hit;
+- non-constant fields;
+- out-of-range element indices;
+- an inline query in a graphics stage, or in a compute stage with group
+  barriers;
+- query storage over the limit.
+
+Wave operations in a ray stage act on its width-1 wave and are not
+diagnosed.
+
+### Inline query lowering
+
+`feme.ray.query.allocate` becomes a constant handle,
+`(ConstFlags << 16) | slot`. The handle is uniform, and every query in a
+function gets its own slot. The stage reserves this storage on its stack:
+
+```
+slots * W * FemeRayQueryStateSize (4096 B, 16-aligned)
+```
+
+The total is capped at `FemeRayQueryStorageLimit` (256 KiB). The remaining
+query calls become lowered calls of this form:
+
+```
+feme.cpu.ray.query.<op>(ptr Ctx, ptr State, i32 Q, <operands>, i1 Active)
+```
+
+`Active` comes from the linearization mask. `SIMDizePass` scalarizes each
+lowered call into `W` calls. Each call goes to lane `l`'s state at
+`State + (slot * W + l) * 4096` through the `FemeRayContext` function-pointer
+table, and the result is inserted into lane `l`. `Ctx` comes from
+`FemeDispatchArgs::RayContext`, which is required whenever a compute stage
+uses an inline query; a null context is undefined. The reference (scalar)
+path uses the same calls with `W = 1`.
+
+The host side is a function-pointer table rather than linked runtime
+symbols. This is a deliberate exception to "Runtime Support Library": the
+same compiled code works with any executor, and the JIT has nothing to
+resolve. `feme::rt::RayQueryContext` provides a query-only table over a
+resolver.
+
+### Ray-stage ABI
+
+A stage is selected by its `hlsl.shader` attribute:
+
+- `raygeneration`, `intersection`, `anyhit`, `closesthit`, `miss`, `callable`
+  map to `ShaderStage::RayGeneration` through `Callable`;
+- compile with `StageCompileOptions::Stage` set and a wave size of 1.
+
+The importer emits a parameterless `void` entry function. The pipeline wraps
+it as follows:
+
+```c
+void feme_cpu_entry_<name>(FemeRayStageArgs *Args);
+```
+
+`FemeRayStageArgs` (`RayAbiVersion` 1) carries these fields:
+
+- `AbiVersion`;
+- `Status`, written by any-hit (`RayHitStatus` Accept 0, Ignore 1,
+  AcceptAndEndSearch 2);
+- `Resources` (`FemeShaderResources`, identical to compute);
+- the `FemeRayContext`;
+- an opaque `HostFrame`;
+- the `Payload`, `Attributes` and `ShaderRecord` pointers that
+  `feme.ray.incoming` returns;
+- `FemeRaySystemValues`.
+
+`feme.ray.sysval.*` loads from the system values. `trace`, `report_hit` and
+`call_shader` call the table's `TraceRay`, `ReportHit` and `CallShader`,
+passing the stage's own args as `Caller`. If `ReportHit`'s result has
+`FEME_RAY_REPORT_HIT_TERMINATE` set, the intersection stage returns
+immediately. `feme.ray.report_hit` returns the `ACCEPTED` bit.
+
+Importers must present stage data this way:
+
+- Payload, callable data and attributes are memory owned by the caller or
+  executor, read and written through the `incoming` pointer with the
+  layout the shader declares. The importer computes the sizes passed to
+  `trace`, `report_hit` and `call_shader`.
+- Triangle hit attributes are the two barycentrics (`float2`). Procedural
+  attributes are at most `RayPipelineLimits::MaxAttributeSize` bytes, which
+  must not exceed 64.
+- Local data is read through `feme.ray.incoming(2)`:
+  - D3D local root arguments are laid out per the local root signature;
+  - Vulkan `shaderRecordBufferKHR` is laid out per its block.
+- Resources go through the normal binding lowering, so a raised ray stage
+  uses the same resource calls as compute.
+
+### DXIL mapping
+
+| DXIL op | Canonical call |
+| --- | --- |
+| `AllocateRayQuery(constRayFlags)` | `query.allocate(constRayFlags)` |
+| `RayQuery_TraceRayInline` | `query.trace_inline` (AS from the SRV or root SRV address) |
+| `RayQuery_Proceed`, `_Abort` | `query.proceed`, `query.abort` |
+| `RayQuery_CommitNonOpaqueTriangleHit` | `query.commit_triangle` |
+| `RayQuery_CommitProceduralPrimitiveHit(t)` | `query.commit_procedural(t)` |
+| `RayQuery_CommittedStatus`, `_CandidateType` | `get.i32` field 0, 1 |
+| `RayQuery_RayFlags`, `_WorldRayOrigin`, `_WorldRayDirection`, `_RayTMin` | fields 2, 4, 5, 6 |
+| `RayQuery_Committed*` / `RayQuery_Candidate*` getters | hit fields, plus 0x100 for candidate |
+| `..RayT`, `..TriangleBarycentrics`, `..TriangleFrontFace` | 0x10, 0x11, 0x12 |
+| `..InstanceIndex`, `..InstanceID`, `..InstanceContributionToHitGroupIndex` | 0x13, 0x14, 0x15 |
+| `..GeometryIndex`, `..PrimitiveIndex` | 0x16, 0x17 |
+| `..ObjectRayOrigin`, `..ObjectRayDirection` | 0x18, 0x19 |
+| `..ObjectToWorld3x4`, `..WorldToObject3x4` (and the 4x3 forms) | 0x1A, 0x1B |
+| `RayQuery_CandidateProceduralPrimitiveNonOpaque` | 0x1D with 0x100 |
+| `TraceRay` | `feme.ray.trace` |
+| `ReportHit` | `feme.ray.report_hit` |
+| `IgnoreHit`, `AcceptHitAndEndSearch` | `ignore_hit`, `accept_hit_and_end_search` |
+| `CallShader` | `feme.ray.call_shader` |
+| `DispatchRaysIndex`, `DispatchRaysDimensions` | sysval 0, 1 |
+| `WorldRayOrigin`, `WorldRayDirection`, `RayTMin`, `RayTCurrent` | sysval 2, 3, 4, 5 |
+| `ObjectRayOrigin`, `ObjectRayDirection`, `RayFlags` | sysval 6, 7, 8 |
+| `InstanceIndex`, `InstanceID`, `GeometryIndex`, `PrimitiveIndex`, `HitKind` | sysval 10, 11, 12, 13, 14 |
+| `ObjectToWorld`, `WorldToObject` (3x4 and 4x3) | sysval 15, 16 |
+| Entry payload, attribute and callable-data parameters | `feme.ray.incoming(0)`, `(1)` |
+| Local root signature arguments | `feme.ray.incoming(2)` |
+
+### SPIR-V mapping
+
+| SPIR-V | Canonical call |
+| --- | --- |
+| `OpRayQueryInitializeKHR` | `query.allocate(0)` once per query variable, then `query.trace_inline` |
+| `OpRayQueryProceedKHR`, `OpRayQueryTerminateKHR` | `query.proceed`, `query.abort` |
+| `OpRayQueryConfirmIntersectionKHR` | `query.commit_triangle` |
+| `OpRayQueryGenerateIntersectionKHR` | `query.commit_procedural` |
+| `OpRayQueryGetIntersectionTypeKHR` (committed, candidate) | field 0, field 1 |
+| `OpRayQueryGetRayFlagsKHR`, `GetWorldRayOriginKHR`, `GetWorldRayDirectionKHR`, `GetRayTMinKHR` | fields 2, 4, 5, 6 |
+| `OpRayQueryGetIntersection*KHR` | hit field; Intersection 0 (candidate) adds 0x100 |
+| `..TKHR`, `..BarycentricsKHR`, `..FrontFaceKHR` | 0x10, 0x11, 0x12 |
+| `..InstanceIdKHR`, `..InstanceCustomIndexKHR`, `..InstanceShaderBindingTableRecordOffsetKHR` | 0x13, 0x14, 0x15 |
+| `..GeometryIndexKHR`, `..PrimitiveIndexKHR` | 0x16, 0x17 |
+| `..ObjectRayOriginKHR`, `..ObjectRayDirectionKHR` | 0x18, 0x19 |
+| `..ObjectToWorldKHR`, `..WorldToObjectKHR` | 0x1A, 0x1B; column c, component r is index r * 4 + c |
+| `..CandidateAABBOpaqueKHR` | 0x1D with 0x100, inverted |
+| `OpRayQueryGetIntersectionTriangleVertexPositionsKHR` | 0x1C |
+| `OpTraceRayKHR` | `feme.ray.trace`; payload is the `RayPayloadKHR` variable |
+| `OpReportIntersectionKHR` | `feme.ray.report_hit`; attributes are the `HitAttributeKHR` variable |
+| `OpIgnoreIntersectionKHR`, `OpTerminateRayKHR` | `ignore_hit`, `accept_hit_and_end_search` |
+| `OpExecuteCallableKHR` | `feme.ray.call_shader`; data is the `CallableDataKHR` variable |
+| `OpConvertUToAccelerationStructureKHR` | identity on the `i64` address |
+| `LaunchIdKHR`, `LaunchSizeKHR` | sysval 0, 1 |
+| `WorldRayOriginKHR`, `WorldRayDirectionKHR`, `RayTminKHR`, `RayTmaxKHR` | sysval 2, 3, 4, 5 |
+| `ObjectRayOriginKHR`, `ObjectRayDirectionKHR`, `IncomingRayFlagsKHR` | sysval 6, 7, 8 |
+| `CullMaskKHR` | sysval 9 |
+| `InstanceId`, `InstanceCustomIndexKHR`, `RayGeometryIndexKHR`, `PrimitiveId`, `HitKindKHR` | sysval 10, 11, 12, 13, 14 |
+| `ObjectToWorldKHR`, `WorldToObjectKHR` | sysval 15, 16; same indexing |
+| `HitTriangleVertexPositionsKHR` | sysval 17 |
+| `IncomingRayPayloadKHR`, `IncomingCallableDataKHR`, `HitAttributeKHR` | `feme.ray.incoming(0)`, `(0)`, `(1)` |
+| `ShaderRecordBufferKHR` | `feme.ray.incoming(2)` |
+
+A few mappings need care:
+
+- **`OpRayQueryGetIntersectionTypeKHR`.** The D3D and SPIR-V enumerators
+  match: committed 0 is none, 1 triangle and 2 procedural or generated;
+  candidate 0 is triangle and 1 is procedural or AABB.
+- **`CandidateAABBOpaqueKHR`.** This is the negation of field 0x1D.
+- **SPIR-V matrices.** A SPIR-V `mat4x3` (four `vec3` columns) stores
+  column c, component r at index `r * 4 + c`. D3D's 4x3 form stores row r,
+  column c at index `c * 4 + r`.
+- **`RayTmaxKHR` in an intersection stage.** It reads `RayTCurrent`, which
+  the executor refreshes after each accepted `ReportHit`.
+
+### Executor
+
+`feme/include/feme/RayTracing/Executor.h` defines the executor:
+
+- `RayPipeline` holds the compiled `RayShaderGroup`s (`General`,
+  `ClosestHit`, `AnyHit`, `Intersection` entry pointers) and the
+  `RayPipelineLimits`:
+  - `MaxRecursionDepth`;
+  - `MaxCallableDepth`;
+  - `MaxAttributeSize`;
+  - `StackBudget`.
+- `PreparedTrace` holds the following:
+  - four `ShaderTableRegion`s (`Base`, `Stride`, `Size`);
+  - `RecordDataOffset`, which is 32 (the handle size);
+  - a `ShaderRecordResolver` (record to group index; `nullopt` means a null
+    shader);
+  - the `AddressResolver`;
+  - the shared `FemeShaderResources`;
+  - `LaunchSize`.
+- `dispatchRays(Pipeline, Trace, ThreadPool)` runs raygen for every launch
+  index. Launch indices are distributed across the shared worker
+  infrastructure when a pool is given. The call returns the first error:
+  - recursion depth exceeded;
+  - stack budget exhausted;
+  - a shader record outside its region;
+  - an unknown group.
+
+A `TraceRay` selects records this way:
+
+- The hit record is `SbtOffset[0:4] + GeometryIndex * SbtStride[0:4] +
+  InstanceSbtOffset[0:24]`, per both APIs.
+- The miss record is `MissIndex[0:16]`.
+
+The executor invokes the hit group's any-hit and intersection stages from
+`FeMeRayTracing` traversal callbacks, and closest-hit or miss afterwards.
+Raygen runs at depth 0. A `TraceRay` at `depth >= MaxRecursionDepth` is an
+error, and callables inherit their caller's depth.
 
 ## Accounting for Graphics
 
@@ -5110,10 +5409,13 @@ feme/
       CPU/SIMDize.h
       CPU/WaveLowering.h
       CPU/EntryWrapper.h
+      CPU/RayCalls.h                (feme.ray.* contract, lowered forms)
+      CPU/RayLowering.h             (ray stages and inline queries)
     Target/
       CPU/RuntimeABI.h            (FemeDescriptor, FemeDispatchArgs; C ABI)
       CPU/ResourceInfo.h
       CPU/JITEngine.h
+    RayTracing/Executor.h         (RayPipeline, PreparedTrace, dispatchRays)
   lib/
     Analysis/CPU/...
     Transforms/CPU/...
