@@ -72,6 +72,7 @@
 #define FEME_LIB_VULKAN_IMAGE_H
 
 #include "ExecutionLifetime.h"
+#include "LiveObjectRegistry.h"
 #include "Memory.h"
 #include "MemoryBinding.h"
 #include "PhysicalDeviceInfo.h"
@@ -161,7 +162,8 @@ ImageSubresourceLayout computeImageCreateInfoSubresourceLayout(
 /// keep-alive, so a `vkDestroyImage` call made right after `vkQueueSubmit`
 /// returns, with no wait at all, can otherwise race a still-pending
 /// `QueueExecutor` task's own read of it.
-class Image : public PendingExecutionRefCounted {
+class Image : public PendingExecutionRefCounted,
+              public LiveObjectTracked<Image> {
 public:
   Image(VkImageType Type, feme::cpu::ImageDimension Dimension,
         feme::cpu::ResourceFormat Format, uint32_t Width, uint32_t Height,
@@ -397,7 +399,8 @@ uint32_t effectiveViewLayerCount(const Image &Img, VkImageViewType ViewType);
 /// `vkQueueSubmit` returns, with no wait at all, can otherwise race a
 /// still-pending `QueueExecutor` task's own read of it, the same as
 /// `Image`.
-class ImageView : public PendingExecutionRefCounted {
+class ImageView : public PendingExecutionRefCounted,
+                  public LiveObjectTracked<ImageView> {
 public:
   ImageView(Image *Img, VkImageViewType ViewType,
             feme::cpu::ResourceFormat Format,
@@ -459,7 +462,8 @@ private:
 /// into a `DescriptorSet`'s image/sampler binding, reached here only
 /// indirectly through `DescriptorSet`'s own retain sweep (`Sync.cpp`'s
 /// `collectDescriptorSetRefs`).
-class Sampler : public PendingExecutionRefCounted {
+class Sampler : public PendingExecutionRefCounted,
+                public LiveObjectTracked<Sampler> {
 public:
   explicit Sampler(const VkSamplerCreateInfo &CreateInfo);
 

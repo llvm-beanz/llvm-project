@@ -363,12 +363,16 @@ public:
 
   /// A snapshot copy of the full declared array for \p Binding, taken
   /// under \c Mutex (see the class comment), or empty if this set's
-  /// layout declares no such binding.
+  /// layout declares no such binding. An element whose `Buffer`/
+  /// `BufferView` (or a view's underlying buffer) has since been freed is
+  /// reported as never written (`LiveObjectRegistry.h`).
   std::vector<DescriptorBufferBinding> bindingArray(uint32_t Binding) const;
 
   /// (V5) A snapshot copy of the full declared image/sampler array for
   /// \p Binding, taken under \c Mutex (see the class comment), or empty if
-  /// this set's layout declares no such binding.
+  /// this set's layout declares no such binding. A freed `ImageView` (or
+  /// its freed `Image`) or `Sampler` is reported as null, as in
+  /// `bindingArray`.
   std::vector<DescriptorImageBinding>
   imageBindingArray(uint32_t Binding) const;
 

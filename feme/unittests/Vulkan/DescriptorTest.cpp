@@ -18,9 +18,11 @@
 
 #include "gtest/gtest.h"
 
-#include <cstring>
 #include <atomic>
+#include <cstring>
 #include <thread>
+#include <utility>
+#include <vector>
 
 using namespace feme::vulkan;
 
@@ -38,6 +40,10 @@ protected:
     ASSERT_EQ(vkCreateDevice(Physical, &DevInfo, nullptr, &Device), VK_SUCCESS);
   }
   void TearDown() override {
+    for (auto [Img, View] : OwnedViews) {
+      vkDestroyImageView(Device, View, nullptr);
+      vkDestroyImage(Device, Img, nullptr);
+    }
     vkDestroyDevice(Device, nullptr);
     vkDestroyInstance(Instance, nullptr);
   }
@@ -51,9 +57,43 @@ protected:
     return Buf;
   }
 
+  /// A real 2D view of a real (unbound) image: a descriptor's snapshot
+  /// (`bindingArray`/`imageBindingArray`) reports only still-live
+  /// referents, so a fabricated handle would read back as null.
+  VkImageView createImageView(VkImage *ImageOut = nullptr) {
+    VkImageCreateInfo ImageInfo{};
+    ImageInfo.imageType = VK_IMAGE_TYPE_2D;
+    ImageInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
+    ImageInfo.extent = {4, 4, 1};
+    ImageInfo.mipLevels = 1;
+    ImageInfo.arrayLayers = 1;
+    ImageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    ImageInfo.usage =
+        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+    VkImage Img = VK_NULL_HANDLE;
+    EXPECT_EQ(vkCreateImage(Device, &ImageInfo, nullptr, &Img), VK_SUCCESS);
+    VkImageViewCreateInfo ViewInfo{};
+    ViewInfo.image = Img;
+    ViewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    ViewInfo.format = ImageInfo.format;
+    ViewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    ViewInfo.subresourceRange.levelCount = 1;
+    ViewInfo.subresourceRange.layerCount = 1;
+    VkImageView View = VK_NULL_HANDLE;
+    EXPECT_EQ(vkCreateImageView(Device, &ViewInfo, nullptr, &View), VK_SUCCESS);
+    if (ImageOut)
+      *ImageOut = Img;
+    else
+      OwnedViews.push_back({Img, View});
+    return View;
+  }
+
   VkInstance Instance = VK_NULL_HANDLE;
   VkPhysicalDevice Physical = VK_NULL_HANDLE;
   VkDevice Device = VK_NULL_HANDLE;
+  /// Views (and their images) `createImageView` made on the test's behalf,
+  /// destroyed by `TearDown`.
+  std::vector<std::pair<VkImage, VkImageView>> OwnedViews;
 };
 
 TEST_F(DescriptorTest, CreateSetLayoutWithStorageBuffers) {
@@ -565,7 +605,7 @@ TEST_F(DescriptorTest, InputAttachmentWriteAndReadBack) {
   ASSERT_EQ(vkAllocateDescriptorSets(Device, &AllocInfo, &Set), VK_SUCCESS);
 
   VkDescriptorImageInfo ImageInfo{};
-  ImageInfo.imageView = reinterpret_cast<VkImageView>(0x1234);
+  ImageInfo.imageView = createImageView();
   ImageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
   VkWriteDescriptorSet Write{};
   Write.dstSet = Set;
@@ -626,7 +666,7 @@ TEST_F(DescriptorTest, CombinedImageSamplerWriteAndReadBack) {
 
   VkDescriptorImageInfo ImageInfo{};
   ImageInfo.sampler = Samp;
-  ImageInfo.imageView = reinterpret_cast<VkImageView>(0x1234);
+  ImageInfo.imageView = createImageView();
   ImageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   VkWriteDescriptorSet Write{};
   Write.dstSet = Set;
@@ -706,7 +746,7 @@ TEST_F(DescriptorTest, ImmutableSamplerSeedsDescriptorAtAllocationTime) {
   // immutable.*`) sampler field must not clobber the immutable one.
   VkDescriptorImageInfo ImageInfo{};
   ImageInfo.sampler = VK_NULL_HANDLE;
-  ImageInfo.imageView = reinterpret_cast<VkImageView>(0x1234);
+  ImageInfo.imageView = createImageView();
   ImageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   VkWriteDescriptorSet Write{};
   Write.dstSet = Set;
@@ -1144,8 +1184,8 @@ TEST_F(DescriptorTest, CopyDescriptorSetSpansConsecutiveImageBindings) {
   VkWriteDescriptorSet Writes[3]{};
   for (uint32_t I = 0; I != 3; ++I) {
     ImageInfos[I].sampler = Samp;
-    ImageInfos[I].imageView =
-        reinterpret_cast<VkImageView>(static_cast<uintptr_t>(0x1000 + I));
+    ImageInfos[I].imageView = createImageView();
+
     ImageInfos[I].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     Writes[I].dstSet = Sets[0];
     Writes[I].dstBinding = I;
@@ -1754,6 +1794,151 @@ TEST_F(DescriptorTest, ConcurrentUpdateDescriptorSetsDoesNotRaceWithDispatchRead
 
   vkDestroyDescriptorPool(Device, Pool, nullptr);
   vkDestroyDescriptorSetLayout(Device, LayoutHandle, nullptr);
+}
+
+/// The `after_bind_and_loop.*_lifetime` variants of
+/// `dEQP-VK.descriptor_indexing` destroy the resources behind descriptors a
+/// shader will not dynamically use after recording but before submission
+/// (legal under `descriptorBindingPartiallyBound`/update-after-bind). Every
+/// descriptor snapshot must then report such an element as never written,
+/// rather than hand back a dangling pointer the submission would retain and
+/// dereference -- including a still-live view whose underlying buffer or
+/// image was destroyed. Live neighbors in the same array are unaffected.
+TEST_F(DescriptorTest, SnapshotReportsDestroyedReferentsAsUnwritten) {
+  VkDescriptorSetLayoutBinding Bindings[4]{};
+  Bindings[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2, VK_SHADER_STAGE_ALL,
+                 nullptr};
+  Bindings[1] = {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2,
+                 VK_SHADER_STAGE_ALL, nullptr};
+  Bindings[2] = {2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_ALL,
+                 nullptr};
+  Bindings[3] = {3, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1,
+                 VK_SHADER_STAGE_ALL, nullptr};
+  VkDescriptorSetLayoutCreateInfo LayoutInfo{};
+  LayoutInfo.bindingCount = 4;
+  LayoutInfo.pBindings = Bindings;
+  VkDescriptorSetLayout Layout = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateDescriptorSetLayout(Device, &LayoutInfo, nullptr, &Layout),
+            VK_SUCCESS);
+
+  VkDescriptorPoolSize PoolSizes[4] = {
+      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2},
+      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2},
+      {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1},
+      {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1}};
+  VkDescriptorPoolCreateInfo PoolInfo{};
+  PoolInfo.maxSets = 1;
+  PoolInfo.poolSizeCount = 4;
+  PoolInfo.pPoolSizes = PoolSizes;
+  VkDescriptorPool Pool = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateDescriptorPool(Device, &PoolInfo, nullptr, &Pool),
+            VK_SUCCESS);
+  VkDescriptorSetAllocateInfo AllocInfo{};
+  AllocInfo.descriptorPool = Pool;
+  AllocInfo.descriptorSetCount = 1;
+  AllocInfo.pSetLayouts = &Layout;
+  VkDescriptorSet Set = VK_NULL_HANDLE;
+  ASSERT_EQ(vkAllocateDescriptorSets(Device, &AllocInfo, &Set), VK_SUCCESS);
+
+  VkBuffer KeptBuf = createStorageBuffer(64);
+  VkBuffer FreedBuf = createStorageBuffer(64);
+  VkSamplerCreateInfo SamplerInfo{};
+  VkSampler KeptSamp = VK_NULL_HANDLE, FreedSamp = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateSampler(Device, &SamplerInfo, nullptr, &KeptSamp),
+            VK_SUCCESS);
+  ASSERT_EQ(vkCreateSampler(Device, &SamplerInfo, nullptr, &FreedSamp),
+            VK_SUCCESS);
+  VkImageView KeptView = createImageView();
+  VkImage FreedViewImage = VK_NULL_HANDLE;
+  VkImageView FreedView = createImageView(&FreedViewImage);
+  VkImage OrphanImage = VK_NULL_HANDLE;
+  VkImageView OrphanView = createImageView(&OrphanImage);
+
+  VkBufferCreateInfo TexelBufInfo{};
+  TexelBufInfo.size = 64;
+  TexelBufInfo.usage = VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;
+  VkBuffer TexelBuf = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateBuffer(Device, &TexelBufInfo, nullptr, &TexelBuf),
+            VK_SUCCESS);
+  VkMemoryAllocateInfo MemInfo{};
+  MemInfo.allocationSize = 64;
+  VkDeviceMemory TexelMem = VK_NULL_HANDLE;
+  ASSERT_EQ(vkAllocateMemory(Device, &MemInfo, nullptr, &TexelMem), VK_SUCCESS);
+  ASSERT_EQ(vkBindBufferMemory(Device, TexelBuf, TexelMem, 0), VK_SUCCESS);
+  VkBufferViewCreateInfo TexelViewInfo{};
+  TexelViewInfo.buffer = TexelBuf;
+  TexelViewInfo.format = VK_FORMAT_R32_UINT;
+  TexelViewInfo.range = VK_WHOLE_SIZE;
+  VkBufferView OrphanTexelView = VK_NULL_HANDLE;
+  ASSERT_EQ(
+      vkCreateBufferView(Device, &TexelViewInfo, nullptr, &OrphanTexelView),
+      VK_SUCCESS);
+
+  VkDescriptorBufferInfo BufInfos[2] = {{KeptBuf, 0, VK_WHOLE_SIZE},
+                                        {FreedBuf, 0, VK_WHOLE_SIZE}};
+  VkDescriptorImageInfo CombinedInfos[2] = {
+      {KeptSamp, KeptView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+      {FreedSamp, FreedView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+  VkDescriptorImageInfo SampledInfo = {
+      VK_NULL_HANDLE, OrphanView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  VkWriteDescriptorSet Writes[4]{};
+  for (uint32_t I = 0; I != 4; ++I) {
+    Writes[I].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    Writes[I].dstSet = Set;
+    Writes[I].dstBinding = I;
+    Writes[I].descriptorCount = Bindings[I].descriptorCount;
+    Writes[I].descriptorType = Bindings[I].descriptorType;
+  }
+  Writes[0].pBufferInfo = BufInfos;
+  Writes[1].pImageInfo = CombinedInfos;
+  Writes[2].pImageInfo = &SampledInfo;
+  Writes[3].pTexelBufferView = &OrphanTexelView;
+  vkUpdateDescriptorSets(Device, 4, Writes, 0, nullptr);
+
+  auto *S = fromHandle<DescriptorSet>(Set);
+  // Sanity: before any destruction, every element reads back as written.
+  ASSERT_EQ(S->bindingArray(0)[1].Buf, fromHandle<Buffer>(FreedBuf));
+  ASSERT_EQ(S->imageBindingArray(1)[1].View, fromHandle<ImageView>(FreedView));
+  ASSERT_EQ(S->imageBindingArray(1)[1].Samp, fromHandle<Sampler>(FreedSamp));
+  ASSERT_EQ(S->imageBindingArray(2)[0].View, fromHandle<ImageView>(OrphanView));
+  ASSERT_EQ(S->bindingArray(3)[0].View,
+            fromHandle<BufferView>(OrphanTexelView));
+
+  vkDestroyBuffer(Device, FreedBuf, nullptr);
+  vkDestroySampler(Device, FreedSamp, nullptr);
+  vkDestroyImageView(Device, FreedView, nullptr);
+  vkDestroyImage(Device, FreedViewImage, nullptr);
+  // The views themselves stay alive; only what they view is gone.
+  vkDestroyImage(Device, OrphanImage, nullptr);
+  vkDestroyBuffer(Device, TexelBuf, nullptr);
+
+  std::vector<DescriptorBufferBinding> Bufs = S->bindingArray(0);
+  ASSERT_EQ(Bufs.size(), 2u);
+  EXPECT_EQ(Bufs[0].Buf, fromHandle<Buffer>(KeptBuf));
+  EXPECT_EQ(Bufs[1].Buf, nullptr);
+
+  std::vector<DescriptorImageBinding> Combined = S->imageBindingArray(1);
+  ASSERT_EQ(Combined.size(), 2u);
+  EXPECT_EQ(Combined[0].View, fromHandle<ImageView>(KeptView));
+  EXPECT_EQ(Combined[0].Samp, fromHandle<Sampler>(KeptSamp));
+  EXPECT_EQ(Combined[1].View, nullptr);
+  EXPECT_EQ(Combined[1].Samp, nullptr);
+
+  std::vector<DescriptorImageBinding> Sampled = S->imageBindingArray(2);
+  ASSERT_EQ(Sampled.size(), 1u);
+  EXPECT_EQ(Sampled[0].View, nullptr);
+
+  std::vector<DescriptorBufferBinding> Texel = S->bindingArray(3);
+  ASSERT_EQ(Texel.size(), 1u);
+  EXPECT_EQ(Texel[0].View, nullptr);
+
+  vkDestroyBufferView(Device, OrphanTexelView, nullptr);
+  vkFreeMemory(Device, TexelMem, nullptr);
+  vkDestroyImageView(Device, OrphanView, nullptr);
+  vkDestroySampler(Device, KeptSamp, nullptr);
+  vkDestroyBuffer(Device, KeptBuf, nullptr);
+  vkDestroyDescriptorPool(Device, Pool, nullptr);
+  vkDestroyDescriptorSetLayout(Device, Layout, nullptr);
 }
 
 } // namespace

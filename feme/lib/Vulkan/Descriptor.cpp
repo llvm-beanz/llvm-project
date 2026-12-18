@@ -196,7 +196,19 @@ DescriptorSet::bindingArray(uint32_t Binding) const {
   auto It = Bindings.find(Binding);
   if (It == Bindings.end())
     return {};
-  return It->second;
+  std::vector<DescriptorBufferBinding> Result = It->second;
+  // A descriptor whose resource was already freed is invalid, but legal to
+  // leave bound while it is not dynamically used (see
+  // `LiveObjectTracked`'s file comment); report it as never written so no
+  // caller reads, or retains, freed memory through it.
+  for (DescriptorBufferBinding &B : Result) {
+    if (B.Buf && !Buffer::isLive(B.Buf))
+      B.Buf = nullptr;
+    if (B.View && (!BufferView::isLive(B.View) ||
+                   (B.View->buffer() && !Buffer::isLive(B.View->buffer()))))
+      B.View = nullptr;
+  }
+  return Result;
 }
 
 std::vector<DescriptorImageBinding>
@@ -205,7 +217,16 @@ DescriptorSet::imageBindingArray(uint32_t Binding) const {
   auto It = ImageBindings.find(Binding);
   if (It == ImageBindings.end())
     return {};
-  return It->second;
+  std::vector<DescriptorImageBinding> Result = It->second;
+  // See `bindingArray`.
+  for (DescriptorImageBinding &B : Result) {
+    if (B.View && (!ImageView::isLive(B.View) ||
+                   (B.View->image() && !Image::isLive(B.View->image()))))
+      B.View = nullptr;
+    if (B.Samp && !Sampler::isLive(B.Samp))
+      B.Samp = nullptr;
+  }
+  return Result;
 }
 
 std::vector<uint8_t>
