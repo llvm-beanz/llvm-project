@@ -2247,6 +2247,10 @@ struct PipelineTracer {
   ComPtr<ID3D12GraphicsCommandList4> Bundle;
   AS TLAS;
   bool Ready = false;
+  // Replaces DispatchRays when set (ExecuteIndirect, D4).
+  std::function<void(ID3D12GraphicsCommandList4 *,
+                     const D3D12_DISPATCH_RAYS_DESC &)>
+      Dispatcher;
 
   bool shader(const wchar_t *Name, D3D12_SHADER_BYTECODE &Out) {
     std::wstring Path = P.Prefix + L"-" + Name + L".dxil";
@@ -2451,7 +2455,10 @@ struct PipelineTracer {
     L->SetComputeRoot32BitConstants(1, sizeof(C) / 4, &C, 0);
     L->SetComputeRootUnorderedAccessView(2, Output->GetGPUVirtualAddress());
     L->SetPipelineState1(Object);
-    L->DispatchRays(&Desc);
+    if (Dispatcher)
+      Dispatcher(L, Desc);
+    else
+      L->DispatchRays(&Desc);
   }
 
   // Dispatch W x H x D rays; returns their records.
@@ -2817,6 +2824,93 @@ void exercisePipelineTrace(Probe &P) {
   Wide.Hit.Stride = 128;
   R = T.run(Object.Get(), Wide, C);
   expectWord(P, "tag", R, RTag, TagHit2);
+
+  // D4: ExecuteIndirect with DISPATCH_RAYS signatures. Each command is
+  // the Multiplier and MissIndex constants (with Constants) followed by a
+  // D3D12_DISPATCH_RAYS_DESC; the commands' widths are 1, 2 and 3.
+  for (bool Constants : {false, true}) {
+    D3D12_INDIRECT_ARGUMENT_DESC Arguments[2]{};
+    Arguments[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+    Arguments[0].Constant = {1, offsetof(RayParams, Multiplier) / 4, 2};
+    Arguments[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS;
+    UINT Prefix = Constants ? 8 : 0;
+    UINT Stride = Prefix + sizeof(D3D12_DISPATCH_RAYS_DESC);
+    D3D12_COMMAND_SIGNATURE_DESC SignatureDesc{
+        Stride, Constants ? 2u : 1u, Constants ? Arguments : Arguments + 1};
+    ComPtr<ID3D12CommandSignature> Signature;
+    std::string Base =
+        std::string("pipeline indirect") + (Constants ? " with constants" : "");
+    P.Case = Base + " signature";
+    if (!P.ok("CreateCommandSignature",
+              P.Device->CreateCommandSignature(
+                  &SignatureDesc, Constants ? T.Global.Get() : nullptr,
+                  IID_PPV_ARGS(&Signature))))
+      continue;
+    auto Upload = [&](UINT64 Size) {
+      return P.buffer(D3D12_HEAP_TYPE_UPLOAD, Size, D3D12_RESOURCE_FLAG_NONE,
+                      D3D12_RESOURCE_STATE_GENERIC_READ);
+    };
+    auto ArgumentBuffer = Upload(3 * Stride), CountBuffer = Upload(4);
+    void *ArgumentData = nullptr, *CountData = nullptr;
+    if (!ArgumentBuffer || !CountBuffer ||
+        !P.ok("Map arguments",
+              ArgumentBuffer->Map(0, nullptr, &ArgumentData)) ||
+        !P.ok("Map count", CountBuffer->Map(0, nullptr, &CountData)))
+      continue;
+    struct CountCase {
+      const char *Name;
+      bool HasCount;
+      UINT Count, Width;
+    };
+    for (const CountCase &Count :
+         {CountCase{"", false, 0, 3}, CountCase{" count 2", true, 2, 2},
+          CountCase{" count 0", true, 0, 0},
+          CountCase{" count past max", true, 7, 3}})
+      for (auto Kind :
+           {ListKind::Direct, ListKind::Compute, ListKind::Bundle}) {
+        // Bundles take neither a count buffer nor a signature that changes
+        // root arguments (the runtime fails Close).
+        if (Kind == ListKind::Bundle && (Count.HasCount || Constants))
+          continue;
+        P.Case = Base + Count.Name + " (" +
+                 (Kind == ListKind::Direct    ? "direct"
+                  : Kind == ListKind::Compute ? "compute"
+                                              : "bundle") +
+                 ")";
+        std::memcpy(CountData, &Count.Count, 4);
+        T.Dispatcher = [&](ID3D12GraphicsCommandList4 *L,
+                           const D3D12_DISPATCH_RAYS_DESC &Desc) {
+          for (UINT I = 0; I < 3; ++I) {
+            auto *At = static_cast<std::uint8_t *>(ArgumentData) + I * Stride;
+            UINT Values[2] = {0, 1};
+            std::memcpy(At, Values, Prefix);
+            auto Command = Desc;
+            Command.Width = I + 1;
+            std::memcpy(At + Prefix, &Command, sizeof(Command));
+          }
+          L->ExecuteIndirect(Signature.Get(), 3, ArgumentBuffer.Get(), 0,
+                             Count.HasCount ? CountBuffer.Get() : nullptr, 0);
+        };
+        C = {};
+        R = T.run(Object.Get(), Tables, C, 3, 1, 1, Kind);
+        T.Dispatcher = nullptr;
+        // Every command traces the same ray from each index; commands are
+        // unordered without barriers, so only the last executed command
+        // writes the last written index. Constants select hit record 2
+        // (multiplier 0).
+        for (UINT I = 0; I < 3; ++I) {
+          auto Record = recordAt(R, I);
+          bool Written = I < Count.Width;
+          expectWord(P, "tag", Record, RTag,
+                     !Written    ? 0
+                     : Constants ? TagHit
+                                 : TagHit2);
+          if (I + 1 == Count.Width)
+            expectWord(P, "DispatchRaysDimensions.x", Record, RDims,
+                       Count.Width);
+        }
+      }
+  }
 
   // A2 and E8: lib_6_3 (no GeometryIndex) and a PAQ-annotated lib_6_7.
   for (auto [Name, Code] :

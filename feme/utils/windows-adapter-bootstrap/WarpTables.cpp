@@ -4522,7 +4522,8 @@ struct IndirectVertexBufferArgument {
 };
 
 /// A command signature's packed record. DispatchOffset locates the terminal
-/// DISPATCH, DRAW, DRAW_INDEXED or DISPATCH_MESH arguments named by Terminal.
+/// DISPATCH, DRAW, DRAW_INDEXED, DISPATCH_MESH or DISPATCH_RAYS arguments named
+/// by Terminal.
 struct IndirectDispatchLayout {
   UINT64 RootIdentity = 0;
   D3D12DDI_INDIRECT_ARGUMENT_TYPE Terminal =
@@ -4698,7 +4699,8 @@ struct RecordedCommandData {
     AccelerationStructureBuild,
     AccelerationStructurePostbuild,
     AccelerationStructureCopy,
-    DispatchRays
+    DispatchRays,
+    IndirectDispatchRays
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
   void *Pipeline = nullptr;
@@ -5278,10 +5280,16 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
   case D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH:
     TerminalBytes = 3 * sizeof(UINT);
     break;
+  case D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS:
+    if (!FeMeWarpExperimentalRayTracing())
+      return E_NOTIMPL;
+    TerminalBytes = sizeof(D3D12DDIARG_DISPATCH_RAYS_0054);
+    break;
   default:
     return E_NOTIMPL;
   }
-  bool Draw = Layout.Terminal != D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+  bool Draw = Layout.Terminal != D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH &&
+              Layout.Terminal != D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS;
   bool ChangesRoot = false;
   for (UINT I = 0; I + 1 < Args->NumArgumentDescs; ++I)
     ChangesRoot |= Args->pArgumentDescs[I].Type !=
@@ -5315,7 +5323,8 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
     if (Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH ||
         Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DRAW ||
         Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED ||
-        Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH)
+        Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH ||
+        Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS)
       return E_INVALIDARG;
     if (Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_VERTEX_BUFFER_VIEW) {
       UINT Slot = Argument.VertexBuffer.Slot;
@@ -6711,7 +6720,9 @@ void APIENTRY executeIndirect(D3D12DDI_HCOMMANDLIST List,
       Layout = Object->Layout;
     }
   }
-  bool Draw = Layout.Terminal != D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+  bool Rays = Layout.Terminal == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS;
+  bool Draw =
+      Layout.Terminal != D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH && !Rays;
   auto &Root = Draw ? State->GraphicsRoot : State->ComputeRoot;
   if (!ByteStride ||
       (Layout.RootIdentity && Layout.RootIdentity != Root.RootIdentity) ||
@@ -6739,13 +6750,16 @@ void APIENTRY executeIndirect(D3D12DDI_HCOMMANDLIST List,
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))
     Result = Draw ? prepareDraw(*State, Command, &Layout)
-                  : prepareDispatch(State, Command, &Layout);
+                  : prepareDispatch(State, Command, &Layout, Rays);
   if (FAILED(Result)) {
     reportRecordingError(State, Result);
     return;
   }
-  Command->Type = Draw ? RecordedCommand::Kind::IndirectDraw
-                       : RecordedCommand::Kind::IndirectDispatch;
+  Command->Type = Draw   ? RecordedCommand::Kind::IndirectDraw
+                  : Rays ? RecordedCommand::Kind::IndirectDispatchRays
+                         : RecordedCommand::Kind::IndirectDispatch;
+  if (Rays)
+    Command->LocalRoots = State->LocalRoots;
   if (Draw)
     Command->Graphics->Indexed =
         Layout.Terminal == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
@@ -10992,9 +11006,11 @@ HRESULT executeRecording(CommandQueue *State,
       }
       continue;
     }
+    const bool Rays =
+        Command->Type == RecordedCommand::Kind::DispatchRays ||
+        Command->Type == RecordedCommand::Kind::IndirectDispatchRays;
     if (Command->Type == RecordedCommand::Kind::Dispatch ||
-        Command->Type == RecordedCommand::Kind::IndirectDispatch ||
-        Command->Type == RecordedCommand::Kind::DispatchRays) {
+        Command->Type == RecordedCommand::Kind::IndirectDispatch || Rays) {
       DispatchWorkspaceAccess WorkspaceAccess(Command->Workspace);
       DispatchBindings Local;
       auto &Prepared =
@@ -11004,7 +11020,8 @@ HRESULT executeRecording(CommandQueue *State,
       UINT Count = 1;
       void *Arguments = nullptr;
       if (SUCCEEDED(Result) &&
-          Command->Type == RecordedCommand::Kind::IndirectDispatch)
+          (Command->Type == RecordedCommand::Kind::IndirectDispatch ||
+           Command->Type == RecordedCommand::Kind::IndirectDispatchRays))
         Result = indirectArguments(Access, *Command, Count, Arguments);
       for (UINT I = 0; I < Count && SUCCEEDED(Result); ++I) {
         const char *Argument = Arguments
@@ -11015,7 +11032,14 @@ HRESULT executeRecording(CommandQueue *State,
             resolveDispatchBindings(State, Command, Access, Prepared, Argument);
         if (FAILED(Result))
           break;
-        if (Arguments) {
+        auto RaysArgs = Command->Rays;
+        if (Arguments && Rays) {
+          applyIndirectConstants(Prepared.RootConstants.data(),
+                                 Command->IndirectLayout, Argument, I);
+          std::memcpy(&RaysArgs,
+                      Argument + Command->IndirectLayout.DispatchOffset,
+                      sizeof(RaysArgs));
+        } else if (Arguments) {
           applyIndirectConstants(Prepared.RootConstants.data(),
                                  Command->IndirectLayout, Argument, I);
           std::memcpy(Prepared.Dispatch.GroupCount,
@@ -11025,16 +11049,15 @@ HRESULT executeRecording(CommandQueue *State,
             if (Dimension > 65535)
               Result = E_INVALIDARG;
         }
-        FeMeWarpDispatchRaysDesc Rays;
+        FeMeWarpDispatchRaysDesc RayDesc;
         RayRecordBindings Records;
         Prepared.Dispatch.Rays = nullptr;
-        if (SUCCEEDED(Result) &&
-            Command->Type == RecordedCommand::Kind::DispatchRays) {
-          Result = rayTables(Access, Command->Rays, Rays);
+        if (SUCCEEDED(Result) && Rays) {
+          Result = rayTables(Access, RaysArgs, RayDesc);
           if (SUCCEEDED(Result))
-            Result = prepareRayRecords(State, *Command, Access, Prepared, Rays,
-                                       Records);
-          Prepared.Dispatch.Rays = &Rays;
+            Result = prepareRayRecords(State, *Command, Access, Prepared,
+                                       RayDesc, Records);
+          Prepared.Dispatch.Rays = &RayDesc;
         }
         if (SUCCEEDED(Result))
           Result = FeMeWarpDispatchComputeWithWorkspace(
@@ -11043,8 +11066,7 @@ HRESULT executeRecording(CommandQueue *State,
                                  : nullptr,
               &Prepared.Dispatch);
         Prepared.Dispatch.Rays = nullptr;
-        if (SUCCEEDED(Result) &&
-            Command->Type == RecordedCommand::Kind::DispatchRays) {
+        if (SUCCEEDED(Result) && Rays) {
           ++DispatchesExecuted;
         } else if (SUCCEEDED(Result)) {
           UINT64 Invocations = Command->ThreadsPerGroup;

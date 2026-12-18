@@ -7668,7 +7668,7 @@ command-list entries it needs. Slice 2 (compute `RayQuery`) covers F1 to
 F6, F7 for compute, and end-to-end hits for the B rows. Slice 3 (state
 objects and ray dispatch) covers A2, the rest of A3, C1 to C4, C8 to C10,
 D1 to D3, E1 to E8, G1 and G2; C6 and C7 are Partial. Slice 4 (local root
-arguments) covers C5. Every other row is a Gap ([W5 acceleration
+arguments) covers C5, and slice 5 (indirect ray dispatch) covers D4. Every other row is a Gap ([W5 acceleration
 structures](#w5-acceleration-structures), [W5 inline ray
 queries](#w5-inline-ray-queries), [W5 state objects and ray
 dispatch](#w5-state-objects-and-ray-dispatch)). Without the gate FeMe reports
@@ -7756,7 +7756,7 @@ every row is Covered on the production service package.
 | D1 | `SetPipelineState1` (CommandList.cpp:2630-2645; Context.cpp:2305) on direct and compute lists and bundles, with the global root signature bound through the compute root signature | Covered under the gate (slice 3; `-graphics-rt-pipeline-trace`): `SetPipelineState1` with the global root signature bound through `SetComputeRootSignature` on direct and compute lists and in bundles, on owned and stock |
 | D2 | `DispatchRays` (`D3D12DDIARG_DISPATCH_RAYS_0054`; CommandList.cpp:2647-2660; Context.cpp:6671; `HW\raytracing.cpp`:2976-3065): 1D, 2D and 3D dimensions, the ray generation record and its local root arguments, on direct and compute lists and bundles | Covered under the gate (slice 3; `-graphics-rt-pipeline-trace`) for 1D, 2D and 3D launches (7x1x1, 4x3x1, 4x3x2) on direct and compute lists and bundles, on owned and stock; ray generation local root arguments are covered with C5 |
 | D3 | Shader tables: miss, hit group and callable records at `StrideInBytes` (including stride 0) (`HW\raytracing.cpp`:3370-3395); the hit group index is `RayContributionToHitGroupIndex + MultiplierForGeometryContributionToHitGroupIndex * GeometryIndex + InstanceContributionToHitGroupIndex`; a record past `SizeInBytes` is skipped (`HW\raytracing.cpp`:3404-3410) | Covered under the gate (slice 3; `-graphics-rt-pipeline-trace`): miss, hit group and callable tables; the hit group index formula with ray contribution, multiplier 0 and 2 and instance contribution; strides 0, 64 and 128; on owned and stock |
-| D4 | `ExecuteIndirect` with D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS (Device.cpp:10420; Context.cpp:6699, 9100, 9156, 9273, 10021; `HW\raytracing.cpp`:3001), with and without a count buffer | Gap |
+| D4 | `ExecuteIndirect` with D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS (Device.cpp:10420; Context.cpp:6699, 9100, 9156, 9273, 10021; `HW\raytracing.cpp`:3001), with and without a count buffer | Covered under the gate (slice 5; `-graphics-rt-pipeline-trace` "pipeline indirect"): signatures ending in DISPATCH_RAYS, alone and after root constants, run three launches per call with no count buffer, a count of 2, a count of 0 and a count past the maximum, on direct and compute lists (and bundles without a count buffer or root arguments), on owned and stock. Stock's runtime fails a bundle's `Close` when its `ExecuteIndirect` takes a count buffer or a signature that changes root arguments |
 | E1 | `TraceRay` (DXIL op 157; `JIT\ShaderInstructions.cpp`:5552, 16389) from ray generation, closest-hit and miss shaders: instance mask, miss index and every ray flag (FORCE_OPAQUE, FORCE_NON_OPAQUE, ACCEPT_FIRST_HIT_AND_END_SEARCH, SKIP_CLOSEST_HIT_SHADER, CULL_BACK_FACING and CULL_FRONT_FACING_TRIANGLES, CULL_OPAQUE, CULL_NON_OPAQUE, SKIP_TRIANGLES, SKIP_PROCEDURAL_PRIMITIVES) with the instance flags TRIANGLE_CULL_DISABLE, TRIANGLE_FRONT_COUNTERCLOCKWISE, FORCE_OPAQUE and FORCE_NON_OPAQUE (`JIT\RaytracingJIT.cpp`:142-224, 475-605, 863; `JIT\ShaderInstructions.cpp`:16328-16341) | Covered under the gate (slice 3; `-graphics-rt-pipeline-trace`): `TraceRay` from ray generation and closest-hit shaders with the instance mask, miss index and the ray flags FORCE_OPAQUE, FORCE_NON_OPAQUE, ACCEPT_FIRST_HIT_AND_END_SEARCH, SKIP_CLOSEST_HIT_SHADER, both facing culls, CULL_OPAQUE, CULL_NON_OPAQUE, SKIP_TRIANGLES and SKIP_PROCEDURAL_PRIMITIVES, on owned and stock; the instance flags are covered through `RayQuery` (F2) |
 | E2 | Hit control: `ReportHit` (158) in intersection shaders with its t-range check and any-hit call, `IgnoreHit` (155) and `AcceptHitAndEndSearch` (156) in any-hit shaders (`JIT\ShaderInstructions.cpp`:16614, 16685, 16699), and closest-hit selection by nearest t | Covered under the gate (slice 3; `-graphics-rt-pipeline-trace`): an intersection shader reporting two hits out of order, with and without any-hit, `IgnoreHit` and `AcceptHitAndEndSearch` in triangle and procedural any-hit shaders, and nearest-t closest-hit selection, on owned and stock |
 | E3 | `CallShader` (159; `JIT\ShaderInstructions.cpp`:5554, 16590) from ray generation, closest-hit, miss and callable shaders, with the callable parameter in and out | Covered under the gate (slice 3; `-graphics-rt-pipeline-trace`): `CallShader` from ray generation, closest-hit, miss and callable shaders with the parameter in and out, on owned and stock |
@@ -7788,7 +7788,8 @@ every row is Covered on the production service package.
    into end-to-end hits.
 3. **State objects, dispatch and ray shaders** (A2, A3, C1 to C10, D1 to
    D3, E1 to E8, G1, G2): done; slice 4 adds C5's local root arguments.
-4. **Indirect dispatch, limits and graphics queries** (D4, G3, F7).
+4. **Indirect dispatch, limits and graphics queries** (D4, G3, F7): D4 is
+   done (slice 5).
 5. **Caps, corpus, gap report and close** (A1, A2, H1 to H4).
 
 ### W5 acceleration structures
@@ -7909,6 +7910,13 @@ the record bytes, merged with the global bindings) and passes the record
 addresses in `FeMeWarpDispatchRaysDesc::RecordBindings`. The runtime links a
 group per bound record and fails the dispatch if a local-argument group is
 reached through a record it was not given.
+
+`ExecuteIndirect` with a DISPATCH_RAYS signature (D4, slice 5) records an
+indirect ray dispatch that keeps the pipeline's local root signatures; at
+execution each command applies its root constants and descriptors, reads its
+`D3D12_DISPATCH_RAYS_DESC` from the argument buffer and runs like a direct
+`DispatchRays`. Indirect commands carry no barriers, so tests check only
+records that one command writes.
 
 Tests: `-graphics-rt-pipeline-trace` and `-graphics-rt-pipeline-objects`
 (owned and stock) run `RayTracingPipeline.hlsl` at `lib_6_3`, `lib_6_5`
