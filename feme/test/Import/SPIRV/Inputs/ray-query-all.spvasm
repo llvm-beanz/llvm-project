@@ -1,0 +1,260 @@
+; SPIR-V
+; Version: 1.5
+; Generator: Khronos Glslang Reference Front End; 11
+; Bound: 183
+; Schema: 0
+               OpCapability Shader
+               OpCapability Int64
+               OpCapability RayQueryKHR
+               OpCapability RayQueryPositionFetchKHR
+               OpExtension "SPV_KHR_ray_query"
+               OpExtension "SPV_KHR_ray_tracing_position_fetch"
+          %1 = OpExtInstImport "GLSL.std.450"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %4 "main" %11 %18 %35 %171 %174
+               OpExecutionMode %4 LocalSize 4 1 1
+               OpSource GLSL 460
+               OpSourceExtension "GL_EXT_ray_query"
+               OpSourceExtension "GL_EXT_ray_tracing_position_fetch"
+               OpSourceExtension "GL_EXT_shader_explicit_arithmetic_types_int64"
+               OpName %4 "main"
+               OpName %11 "rq"
+               OpName %18 "tlas"
+               OpName %33 "PC"
+               OpMemberName %33 0 "addr"
+               OpName %35 ""
+               OpName %47 "acc"
+               OpName %81 "p"
+               OpName %169 "Out"
+               OpMemberName %169 0 "o"
+               OpName %171 ""
+               OpName %174 "gl_GlobalInvocationID"
+               OpDecorate %18 Binding 0
+               OpDecorate %18 DescriptorSet 0
+               OpDecorate %33 Block
+               OpMemberDecorate %33 0 Offset 0
+               OpDecorate %168 ArrayStride 4
+               OpDecorate %169 Block
+               OpMemberDecorate %169 0 Offset 0
+               OpDecorate %171 Binding 1
+               OpDecorate %171 DescriptorSet 0
+               OpDecorate %174 BuiltIn GlobalInvocationId
+               OpDecorate %182 BuiltIn WorkgroupSize
+          %2 = OpTypeVoid
+          %3 = OpTypeFunction %2
+          %6 = OpTypeRayQueryKHR
+          %7 = OpTypeInt 32 0
+          %8 = OpConstant %7 2
+          %9 = OpTypeArray %6 %8
+         %10 = OpTypePointer Private %9
+         %11 = OpVariable %10 Private
+         %12 = OpTypeInt 32 1
+         %13 = OpConstant %12 0
+         %14 = OpTypePointer Private %6
+         %16 = OpTypeAccelerationStructureKHR
+         %17 = OpTypePointer UniformConstant %16
+         %18 = OpVariable %17 UniformConstant
+         %20 = OpConstant %7 0
+         %21 = OpConstant %7 255
+         %22 = OpTypeFloat 32
+         %23 = OpTypeVector %22 3
+         %24 = OpConstant %22 0
+         %25 = OpConstantComposite %23 %24 %24 %24
+         %26 = OpConstant %22 0.00999999978
+         %27 = OpConstant %22 1
+         %28 = OpConstantComposite %23 %24 %24 %27
+         %29 = OpConstant %22 100
+         %30 = OpConstant %12 1
+         %32 = OpTypeInt 64 0
+         %33 = OpTypeStruct %32
+         %34 = OpTypePointer PushConstant %33
+         %35 = OpVariable %34 PushConstant
+         %36 = OpTypePointer PushConstant %32
+         %40 = OpConstant %7 1
+         %41 = OpConstant %7 15
+         %42 = OpConstantComposite %23 %27 %27 %27
+         %43 = OpConstant %22 -1
+         %44 = OpConstantComposite %23 %24 %24 %43
+         %45 = OpConstant %22 10
+         %46 = OpTypePointer Function %22
+         %54 = OpTypeBool
+         %57 = OpConstantFalse %54
+         %67 = OpTypeVector %22 2
+         %78 = OpConstant %7 3
+         %79 = OpTypeArray %23 %78
+         %80 = OpTypePointer Function %79
+         %83 = OpConstant %12 2
+         %96 = OpConstant %22 0.5
+         %99 = OpConstantTrue %54
+        %140 = OpTypeMatrix %23 4
+        %142 = OpConstant %12 3
+        %168 = OpTypeRuntimeArray %22
+        %169 = OpTypeStruct %168
+        %170 = OpTypePointer StorageBuffer %169
+        %171 = OpVariable %170 StorageBuffer
+        %172 = OpTypeVector %7 3
+        %173 = OpTypePointer Input %172
+        %174 = OpVariable %173 Input
+        %175 = OpTypePointer Input %7
+        %179 = OpTypePointer StorageBuffer %22
+        %181 = OpConstant %7 4
+        %182 = OpConstantComposite %172 %181 %40 %40
+          %4 = OpFunction %2 None %3
+          %5 = OpLabel
+         %47 = OpVariable %46 Function
+         %81 = OpVariable %80 Function
+         %15 = OpAccessChain %14 %11 %13
+         %19 = OpLoad %16 %18
+               OpRayQueryInitializeKHR %15 %19 %20 %21 %25 %26 %28 %29
+         %31 = OpAccessChain %14 %11 %30
+         %37 = OpAccessChain %36 %35 %13
+         %38 = OpLoad %32 %37
+         %39 = OpConvertUToAccelerationStructureKHR %16 %38
+               OpRayQueryInitializeKHR %31 %39 %40 %41 %42 %24 %44 %45
+               OpStore %47 %24
+               OpBranch %48
+         %48 = OpLabel
+               OpLoopMerge %50 %51 None
+               OpBranch %52
+         %52 = OpLabel
+         %53 = OpAccessChain %14 %11 %13
+         %55 = OpRayQueryProceedKHR %54 %53
+               OpBranchConditional %55 %49 %50
+         %49 = OpLabel
+         %56 = OpAccessChain %14 %11 %13
+         %58 = OpRayQueryGetIntersectionTypeKHR %7 %56 %13
+         %59 = OpIEqual %54 %58 %20
+               OpSelectionMerge %61 None
+               OpBranchConditional %59 %60 %89
+         %60 = OpLabel
+         %62 = OpAccessChain %14 %11 %13
+         %63 = OpRayQueryGetIntersectionTKHR %22 %62 %13
+         %64 = OpLoad %22 %47
+         %65 = OpFAdd %22 %64 %63
+               OpStore %47 %65
+         %66 = OpAccessChain %14 %11 %13
+         %68 = OpRayQueryGetIntersectionBarycentricsKHR %67 %66 %13
+         %69 = OpCompositeExtract %22 %68 1
+         %70 = OpLoad %22 %47
+         %71 = OpFAdd %22 %70 %69
+               OpStore %47 %71
+         %72 = OpAccessChain %14 %11 %13
+         %73 = OpRayQueryGetIntersectionFrontFaceKHR %54 %72 %13
+         %74 = OpSelect %22 %73 %27 %24
+         %75 = OpLoad %22 %47
+         %76 = OpFAdd %22 %75 %74
+               OpStore %47 %76
+         %77 = OpAccessChain %14 %11 %13
+         %82 = OpRayQueryGetIntersectionTriangleVertexPositionsKHR %79 %77 %13
+               OpStore %81 %82
+         %84 = OpAccessChain %46 %81 %83 %8
+         %85 = OpLoad %22 %84
+         %86 = OpLoad %22 %47
+         %87 = OpFAdd %22 %86 %85
+               OpStore %47 %87
+         %88 = OpAccessChain %14 %11 %13
+               OpRayQueryConfirmIntersectionKHR %88
+               OpBranch %61
+         %89 = OpLabel
+         %90 = OpAccessChain %14 %11 %13
+         %91 = OpRayQueryGetIntersectionCandidateAABBOpaqueKHR %54 %90
+         %92 = OpSelect %22 %91 %27 %24
+         %93 = OpLoad %22 %47
+         %94 = OpFAdd %22 %93 %92
+               OpStore %47 %94
+         %95 = OpAccessChain %14 %11 %13
+               OpRayQueryGenerateIntersectionKHR %95 %96
+               OpBranch %61
+         %61 = OpLabel
+               OpBranch %51
+         %51 = OpLabel
+               OpBranch %48
+         %50 = OpLabel
+         %97 = OpAccessChain %14 %11 %30
+               OpRayQueryTerminateKHR %97
+         %98 = OpAccessChain %14 %11 %13
+        %100 = OpRayQueryGetIntersectionTypeKHR %7 %98 %30
+        %101 = OpConvertUToF %22 %100
+        %102 = OpLoad %22 %47
+        %103 = OpFAdd %22 %102 %101
+               OpStore %47 %103
+        %104 = OpAccessChain %14 %11 %13
+        %105 = OpRayQueryGetIntersectionInstanceCustomIndexKHR %12 %104 %30
+        %106 = OpConvertSToF %22 %105
+        %107 = OpLoad %22 %47
+        %108 = OpFAdd %22 %107 %106
+               OpStore %47 %108
+        %109 = OpAccessChain %14 %11 %13
+        %110 = OpRayQueryGetIntersectionInstanceIdKHR %12 %109 %30
+        %111 = OpConvertSToF %22 %110
+        %112 = OpLoad %22 %47
+        %113 = OpFAdd %22 %112 %111
+               OpStore %47 %113
+        %114 = OpAccessChain %14 %11 %13
+        %115 = OpRayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetKHR %7 %114 %30
+        %116 = OpConvertUToF %22 %115
+        %117 = OpLoad %22 %47
+        %118 = OpFAdd %22 %117 %116
+               OpStore %47 %118
+        %119 = OpAccessChain %14 %11 %13
+        %120 = OpRayQueryGetIntersectionGeometryIndexKHR %12 %119 %30
+        %121 = OpConvertSToF %22 %120
+        %122 = OpLoad %22 %47
+        %123 = OpFAdd %22 %122 %121
+               OpStore %47 %123
+        %124 = OpAccessChain %14 %11 %13
+        %125 = OpRayQueryGetIntersectionPrimitiveIndexKHR %12 %124 %30
+        %126 = OpConvertSToF %22 %125
+        %127 = OpLoad %22 %47
+        %128 = OpFAdd %22 %127 %126
+               OpStore %47 %128
+        %129 = OpAccessChain %14 %11 %13
+        %130 = OpRayQueryGetIntersectionObjectRayDirectionKHR %23 %129 %30
+        %131 = OpCompositeExtract %22 %130 0
+        %132 = OpLoad %22 %47
+        %133 = OpFAdd %22 %132 %131
+               OpStore %47 %133
+        %134 = OpAccessChain %14 %11 %13
+        %135 = OpRayQueryGetIntersectionObjectRayOriginKHR %23 %134 %30
+        %136 = OpCompositeExtract %22 %135 1
+        %137 = OpLoad %22 %47
+        %138 = OpFAdd %22 %137 %136
+               OpStore %47 %138
+        %139 = OpAccessChain %14 %11 %13
+        %141 = OpRayQueryGetIntersectionObjectToWorldKHR %140 %139 %30
+        %143 = OpCompositeExtract %22 %141 3 1
+        %144 = OpLoad %22 %47
+        %145 = OpFAdd %22 %144 %143
+               OpStore %47 %145
+        %146 = OpAccessChain %14 %11 %13
+        %147 = OpRayQueryGetIntersectionWorldToObjectKHR %140 %146 %30
+        %148 = OpCompositeExtract %22 %147 0 2
+        %149 = OpLoad %22 %47
+        %150 = OpFAdd %22 %149 %148
+               OpStore %47 %150
+        %151 = OpAccessChain %14 %11 %13
+        %152 = OpRayQueryGetWorldRayDirectionKHR %23 %151
+        %153 = OpCompositeExtract %22 %152 2
+        %154 = OpAccessChain %14 %11 %13
+        %155 = OpRayQueryGetWorldRayOriginKHR %23 %154
+        %156 = OpCompositeExtract %22 %155 0
+        %157 = OpFAdd %22 %153 %156
+        %158 = OpLoad %22 %47
+        %159 = OpFAdd %22 %158 %157
+               OpStore %47 %159
+        %160 = OpAccessChain %14 %11 %13
+        %161 = OpRayQueryGetRayTMinKHR %22 %160
+        %162 = OpAccessChain %14 %11 %13
+        %163 = OpRayQueryGetRayFlagsKHR %7 %162
+        %164 = OpConvertUToF %22 %163
+        %165 = OpFAdd %22 %161 %164
+        %166 = OpLoad %22 %47
+        %167 = OpFAdd %22 %166 %165
+               OpStore %47 %167
+        %176 = OpAccessChain %175 %174 %20
+        %177 = OpLoad %7 %176
+        %178 = OpLoad %22 %47
+        %180 = OpAccessChain %179 %171 %13 %177
+               OpStore %180 %178
+               OpReturn
+               OpFunctionEnd

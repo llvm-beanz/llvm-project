@@ -1,5 +1,6 @@
 add_feme_library(FeMeImportSPIRV
   SPIRVImporter.cpp
+  SPIRVRayLowering.cpp
   TranslateRegistration.cpp
 
   LINK_COMPONENTS

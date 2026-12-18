@@ -29,6 +29,7 @@
 #include "feme/Transforms/CPU/SIMDize.h"
 #include "feme/Transforms/CPU/SPIRVBuiltinFolding.h"
 #include "feme/Transforms/CPU/SPIRVPushConstantLowering.h"
+#include "feme/Transforms/CPU/SPIRVRayRaising.h"
 #include "feme/Transforms/CPU/SPIRVResourceLowering.h"
 #include "feme/Transforms/CPU/SPIRVSubpassLowering.h"
 #include "feme/Transforms/CPU/SPIRVUnmergeResourceLoads.h"
@@ -350,6 +351,11 @@ Expected<PipelineResult> runPipeline(Module &M,
     // (an HLSL/DXIL-sourced module, or a GLSL one with no surviving helper
     // function).
     Normalize.addPass(InlineHelperFunctionsPass());
+    // Raises the SPIR-V importer's opaque ray-op calls and ray variables into
+    // the canonical `feme.ray.*` contract before any pass below localizes
+    // or widens the variables it binds (see
+    // `feme::cpu::SPIRVRayRaisingPass`'s header comment).
+    Normalize.addPass(SPIRVRayRaisingPass());
     // (roadmap H69) A SPIR-V-sourced mesh entry's own `Private`/
     // `Function`-storage local array of a narrow (non-power-of-2-width)
     // fixed vector -- e.g. a local `uint3 idx[2]` the shader builds up

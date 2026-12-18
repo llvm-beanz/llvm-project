@@ -1,0 +1,95 @@
+; SPIR-V
+; Version: 1.5
+; Generator: Khronos Glslang Reference Front End; 11
+; Bound: 60
+; Schema: 0
+               OpCapability RayTracingKHR
+               OpExtension "SPV_KHR_ray_tracing"
+          %1 = OpExtInstImport "GLSL.std.450"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint ClosestHitKHR %4 "main" %9 %12 %15 %19 %21 %24 %27 %36 %45 %52
+               OpSource GLSL 460
+               OpSourceExtension "GL_EXT_ray_tracing"
+               OpName %4 "main"
+               OpName %9 "payload"
+               OpName %12 "attribs"
+               OpName %15 "gl_RayTmaxEXT"
+               OpName %19 "gl_InstanceCustomIndexEXT"
+               OpName %21 "gl_PrimitiveID"
+               OpName %24 "gl_InstanceID"
+               OpName %27 "gl_GeometryIndexEXT"
+               OpName %34 "SR"
+               OpMemberName %34 0 "color"
+               OpName %36 "sr"
+               OpName %45 "gl_ObjectToWorldEXT"
+               OpName %52 "gl_HitKindEXT"
+               OpDecorate %15 BuiltIn RayTmaxKHR
+               OpDecorate %19 BuiltIn InstanceCustomIndexKHR
+               OpDecorate %21 BuiltIn PrimitiveId
+               OpDecorate %24 BuiltIn InstanceId
+               OpDecorate %27 BuiltIn RayGeometryIndexKHR
+               OpDecorate %34 Block
+               OpMemberDecorate %34 0 Offset 0
+               OpDecorate %45 BuiltIn ObjectToWorldKHR
+               OpDecorate %52 BuiltIn HitKindKHR
+          %2 = OpTypeVoid
+          %3 = OpTypeFunction %2
+          %6 = OpTypeFloat 32
+          %7 = OpTypeVector %6 4
+          %8 = OpTypePointer IncomingRayPayloadKHR %7
+          %9 = OpVariable %8 IncomingRayPayloadKHR
+         %10 = OpTypeVector %6 2
+         %11 = OpTypePointer HitAttributeKHR %10
+         %12 = OpVariable %11 HitAttributeKHR
+         %14 = OpTypePointer Input %6
+         %15 = OpVariable %14 Input
+         %17 = OpTypeInt 32 1
+         %18 = OpTypePointer Input %17
+         %19 = OpVariable %18 Input
+         %21 = OpVariable %18 Input
+         %24 = OpVariable %18 Input
+         %27 = OpVariable %18 Input
+         %34 = OpTypeStruct %7
+         %35 = OpTypePointer ShaderRecordBufferKHR %34
+         %36 = OpVariable %35 ShaderRecordBufferKHR
+         %37 = OpConstant %17 0
+         %38 = OpTypePointer ShaderRecordBufferKHR %7
+         %42 = OpTypeVector %6 3
+         %43 = OpTypeMatrix %42 4
+         %44 = OpTypePointer Input %43
+         %45 = OpVariable %44 Input
+         %46 = OpConstant %17 3
+         %47 = OpTypePointer Input %42
+         %50 = OpTypeInt 32 0
+         %51 = OpTypePointer Input %50
+         %52 = OpVariable %51 Input
+          %4 = OpFunction %2 None %3
+          %5 = OpLabel
+         %13 = OpLoad %10 %12
+         %16 = OpLoad %6 %15
+         %20 = OpLoad %17 %19
+         %22 = OpLoad %17 %21
+         %23 = OpIAdd %17 %20 %22
+         %25 = OpLoad %17 %24
+         %26 = OpIAdd %17 %23 %25
+         %28 = OpLoad %17 %27
+         %29 = OpIAdd %17 %26 %28
+         %30 = OpConvertSToF %6 %29
+         %31 = OpCompositeExtract %6 %13 0
+         %32 = OpCompositeExtract %6 %13 1
+         %33 = OpCompositeConstruct %7 %31 %32 %16 %30
+         %39 = OpAccessChain %38 %36 %37
+         %40 = OpLoad %7 %39
+         %41 = OpFAdd %7 %33 %40
+         %48 = OpAccessChain %47 %45 %46
+         %49 = OpLoad %42 %48
+         %53 = OpLoad %50 %52
+         %54 = OpConvertUToF %6 %53
+         %55 = OpCompositeExtract %6 %49 0
+         %56 = OpCompositeExtract %6 %49 1
+         %57 = OpCompositeExtract %6 %49 2
+         %58 = OpCompositeConstruct %7 %55 %56 %57 %54
+         %59 = OpFAdd %7 %41 %58
+               OpStore %9 %59
+               OpReturn
+               OpFunctionEnd

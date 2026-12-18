@@ -44,6 +44,7 @@
 #include "feme/Transforms/CPU/SIMDize.h"
 #include "feme/Transforms/CPU/SPIRVBuiltinFolding.h"
 #include "feme/Transforms/CPU/SPIRVPushConstantLowering.h"
+#include "feme/Transforms/CPU/SPIRVRayRaising.h"
 #include "feme/Transforms/CPU/SPIRVResourceLowering.h"
 #include "feme/Transforms/CPU/SPIRVUnmergeResourceLoads.h"
 #include "feme/Transforms/CPU/VerifyStructured.h"
@@ -287,6 +288,14 @@ void registerFeMePasses(PassBuilder &PB) {
         if (Name != feme::cpu::LinearizePass::name())
           return false;
         MPM.addPass(feme::cpu::LinearizePass());
+        return true;
+      });
+  PB.registerPipelineParsingCallback(
+      [](StringRef Name, ModulePassManager &MPM,
+         ArrayRef<PassBuilder::PipelineElement>) {
+        if (Name != feme::cpu::SPIRVRayRaisingPass::name())
+          return false;
+        MPM.addPass(feme::cpu::SPIRVRayRaisingPass());
         return true;
       });
   PB.registerPipelineParsingCallback(

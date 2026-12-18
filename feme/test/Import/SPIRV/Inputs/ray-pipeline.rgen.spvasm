@@ -1,0 +1,90 @@
+; SPIR-V
+; Version: 1.5
+; Generator: Khronos Glslang Reference Front End; 11
+; Bound: 60
+; Schema: 0
+               OpCapability RayTracingKHR
+               OpExtension "SPV_KHR_ray_tracing"
+          %1 = OpExtInstImport "GLSL.std.450"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint RayGenerationKHR %4 "main" %13 %18 %25 %44 %47 %50
+               OpSource GLSL 460
+               OpSourceExtension "GL_EXT_ray_tracing"
+               OpName %4 "main"
+               OpName %9 "uv"
+               OpName %13 "gl_LaunchIDEXT"
+               OpName %18 "gl_LaunchSizeEXT"
+               OpName %25 "tlas"
+               OpName %44 "payload"
+               OpName %47 "cd"
+               OpName %50 "img"
+               OpDecorate %13 BuiltIn LaunchIdKHR
+               OpDecorate %18 BuiltIn LaunchSizeKHR
+               OpDecorate %25 Binding 0
+               OpDecorate %25 DescriptorSet 0
+               OpDecorate %50 Binding 1
+               OpDecorate %50 DescriptorSet 0
+          %2 = OpTypeVoid
+          %3 = OpTypeFunction %2
+          %6 = OpTypeFloat 32
+          %7 = OpTypeVector %6 2
+          %8 = OpTypePointer Function %7
+         %10 = OpTypeInt 32 0
+         %11 = OpTypeVector %10 3
+         %12 = OpTypePointer Input %11
+         %13 = OpVariable %12 Input
+         %14 = OpTypeVector %10 2
+         %18 = OpVariable %12 Input
+         %23 = OpTypeAccelerationStructureKHR
+         %24 = OpTypePointer UniformConstant %23
+         %25 = OpVariable %24 UniformConstant
+         %27 = OpConstant %10 1
+         %28 = OpConstant %10 255
+         %29 = OpConstant %10 0
+         %31 = OpConstant %6 -1
+         %32 = OpTypeVector %6 3
+         %36 = OpConstant %6 0
+         %37 = OpConstant %6 1
+         %38 = OpConstantComposite %32 %36 %36 %37
+         %39 = OpConstant %6 100
+         %40 = OpTypeInt 32 1
+         %41 = OpConstant %40 0
+         %42 = OpTypeVector %6 4
+         %43 = OpTypePointer RayPayloadKHR %42
+         %44 = OpVariable %43 RayPayloadKHR
+         %45 = OpConstant %40 1
+         %46 = OpTypePointer CallableDataKHR %6
+         %47 = OpVariable %46 CallableDataKHR
+         %48 = OpTypeImage %6 2D 0 0 0 2 Rgba32f
+         %49 = OpTypePointer UniformConstant %48
+         %50 = OpVariable %49 UniformConstant
+         %54 = OpTypeVector %40 2
+          %4 = OpFunction %2 None %3
+          %5 = OpLabel
+          %9 = OpVariable %8 Function
+         %15 = OpLoad %11 %13
+         %16 = OpVectorShuffle %14 %15 %15 0 1
+         %17 = OpConvertUToF %7 %16
+         %19 = OpLoad %11 %18
+         %20 = OpVectorShuffle %14 %19 %19 0 1
+         %21 = OpConvertUToF %7 %20
+         %22 = OpFDiv %7 %17 %21
+               OpStore %9 %22
+         %26 = OpLoad %23 %25
+         %30 = OpLoad %7 %9
+         %33 = OpCompositeExtract %6 %30 0
+         %34 = OpCompositeExtract %6 %30 1
+         %35 = OpCompositeConstruct %32 %33 %34 %31
+               OpTraceRayKHR %26 %27 %28 %29 %27 %29 %35 %36 %38 %39 %44
+               OpExecuteCallableKHR %29 %47
+         %51 = OpLoad %48 %50
+         %52 = OpLoad %11 %13
+         %53 = OpVectorShuffle %14 %52 %52 0 1
+         %55 = OpBitcast %54 %53
+         %56 = OpLoad %42 %44
+         %57 = OpLoad %6 %47
+         %58 = OpCompositeConstruct %42 %57 %57 %57 %57
+         %59 = OpFAdd %42 %56 %58
+               OpImageWrite %51 %55 %59
+               OpReturn
+               OpFunctionEnd

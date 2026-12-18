@@ -5009,6 +5009,41 @@ A few mappings need care:
 - **`RayTmaxKHR` in an intersection stage.** It reads `RayTCurrent`, which
   the executor refreshes after each accepted `ReportHit`.
 
+The SPIR-V import runs in two steps, because the MLIR SPIR-V dialect has
+no ray-tracing types or instructions:
+
+1. **Binary pre-pass** (`feme/lib/Import/SPIRV/SPIRVRayLowering.cpp`). It
+   runs on the word stream before deserialization and rewrites the module
+   into plain SPIR-V:
+   - `OpTypeAccelerationStructureKHR` becomes a 64-bit integer (the device
+     address). An acceleration-structure descriptor becomes a read-only
+     storage buffer holding that address, and
+     `OpConvertUToAccelerationStructureKHR` becomes an identity.
+   - `OpTypeRayQueryKHR` becomes a 32-bit handle slot in a `Private`
+     variable.
+   - The ray storage classes become `Private` variables named
+     `feme.spv.ray.var.<kind>`, and ray built-ins become `Private`
+     variables named `feme.spv.ray.builtin.<BuiltIn>`.
+   - Every ray instruction becomes an `OpFunctionCall` to an opaque
+     declaration named `feme.spv.ray.op.<opcode>.<n>`, taking the same
+     operands.
+   - The ray execution models survive deserialization and become the
+     `feme.shader.stage` attribute (`raygeneration`, `closesthit`, and so on).
+2. **Raising pass** (`feme::cpu::SPIRVRayRaisingPass`,
+   `feme-cpu-spirv-ray-raising`). It runs in the `Normalize` pipeline
+   right after helper inlining and does the following:
+   - rewrites those calls and variables into the canonical calls in the
+     table above;
+   - stores `query.allocate(0)` into every ray-query slot at entry;
+   - binds the incoming variables to `feme.ray.incoming`;
+   - in ray stages, localizes the remaining private globals into entry
+     allocas, because those stages recurse and run on several threads.
+
+   It diagnoses:
+   - ray built-ins or incoming storage outside a ray stage;
+   - a non-constant `Intersection` operand;
+   - unknown opcodes.
+
 ### Executor
 
 `feme/include/feme/RayTracing/Executor.h` defines the executor:

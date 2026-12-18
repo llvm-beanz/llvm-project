@@ -1,0 +1,69 @@
+// REQUIRES: system-spirv-as
+//
+// RUN: %spirv-as --target-env vulkan1.2 %S/Inputs/ray-query-all.spvasm -o %t.spv
+// RUN: feme-translate --import-spirv --no-implicit-module --spirv-to-llvmir %t.spv -o %t.ll
+// RUN: FileCheck %s --check-prefix=IMPORT < %t.ll
+// RUN: feme-opt --llvm -passes=feme-cpu-spirv-ray-raising -S %t.ll | FileCheck %s --check-prefix=RAISE
+//
+// The SPIR-V importer's ray-tracing pre-pass (SPIRVRayLowering.cpp) rewrites
+// every OpRayQuery*KHR instruction into a call to an opaque
+// `feme.spv.ray.op.<opcode>.<n>` function, the ray-query object type into an
+// i32 handle slot, and OpTypeAccelerationStructureKHR into a 64-bit device
+// address, so the MLIR SPIR-V dialect never sees an op it cannot represent.
+// feme-cpu-spirv-ray-raising then turns those calls into the canonical
+// `feme.ray.query.*` contract (see "Ray tracing" in feme/docs/FeMeCPUDesign.md).
+// The input is glslang output for a compute shader that uses every ray-query
+// instruction, including position fetch and an array of ray queries whose
+// second element is initialized from OpConvertUToAccelerationStructureKHR.
+
+// IMPORT: @rq = private global [2 x i32]
+// IMPORT-DAG: declare void @feme.spv.ray.op.4473.{{[0-9]+}}(ptr, i64, i32, i32, <3 x float>, float, <3 x float>, float)
+// IMPORT-DAG: declare i1 @feme.spv.ray.op.4477.{{[0-9]+}}(ptr)
+// IMPORT-DAG: declare [3 x <3 x float>] @feme.spv.ray.op.5340.{{[0-9]+}}(ptr, i32)
+// IMPORT-DAG: declare [4 x <3 x float>] @feme.spv.ray.op.6031.{{[0-9]+}}(ptr, i32)
+
+// Every slot of the ray-query array is allocated up front.
+// RAISE-LABEL: define void @main(
+// RAISE: [[Q0:%.*]] = call i32 @feme.ray.query.allocate(i32 0)
+// RAISE-NEXT: store i32 [[Q0]], ptr @rq
+// RAISE-NEXT: [[Q1:%.*]] = call i32 @feme.ray.query.allocate(i32 0)
+// RAISE-NEXT: store i32 [[Q1]], ptr getelementptr inbounds (i8, ptr @rq, i32 4)
+// RAISE-NOT: @feme.spv.ray.op
+// Vector operands are split into scalars.
+// RAISE: call void @feme.ray.query.trace_inline(i32 %{{.*}}, i64 %{{.*}}, i32 0, i32 255, float 0.000000e+00, float 0.000000e+00, float 0.000000e+00, float {{.*}}, float 0.000000e+00, float 0.000000e+00, float 1.000000e+00, float 1.000000e+02)
+// RAISE: call void @feme.ray.query.trace_inline(i32 %{{.*}}, i64 %{{.*}}, i32 1, i32 15,
+// RAISE: call void @feme.ray.query.abort(
+// Committed getters: type (0), custom index (0x14), instance id (0x13),
+// SBT offset (0x15), geometry (0x16), primitive (0x17).
+// RAISE: call i32 @feme.ray.query.get.i32(i32 %{{.*}}, i32 0, i32 0)
+// RAISE: call i32 @feme.ray.query.get.i32(i32 %{{.*}}, i32 20, i32 0)
+// RAISE: call i32 @feme.ray.query.get.i32(i32 %{{.*}}, i32 19, i32 0)
+// RAISE: call i32 @feme.ray.query.get.i32(i32 %{{.*}}, i32 21, i32 0)
+// RAISE: call i32 @feme.ray.query.get.i32(i32 %{{.*}}, i32 22, i32 0)
+// RAISE: call i32 @feme.ray.query.get.i32(i32 %{{.*}}, i32 23, i32 0)
+// Object-to-world (0x1A) is a 3x4 row-major matrix; GLSL column c reads
+// elements c, 4+c, 8+c.
+// RAISE: call float @feme.ray.query.get.f32(i32 %{{.*}}, i32 26, i32 0)
+// RAISE-NEXT: insertelement
+// RAISE-NEXT: call float @feme.ray.query.get.f32(i32 %{{.*}}, i32 26, i32 4)
+// RAISE: call float @feme.ray.query.get.f32(i32 %{{.*}}, i32 26, i32 8)
+// RAISE: call float @feme.ray.query.get.f32(i32 %{{.*}}, i32 27, i32 11)
+// Ray state: world direction (5), origin (4), tmin (6), flags (2).
+// RAISE: call float @feme.ray.query.get.f32(i32 %{{.*}}, i32 5, i32 0)
+// RAISE: call float @feme.ray.query.get.f32(i32 %{{.*}}, i32 4, i32 0)
+// RAISE: call float @feme.ray.query.get.f32(i32 %{{.*}}, i32 6, i32 0)
+// RAISE: call i32 @feme.ray.query.get.i32(i32 %{{.*}}, i32 2, i32 0)
+// RAISE: call i1 @feme.ray.query.proceed(
+// Candidate getters OR in 0x100: type (0x101), T (0x110), barycentrics
+// (0x111), front face (0x112, i1 via icmp), positions (0x11C, 9 floats).
+// RAISE: call i32 @feme.ray.query.get.i32(i32 %{{.*}}, i32 1, i32 0)
+// RAISE: call float @feme.ray.query.get.f32(i32 %{{.*}}, i32 272, i32 0)
+// RAISE: call float @feme.ray.query.get.f32(i32 %{{.*}}, i32 273, i32 1)
+// RAISE: [[FF:%.*]] = call i32 @feme.ray.query.get.i32(i32 %{{.*}}, i32 274, i32 0)
+// RAISE-NEXT: icmp ne i32 [[FF]], 0
+// RAISE: call float @feme.ray.query.get.f32(i32 %{{.*}}, i32 284, i32 8)
+// RAISE: call void @feme.ray.query.commit_triangle(
+// Candidate AABB opaque is "not non-opaque" (0x11D == 0).
+// RAISE: [[NO:%.*]] = call i32 @feme.ray.query.get.i32(i32 %{{.*}}, i32 285, i32 0)
+// RAISE-NEXT: icmp eq i32 [[NO]], 0
+// RAISE: call void @feme.ray.query.commit_procedural(i32 %{{.*}}, float 5.000000e-01)

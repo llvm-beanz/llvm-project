@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "feme/Import/SPIRV/SPIRVImporter.h"
+#include "SPIRVRayLowering.h"
 
 #include <cstdlib>
 
@@ -1040,6 +1041,7 @@ llvm::Expected<Module> SPIRVImporter::import(llvm::MemoryBufferRef Buffer,
     RawWords.push_back(llvm::support::endian::read32<llvm::endianness::native>(
         Data + I * sizeof(uint32_t)));
   llvm::SmallVector<uint32_t> Filtered = stripNonSemanticExtInst(RawWords);
+  Filtered = feme::spirv_import::lowerRayTracingOpcodes(Filtered);
   Filtered = lowerProjectiveImageSamples(Filtered);
   Filtered = lowerImageQueryOpcodes(Filtered);
   Filtered = disambiguateDuplicateStructNames(Filtered);

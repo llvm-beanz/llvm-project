@@ -32,6 +32,7 @@ add_feme_library(FeMeTransformsCPU
   SPIRVBuiltinFolding.cpp
   VertexWrapper.cpp
   SPIRVPushConstantLowering.cpp
+  SPIRVRayRaising.cpp
   SPIRVResourceLowering.cpp
   SPIRVSubpassLowering.cpp
   SPIRVUnmergeResourceLoads.cpp

@@ -1,0 +1,92 @@
+// REQUIRES: system-spirv-as
+//
+// Each ray-tracing pipeline stage imports through the SPIR-V ray pre-pass
+// and is raised by feme-cpu-spirv-ray-raising into the canonical feme.ray.*
+// contract (see "Ray tracing" in feme/docs/FeMeCPUDesign.md): built-ins
+// become `feme.ray.sysval.*` reads at entry, incoming payload/callable data
+// bind to `feme.ray.incoming(0)`, hit attributes to `feme.ray.incoming(1)`
+// in any-hit/closest-hit, and the shader record buffer to
+// `feme.ray.incoming(2)`. The inputs are glslang output.
+//
+// RUN: %spirv-as --target-env vulkan1.2 %S/Inputs/ray-pipeline.rgen.spvasm -o %t.rgen.spv
+// RUN: feme-translate --import-spirv --no-implicit-module --spirv-to-llvmir %t.rgen.spv -o %t.rgen.ll
+// RUN: feme-opt --llvm -passes=feme-cpu-spirv-ray-raising -S %t.rgen.ll | FileCheck %s --check-prefix=RGEN
+//
+// RUN: %spirv-as --target-env vulkan1.2 %S/Inputs/ray-pipeline.rint.spvasm -o %t.rint.spv
+// RUN: feme-translate --import-spirv --no-implicit-module --spirv-to-llvmir %t.rint.spv -o %t.rint.ll
+// RUN: feme-opt --llvm -passes=feme-cpu-spirv-ray-raising -S %t.rint.ll | FileCheck %s --check-prefix=RINT
+//
+// RUN: %spirv-as --target-env vulkan1.2 %S/Inputs/ray-pipeline.rchit.spvasm -o %t.rchit.spv
+// RUN: feme-translate --import-spirv --no-implicit-module --spirv-to-llvmir %t.rchit.spv -o %t.rchit.ll
+// RUN: feme-opt --llvm -passes=feme-cpu-spirv-ray-raising -S %t.rchit.ll | FileCheck %s --check-prefix=RCHIT
+//
+// RUN: %spirv-as --target-env vulkan1.2 %S/Inputs/ray-pipeline.rahit.spvasm -o %t.rahit.spv
+// RUN: feme-translate --import-spirv --no-implicit-module --spirv-to-llvmir %t.rahit.spv -o %t.rahit.ll
+// RUN: feme-opt --llvm -passes=feme-cpu-spirv-ray-raising -S %t.rahit.ll | FileCheck %s --check-prefix=RAHIT
+//
+// RUN: %spirv-as --target-env vulkan1.2 %S/Inputs/ray-pipeline.rmiss.spvasm -o %t.rmiss.spv
+// RUN: feme-translate --import-spirv --no-implicit-module --spirv-to-llvmir %t.rmiss.spv -o %t.rmiss.ll
+// RUN: feme-opt --llvm -passes=feme-cpu-spirv-ray-raising -S %t.rmiss.ll | FileCheck %s --check-prefix=RMISS
+//
+// RUN: %spirv-as --target-env vulkan1.2 %S/Inputs/ray-pipeline.rcall.spvasm -o %t.rcall.spv
+// RUN: feme-translate --import-spirv --no-implicit-module --spirv-to-llvmir %t.rcall.spv -o %t.rcall.ll
+// RUN: feme-opt --llvm -passes=feme-cpu-spirv-ray-raising -S %t.rcall.ll | FileCheck %s --check-prefix=RCALL
+
+// Ray generation: LaunchId (0) / LaunchSize (1), a trace whose payload is the
+// localized rayPayloadEXT global, and a callable call.
+// RGEN-LABEL: define void @main(
+// RGEN-DAG: [[PAYLOAD:%.*]] = alloca <4 x float>
+// RGEN-DAG: [[CD:%.*]] = alloca float
+// RGEN-DAG: call i32 @feme.ray.sysval.i32(i32 0, i32 2)
+// RGEN-DAG: call i32 @feme.ray.sysval.i32(i32 1, i32 1)
+// RGEN: call void @feme.ray.trace(i64 %{{.*}}, i32 1, i32 255, i32 0, i32 1, i32 0, float %{{.*}}, float %{{.*}}, float %{{.*}}, float 0.000000e+00, float 0.000000e+00, float 0.000000e+00, float 1.000000e+00, float 1.000000e+02, ptr [[PAYLOAD]], i32 16)
+// RGEN: call void @feme.ray.call_shader(i32 0, ptr [[CD]], i32 4)
+// RGEN-NOT: @feme.spv.ray
+
+// Intersection: hit attributes stay local and are passed to report_hit;
+// RayTmax (5) is re-read after a report.
+// RINT-LABEL: define void @main(
+// RINT: [[ATTR:%.*]] = alloca <2 x float>
+// RINT-NOT: @feme.ray.incoming
+// RINT: call float @feme.ray.sysval.f32(i32 6, i32 0)
+// RINT: call float @feme.ray.sysval.f32(i32 7, i32 1)
+// RINT: call float @feme.ray.sysval.f32(i32 4, i32 0)
+// RINT: call i1 @feme.ray.report_hit(float %{{.*}}, i32 3, ptr [[ATTR]], i32 8)
+// RINT-NEXT: [[T:%.*]] = call float @feme.ray.sysval.f32(i32 5, i32 0)
+// RINT-NEXT: store float [[T]], ptr %feme.spv.ray.builtin.5326
+
+// Closest hit: attributes, shader record, and payload are incoming storage;
+// ObjectToWorld (15) is a row-major 3x4 matrix read column-wise.
+// RCHIT-LABEL: define void @main(
+// RCHIT-DAG: call ptr @feme.ray.incoming(i32 1)
+// RCHIT-DAG: call ptr @feme.ray.incoming(i32 2)
+// RCHIT-DAG: call ptr @feme.ray.incoming(i32 0)
+// RCHIT-DAG: call i32 @feme.ray.sysval.i32(i32 11, i32 0)
+// RCHIT-DAG: call i32 @feme.ray.sysval.i32(i32 13, i32 0)
+// RCHIT-DAG: call i32 @feme.ray.sysval.i32(i32 10, i32 0)
+// RCHIT-DAG: call i32 @feme.ray.sysval.i32(i32 12, i32 0)
+// RCHIT-DAG: call i32 @feme.ray.sysval.i32(i32 14, i32 0)
+// RCHIT-DAG: call float @feme.ray.sysval.f32(i32 15, i32 0)
+// RCHIT-DAG: call float @feme.ray.sysval.f32(i32 15, i32 4)
+// RCHIT-DAG: call float @feme.ray.sysval.f32(i32 15, i32 11)
+// RCHIT-NOT: @feme.spv.ray
+
+// Any hit: ignore/terminate end the invocation.
+// RAHIT-LABEL: define void @main(
+// RAHIT: call ptr @feme.ray.incoming(i32 1)
+// RAHIT: call void @feme.ray.ignore_hit()
+// RAHIT-NEXT: unreachable
+// RAHIT: call void @feme.ray.accept_hit_and_end_search()
+// RAHIT-NEXT: unreachable
+
+// Miss: WorldRayDirection (3) and IncomingRayFlags (8).
+// RMISS-LABEL: define void @main(
+// RMISS: [[P:%.*]] = call ptr @feme.ray.incoming(i32 0)
+// RMISS: call float @feme.ray.sysval.f32(i32 3, i32 2)
+// RMISS: call i32 @feme.ray.sysval.i32(i32 8, i32 0)
+// RMISS: store <4 x float> %{{.*}}, ptr [[P]]
+
+// Callable: incoming callable data.
+// RCALL-LABEL: define void @main(
+// RCALL: [[CD:%.*]] = call ptr @feme.ray.incoming(i32 0)
+// RCALL: store float %{{.*}}, ptr [[CD]]
