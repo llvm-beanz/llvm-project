@@ -1297,6 +1297,8 @@ struct FemeFragmentPrimitive {
   float VertexInvW[3];
 };
 
+struct FemeRayContext;
+
 /// The single argument a compiled vertex-stage entry point takes:
 ///
 /// \code
@@ -1324,8 +1326,11 @@ struct FemeVertexArgs {
   void *Outputs;
   /// Per-invocation system-value records.
   const FemeVertexInvocation *Invocations;
+  /// The context inline ray queries call into (see FemeRayContext), or null
+  /// if the draw provides none. Consumes one former reserved slot.
+  const FemeRayContext *RayContext;
   /// ABI headroom for later vertex-batch metadata.
-  void *Reserved[4];
+  void *Reserved[3];
 };
 
 /// Invocation slots per quad in `FemeFragmentArgs::VertexInputs`, and the
@@ -1412,6 +1417,9 @@ struct FemeFragmentArgs {
   /// `(x & 1) + (y & 1) * 2` of a repeating 2x2 grid -- then two more
   /// entries; see `FemeFragmentSampleTableSize`.
   const float *SamplePositions;
+  /// The context inline ray queries call into (see FemeRayContext), or null
+  /// if the draw provides none.
+  const FemeRayContext *RayContext;
 };
 
 /// Entries in `FemeFragmentArgs::SamplePositions`: 4 pixels x 16 samples,
@@ -2352,8 +2360,11 @@ struct FemeMeshArgs {
   /// ::TaskPayloadBuilder`'s host-side mirror), or null if no task stage is
   /// bound (`vkCmdDrawMeshTasksEXT` with no task shader).
   const void *Payload;
+  /// The context inline ray queries call into (see FemeRayContext), or null
+  /// if the draw provides none. Consumes one former reserved slot.
+  const FemeRayContext *RayContext;
   /// ABI headroom for later mesh-batch metadata.
-  void *Reserved[2];
+  void *Reserved[1];
 };
 
 /// The single argument a compiled task (amplification) entry point takes:
@@ -2415,8 +2426,11 @@ struct FemeTaskArgs {
   /// back after invoking the task stage to build the mesh dispatch queue
   /// it then runs.
   uint32_t *MeshGroupCount;
+  /// The context inline ray queries call into (see FemeRayContext), or null
+  /// if the draw provides none. Consumes one former reserved slot.
+  const FemeRayContext *RayContext;
   /// ABI headroom for later task-batch metadata.
-  void *Reserved[2];
+  void *Reserved[1];
 };
 
 } // namespace feme::cpu

@@ -55,6 +55,9 @@
 #ifdef FEME_BOOTSTRAP_WARP_PROTOTYPE
 #include "WarpTables.h"
 #endif
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+#include "WarpRayTracingABI.h"
+#endif
 
 #include <windows.h>
 #include <winternl.h>
@@ -63,6 +66,7 @@
 #include <d3d12umddi.h>
 #include <dxgi.h>
 
+#include <cstddef>
 #include <cstring>
 #include <limits>
 #include <new>
@@ -1468,6 +1472,14 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
       Options52->Deterministic64KBUndefinedSwizzle = TRUE;
       Options52->SRVOnlyTiledResourceTier3 = TRUE;
     }
+    // DXR tier 1.1, as stock reports, only under the experimental W5 gate
+    // while the ray-shader slices are incomplete.
+    static_assert(offsetof(D3D12DDI_D3D12_OPTIONS_DATA_0054, RaytracingTier) ==
+                  offsetof(D3D12DDI_D3D12_OPTIONS_DATA_0089, RaytracingTier));
+    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0054) &&
+        FeMeWarpExperimentalRayTracing())
+      static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0054 *>(Args->pData)
+          ->RaytracingTier = D3D12DDI_RAYTRACING_TIER_1_1;
     // Per-draw coarse shading at every rate, as stock WARP does.
     if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0062)) {
       auto *Options62 =

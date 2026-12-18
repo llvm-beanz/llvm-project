@@ -74,6 +74,21 @@ bool ownedDriver() {
          GetModuleHandleW(L"feme_warp_compiler.dll");
 }
 
+// FEME_WARP_EXPERIMENTAL_RAYTRACING=1 makes the owned driver report ray
+// tracing tier 1.1 like stock while W5 is in progress; the caps-rt and
+// ddi-caps-rt modes set it.
+bool rayTracingGate() {
+  wchar_t Value[4] = {};
+  return GetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_RAYTRACING", Value,
+                                 4) == 1 &&
+         Value[0] == L'1';
+}
+
+// The answers the gate brings to stock.
+bool gatedRayTracingCap(const std::string &Name) {
+  return rayTracingGate() && Name == "OPTIONS5.RaytracingTier";
+}
+
 //===----------------------------------------------------------------------===//
 // graphics-caps
 //===----------------------------------------------------------------------===//
@@ -144,6 +159,7 @@ std::vector<CapValue> optionCaps(ID3D12Device *Device) {
     bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS5, D);
     CAP(OPTIONS5, RenderPassesTier);
     CAP(OPTIONS5, SRVOnlyTiledResourceTier3);
+    CAP(OPTIONS5, RaytracingTier);
   }
   {
     D3D12_FEATURE_DATA_D3D12_OPTIONS6 D;
@@ -312,6 +328,8 @@ const OwnedOption OwnedOptions[] = {
     // DDI 0110 options FeMe answers as unsupported (OPTIONS_0091).
     {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 0, "W7"},
     {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 0, "W7"},
+    // DXR tier 1.1 is behind the experimental gate until W5 completes.
+    {"OPTIONS5.RaytracingTier", D3D12_RAYTRACING_TIER_NOT_SUPPORTED, "W5"},
 };
 // Empty while every format answer matches stock.
 const std::vector<FormatCaps> OwnedFormats = {
@@ -334,7 +352,7 @@ HRESULT exerciseCaps(ID3D12Device *Device) {
         if (FAILED(
                 checkOwner(O.Name, !Stock || Stock->Value != O.Value, O.Owner)))
           Result = E_FAIL;
-        if (Owned) {
+        if (Owned && !gatedRayTracingCap(Got.Name)) {
           Want = O.Value;
           ++Deferred;
         }
@@ -408,6 +426,10 @@ const DDICap DDICaps[] = {
      D3D_FEATURE_LEVEL_11_1, "W7"},
     {"SHADER_MODEL.HighestShaderModel", D3D_SHADER_MODEL_6_8,
      D3D_SHADER_MODEL_6_8},
+    // OPTIONS_0054: DXR tier 1.1 (W5) is behind the experimental gate, which
+    // brings the owned answer to stock's.
+    {"OPTIONS5.RaytracingTier", D3D12_RAYTRACING_TIER_1_1,
+     D3D12_RAYTRACING_TIER_NOT_SUPPORTED, "W5"},
     // Shader model 6.6 64-bit atomics (W6 row C3) and mesh and amplification
     // derivatives (W6 row C7).
     {"OPTIONS9.AtomicInt64OnTypedResourceSupported", 1, 1},
@@ -498,6 +520,11 @@ std::vector<CapValue> ddiCaps(ID3D12Device *Device) {
     bool Q = SUCCEEDED(Device->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE,
                                                    &D, sizeof(D)));
     CAP(ROOT_SIGNATURE, HighestVersion);
+  }
+  {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS5 D;
+    bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS5, D);
+    CAP(OPTIONS5, RaytracingTier);
   }
   {
     D3D12_FEATURE_DATA_D3D12_OPTIONS7 D;
@@ -695,7 +722,10 @@ HRESULT exerciseDDICaps(ID3D12Device *Device) {
   for (const DDICap &C : DDICaps) {
     if (FAILED(checkOwner(C.Name, C.Stock != C.Owned, C.Owner)))
       Result = E_FAIL;
-    if (C.Stock != C.Owned) {
+    if (C.Stock != C.Owned && Owned && gatedRayTracingCap(C.Name)) {
+      std::printf("DDI caps: %s answers stock's 0x%llx under the W5 gate\n",
+                  C.Name, static_cast<unsigned long long>(C.Stock));
+    } else if (C.Stock != C.Owned) {
       std::printf("DDI caps: deviation %s stock 0x%llx owned 0x%llx (%s)\n",
                   C.Name, static_cast<unsigned long long>(C.Stock),
                   static_cast<unsigned long long>(C.Owned), C.Owner);
@@ -710,7 +740,9 @@ HRESULT exerciseDDICaps(ID3D12Device *Device) {
       if (Got.Name == C.Name)
         Want = &C;
     std::uint64_t Expected =
-        Want ? (Owned ? Want->Owned : Want->Stock) : NoQuery - 1;
+        Want ? (Owned && !gatedRayTracingCap(Got.Name) ? Want->Owned
+                                                       : Want->Stock)
+             : NoQuery - 1;
     if (Got.Name == "OPTIONS19.MaxSamplerDescriptorHeapSize")
       MaxSamplers = UINT(Got.Value);
     if (Got.Value != Expected) {
@@ -4045,6 +4077,8 @@ HRESULT exerciseCorpus(Context &Ctx) {
 bool isGraphicsCorpusMode(const wchar_t *Mode) {
   return std::wcscmp(Mode, L"caps") == 0 ||
          std::wcscmp(Mode, L"ddi-caps") == 0 ||
+         std::wcscmp(Mode, L"caps-rt") == 0 ||
+         std::wcscmp(Mode, L"ddi-caps-rt") == 0 ||
          std::wcscmp(Mode, L"gap-report") == 0 ||
          std::wcscmp(Mode, L"gap-report-w6") == 0 ||
          std::wcscmp(Mode, L"corpus") == 0;
@@ -4052,9 +4086,15 @@ bool isGraphicsCorpusMode(const wchar_t *Mode) {
 
 HRESULT exerciseGraphicsCorpus(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                                const wchar_t *Mode, const wchar_t *Prefix) {
-  if (std::wcscmp(Mode, L"caps") == 0)
+  // The -rt modes run with FEME_WARP_EXPERIMENTAL_RAYTRACING=1 (set by the
+  // harness before device creation).
+  bool Gated = std::wcsstr(Mode, L"-rt") != nullptr;
+  if (Gated != rayTracingGate())
+    return check("Ray tracing gate environment", E_FAIL);
+  if (std::wcscmp(Mode, L"caps") == 0 || std::wcscmp(Mode, L"caps-rt") == 0)
     return exerciseCaps(Device);
-  if (std::wcscmp(Mode, L"ddi-caps") == 0)
+  if (std::wcscmp(Mode, L"ddi-caps") == 0 ||
+      std::wcscmp(Mode, L"ddi-caps-rt") == 0)
     return exerciseDDICaps(Device);
   if (std::wcscmp(Mode, L"gap-report") == 0)
     return exerciseGapReport(Device, Prefix);

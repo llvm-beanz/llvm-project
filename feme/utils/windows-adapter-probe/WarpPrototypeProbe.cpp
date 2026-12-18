@@ -208,6 +208,7 @@ constexpr const char *CompilerExports[] = {
     "FeMeWarpResolveTexels",
     "FeMeWarpCreateComputePipeline",
     "FeMeWarpCreateComputeDispatchWorkspace",
+    "FeMeWarpCreateRayPipeline",
     "FeMeWarpGetComputeBindingRequirement",
     "FeMeWarpGetGraphicsBindingRequirement",
     "FeMeWarpValidateComputeRootBufferAddress",
@@ -228,6 +229,14 @@ constexpr const char *CompilerExports[] = {
     "FeMeWarpDrawGraphics",
     "FeMeWarpRetainComputePipeline",
     "FeMeWarpRetainGraphicsPipeline",
+    "FeMeWarpRTBuild",
+    "FeMeWarpRTCopy",
+    "FeMeWarpRTDeserialize",
+    "FeMeWarpRTGetBlobInfo",
+    "FeMeWarpRTGetPrebuildInfo",
+    "FeMeWarpRTSerialize",
+    "FeMeWarpRTTraceRay",
+    "FeMeWarpRTVisualize",
 #ifndef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
     "__jit_debug_descriptor",
     "__jit_debug_register_code",
@@ -18151,6 +18160,22 @@ int wmain(int Argc, wchar_t **Argv) {
       report("Configure bounded admission fixture",
              HRESULT_FROM_WIN32(GetLastError()));
       return 1;
+    }
+  }
+  // Graphics modes named rt-* or *-rt run under the experimental ray tracing
+  // gate (W5); stock ignores it.
+  if (Argc == 4 &&
+      (std::wcscmp(Argv[1], L"--graphics-pipeline") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-graphics-pipeline") == 0)) {
+    std::wstring_view Mode = Argv[2];
+    if ((Mode.size() > 3 && Mode.substr(0, 3) == L"rt-") ||
+        (Mode.size() > 3 && Mode.substr(Mode.size() - 3) == L"-rt")) {
+      if (!SetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_RAYTRACING",
+                                   L"1")) {
+        report("Configure ray tracing gate",
+               HRESULT_FROM_WIN32(GetLastError()));
+        return 1;
+      }
     }
   }
   bool UAVHistory = false, TextureUAVHistory = false, LegacyUAVHistory = false;

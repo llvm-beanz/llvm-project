@@ -434,7 +434,14 @@ WrapperEnv buildWrapperEnv(IRBuilder<> &Entry, StructType *ArgsTy, Value *Args,
         Entry, ArgsTy, Args, DispatchArgsField::ExecutionGuard, PtrTy);
     Env.ExecutionContinue = ExecutionContinue;
   }
-  if (!IsMesh && !IsTask)
+  if (IsMesh || IsTask)
+    Env.RayContext = Entry.CreateLoad(
+        PtrTy,
+        Entry.CreateStructGEP(ArgsTy, Args,
+                              IsMesh ? MeshArgsFieldRayContext
+                                     : TaskArgsFieldRayContext),
+        "ray.context");
+  else
     Env.RayContext = loadArgsField(Entry, ArgsTy, Args,
                                    DispatchArgsField::RayContext, PtrTy);
   Env.ResourceHeap = loadResourcesField(
@@ -1671,6 +1678,26 @@ splitAtGroupSyncBarriers(Function *&WaveBody,
           Barriers.push_back(CI);
           Scopes.push_back(Matched->MemoryScope);
         }
+    }
+  }
+
+  // Outlined regions each get their own frame, so a private allocation
+  // used after a barrier (e.g. inline ray query state) cannot be carried
+  // as a spilled pointer; continuations keep it in the per-wave context.
+  if (!SingleWave && !Barriers.empty()) {
+    unsigned FirstBarrier = IndexOf.lookup(Barriers.front());
+    bool AllocaCrossesBarrier = false;
+    for (BasicBlock *BB : Order)
+      for (Instruction &I : *BB)
+        if (isa<AllocaInst>(I) && IndexOf.lookup(&I) < FirstBarrier)
+          AllocaCrossesBarrier |= any_of(I.users(), [&](User *U) {
+            auto *UI = dyn_cast<Instruction>(U);
+            return UI && IndexOf.lookup(UI) > FirstBarrier;
+          });
+    if (AllocaCrossesBarrier) {
+      if (!lowerBarrierContinuations(WaveBody, SpillTyOut, Continuation))
+        return std::nullopt;
+      return SmallVector<Function *, 4>{WaveBody};
     }
   }
 

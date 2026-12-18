@@ -82,9 +82,10 @@ TEST(TraversalTest, SingleTriangleHitState) {
   EXPECT_FLOAT_EQ(H.T, 1.0f);
   EXPECT_FLOAT_EQ(H.Barycentrics[0], 0.2f);
   EXPECT_FLOAT_EQ(H.Barycentrics[1], 0.3f);
-  // cross(v1 - v0, v2 - v0) = +Z, dot with +Z direction > 0: front.
-  EXPECT_TRUE(H.FrontFace);
-  EXPECT_EQ(H.HitKind, HitKindTriangleFrontFace);
+  // cross(v1 - v0, v2 - v0) = +Z, dot with +Z direction > 0: the vertices
+  // wind counterclockwise seen from the origin, so the hit is a back face.
+  EXPECT_FALSE(H.FrontFace);
+  EXPECT_EQ(H.HitKind, HitKindTriangleBackFace);
   EXPECT_TRUE(H.Opaque);
   EXPECT_EQ(H.InstanceIndex, 0u);
   EXPECT_EQ(H.InstanceId, 7u);
@@ -98,8 +99,8 @@ TEST(TraversalTest, SingleTriangleHitState) {
 
   QueryOutcome Back = runQuery(S, UpZ, 0, true);
   ASSERT_EQ(Back.Status, CommittedStatus::TriangleHit);
-  EXPECT_FALSE(Back.Committed.FrontFace);
-  EXPECT_EQ(Back.Committed.HitKind, HitKindTriangleBackFace);
+  EXPECT_TRUE(Back.Committed.FrontFace);
+  EXPECT_EQ(Back.Committed.HitKind, HitKindTriangleFrontFace);
   EXPECT_FLOAT_EQ(Back.Committed.Barycentrics[0], 0.2f);
   EXPECT_FLOAT_EQ(Back.Committed.Barycentrics[1], 0.3f);
 
@@ -123,9 +124,9 @@ TEST(TraversalTest, SingleTriangleHitState) {
 TEST(TraversalTest, FrontCounterClockwiseFlipsFacing) {
   Scene S;
   makeTriangleScene(S, GeometryOpaque, InstanceTriangleFrontCounterClockwise);
-  EXPECT_FALSE(runQuery(S, DownZ, 0, true).Committed.FrontFace);
-  EXPECT_TRUE(runQuery(S, UpZ, 0, true).Committed.FrontFace);
-  EXPECT_EQ(runQuery(S, UpZ, 0, true).Committed.HitKind,
+  EXPECT_TRUE(runQuery(S, DownZ, 0, true).Committed.FrontFace);
+  EXPECT_FALSE(runQuery(S, UpZ, 0, true).Committed.FrontFace);
+  EXPECT_EQ(runQuery(S, DownZ, 0, true).Committed.HitKind,
             HitKindTriangleFrontFace);
 }
 
@@ -153,7 +154,8 @@ TEST(TraversalTest, InvalidRaysNeverHit) {
 }
 
 /// Random triangles hit by rays toward random interior points: facing must
-/// match the geometric normal rule in every direction, and the
+/// match the geometric normal rule in every direction (front when the
+/// normal opposes the ray), and the
 /// barycentrics must reconstruct the hit point.
 TEST(TraversalTest, FacingAndBarycentricsMatchOracle) {
   Rng R(17);
@@ -192,7 +194,7 @@ TEST(TraversalTest, FacingAndBarycentricsMatchOracle) {
       continue; // Grazing; facing is still defined but T is ill-conditioned.
     QueryOutcome O = runQuery(S, makeRay(Origin, Dir), 0, true);
     ASSERT_EQ(O.Status, CommittedStatus::TriangleHit) << "iteration " << Iter;
-    EXPECT_EQ(O.Committed.FrontFace, (Dot > 0) != Flip) << "iteration " << Iter;
+    EXPECT_EQ(O.Committed.FrontFace, (Dot < 0) != Flip) << "iteration " << Iter;
     EXPECT_NEAR(O.Committed.T, 3.0f, 1e-3f);
     EXPECT_NEAR(O.Committed.Barycentrics[0], B1, 1e-3f);
     EXPECT_NEAR(O.Committed.Barycentrics[1], B2, 1e-3f);
@@ -350,18 +352,17 @@ TEST(TraversalTest, FlagsMatrix) {
       {O, 0, RayFlagCullNonOpaque, true, 1},
       {0, InstanceForceOpaque, RayFlagCullOpaque, true, 0},
       {O, 0, RayFlagForceNonOpaque | RayFlagCullNonOpaque, true, 0},
-      {O, 0, RayFlagCullBackFacingTriangles, true, 1},
-      {O, 0, RayFlagCullBackFacingTriangles, false, 0},
-      {O, 0, RayFlagCullFrontFacingTriangles, true, 0},
-      {O, 0, RayFlagCullFrontFacingTriangles, false, 1},
-      {O, InstanceTriangleCullDisable, RayFlagCullBackFacingTriangles, false,
-       1},
-      {O, InstanceTriangleCullDisable, RayFlagCullFrontFacingTriangles, true,
+      {O, 0, RayFlagCullBackFacingTriangles, true, 0},
+      {O, 0, RayFlagCullBackFacingTriangles, false, 1},
+      {O, 0, RayFlagCullFrontFacingTriangles, true, 1},
+      {O, 0, RayFlagCullFrontFacingTriangles, false, 0},
+      {O, InstanceTriangleCullDisable, RayFlagCullBackFacingTriangles, true, 1},
+      {O, InstanceTriangleCullDisable, RayFlagCullFrontFacingTriangles, false,
        1},
       {O, InstanceTriangleFrontCounterClockwise, RayFlagCullBackFacingTriangles,
-       true, 0},
+       false, 0},
       {O, InstanceTriangleFrontCounterClockwise,
-       RayFlagCullFrontFacingTriangles, false, 0},
+       RayFlagCullFrontFacingTriangles, true, 0},
       {O, 0, RayFlagSkipTriangles, true, 0},
       {0, 0, RayFlagSkipTriangles, true, 0},
       {O, 0, RayFlagSkipProceduralPrimitives, true, 1},
@@ -452,7 +453,7 @@ TEST(TraversalTest, TwoLevelTransforms) {
 
   // Instance 0's triangle spans object (0..2, 0..2, 1): world x 10..12,
   // y = -1, z 0..2. The object normal +Z maps to world -Y, so a +Y ray
-  // sees the back face.
+  // sees the front face.
   QueryOutcome O = runQuery(S, makeRay({10.5f, -5, 0.5f}, {0, 1, 0}), 0, true);
   ASSERT_EQ(O.Status, CommittedStatus::TriangleHit);
   const HitState &H = O.Committed;
@@ -460,7 +461,7 @@ TEST(TraversalTest, TwoLevelTransforms) {
   EXPECT_EQ(H.InstanceIndex, 0u);
   EXPECT_EQ(H.InstanceId, 100u);
   EXPECT_EQ(H.SbtRecordOffset, 11u);
-  EXPECT_FALSE(H.FrontFace);
+  EXPECT_TRUE(H.FrontFace);
   EXPECT_NEAR(H.Barycentrics[0], 0.25f, 1e-6f);
   EXPECT_NEAR(H.Barycentrics[1], 0.25f, 1e-6f);
   std::array<float, 3> ExpectedOrigin = {0.5f, 0.5f, 5};
@@ -488,7 +489,7 @@ TEST(TraversalTest, TwoLevelTransforms) {
   EXPECT_EQ(O1.Committed.InstanceIndex, 1u);
   EXPECT_EQ(O1.Committed.SbtRecordOffset, 22u);
   EXPECT_FLOAT_EQ(O1.Committed.T, 9.5f);
-  EXPECT_FALSE(O1.Committed.FrontFace);
+  EXPECT_TRUE(O1.Committed.FrontFace);
   EXPECT_NEAR(O1.Committed.ObjectRayDirection[2], -2.0f, 1e-6f);
 }
 

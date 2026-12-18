@@ -617,6 +617,9 @@ Function *buildWrapper(Function &Body) {
       CallArgs.push_back(Env.Outputs);
     else if (Arg.getName() == InvocationsParamName)
       CallArgs.push_back(Env.Invocations);
+    else if (Arg.getName() == "ray_context")
+      CallArgs.push_back(loadStructField(
+          BodyIR, ArgsTy, Args, VertexArgsFieldRayContext, Arg.getType()));
     else
       llvm_unreachable("unexpected parameter for VertexWrapperPass");
   }

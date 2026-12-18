@@ -4468,7 +4468,10 @@ and are null otherwise. Compute stages read `FemeDispatchArgs::BoundRanges`
 instead.
 
 `RayContext` took the last reserved slot (see "Ray tracing"); ray-tracing
-stages use their own `FemeRayStageArgs` instead of this struct.
+stages use their own `FemeRayStageArgs` instead of this struct. The vertex,
+mesh and task argument structs also took a reserved pointer for a
+`RayContext`. `FemeFragmentArgs` had none left, so it appends one. The
+graphics executor copies `DispatchResources::RayContext` into all four.
 
 ## JIT Flow
 
@@ -4782,7 +4785,12 @@ Both APIs produce this form:
 
 - **D3D12.** An SRV of kind `RAYTRACING_ACCELERATION_STRUCTURE` or a root SRV
   yields the structure's GPU virtual address. The importer loads it from the
-  descriptor or root argument and passes it through unchanged.
+  descriptor or root argument and passes it through unchanged. Op raising
+  types the SRV handle as `target("dx.RawBuffer",
+  %feme.dx.RTAccelerationStructure, 0, 0)`, a read-only buffer of one
+  `{ i64 }` element, and loads the address with `load.rawbuffer.i64` at
+  offset 0. Root binding planning reports such a binding as `BufferKind` 3,
+  so a WARP-style frontend binds an 8-byte buffer holding the address.
 - **Vulkan.** An `ACCELERATION_STRUCTURE_KHR` descriptor yields the
   structure's device address. `OpConvertUToAccelerationStructureKHR` is the
   identity on the `i64`.
@@ -4876,9 +4884,16 @@ feme.cpu.ray.query.<op>(ptr Ctx, ptr State, i32 Q, <operands>, i1 Active)
 lowered call into `W` calls. Each call goes to lane `l`'s state at
 `State + (slot * W + l) * 4096` through the `FemeRayContext` function-pointer
 table, and the result is inserted into lane `l`. `Ctx` comes from
-`FemeDispatchArgs::RayContext`, which is required whenever a compute stage
-uses an inline query; a null context is undefined. The reference (scalar)
-path uses the same calls with `W = 1`.
+`FemeDispatchArgs::RayContext`, or from the vertex, fragment, mesh or task
+args' `RayContext`. The context is required whenever a stage uses an inline
+query; a null context is undefined. Hull, domain and geometry stages
+diagnose inline queries. The reference (scalar) path uses the same calls
+with `W = 1`.
+
+A query's state lives in an entry alloca. A multi-wave function with group
+barriers takes the barrier-continuation path whenever such an alloca is
+live across a barrier. That path keeps allocas in per-wave storage, while
+the linear path would spill only their addresses.
 
 The host side is a function-pointer table rather than linked runtime
 symbols. This is a deliberate exception to "Runtime Support Library": the

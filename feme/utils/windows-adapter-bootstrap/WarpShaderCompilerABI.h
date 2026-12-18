@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 41;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 44;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -62,8 +62,14 @@ struct FeMeWarpCompiledShaderInfo {
   /// Optional input-only callbacks for retained compiler storage admission.
   const FeMeWarpMemoryCallbacks *Memory = nullptr;
   /// Input-only hull phase selector: 0 the control-point phase, 1 the
-  /// patch-constant function. Must be zero for other stages; reset on output.
+  /// patch-constant function. For a DXIL library (experimental ray tracing)
+  /// the ray-tracing export ordinal, in module order. Must be zero for other
+  /// stages; reset on output.
   std::uint32_t Phase = 0;
+  /// Output for DXIL libraries: the number of ray-tracing shader exports and
+  /// the selected export's NUL-terminated unmangled name.
+  std::uint32_t ExportCount = 0;
+  char ExportName[256] = {};
 };
 
 /// Owned shader requirements, enumerated without borrowing compiler storage.
@@ -78,7 +84,9 @@ struct FeMeWarpBindingRequirement {
   std::uint32_t Count = 0;
   /// Physical heap: 0 buffer, 1 image, 2 sampler.
   std::uint32_t Class = 0;
-  /// Buffer view kind: 0 raw/CBV, 1 structured, 2 typed; otherwise UINT32_MAX.
+  /// Buffer view kind: 0 raw/CBV, 1 structured, 2 typed, 3 ray tracing
+  /// acceleration structure (an SRV bound as one 8-byte structured element
+  /// holding its GPU address); otherwise UINT32_MAX.
   std::uint32_t Kind = UINT32_MAX;
   std::uint32_t StructuredStride = 0;
   /// Original DXIL texture resource kind; zero for other resources.
@@ -636,6 +644,70 @@ struct FeMeWarpDispatchDesc {
   std::int32_t (*ValidateDescriptorBinding)(void *Context, std::uint32_t Class,
                                             std::uint32_t Index) = nullptr;
   void *DescriptorBindingContext = nullptr;
+  /// Resolves the GPU addresses that acceleration-structure bindings (kind 3
+  /// requirements, supplied as one 8-byte structured element holding the
+  /// address) and inline ray queries read. Borrowed through dispatch; null
+  /// makes every acceleration structure resolve as empty (W5).
+  const struct FeMeWarpRTResolver *RayResolver = nullptr;
+  /// Ray tracing pipelines only (FeMeWarpCreateRayPipeline): the
+  /// DispatchRays shader tables and launch size. GroupCount is ignored.
+  const struct FeMeWarpDispatchRaysDesc *Rays = nullptr;
+};
+
+/// The first FeMeWarpRayIdentifierSize bytes of every shader record are a
+/// shader identifier; its first eight bytes are the identifier key of a
+/// FeMeWarpRayGroupDesc. An all-zero identifier names no shader.
+inline constexpr std::uint32_t FeMeWarpRayIdentifierSize = 32;
+
+/// One ray tracing pipeline shader group. General is a ray generation, miss
+/// or callable library export; a hit group sets any of the other three.
+/// Shaders are compiled DXIL library exports, retained by the pipeline.
+struct FeMeWarpRayGroupDesc {
+  std::uint64_t Identifier = 0;
+  void *General = nullptr;
+  void *ClosestHit = nullptr;
+  void *AnyHit = nullptr;
+  void *Intersection = nullptr;
+  /// Nonzero when the group's shaders take local root arguments: its records
+  /// run only with FeMeWarpDispatchRaysDesc::RecordBindings.
+  std::uint32_t LocalArguments = 0;
+};
+
+struct FeMeWarpRayPipelineDesc {
+  std::uint32_t Size = sizeof(FeMeWarpRayPipelineDesc);
+  std::uint32_t Version = FeMeWarpCompilerBridgeVersion;
+  std::uint32_t GroupCount = 0;
+  const FeMeWarpRayGroupDesc *Groups = nullptr;
+  std::uint32_t MaxRecursionDepth = 1;
+  std::uint32_t MaxAttributeSize = 32;
+  /// Ray flags added to every TraceRay: the pipeline config1 skip flags.
+  std::uint32_t RayFlags = 0;
+};
+
+/// A host view of one shader table: records of Stride bytes from Base, Size
+/// bytes in total. Ray generation uses its first record.
+struct FeMeWarpRayTable {
+  const std::uint8_t *Base = nullptr;
+  std::uint64_t Stride = 0;
+  std::uint64_t Size = 0;
+};
+
+/// The bindings of one shader record whose shaders take local root arguments:
+/// Dispatch supplies the global and the record's local bindings together, and
+/// replaces the outer dispatch's bindings for every shader the record runs.
+/// Record is the record's address within one of the host table views.
+struct FeMeWarpRayRecordBindings {
+  const std::uint8_t *Record = nullptr;
+  const FeMeWarpDispatchDesc *Dispatch = nullptr;
+};
+
+struct FeMeWarpDispatchRaysDesc {
+  std::uint32_t Size = sizeof(FeMeWarpDispatchRaysDesc);
+  std::uint32_t Version = FeMeWarpCompilerBridgeVersion;
+  FeMeWarpRayTable RayGeneration, Miss, HitGroup, Callable;
+  std::uint32_t Width = 0, Height = 0, Depth = 0;
+  std::uint32_t RecordBindingCount = 0;
+  const FeMeWarpRayRecordBindings *RecordBindings = nullptr;
 };
 
 /// Immutable input capacities and range extents for prepared native dispatch.
@@ -762,6 +834,13 @@ FeMeWarpDestroyComputeDispatchWorkspace(void *Workspace);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpDispatchComputeWithWorkspace(void *Pipeline, void *Workspace,
                                      const FeMeWarpDispatchDesc *Desc);
+/// Link compiled DXIL library exports into a ray tracing pipeline (the
+/// experimental ray tracing gate). The result acts as a compute pipeline for
+/// the root validation, binding requirement (the union of its shaders'),
+/// retain/destroy, workspace and dispatch entry points; a dispatch must
+/// supply FeMeWarpDispatchDesc::Rays and may pass a null workspace.
+FEME_WARP_COMPILER_API std::int32_t
+FeMeWarpCreateRayPipeline(const FeMeWarpRayPipelineDesc *Desc, void **Pipeline);
 }
 
 #undef FEME_WARP_COMPILER_API

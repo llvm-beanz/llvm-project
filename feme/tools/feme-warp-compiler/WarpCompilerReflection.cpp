@@ -75,8 +75,11 @@ bool feme::warp::transport::validStageReflection(
                   R.Stage == unsigned(feme::ShaderStage::Geometry) ||
                   R.Stage == unsigned(feme::ShaderStage::Fragment) ||
                   R.Stage == unsigned(feme::ShaderStage::Mesh) ||
-                  R.Stage == unsigned(feme::ShaderStage::Amplification);
-  if (R.Stage > unsigned(feme::ShaderStage::Mesh) ||
+                  R.Stage == unsigned(feme::ShaderStage::Amplification) ||
+                  (R.Stage < unsigned(feme::ShaderStage::NumStages) &&
+                   R.Stage != unsigned(feme::ShaderStage::Library) &&
+                   feme::isRayTracingStage(feme::ShaderStage(R.Stage)));
+  if ((R.Stage > unsigned(feme::ShaderStage::Mesh) && !Bindings) ||
       R.RequiresInvocationMutex || (!Bindings && R.RequirementCount) ||
       R.RangeCount != R.Ranges.size() ||
       R.RequirementCount != R.Requirements.size() ||
@@ -108,7 +111,7 @@ bool feme::warp::transport::validStageReflection(
     if (!ValidSpan(Q.Function) || !Q.Function.Size || Q.Class > 3 || !Q.Count ||
         Q.IsRawBuffer > 1 || (Q.RequiredRootFlags & ~0xfffu) ||
         (Q.SamplerMode != UINT32_MAX && Q.SamplerMode > 1) || Q.HeapClass > 2 ||
-        (Q.BufferKind != UINT32_MAX && Q.BufferKind > 2) ||
+        (Q.BufferKind != UINT32_MAX && Q.BufferKind > 3) ||
         Q.ComponentType > 3 || End(Q.Register, Q.Count) > RegisterEnd)
       return false;
     if (Q.RequiredRootFlags)

@@ -19,6 +19,7 @@
 #include "llvm/ADT/bit.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
@@ -586,6 +587,45 @@ void raiseHullPhases(Function &ControlPoint, Function &PatchConstant,
   feme::dxil::setEntrySignature(PatchConstant, Patch);
 }
 
+/// The name a DXIL library exports \p Name as: `\01?Name@@...` mangled
+/// entry names export their unqualified identifier.
+StringRef getLibraryExportName(StringRef Name) {
+  if (!Name.consume_front("\1?"))
+    return Name;
+  return Name.take_until([](char C) { return C == '@'; });
+}
+
+/// Rewrites a ray tracing entry's payload/attribute/callable-data
+/// parameters into `feme.ray.incoming` calls (argument N is
+/// `RayIncoming` N) and names it by its library export, returning the
+/// replacement function.
+Function *raiseRayEntry(Function &F) {
+  Module &M = *F.getParent();
+  LLVMContext &Ctx = M.getContext();
+  std::string Name = getLibraryExportName(F.getName()).str();
+  Function *Entry = &F;
+  if (!F.arg_empty()) {
+    Entry = Function::Create(FunctionType::get(Type::getVoidTy(Ctx), false),
+                             F.getLinkage(), F.getAddressSpace(), "", &M);
+    Entry->setAttributes(AttributeList::get(Ctx, F.getAttributes().getFnAttrs(),
+                                            AttributeSet(), {}));
+    Entry->copyMetadata(&F, 0);
+    Entry->splice(Entry->begin(), &F);
+    IRBuilder<> B(&*Entry->getEntryBlock().getFirstInsertionPt());
+    FunctionCallee Incoming = M.getOrInsertFunction(
+        "feme.ray.incoming", PointerType::getUnqual(Ctx), B.getInt32Ty());
+    for (Argument &A : F.args())
+      A.replaceAllUsesWith(B.CreateCall(Incoming, {B.getInt32(A.getArgNo())}));
+    Entry->takeName(&F);
+    F.replaceAllUsesWith(Entry);
+    F.eraseFromParent();
+  }
+  Entry->addFnAttr("feme.entry.name", Name);
+  if (Name != Entry->getName() && !M.getNamedValue(Name))
+    Entry->setName(Name);
+  return Entry;
+}
+
 } // namespace
 
 PreservedAnalyses MetadataRaisingPass::run(Module &M, ModuleAnalysisManager &) {
@@ -636,6 +676,8 @@ PreservedAnalyses MetadataRaisingPass::run(Module &M, ModuleAnalysisManager &) {
             Triple::getEnvironmentTypeName(SM->Env) + "' shader model");
         continue;
       }
+      if (isRayTracingStage(*Stage))
+        F = raiseRayEntry(*F);
       feme::setShaderStage(*F, *Stage);
       // The target triple is replaced before codegen, so keep the shader
       // model, which gates stage-dependent legality, on the entry itself.
