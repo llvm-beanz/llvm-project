@@ -7662,11 +7662,12 @@ Row IDs G10 to G14 are unused.
 
 ### W5 finite acceptance list (from stock WARP)
 
-**W5 in progress.** Every row below is a Gap. FeMe reports
-`RaytracingTier` NOT_SUPPORTED, fills every DXR DDI with an `E_NOTIMPL`
-stub (`WarpTableEntries.def` lines 114-125, 131 and 194-198), refuses the
-`RAYTRACING_ACCELERATION_STRUCTURE` resource state (`WarpHeap.cpp`:1366)
-and refuses acceleration-structure SRVs (`WarpHeap.cpp`:3936, 4143).
+**W5 in progress.** Slice 1 (acceleration-structure DDIs) covers A1, A4
+and B1 to B14 under the W5-D3 gate, and A3 for the device and
+command-list entries it needs. Every other row is a Gap ([W5 acceleration
+structures](#w5-acceleration-structures)). Without the gate FeMe reports
+`RaytracingTier` NOT_SUPPORTED and keeps every DXR DDI as an `E_NOTIMPL`
+stub (`WarpTableEntries.def` lines 114-125, 131 and 194-198).
 
 Opened 2026-12-17 (autopilot). W5 is the DXR 1.1 milestone. It takes over
 the DXR items that W4 (B4, H2) and W6 (W6-D1) deferred. Citations are
@@ -7718,24 +7719,24 @@ every row is Covered on the production service package.
 
 | ID | Stock WARP behavior (citation) | Status |
 |---|---|---|
-| A1 | `OPTIONS5.RaytracingTier` reports TIER_1_1 on the installed binary (W5-D1; Adapter.cpp:3753-3757; probe `WarpGraphicsCorpusProbe.cpp`:760-761 records stock 1.1). `OPTIONS5.RenderPassesTier` stays 0 (Adapter.cpp:3752; `GraphicsCapsOptions.inc`:24). FeMe reports DDI `D3D12DDI_RAYTRACING_TIER_1_1` (`d3d12umddi.h`:7703-7709) only with W5-D3's gate | Gap |
+| A1 | `OPTIONS5.RaytracingTier` reports TIER_1_1 on the installed binary (W5-D1; Adapter.cpp:3753-3757; probe `WarpGraphicsCorpusProbe.cpp`:760-761 records stock 1.1). `OPTIONS5.RenderPassesTier` stays 0 (Adapter.cpp:3752; `GraphicsCapsOptions.inc`:24). FeMe reports DDI `D3D12DDI_RAYTRACING_TIER_1_1` (`d3d12umddi.h`:7703-7709) only with W5-D3's gate | Covered under the W5-D3 gate (slice 1): with `FEME_WARP_EXPERIMENTAL_RAYTRACING=1` FeMe reports DDI TIER_1_1 and apps see 1.1 like stock (`-graphics-caps-rt`, `-graphics-ddi-caps-rt`; stock answers DDI 0xb, so the DDI level carries 1.1 too). Without the gate it stays NOT_SUPPORTED, a W5-owned deviation in `-graphics-caps` and `-graphics-ddi-caps`, removed by H1 and H4 |
 | A2 | Shader model gating: the runtime refuses a tier above 1.0 without SM 6.5, and any tier without SM 6.3 (`Common\Inc\D3D12DDIVersionedShaderModel.cpp`:615-632, 673-688). With the tier reported, `lib_6_3` to `lib_6_8` DXIL libraries and the six ray shader kinds are accepted (W4 B4 deferral) and the `-graphics-pipeline-sm65-refusals` probes (`WarpGraphicsShaderModelProbe.cpp`:840-885) become acceptances | Gap |
-| A3 | DDI tables at 0110: the device table fills `CalcPrivateStateObjectSize`, `CreateStateObject`, `DestroyStateObject`, `GetRaytracingAccelerationStructurePrebuildInfo`, `CheckDriverMatchingIdentifier`, `GetShaderIdentifier`, `GetShaderStackSize`, `GetPipelineStackSize`, `SetPipelineStackSize`, `CalcPrivateAddToStateObjectSize` and `AddToStateObject` (DeviceDDITables12.cpp:4415-4425); the command-list and bundle tables fill `BuildRaytracingAccelerationStructure`, `EmitRaytracingAccelerationStructurePostbuildInfo`, `CopyRaytracingAccelerationStructure`, `SetPipelineState1` and `DispatchRays` (DeviceDDITables12.cpp:1335-1339) | Gap |
-| A4 | `CheckDriverMatchingIdentifier` for `D3D12DDI_SERIALIZED_DATA_RAYTRACING_ACCELERATION_STRUCTURE`: unknown GUID gives UNRECOGNIZED, wrong version gives INCOMPATIBLE_VERSION, a match gives COMPATIBLE_WITH_DEVICE; other types give UNSUPPORTED_TYPE (Device.cpp:15955-15977). FeMe returns UNSUPPORTED_TYPE for all (`WarpTablesTests.cpp`:155) | Gap |
-| B1 | `GetRaytracingAccelerationStructurePrebuildInfo` (`D3D12DDI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0054`): result, scratch and update-scratch sizes for BLAS (from primitive and triangle counts) and TLAS (from instance count), for both `DescsLayout` values (Device.cpp:15896-15953), aligned to the 256-byte AS alignment (Device.cpp:18228, 18251). Sizes are FeMe's own (W5-D2) but must be nonzero, aligned and sufficient for every later row | Gap |
-| B2 | BLAS triangle build (`D3D12DDIARG_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_0054`; CommandList.cpp:2490-2587; Context.cpp:13839-14140): index formats R16_UINT, R32_UINT and UNKNOWN (`HW\raytracing.cpp`:526-528); the 13 tier 1.1 vertex formats R32G32_FLOAT, R32G32B32_FLOAT, R16G16_FLOAT, R16G16B16A16_FLOAT, R16G16_SNORM, R16G16B16A16_SNORM, R16G16_UNORM, R16G16B16A16_UNORM, R10G10B10A2_UNORM, R8G8B8A8_UNORM, R8G8_UNORM, R8G8B8A8_SNORM and R8G8_SNORM (`HW\raytracing.cpp`:503-517); vertex stride; optional `Transform3x4` (`HW\raytracing.cpp`:297-316); geometry flags OPAQUE and NO_DUPLICATE_ANYHIT_INVOCATION | Gap |
-| B3 | BLAS procedural build: AABB geometry with `AABBs.StrideInBytes` (`HW\raytracing.cpp`:552-617), with several AABB geometries per BLAS in `GeometryIndex` order (all geometries in one BLAS share a type) | Gap |
-| B4 | TLAS build from `D3D12_RAYTRACING_INSTANCE_DESC` with ARRAY and ARRAY_OF_POINTERS layouts (`HW\raytracing.cpp`:273-295): `Transform`, 24-bit `InstanceID`, 8-bit `InstanceMask`, 24-bit `InstanceContributionToHitGroupIndex` and the instance flags; a null `AccelerationStructure` makes the instance inactive (`HW\raytracing.cpp`:188-271) | Gap |
-| B5 | Build flags: ALLOW_UPDATE and PERFORM_UPDATE are honored, and an update refits the existing tree (Context.cpp:13839-14140); an update with a different source and destination clones first (Context.cpp:13960-13990). PREFER_FAST_TRACE, PREFER_FAST_BUILD, MINIMIZE_MEMORY and ALLOW_COMPACTION are accepted and change nothing observable | Gap |
-| B6 | Postbuild info requested inline in `BuildRaytracingAccelerationStructure` is written after the build completes (CommandList.cpp:2567-2586) | Gap |
-| B7 | `EmitRaytracingAccelerationStructurePostbuildInfo` (CommandList.cpp:2589-2609; Context.cpp:14166) for COMPACTED_SIZE and CURRENT_SIZE: stock writes the full size for both, so compaction never shrinks (`HW\raytracing.cpp`:1221-1224). FeMe's compacted size must be at most its current size | Gap |
-| B8 | Postbuild TOOLS_VISUALIZATION: decoded size from header, geometry descs and triangle or AABB data for a BLAS, or header and instance descs for a TLAS (`HW\raytracing.cpp`:1250-1258, 1284-1310) | Gap |
-| B9 | Postbuild SERIALIZATION: `SerializedSizeInBytes` and `NumBottomLevelAccelerationStructurePointers` (the TLAS instance count; zero for a BLAS) (`HW\raytracing.cpp`:1237-1248, 1268-1282) | Gap |
-| B10 | `CopyRaytracingAccelerationStructure` CLONE and COMPACT (CommandList.cpp:2611-2628; Context.cpp:14203): stock treats them the same (`HW\raytracing.cpp`:1571-1578); traces against the copy match the source | Gap |
-| B11 | Copy SERIALIZE and DESERIALIZE (`HW\raytracing.cpp`:1579, 1751): the serialized header carries the driver-matching identifier checked by A4 and the BLAS pointers, and deserializing to a new address and tracing gives the original results | Gap |
-| B12 | Copy VISUALIZATION_DECODE_FOR_TOOLS (`HW\raytracing.cpp`:1921): a BLAS decodes to R32G32B32_FLOAT triangles without an index buffer (`HW\raytracing.cpp`:2012-2014) and a TLAS decodes to instance descs | Gap |
-| B13 | Acceleration-structure SRVs: `CreateShaderResourceView` with the RAYTRACING_ACCELERATION_STRUCTURE dimension stores the GPU address (Device.cpp:2324, 2474-2484; ResourceViews.cpp:731, 774, 798, 964, 1095), and a root SRV binds the address directly | Gap |
-| B14 | Resource state and barriers: buffers in the RAYTRACING_ACCELERATION_STRUCTURE state (CommandList.cpp:666), UAV barriers ordering build, copy, postbuild and trace, and the enhanced-barrier AS sync and access bits (Context.cpp:8608-8612). Builds on direct and compute queues | Gap |
+| A3 | DDI tables at 0110: the device table fills `CalcPrivateStateObjectSize`, `CreateStateObject`, `DestroyStateObject`, `GetRaytracingAccelerationStructurePrebuildInfo`, `CheckDriverMatchingIdentifier`, `GetShaderIdentifier`, `GetShaderStackSize`, `GetPipelineStackSize`, `SetPipelineStackSize`, `CalcPrivateAddToStateObjectSize` and `AddToStateObject` (DeviceDDITables12.cpp:4415-4425); the command-list and bundle tables fill `BuildRaytracingAccelerationStructure`, `EmitRaytracingAccelerationStructurePostbuildInfo`, `CopyRaytracingAccelerationStructure`, `SetPipelineState1` and `DispatchRays` (DeviceDDITables12.cpp:1335-1339) | Partial (slice 1): under the gate the device table fills `GetRaytracingAccelerationStructurePrebuildInfo` and `CheckDriverMatchingIdentifier`, and direct and compute command-list tables fill the build, postbuild and copy entries. The runtime accepts tier 1.1 with the state-object entries left as `E_NOTIMPL` stubs and `SetPipelineState1`/`DispatchRays` as list refusals; bundles keep refusing all five list entries (the API does not allow AS work in bundles). Remaining: the state-object, identifier and stack-size entries (C1 to C10) and `SetPipelineState1`/`DispatchRays` (D1, D2) |
+| A4 | `CheckDriverMatchingIdentifier` for `D3D12DDI_SERIALIZED_DATA_RAYTRACING_ACCELERATION_STRUCTURE`: unknown GUID gives UNRECOGNIZED, wrong version gives INCOMPATIBLE_VERSION, a match gives COMPATIBLE_WITH_DEVICE; other types give UNSUPPORTED_TYPE (Device.cpp:15955-15977). FeMe returns UNSUPPORTED_TYPE for all (`WarpTablesTests.cpp`:155) | Covered under the gate (slice 1): own identifier COMPATIBLE_WITH_DEVICE (0), another GUID UNRECOGNIZED (2), another version INCOMPATIBLE_VERSION (3), on owned and stock (`-graphics-rt-as-copy`). Without the gate every type stays UNSUPPORTED_TYPE (`WarpTablesTests.cpp`) |
+| B1 | `GetRaytracingAccelerationStructurePrebuildInfo` (`D3D12DDI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0054`): result, scratch and update-scratch sizes for BLAS (from primitive and triangle counts) and TLAS (from instance count), for both `DescsLayout` values (Device.cpp:15896-15953), aligned to the 256-byte AS alignment (Device.cpp:18228, 18251). Sizes are FeMe's own (W5-D2) but must be nonzero, aligned and sufficient for every later row | Covered under the gate (slice 1; `-graphics-rt-as-build`). Oracle: nonzero sizes, and every later build, update and copy fits them. Stock's sizes are not 256-aligned and its update scratch is 0 even with ALLOW_UPDATE (triangle-quad BLAS 216/244/0, 1-instance TLAS 168/212/0, empty TLAS 16/24/0); FeMe aligns to 256 and asks 256 bytes of update scratch, which the oracle allows |
+| B2 | BLAS triangle build (`D3D12DDIARG_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_0054`; CommandList.cpp:2490-2587; Context.cpp:13839-14140): index formats R16_UINT, R32_UINT and UNKNOWN (`HW\raytracing.cpp`:526-528); the 13 tier 1.1 vertex formats R32G32_FLOAT, R32G32B32_FLOAT, R16G16_FLOAT, R16G16B16A16_FLOAT, R16G16_SNORM, R16G16B16A16_SNORM, R16G16_UNORM, R16G16B16A16_UNORM, R10G10B10A2_UNORM, R8G8B8A8_UNORM, R8G8_UNORM, R8G8B8A8_SNORM and R8G8_SNORM (`HW\raytracing.cpp`:503-517); vertex stride; optional `Transform3x4` (`HW\raytracing.cpp`:297-316); geometry flags OPAQUE and NO_DUPLICATE_ANYHIT_INVOCATION | Covered under the gate (slice 1; `-graphics-rt-as-build`): all 13 vertex formats, the three index formats, a padded stride, `Transform3x4` and both geometry flags build on owned and stock with postbuild relationships; owned traversal of every format scene hits the right triangle (`-graphics-rt-as-traverse`). End-to-end hit verification through `RayQuery` or `DispatchRays` is pending the `RayQuery` slice (F1 to F7); until then `rt-as-traverse` traverses the built bytes white-box. |
+| B3 | BLAS procedural build: AABB geometry with `AABBs.StrideInBytes` (`HW\raytracing.cpp`:552-617), with several AABB geometries per BLAS in `GeometryIndex` order (all geometries in one BLAS share a type) | Covered under the gate (slice 1): padded-stride AABBs and several AABB geometries build on both; owned traversal commits the procedural candidate. End-to-end hit verification through `RayQuery` or `DispatchRays` is pending the `RayQuery` slice (F1 to F7); until then `rt-as-traverse` traverses the built bytes white-box. |
+| B4 | TLAS build from `D3D12_RAYTRACING_INSTANCE_DESC` with ARRAY and ARRAY_OF_POINTERS layouts (`HW\raytracing.cpp`:273-295): `Transform`, 24-bit `InstanceID`, 8-bit `InstanceMask`, 24-bit `InstanceContributionToHitGroupIndex` and the instance flags; a null `AccelerationStructure` makes the instance inactive (`HW\raytracing.cpp`:188-271) | Covered under the gate (slice 1): ARRAY and ARRAY_OF_POINTERS TLAS builds with IDs, masks, contributions, flags and a null BLAS on both; owned traversal checks instance ID, index and mask per layout. A NaN-transform instance builds on stock (168 bytes) and is inactive in FeMe's traversal. End-to-end hit verification through `RayQuery` or `DispatchRays` is pending the `RayQuery` slice (F1 to F7); until then `rt-as-traverse` traverses the built bytes white-box. |
+| B5 | Build flags: ALLOW_UPDATE and PERFORM_UPDATE are honored, and an update refits the existing tree (Context.cpp:13839-14140); an update with a different source and destination clones first (Context.cpp:13960-13990). PREFER_FAST_TRACE, PREFER_FAST_BUILD, MINIMIZE_MEMORY and ALLOW_COMPACTION are accepted and change nothing observable | Covered under the gate (slice 1; `-graphics-rt-as-update`): in-place and cross-buffer BLAS and TLAS updates keep their postbuild sizes on both, the update source is unchanged, and owned traversal sees the refitted geometry; the other flags are accepted. End-to-end hit verification through `RayQuery` or `DispatchRays` is pending the `RayQuery` slice (F1 to F7); until then `rt-as-traverse` traverses the built bytes white-box. |
+| B6 | Postbuild info requested inline in `BuildRaytracingAccelerationStructure` is written after the build completes (CommandList.cpp:2567-2586) | Covered under the gate (slice 1): inline postbuild info equals the separately emitted info on both |
+| B7 | `EmitRaytracingAccelerationStructurePostbuildInfo` (CommandList.cpp:2589-2609; Context.cpp:14166) for COMPACTED_SIZE and CURRENT_SIZE: stock writes the full size for both, so compaction never shrinks (`HW\raytracing.cpp`:1221-1224). FeMe's compacted size must be at most its current size | Covered under the gate (slice 1): compacted == current on both (stock: also == the prebuild result size). Stock bug recorded: an empty TLAS reports current and compacted 0xFFFFFFF0 (a 32-bit wrap); the probe tolerates it on stock only |
+| B8 | Postbuild TOOLS_VISUALIZATION: decoded size from header, geometry descs and triangle or AABB data for a BLAS, or header and instance descs for a TLAS (`HW\raytracing.cpp`:1250-1258, 1284-1310) | Covered under the gate (slice 1): the probe requires at least a header plus geometry or instance data. Stock answers 192 for the quad BLAS (FeMe 136) and 8 + 64n for an n-instance TLAS (FeMe matches) |
+| B9 | Postbuild SERIALIZATION: `SerializedSizeInBytes` and `NumBottomLevelAccelerationStructurePointers` (the TLAS instance count; zero for a BLAS) (`HW\raytracing.cpp`:1237-1248, 1268-1282) | Covered under the gate (slice 1): pointer count is the TLAS instance count (0 for a BLAS) and the size covers the 56-byte header plus pointers on both. Stock: BLAS current + 56, TLAS current + 56 + 8n (empty TLAS 4294967336 from the B7 wrap) |
+| B10 | `CopyRaytracingAccelerationStructure` CLONE and COMPACT (CommandList.cpp:2611-2628; Context.cpp:14203): stock treats them the same (`HW\raytracing.cpp`:1571-1578); traces against the copy match the source | Covered under the gate (slice 1; `-graphics-rt-as-copy`): clone and compact keep the source's postbuild answers on both; owned traversal of a compacted TLAS matches its source. End-to-end hit verification through `RayQuery` or `DispatchRays` is pending the `RayQuery` slice (F1 to F7); until then `rt-as-traverse` traverses the built bytes white-box. |
+| B11 | Copy SERIALIZE and DESERIALIZE (`HW\raytracing.cpp`:1579, 1751): the serialized header carries the driver-matching identifier checked by A4 and the BLAS pointers, and deserializing to a new address and tracing gives the original results | Covered under the gate (slice 1): the header carries the identifier A4 accepts, the pointer list and sizes; deserialized structures report the source's postbuild sizes and reserialize to the same header on both; owned traversal of deserialized and pointer-retargeted copies matches. End-to-end hit verification through `RayQuery` or `DispatchRays` is pending the `RayQuery` slice (F1 to F7); until then `rt-as-traverse` traverses the built bytes white-box. |
+| B12 | Copy VISUALIZATION_DECODE_FOR_TOOLS (`HW\raytracing.cpp`:1921): a BLAS decodes to R32G32B32_FLOAT triangles without an index buffer (`HW\raytracing.cpp`:2012-2014) and a TLAS decodes to instance descs | Covered under the gate (slice 1): a BLAS decodes to flags 1, six R32G32B32_FLOAT vertices, no index buffer and stride 12 on both; a TLAS decodes to its instance descs |
+| B13 | Acceleration-structure SRVs: `CreateShaderResourceView` with the RAYTRACING_ACCELERATION_STRUCTURE dimension stores the GPU address (Device.cpp:2324, 2474-2484; ResourceViews.cpp:731, 774, 798, 964, 1095), and a root SRV binds the address directly | Covered under the gate (slice 1; `-graphics-rt-as-views`): AS SRVs (including a null location and a copied descriptor) and root SRVs on graphics and compute root signatures, on both. End-to-end hit verification through `RayQuery` or `DispatchRays` is pending the `RayQuery` slice (F1 to F7); until then `rt-as-traverse` traverses the built bytes white-box. |
+| B14 | Resource state and barriers: buffers in the RAYTRACING_ACCELERATION_STRUCTURE state (CommandList.cpp:666), UAV barriers ordering build, copy, postbuild and trace, and the enhanced-barrier AS sync and access bits (Context.cpp:8608-8612). Builds on direct and compute queues | Covered under the gate (slice 1): UAV barriers and enhanced AS sync and access bits around builds, copies and postbuild, on direct and compute queues, on both. The runtime creates AS buffers without `D3D12DDI_RESOURCE_FLAG_0088_RAYTRACING_ACCELERATION_STRUCTURE` and with an unknown initial state, so FeMe marks a buffer as an AS on first AS use and never decays it |
 | C1 | `CreateStateObject` and `DestroyStateObject` for RAYTRACING_PIPELINE and COLLECTION types (`D3D12DDIARG_CREATE_STATE_OBJECT_0054`; Device.cpp:15753-15895); destruction is deferred while the context is busy (Device.cpp:15863-15893) | Gap |
 | C2 | DXIL library subobjects with export lists and renames; ray generation, intersection, any-hit, closest-hit, miss and callable entry points are compiled, and other exports stay functions (DeviceFunctions.cpp:4889-5031) | Gap |
 | C3 | Hit groups (`D3D12DDI_HIT_GROUP_DESC_0054`) of TRIANGLES and PROCEDURAL_PRIMITIVE type with any subset of closest-hit, any-hit and intersection imports (DeviceFunctions.cpp:5034-5061, 5774-5789) | Gap |
@@ -7775,15 +7776,50 @@ every row is Covered on the production service package.
 
 **Slice plan.**
 
-1. **Exposure and plumbing** (A3, A4, B13, B14, C1): the W5-D3 gate, the
-   DDI table entries, the AS resource state and SRVs.
-2. **Acceleration structures** (B1 to B12): prebuild sizes, BLAS and TLAS
-   builds, refit, postbuild info and every copy mode.
+1. **Exposure, plumbing and acceleration structures** (A1, A3, A4, B1 to
+   B14): done as slice 1 except C1 and the pipeline entries of A3.
+2. **`RayQuery`** (F1 to F7), which turns B2 to B13's white-box traversal
+   into end-to-end hits.
 3. **State objects** (C2 to C10): libraries, hit groups, configs, root
    signatures, collections, `AddToStateObject`, identifiers and stack sizes.
 4. **Dispatch and ray shaders** (D1 to D4, E1 to E8, G1 to G3).
-5. **`RayQuery`** (F1 to F7).
 6. **Caps, corpus, gap report and close** (A1, A2, H1 to H4).
+
+### W5 acceleration structures
+
+Slice 1 (D3D track) implements the acceleration-structure DDIs behind
+W5-D3's gate. The blob is the shared FeMeRayTracing engine's
+(`feme/include/feme/RayTracing`), written at the destination GPU address;
+the owned compiler DLL exports a C bridge (`WarpRayTracing.cpp`,
+`WarpRayTracingABI.h`) and the UMD (`WarpTables.cpp`) records builds,
+postbuild emits and copies, then executes them on the queue timeline like
+copies. GPU addresses resolve through the UMD's buffer machinery, which
+also implements the engine's address resolver for BLAS pointers, and the
+engine validates every blob it reads. Scratch, staging and pointer arrays
+are reserved through W2's bounded admission; failures are clean
+refusals.
+
+Tests (owned and stock-reference twins under the package lit, gate set
+by the harness for `rt-*` and `*-rt` modes): `-graphics-rt-as-build`,
+`-graphics-rt-as-update`, `-graphics-rt-as-copy`, `-graphics-rt-as-views`,
+`-graphics-caps-rt` and `-graphics-ddi-caps-rt`, plus owned-only
+`-graphics-rt-as-traverse`, which reads the built bytes back and traverses
+them with the engine's `RayQuery`. Prebuild sizes are implementation
+specific, so the oracles are relationships: prebuild sizes fit every
+build, compacted <= current <= prebuild, inline and emitted postbuild
+agree, updates and copies keep the postbuild answers, serialized headers
+carry the identifier, sizes and instance-count pointers, deserialized
+structures answer like their sources, and the driver-matching and
+visualization answers above. Deliberate breaks caught: compacted size
++256, a flipped identifier byte, an extra serialized pointer, a short
+visualization size, skipped inline postbuild, and the gate forced on
+(the ungated caps probes fail).
+
+Empirical stock findings: prebuild sizes are unaligned and independent
+of vertex data, update scratch is 0, compacted == current == the prebuild
+result, and DDI caps already report tier 1.1 (0xb). Stock wraps an empty
+TLAS's size to 0xFFFFFFF0. A NaN-transform instance builds. The probe found one FeMe-only rule: copy-descriptor
+sources must be in a CPU-only heap, which stock does not enforce.
 
 ### W6 finite acceptance list (from stock WARP)
 

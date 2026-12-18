@@ -14,6 +14,7 @@
 #include "WarpHeap.h"
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
+#include "WarpRayTracingABI.h"
 #include "WarpShaderCompilerABI.h"
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
 #include "WarpCompilerServiceABI.h"
@@ -2053,6 +2054,8 @@ struct DescriptorSlot {
   UINT64 CounterOffset = 0;
   UINT Shader4ComponentMapping = FeMeWarpDefaultComponentMapping;
   bool Image = false;
+  // A RAYTRACING_ACCELERATION_STRUCTURE SRV: Address holds its location.
+  bool AccelerationStructure = false;
   // A sampler feedback map's paired UAV, which binds only to feedback texture
   // shader resources.
   bool Feedback = false;
@@ -2395,6 +2398,21 @@ createSRV(D3D12DDI_HDEVICE Device,
                             Desc->Buffer.FirstElement, Desc->Buffer.NumElements,
                             Desc->Buffer.StructureByteStride,
                             Desc->Buffer.Flags, 1, Value);
+  } else if (Desc->ResourceDimension ==
+             D3D12DDI_RD_RAYTRACING_ACCELERATION_STRUCTURE_0042) {
+    // The view is its GPU address, like stock; the resource handle is null.
+    // The structure is validated when a ray query reads it.
+    UINT64 Location = Desc->RaytracingAccelerationStructure.Location;
+    void *Data = nullptr;
+    UINT64 Size = 0;
+    Result = Location % D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT
+                 ? E_INVALIDARG
+             : Location ? feme::probe::getWarpBufferAddress(Owner, Location,
+                                                            Data, Size)
+                        : S_OK;
+    Value.Namespace = 1;
+    Value.Address = Location;
+    Value.AccelerationStructure = true;
   } else {
     feme::probe::WarpBufferAccess Access(Owner);
     FeMeWarpImageBinding Image;
@@ -2410,7 +2428,8 @@ createSRV(D3D12DDI_HDEVICE Device,
     return;
   }
   if (Desc->Shader4ComponentMapping != FeMeWarpDefaultComponentMapping &&
-      !Value.Image && Value.Format == DXGI_FORMAT_UNKNOWN) {
+      !Value.Image && !Value.AccelerationStructure &&
+      Value.Format == DXGI_FORMAT_UNKNOWN) {
     reportError(Device, E_NOTIMPL);
     return;
   }
@@ -3982,7 +4001,10 @@ struct RecordedCommandData {
     ViewInstanceMask,
     TileMapping,
     CopyTiles,
-    FeedbackTranscode
+    FeedbackTranscode,
+    AccelerationStructureBuild,
+    AccelerationStructurePostbuild,
+    AccelerationStructureCopy
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
   void *Pipeline = nullptr;
@@ -4064,6 +4086,19 @@ struct RecordedCommandData {
   } Feedback;
 };
 
+// Acceleration-structure work: the DDI arguments with the CPU arrays they
+// borrow copied into owned storage (geometry descs, postbuild descs and
+// emitted source addresses).
+struct AccelerationStructureCommand {
+  D3D12DDIARG_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_0054 Build{};
+  D3D12DDIARG_COPY_RAYTRACING_ACCELERATION_STRUCTURE_0054 Copy{};
+  FeMeWarpBindingStorage<D3D12DDI_RAYTRACING_GEOMETRY_DESC_0054> Geometries;
+  FeMeWarpBindingStorage<
+      D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC_0054>
+      Postbuild;
+  FeMeWarpBindingStorage<D3D12DDI_GPU_VIRTUAL_ADDRESS> Sources;
+};
+
 struct RecordedCommand : RecordedCommandData {
   // Retire retained payloads before returning the node allowance.
   feme::probe::WarpMemoryReservation Charge{};
@@ -4076,6 +4111,7 @@ struct RecordedCommand : RecordedCommandData {
   std::unique_ptr<UAVClear> Clear;
   std::unique_ptr<GraphicsCommand> Graphics;
   std::unique_ptr<feme::probe::WarpTileMappingOp> Mapping;
+  std::unique_ptr<AccelerationStructureCommand> RayTracing;
   // Draws snapshot root bindings per graphics stage.
   // Vertex, pixel, geometry, then for patch-list draws the hull
   // control-point phase, hull patch-constant function and domain stage.
@@ -7980,8 +8016,9 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
     UINT Namespace = Binding.Namespace;
     if (HeapEntry) {
       // Heap slots holding no view, or another class's view, read as null.
+      // Acceleration structures bind only to ray queries (W5).
       bool Present = Slot && Slot->Namespace >= 1 && Slot->Namespace <= 4 &&
-                     !Slot->Feedback &&
+                     !Slot->Feedback && !Slot->AccelerationStructure &&
                      Class == (Slot->Namespace == 4 ? 2u
                                : Slot->Image        ? 1u
                                                     : 0u);
@@ -8011,6 +8048,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
     }
     bool Valid = !Binding.TableDescriptor || HeapEntry ||
                  (Slot && Slot->Namespace == Binding.Namespace &&
+                  !Slot->AccelerationStructure &&
                   Class == (Slot->Namespace == 4 ? 2u
                             : Slot->Image        ? 1u
                                                  : 0u));
@@ -8885,6 +8923,805 @@ HRESULT indirectArguments(feme::probe::WarpBufferAccess &Access,
   return Result;
 }
 
+// Acceleration structures (W5). A D3D acceleration structure is a canonical
+// FeMeRayTracing blob written at its GPU address, which is its host address.
+// Device DDIs size and identify blobs; list DDIs record their arguments with
+// borrowed CPU arrays copied, and the queue runs them in submission order
+// like copies, resolving every GPU address through the live buffer registry.
+constexpr UINT64 SerializedASHeaderSize =
+    sizeof(D3D12DDI_SERIALIZED_RAYTRACING_ACCELERATION_STRUCTURE_HEADER_0054);
+static_assert(SerializedASHeaderSize == 56);
+constexpr UINT ASBuildFlagMask =
+    D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE |
+    D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_COMPACTION |
+    D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE |
+    D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD |
+    D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_MINIMIZE_MEMORY |
+    D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE |
+    D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_DATA_ACCESS_0110;
+// The engine's BuildAllowDataAccess.
+constexpr UINT EngineAllowDataAccess = 0x20;
+
+// The engine VertexFormat enumerator and vertex bytes of a tier 1.1 format.
+bool asVertexFormat(DXGI_FORMAT Format, UINT &Engine, UINT &Bytes) {
+  static constexpr std::pair<DXGI_FORMAT, UINT> Formats[] = {
+      {DXGI_FORMAT_R32G32_FLOAT, 8},       {DXGI_FORMAT_R32G32B32_FLOAT, 12},
+      {DXGI_FORMAT_R16G16_FLOAT, 4},       {DXGI_FORMAT_R16G16B16A16_FLOAT, 8},
+      {DXGI_FORMAT_R16G16_SNORM, 4},       {DXGI_FORMAT_R16G16B16A16_SNORM, 8},
+      {DXGI_FORMAT_R16G16B16A16_UNORM, 8}, {DXGI_FORMAT_R16G16_UNORM, 4},
+      {DXGI_FORMAT_R10G10B10A2_UNORM, 4},  {DXGI_FORMAT_R8G8B8A8_UNORM, 4},
+      {DXGI_FORMAT_R8G8_UNORM, 2},         {DXGI_FORMAT_R8G8B8A8_SNORM, 4},
+      {DXGI_FORMAT_R8G8_SNORM, 2}};
+  for (UINT I = 0; I < std::size(Formats); ++I)
+    if (Formats[I].first == Format) {
+      Engine = I;
+      Bytes = Formats[I].second;
+      return true;
+    }
+  return false;
+}
+
+// Bytes of Count elements of ElementSize at Stride, saturated.
+UINT64 stridedExtent(UINT64 Count, UINT64 Stride, UINT64 ElementSize) {
+  if (!Count)
+    return 0;
+  if (Stride && Count - 1 > (UINT64_MAX - ElementSize) / Stride)
+    return UINT64_MAX;
+  return (Count - 1) * Stride + ElementSize;
+}
+
+// Borrow a build input read by the builder: the bytes from Address to the
+// end of its buffer, in NON_PIXEL_SHADER_RESOURCE for the Needed bytes the
+// inputs name. A null address is an empty input.
+HRESULT asInput(feme::probe::WarpBufferAccess &Access, UINT64 Address,
+                UINT64 Needed, const std::uint8_t *&Data, UINT64 &Size) {
+  Data = nullptr;
+  Size = 0;
+  if (!Address || !Needed)
+    return S_OK;
+  void *Mapped = nullptr;
+  UINT64 Extent = 0;
+  HRESULT Result = Access.address(Address, Mapped, Extent);
+  if (SUCCEEDED(Result))
+    Result =
+        Access.address(Address, Mapped, Extent, false, std::min(Extent, Needed),
+                       D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  if (FAILED(Result))
+    return Result;
+  Data = static_cast<const std::uint8_t *>(Mapped);
+  Size = Extent;
+  return S_OK;
+}
+
+// Borrow an acceleration-structure-side range: the bytes from Address to the
+// end of its buffer, which must allow unordered access and be in Usage.
+HRESULT asRange(feme::probe::WarpBufferAccess &Access, UINT64 Address,
+                D3D12DDI_RESOURCE_STATES Usage, std::uint8_t *&Data,
+                UINT64 &Size, bool UnorderedAccess = true) {
+  Data = nullptr;
+  Size = 0;
+  if (!Address ||
+      Address % D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT)
+    return E_INVALIDARG;
+  void *Mapped = nullptr;
+  UINT64 Extent = 0;
+  HRESULT Result = Access.address(Address, Mapped, Extent, UnorderedAccess);
+  if (SUCCEEDED(Result))
+    Result =
+        Access.address(Address, Mapped, Extent, UnorderedAccess, Extent, Usage);
+  if (FAILED(Result))
+    return Result;
+  Data = static_cast<std::uint8_t *>(Mapped);
+  Size = Extent;
+  return S_OK;
+}
+
+std::int32_t resolveASAddress(void *Context, std::uint64_t Address,
+                              const std::uint8_t **Data, std::uint64_t *Size) {
+  auto &Access = *static_cast<feme::probe::WarpBufferAccess *>(Context);
+  void *Mapped = nullptr;
+  UINT64 Extent = 0;
+  if (FAILED(Access.address(Address, Mapped, Extent)))
+    return 0;
+  *Data = static_cast<const std::uint8_t *>(Mapped);
+  *Size = Extent;
+  return 1;
+}
+
+std::int32_t readASMemory(void *Context, std::uint64_t Address, void *Out,
+                          std::uint64_t Size) {
+  auto &Access = *static_cast<feme::probe::WarpBufferAccess *>(Context);
+  void *Mapped = nullptr;
+  UINT64 Extent = 0;
+  if (FAILED(Access.address(Address, Mapped, Extent)) || Extent < Size)
+    return 0;
+  std::memcpy(Out, Mapped, Size);
+  return 1;
+}
+
+FeMeWarpRTResolver asResolver(feme::probe::WarpBufferAccess &Access) {
+  FeMeWarpRTResolver Resolver;
+  Resolver.Context = &Access;
+  Resolver.ResolveAccelerationStructure = resolveASAddress;
+  Resolver.ReadMemory = readASMemory;
+  return Resolver;
+}
+
+const D3D12DDI_RAYTRACING_GEOMETRY_DESC_0054 *asGeometry(
+    const D3D12DDI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0054 &Inputs,
+    UINT Index) {
+  return Inputs.DescsLayout == D3D12DDI_ELEMENTS_LAYOUT_ARRAY
+             ? Inputs.pGeometryDescs + Index
+             : Inputs.ppGeometryDescs[Index];
+}
+
+// Translate D3D build inputs for the engine. Without Access only the shape
+// is translated (prebuild); with it every input is resolved. Geometries
+// holds Inputs.NumDescs entries for a bottom-level build. Primitives
+// receives the input primitive or instance count.
+HRESULT translateASInputs(
+    const D3D12DDI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0054 &Inputs,
+    const D3D12DDI_RAYTRACING_GEOMETRY_DESC_0054 *Descs,
+    feme::probe::WarpBufferAccess *Access, FeMeWarpRTGeometry *Geometries,
+    FeMeWarpRTBuildInputs &Out, UINT64 &Primitives) {
+  Out = {};
+  Primitives = 0;
+  UINT Flags = static_cast<UINT>(Inputs.Flags);
+  if ((Flags & ~ASBuildFlagMask) ||
+      Inputs.DescsLayout > D3D12DDI_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS)
+    return E_INVALIDARG;
+  Out.Flags =
+      (Flags & 0x1F) |
+      (Flags & D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_DATA_ACCESS_0110
+           ? EngineAllowDataAccess
+           : 0);
+  if (Inputs.Type ==
+      D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL) {
+    Out.Kind = 2;
+    Out.InstanceLayout = Inputs.DescsLayout;
+    Out.InstanceCount = Inputs.NumDescs;
+    Primitives = Inputs.NumDescs;
+    if (Access) {
+      UINT64 Element = Inputs.DescsLayout == D3D12DDI_ELEMENTS_LAYOUT_ARRAY
+                           ? sizeof(D3D12DDI_RAYTRACING_INSTANCE_DESC_0054)
+                           : sizeof(D3D12DDI_GPU_VIRTUAL_ADDRESS);
+      HRESULT Result = asInput(*Access, Inputs.InstanceDescs,
+                               UINT64(Inputs.NumDescs) * Element,
+                               Out.InstanceData, Out.InstanceDataSize);
+      if (FAILED(Result))
+        return Result;
+    }
+    return S_OK;
+  }
+  if (Inputs.Type !=
+          D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL ||
+      (Inputs.NumDescs && !Descs))
+    return E_INVALIDARG;
+  Out.Kind = 1;
+  Out.GeometryCount = Inputs.NumDescs;
+  Out.Geometries = Geometries;
+  for (UINT I = 0; I < Inputs.NumDescs; ++I) {
+    const auto &In = Descs[I];
+    auto &G = Geometries[I];
+    G = {};
+    G.Type = static_cast<std::uint32_t>(In.Type);
+    G.Flags = static_cast<std::uint32_t>(In.Flags);
+    if (In.Type == D3D12DDI_RAYTRACING_GEOMETRY_TYPE_TRIANGLES) {
+      const auto &T = In.Triangles;
+      UINT VertexBytes = 0;
+      if (!asVertexFormat(T.VertexFormat, G.VertexFormat, VertexBytes))
+        return E_INVALIDARG;
+      UINT IndexBytes = 0;
+      if (T.IndexFormat == DXGI_FORMAT_R16_UINT) {
+        G.IndexFormat = 1;
+        IndexBytes = 2;
+      } else if (T.IndexFormat == DXGI_FORMAT_R32_UINT) {
+        G.IndexFormat = 2;
+        IndexBytes = 4;
+      } else if (T.IndexFormat != DXGI_FORMAT_UNKNOWN)
+        return E_INVALIDARG;
+      G.Count = T.VertexCount;
+      G.Stride = T.VertexBuffer.StrideInBytes;
+      G.TriangleCount = (IndexBytes ? T.IndexCount : T.VertexCount) / 3;
+      G.HasTransform = T.ColumnMajorTransform3x4 != 0;
+      Primitives += G.TriangleCount;
+      if (!Access)
+        continue;
+      HRESULT Result =
+          asInput(*Access, T.VertexBuffer.StartAddress,
+                  stridedExtent(T.VertexCount, G.Stride, VertexBytes), G.Data,
+                  G.DataSize);
+      if (SUCCEEDED(Result) && IndexBytes)
+        Result =
+            asInput(*Access, T.IndexBuffer, UINT64(T.IndexCount) * IndexBytes,
+                    G.IndexData, G.IndexDataSize);
+      if (SUCCEEDED(Result) && G.HasTransform) {
+        const std::uint8_t *Transform = nullptr;
+        UINT64 Size = 0;
+        Result = asInput(*Access, T.ColumnMajorTransform3x4,
+                         sizeof(G.Transform), Transform, Size);
+        if (SUCCEEDED(Result) && Size < sizeof(G.Transform))
+          Result = E_INVALIDARG;
+        if (SUCCEEDED(Result))
+          std::memcpy(G.Transform, Transform, sizeof(G.Transform));
+      }
+      if (FAILED(Result))
+        return Result;
+    } else if (In.Type ==
+               D3D12DDI_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS) {
+      if (In.AABBs.AABBCount > std::numeric_limits<std::uint32_t>::max())
+        return E_INVALIDARG;
+      G.Count = static_cast<std::uint32_t>(In.AABBs.AABBCount);
+      G.Stride = In.AABBs.AABBs.StrideInBytes;
+      Primitives += G.Count;
+      if (!Access)
+        continue;
+      HRESULT Result = asInput(
+          *Access, In.AABBs.AABBs.StartAddress,
+          stridedExtent(G.Count, G.Stride, sizeof(D3D12DDI_RAYTRACING_AABB)),
+          G.Data, G.DataSize);
+      if (FAILED(Result))
+        return Result;
+    } else
+      // Opacity-micromap triangles are tier 1.2 (W5-D1).
+      return E_INVALIDARG;
+  }
+  return S_OK;
+}
+
+UINT64 alignAS(UINT64 Size) {
+  constexpr UINT64 Alignment =
+      D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT;
+  return Size > UINT64_MAX - (Alignment - 1)
+             ? 0
+             : (Size + Alignment - 1) / Alignment * Alignment;
+}
+
+void APIENTRY asPrebuildInfo(
+    D3D12DDI_HDEVICE Device,
+    const D3D12DDI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0054 *Inputs,
+    D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO_0054 *Info) {
+  if (!Info)
+    return;
+  *Info = {};
+  if (!Inputs) {
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
+  // The runtime passes CPU geometry descs; only their shape is read here.
+  feme::probe::WarpMemoryReservation Charge;
+  FeMeWarpBindingStorage<D3D12DDI_RAYTRACING_GEOMETRY_DESC_0054> Descs;
+  FeMeWarpBindingStorage<FeMeWarpRTGeometry> Geometries;
+  bool Bottom = Inputs->Type ==
+                D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+  UINT Count = Bottom ? Inputs->NumDescs : 0;
+  HRESULT Result = S_OK;
+  if (Count && !Inputs->pGeometryDescs)
+    Result = E_INVALIDARG;
+  if (SUCCEEDED(Result) && Count &&
+      UINT64(Count) * (sizeof(D3D12DDI_RAYTRACING_GEOMETRY_DESC_0054) +
+                       sizeof(FeMeWarpRTGeometry)) >
+          std::numeric_limits<SIZE_T>::max())
+    Result = E_OUTOFMEMORY;
+  if (SUCCEEDED(Result) && Count)
+    Result = Charge.reserve(SIZE_T(Count) *
+                            (sizeof(D3D12DDI_RAYTRACING_GEOMETRY_DESC_0054) +
+                             sizeof(FeMeWarpRTGeometry)));
+  if (SUCCEEDED(Result) &&
+      (!Descs.allocate(Count) || !Geometries.allocate(Count)))
+    Result = E_OUTOFMEMORY;
+  for (UINT I = 0; I < Count && SUCCEEDED(Result); ++I) {
+    const auto *Desc = asGeometry(*Inputs, I);
+    if (!Desc)
+      Result = E_INVALIDARG;
+    else
+      Descs[I] = *Desc;
+  }
+  FeMeWarpRTBuildInputs Translated;
+  UINT64 Primitives = 0;
+  if (SUCCEEDED(Result))
+    Result = translateASInputs(*Inputs, Descs.data(), nullptr,
+                               Geometries.data(), Translated, Primitives);
+  std::uint64_t Sizes[3] = {};
+  if (SUCCEEDED(Result))
+    Result = FeMeWarpRTGetPrebuildInfo(&Translated, Sizes);
+  if (FAILED(Result)) {
+    // Zero sizes tell the application the inputs cannot be built.
+    std::fprintf(stderr,
+                 "FeMe WARP acceleration structure prebuild failed "
+                 "(0x%08lx)\n",
+                 static_cast<unsigned long>(Result));
+    if (Result == E_OUTOFMEMORY)
+      reportError(Device, Result);
+    return;
+  }
+  Info->ResultDataMaxSizeInBytes = alignAS(Sizes[0]);
+  Info->ScratchDataSizeInBytes = alignAS(Sizes[1]);
+  Info->UpdateScratchDataSizeInBytes = alignAS(Sizes[2]);
+}
+
+D3D12DDI_DRIVER_MATCHING_IDENTIFIER_STATUS APIENTRY
+asCheckDriverMatchingIdentifier(
+    D3D12DDI_HDEVICE, D3D12DDI_SERIALIZED_DATA_TYPE Type,
+    const D3D12DDI_SERIALIZED_DATA_DRIVER_MATCHING_IDENTIFIER_0054
+        *Identifier) {
+  if (Type != D3D12DDI_SERIALIZED_DATA_RAYTRACING_ACCELERATION_STRUCTURE ||
+      !Identifier)
+    return D3D12DDI_DRIVER_MATCHING_IDENTIFIER_UNSUPPORTED_TYPE;
+  if (std::memcmp(&Identifier->DriverOpaqueGUID, FeMeWarpRTDriverMatchingGUID,
+                  sizeof(FeMeWarpRTDriverMatchingGUID)))
+    return D3D12DDI_DRIVER_MATCHING_IDENTIFIER_UNRECOGNIZED;
+  if (std::memcmp(Identifier->DriverOpaqueVersioningData,
+                  FeMeWarpRTDriverMatchingVersion,
+                  sizeof(FeMeWarpRTDriverMatchingVersion)))
+    return D3D12DDI_DRIVER_MATCHING_IDENTIFIER_INCOMPATIBLE_VERSION;
+  return D3D12DDI_DRIVER_MATCHING_IDENTIFIER_COMPATIBLE_WITH_DEVICE;
+}
+
+HRESULT validatePostbuildDesc(
+    const D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC_0054
+        &Desc) {
+  return !Desc.DestBuffer || Desc.DestBuffer % 8 ||
+                 Desc.InfoType >
+                     D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_CURRENT_SIZE
+             ? E_INVALIDARG
+             : S_OK;
+}
+
+HRESULT allocateASCommand(CommandList *State,
+                          std::unique_ptr<RecordedCommand> &Command,
+                          RecordedCommand::Kind Type, UINT64 Geometries,
+                          UINT64 Postbuild, UINT64 Sources) {
+  UINT64 Extra = sizeof(AccelerationStructureCommand);
+  auto Add = [&](UINT64 Count, UINT64 Size) {
+    if (Count > (UINT64_MAX - Extra) / Size)
+      return false;
+    Extra += Count * Size;
+    return true;
+  };
+  if (!Add(Geometries, sizeof(D3D12DDI_RAYTRACING_GEOMETRY_DESC_0054)) ||
+      !Add(
+          Postbuild,
+          sizeof(
+              D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC_0054)) ||
+      !Add(Sources, sizeof(D3D12DDI_GPU_VIRTUAL_ADDRESS)))
+    return E_OUTOFMEMORY;
+  HRESULT Result = allocateRecordedCommand(Command, Extra);
+  if (FAILED(Result))
+    return Result;
+  Command->Type = Type;
+  Command->RayTracing.reset(new (std::nothrow) AccelerationStructureCommand);
+  auto *Payload = Command->RayTracing.get();
+  if (!Payload ||
+      !Payload->Geometries.allocate(static_cast<SIZE_T>(Geometries)) ||
+      !Payload->Postbuild.allocate(static_cast<SIZE_T>(Postbuild)) ||
+      !Payload->Sources.allocate(static_cast<SIZE_T>(Sources)))
+    return E_OUTOFMEMORY;
+  (void)State;
+  return S_OK;
+}
+
+void APIENTRY
+asBuild(D3D12DDI_HCOMMANDLIST List,
+        const D3D12DDIARG_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_0054 *Args) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  constexpr UINT64 Alignment =
+      D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT;
+  bool Bottom =
+      Args && Args->Inputs.Type ==
+                  D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+  bool Update =
+      Args &&
+      (Args->Inputs.Flags &
+       D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE);
+  HRESULT Result =
+      !Args || !Args->DestAccelerationStructureData ||
+              Args->DestAccelerationStructureData % Alignment ||
+              (Update && Args->SourceAccelerationStructureData % Alignment) ||
+              (Args->NumPostbuildInfoDescs && !Args->pPostbuildInfoDescs) ||
+              (Bottom && Args->Inputs.NumDescs && !Args->Inputs.pGeometryDescs)
+          ? E_INVALIDARG
+          : S_OK;
+  for (UINT I = 0; SUCCEEDED(Result) && I < Args->NumPostbuildInfoDescs; ++I)
+    Result = validatePostbuildDesc(Args->pPostbuildInfoDescs[I]);
+  if (SUCCEEDED(Result)) {
+    void *Data = nullptr;
+    UINT64 Size = 0;
+    Result = feme::probe::getWarpBufferAddress(
+        State->Owner, Args->DestAccelerationStructureData, Data, Size, true);
+  }
+  if (FAILED(Result)) {
+    reportObjectError(List, Result);
+    return;
+  }
+  UINT Geometries = Bottom ? Args->Inputs.NumDescs : 0;
+  std::unique_ptr<RecordedCommand> Command;
+  Result = allocateASCommand(State, Command,
+                             RecordedCommand::Kind::AccelerationStructureBuild,
+                             Geometries, Args->NumPostbuildInfoDescs, 0);
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
+    return;
+  }
+  auto &Payload = *Command->RayTracing;
+  Payload.Build = *Args;
+  for (UINT I = 0; I < Geometries; ++I) {
+    const auto *Desc = asGeometry(Args->Inputs, I);
+    if (!Desc) {
+      reportObjectError(List, E_INVALIDARG);
+      return;
+    }
+    Payload.Geometries[I] = *Desc;
+  }
+  for (UINT I = 0; I < Args->NumPostbuildInfoDescs; ++I)
+    Payload.Postbuild[I] = Args->pPostbuildInfoDescs[I];
+  // The copies replace the caller's CPU arrays.
+  if (Bottom) {
+    Payload.Build.Inputs.DescsLayout = D3D12DDI_ELEMENTS_LAYOUT_ARRAY;
+    Payload.Build.Inputs.pGeometryDescs = Payload.Geometries.data();
+  }
+  Payload.Build.pPostbuildInfoDescs = Payload.Postbuild.data();
+  State->append(Command.release());
+}
+
+void APIENTRY asEmitPostbuildInfo(
+    D3D12DDI_HCOMMANDLIST List,
+    const D3D12DDIARG_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_0054
+        *Args) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  HRESULT Result = !Args || !Args->NumSourceAccelerationStructures ||
+                           !Args->pSourceAccelerationStructureData
+                       ? E_INVALIDARG
+                       : validatePostbuildDesc(Args->Desc);
+  for (UINT I = 0;
+       SUCCEEDED(Result) && I < Args->NumSourceAccelerationStructures; ++I)
+    if (Args->pSourceAccelerationStructureData[I] %
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT)
+      Result = E_INVALIDARG;
+  if (FAILED(Result)) {
+    reportObjectError(List, Result);
+    return;
+  }
+  std::unique_ptr<RecordedCommand> Command;
+  Result = allocateASCommand(
+      State, Command, RecordedCommand::Kind::AccelerationStructurePostbuild, 0,
+      1, Args->NumSourceAccelerationStructures);
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
+    return;
+  }
+  auto &Payload = *Command->RayTracing;
+  Payload.Postbuild[0] = Args->Desc;
+  std::memcpy(Payload.Sources.data(), Args->pSourceAccelerationStructureData,
+              sizeof(D3D12DDI_GPU_VIRTUAL_ADDRESS) *
+                  Args->NumSourceAccelerationStructures);
+  State->append(Command.release());
+}
+
+void APIENTRY
+asCopy(D3D12DDI_HCOMMANDLIST List,
+       const D3D12DDIARG_COPY_RAYTRACING_ACCELERATION_STRUCTURE_0054 *Args) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  constexpr UINT64 Alignment =
+      D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT;
+  HRESULT Result =
+      !Args || !Args->DestAccelerationStructureData ||
+              !Args->SourceAccelerationStructureData ||
+              Args->DestAccelerationStructureData % Alignment ||
+              Args->SourceAccelerationStructureData % Alignment ||
+              Args->Mode >
+                  D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_DESERIALIZE
+          ? E_INVALIDARG
+          : S_OK;
+  if (FAILED(Result)) {
+    reportObjectError(List, Result);
+    return;
+  }
+  std::unique_ptr<RecordedCommand> Command;
+  Result = allocateASCommand(State, Command,
+                             RecordedCommand::Kind::AccelerationStructureCopy,
+                             0, 0, 0);
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
+    return;
+  }
+  Command->RayTracing->Copy = *Args;
+  State->append(Command.release());
+}
+
+bool rangesOverlap(UINT64 A, UINT64 ASize, UINT64 B, UINT64 BSize) {
+  return A < B + BSize && B < A + ASize;
+}
+
+// Write one postbuild record for a validated blob at Desc.DestBuffer, entry
+// Index of an emit array.
+HRESULT writeASPostbuild(
+    feme::probe::WarpBufferAccess &Access,
+    const D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC_0054
+        &Desc,
+    UINT Index, const FeMeWarpRTBlobInfo &Info) {
+  UINT64 Values[2] = {Info.UsedSize, 0};
+  UINT64 Bytes = sizeof(UINT64);
+  switch (Desc.InfoType) {
+  case D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE:
+  case D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_CURRENT_SIZE:
+    // Compaction cannot shrink a FeMe blob further than its used size.
+    break;
+  case D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_TOOLS_VISUALIZATION:
+    Values[0] = Info.VisualizationSize;
+    break;
+  case D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_SERIALIZATION:
+    Values[0] = SerializedASHeaderSize +
+                Info.PointerCount * sizeof(D3D12DDI_GPU_VIRTUAL_ADDRESS) +
+                Info.PayloadSize;
+    Values[1] = Info.PointerCount;
+    Bytes = 2 * sizeof(UINT64);
+    break;
+  default:
+    return E_INVALIDARG;
+  }
+  if (Index > (UINT64_MAX - Desc.DestBuffer) / Bytes)
+    return E_INVALIDARG;
+  UINT64 Address = Desc.DestBuffer + Index * Bytes;
+  void *Data = nullptr;
+  UINT64 Size = 0;
+  HRESULT Result = Access.address(Address, Data, Size, true, Bytes,
+                                  D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS);
+  if (FAILED(Result))
+    return Result;
+  std::memcpy(Data, Values, Bytes);
+  return S_OK;
+}
+
+// Describe the validated blob at Address in the AS state.
+HRESULT describeAS(feme::probe::WarpBufferAccess &Access, UINT64 Address,
+                   std::uint8_t *&Data, UINT64 &Size,
+                   FeMeWarpRTBlobInfo &Info) {
+  HRESULT Result = asRange(
+      Access, Address,
+      D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, Data, Size);
+  if (SUCCEEDED(Result))
+    Result = FeMeWarpRTGetBlobInfo(Data, Size, &Info);
+  return Result;
+}
+
+HRESULT executeASBuild(feme::probe::WarpBufferAccess &Access,
+                       const AccelerationStructureCommand &Command) {
+  const auto &Args = Command.Build;
+  FeMeWarpBindingStorage<FeMeWarpRTGeometry> Geometries;
+  feme::probe::WarpMemoryReservation Charge;
+  bool Bottom = Args.Inputs.Type ==
+                D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+  UINT Count = Bottom ? Args.Inputs.NumDescs : 0;
+  HRESULT Result =
+      Count ? Charge.reserve(SIZE_T(Count) * sizeof(FeMeWarpRTGeometry)) : S_OK;
+  if (SUCCEEDED(Result) && !Geometries.allocate(Count))
+    Result = E_OUTOFMEMORY;
+  FeMeWarpRTBuildInputs Inputs;
+  UINT64 Primitives = 0;
+  if (SUCCEEDED(Result))
+    Result = translateASInputs(Args.Inputs, Command.Geometries.data(), &Access,
+                               Geometries.data(), Inputs, Primitives);
+  // Admit the builder's transient working set: per-primitive bounds,
+  // centroids, references and nodes.
+  constexpr UINT64 BuilderBytesPerPrimitive = 320;
+  feme::probe::WarpMemoryReservation Working;
+  if (SUCCEEDED(Result))
+    Result = Primitives > (std::numeric_limits<SIZE_T>::max() - 4096) /
+                              BuilderBytesPerPrimitive
+                 ? E_OUTOFMEMORY
+                 : Working.reserve(static_cast<SIZE_T>(
+                       4096 + Primitives * BuilderBytesPerPrimitive));
+  std::uint8_t *Dest = nullptr;
+  UINT64 DestSize = 0;
+  if (SUCCEEDED(Result))
+    Result = asRange(Access, Args.DestAccelerationStructureData,
+                     D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
+                     Dest, DestSize);
+  const std::uint8_t *Source = nullptr;
+  UINT64 SourceSize = 0;
+  if (SUCCEEDED(Result) &&
+      (Args.Inputs.Flags &
+       D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE)) {
+    UINT64 SourceAddress = Args.SourceAccelerationStructureData
+                               ? Args.SourceAccelerationStructureData
+                               : Args.DestAccelerationStructureData;
+    std::uint8_t *Mapped = nullptr;
+    FeMeWarpRTBlobInfo Info;
+    Result = describeAS(Access, SourceAddress, Mapped, SourceSize, Info);
+    // An update writes the source's used size; distinct ranges may not
+    // overlap.
+    if (SUCCEEDED(Result) &&
+        SourceAddress != Args.DestAccelerationStructureData &&
+        rangesOverlap(SourceAddress, Info.UsedSize,
+                      Args.DestAccelerationStructureData, Info.UsedSize))
+      Result = E_INVALIDARG;
+    Source = Mapped;
+  }
+  auto Resolver = asResolver(Access);
+  std::uint64_t Used = 0;
+  if (SUCCEEDED(Result))
+    Result = FeMeWarpRTBuild(&Inputs, Source, SourceSize, Dest, DestSize,
+                             &Resolver, &Used);
+  if (FAILED(Result) || !Args.NumPostbuildInfoDescs)
+    return Result;
+  // Inline postbuild info observes the completed build.
+  std::atomic_thread_fence(std::memory_order_seq_cst);
+  FeMeWarpRTBlobInfo Info;
+  Result = FeMeWarpRTGetBlobInfo(Dest, DestSize, &Info);
+  for (UINT I = 0; I < Args.NumPostbuildInfoDescs && SUCCEEDED(Result); ++I)
+    Result = writeASPostbuild(Access, Command.Postbuild[I], 0, Info);
+  return Result;
+}
+
+HRESULT executeASPostbuild(feme::probe::WarpBufferAccess &Access,
+                           const AccelerationStructureCommand &Command) {
+  HRESULT Result = S_OK;
+  for (UINT I = 0; I < Command.Sources.size() && SUCCEEDED(Result); ++I) {
+    std::uint8_t *Data = nullptr;
+    UINT64 Size = 0;
+    FeMeWarpRTBlobInfo Info;
+    Result = describeAS(Access, Command.Sources[I], Data, Size, Info);
+    if (SUCCEEDED(Result))
+      Result = writeASPostbuild(Access, Command.Postbuild[0], I, Info);
+  }
+  return Result;
+}
+
+HRESULT executeASCopy(feme::probe::WarpBufferAccess &Access,
+                      const AccelerationStructureCommand &Command) {
+  const auto &Args = Command.Copy;
+  UINT64 SourceAddress = Args.SourceAccelerationStructureData;
+  UINT64 DestAddress = Args.DestAccelerationStructureData;
+  std::uint8_t *Source = nullptr, *Dest = nullptr;
+  UINT64 SourceSize = 0, DestSize = 0;
+  if (Args.Mode ==
+      D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_DESERIALIZE) {
+    // The serialized form: the D3D header with FeMe's identifier, the BLAS
+    // address list and the engine payload.
+    HRESULT Result = asRange(Access, SourceAddress,
+                             D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                             Source, SourceSize, false);
+    if (FAILED(Result))
+      return Result;
+    D3D12DDI_SERIALIZED_RAYTRACING_ACCELERATION_STRUCTURE_HEADER_0054 Header;
+    if (SourceSize < sizeof(Header))
+      return E_INVALIDARG;
+    std::memcpy(&Header, Source, sizeof(Header));
+    UINT64 Count =
+        Header.NumBottomLevelAccelerationStructurePointersAfterHeader;
+    if (std::memcmp(&Header.DriverMatchingIdentifier.DriverOpaqueGUID,
+                    FeMeWarpRTDriverMatchingGUID,
+                    sizeof(FeMeWarpRTDriverMatchingGUID)) ||
+        std::memcmp(Header.DriverMatchingIdentifier.DriverOpaqueVersioningData,
+                    FeMeWarpRTDriverMatchingVersion,
+                    sizeof(FeMeWarpRTDriverMatchingVersion)) ||
+        Header.SerializedSizeInBytesIncludingHeader > SourceSize ||
+        Count > (Header.SerializedSizeInBytesIncludingHeader - sizeof(Header)) /
+                    sizeof(UINT64))
+      return E_INVALIDARG;
+    UINT64 PayloadOffset = sizeof(Header) + Count * sizeof(UINT64);
+    UINT64 PayloadSize =
+        Header.SerializedSizeInBytesIncludingHeader - PayloadOffset;
+    Result = asRange(Access, DestAddress,
+                     D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
+                     Dest, DestSize);
+    if (SUCCEEDED(Result) &&
+        rangesOverlap(SourceAddress,
+                      Header.SerializedSizeInBytesIncludingHeader, DestAddress,
+                      Header.DeserializedSizeInBytes))
+      Result = E_INVALIDARG;
+    if (FAILED(Result))
+      return Result;
+    // The pointer list may be unaligned relative to nothing: the source is
+    // 256-byte aligned and the header is 56 bytes.
+    FeMeWarpBindingStorage<UINT64> Pointers;
+    feme::probe::WarpMemoryReservation Charge;
+    Result = Count > std::numeric_limits<SIZE_T>::max() / sizeof(UINT64)
+                 ? E_OUTOFMEMORY
+             : Count
+                 ? Charge.reserve(static_cast<SIZE_T>(Count) * sizeof(UINT64))
+                 : S_OK;
+    if (SUCCEEDED(Result) && !Pointers.allocate(static_cast<SIZE_T>(Count)))
+      Result = E_OUTOFMEMORY;
+    if (FAILED(Result))
+      return Result;
+    if (Count)
+      std::memcpy(Pointers.data(), Source + sizeof(Header),
+                  static_cast<SIZE_T>(Count) * sizeof(UINT64));
+    std::uint64_t Written = 0;
+    return FeMeWarpRTDeserialize(Source + PayloadOffset, PayloadSize,
+                                 Pointers.data(), Count, Dest, DestSize,
+                                 &Written);
+  }
+  FeMeWarpRTBlobInfo Info;
+  HRESULT Result = describeAS(Access, SourceAddress, Source, SourceSize, Info);
+  if (FAILED(Result))
+    return Result;
+  bool ToStructure =
+      Args.Mode == D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_CLONE ||
+      Args.Mode == D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT;
+  Result = asRange(
+      Access, DestAddress,
+      ToStructure ? D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE
+                  : D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS,
+      Dest, DestSize);
+  if (FAILED(Result))
+    return Result;
+  UINT64 Serialized = SerializedASHeaderSize +
+                      Info.PointerCount * sizeof(UINT64) + Info.PayloadSize;
+  UINT64 Written =
+      ToStructure ? Info.UsedSize
+      : Args.Mode ==
+              D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_SERIALIZE
+          ? Serialized
+          : Info.VisualizationSize;
+  if (rangesOverlap(SourceAddress, Info.UsedSize, DestAddress, Written))
+    return E_INVALIDARG;
+  std::uint64_t Copied = 0;
+  switch (Args.Mode) {
+  case D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_CLONE:
+  case D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT:
+    return FeMeWarpRTCopy(
+        Source, SourceSize, Dest, DestSize,
+        Args.Mode ==
+            D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT,
+        &Copied);
+  case D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_SERIALIZE: {
+    if (DestSize < Serialized)
+      return E_INVALIDARG;
+    D3D12DDI_SERIALIZED_RAYTRACING_ACCELERATION_STRUCTURE_HEADER_0054 Header{};
+    std::memcpy(&Header.DriverMatchingIdentifier.DriverOpaqueGUID,
+                FeMeWarpRTDriverMatchingGUID,
+                sizeof(FeMeWarpRTDriverMatchingGUID));
+    std::memcpy(Header.DriverMatchingIdentifier.DriverOpaqueVersioningData,
+                FeMeWarpRTDriverMatchingVersion,
+                sizeof(FeMeWarpRTDriverMatchingVersion));
+    Header.SerializedSizeInBytesIncludingHeader = Serialized;
+    Header.DeserializedSizeInBytes = Info.DeserializedSize;
+    Header.NumBottomLevelAccelerationStructurePointersAfterHeader =
+        Info.PointerCount;
+    Result = FeMeWarpRTSerialize(
+        Source, SourceSize,
+        reinterpret_cast<std::uint64_t *>(Dest + sizeof(Header)),
+        Info.PointerCount,
+        Dest + sizeof(Header) + Info.PointerCount * sizeof(UINT64),
+        Info.PayloadSize);
+    if (SUCCEEDED(Result))
+      std::memcpy(Dest, &Header, sizeof(Header));
+    return Result;
+  }
+  case D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_VISUALIZATION_DECODE_FOR_TOOLS:
+    return FeMeWarpRTVisualize(Source, SourceSize, DestAddress, Dest, DestSize);
+  default:
+    return E_INVALIDARG;
+  }
+}
+
+HRESULT executeAccelerationStructure(feme::probe::WarpBufferAccess &Access,
+                                     const RecordedCommand &Command) {
+  const auto &Payload = *Command.RayTracing;
+  HRESULT Result =
+      Command.Type == RecordedCommand::Kind::AccelerationStructureBuild
+          ? executeASBuild(Access, Payload)
+      : Command.Type == RecordedCommand::Kind::AccelerationStructurePostbuild
+          ? executeASPostbuild(Access, Payload)
+          : executeASCopy(Access, Payload);
+  if (FAILED(Result))
+    std::fprintf(stderr,
+                 "FeMe WARP acceleration structure command failed (0x%08lx)\n",
+                 static_cast<unsigned long>(Result));
+  // Later commands observe the written structure or records.
+  std::atomic_thread_fence(std::memory_order_seq_cst);
+  return Result;
+}
+
 HRESULT executeRecording(CommandQueue *State,
                          const ImmutableRecording *Recording,
                          feme::probe::WarpExecutionBatch &Batch) {
@@ -9065,6 +9902,14 @@ HRESULT executeRecording(CommandQueue *State,
         Access.synchronizeTiled();
         std::atomic_thread_fence(std::memory_order_seq_cst);
       }
+      continue;
+    }
+    // Like stock, predication does not apply to acceleration-structure work.
+    if (Command->Type == RecordedCommand::Kind::AccelerationStructureBuild ||
+        Command->Type ==
+            RecordedCommand::Kind::AccelerationStructurePostbuild ||
+        Command->Type == RecordedCommand::Kind::AccelerationStructureCopy) {
+      Result = executeAccelerationStructure(Access, *Command);
       continue;
     }
     if (Predicated)
@@ -10064,6 +10909,11 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnCreateQueryHeap = createQueryHeap;
     Table.pfnDestroyQueryHeap = destroyQueryHeap;
     Table.pfnGetPresentPrivateDriverDataSize = presentDataSize;
+    // Ray tracing tier 1.1 is a development gate until W5 completes.
+    if (FeMeWarpExperimentalRayTracing()) {
+      Table.pfnGetRaytracingAccelerationStructurePrebuildInfo = asPrebuildInfo;
+      Table.pfnCheckDriverMatchingIdentifier = asCheckDriverMatchingIdentifier;
+    }
 #endif
     return publish(Destination, Size, Table, 0);
   }
@@ -10169,6 +11019,16 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
   WARP_REFUSED_LIST_WORK(pfnDispatchGraph)
     WARP_REFUSED_LIST_WORK_ENTRIES
     Table.pfnBarrier = barrier;
+    if (FeMeWarpExperimentalRayTracing() &&
+        TableIndex != D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
+      Table.pfnBuildRaytracingAccelerationStructure = asBuild;
+      Table.pfnEmitRaytracingAccelerationStructurePostbuildInfo =
+          asEmitPostbuildInfo;
+      Table.pfnCopyRaytracingAccelerationStructure = asCopy;
+      // Ray-tracing pipelines arrive with the DispatchRays slice.
+      WARP_REFUSED_LIST_WORK(pfnSetPipelineState1)
+      WARP_REFUSED_LIST_WORK(pfnDispatchRays)
+    }
     if (TableIndex == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
       // Bundles log their state and work for replay into the calling list;
       // other DDIs remain explicitly unsupported.

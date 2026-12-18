@@ -5703,6 +5703,12 @@ Deferred:
   callable shaders, and continuation scheduling over the shared G7/G8 design.
 - Implement inline ray queries and every `D3D12_RAYTRACING_TIER_1_1`
   requirement.
+- Slice 1 (acceleration-structure DDIs) is done behind
+  `FEME_WARP_EXPERIMENTAL_RAYTRACING=1`: acceleration structures are the
+  shared FeMeRayTracing engine's blobs written at their GPU addresses,
+  built, refit, queried and copied on the queue timeline through a C
+  bridge in the owned compiler DLL ([W5 acceleration
+  structures](WARPRoadmap.md#w5-acceleration-structures)).
 - Run the feature-level runtime conformance tests and report feature level 12_2
   only when W1-W5 and every generated capability-profile check pass.
 

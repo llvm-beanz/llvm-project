@@ -23,6 +23,7 @@
     {"OPTIONS4.Native16BitShaderOpsSupported", 1ull},
     {"OPTIONS5.RenderPassesTier", 0ull},
     {"OPTIONS5.SRVOnlyTiledResourceTier3", 1ull},
+    {"OPTIONS5.RaytracingTier", 11ull},
     {"OPTIONS6.AdditionalShadingRatesSupported", 1ull},
     {"OPTIONS6.PerPrimitiveShadingRateSupportedWithViewportIndexing", 0ull},
     {"OPTIONS6.VariableShadingRateTier", 1ull},

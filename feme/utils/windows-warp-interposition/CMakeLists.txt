@@ -485,6 +485,9 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsCacheProbe.cpp
   ../windows-adapter-probe/WarpGraphicsShaderModelProbe.cpp
   ../windows-adapter-probe/WarpGraphicsSM66Probe.cpp
+  ../windows-adapter-probe/WarpGraphicsSM67Probe.cpp
+  ../windows-adapter-probe/WarpGraphicsSM68Probe.cpp
+  ../windows-adapter-probe/WarpRaytracingASProbe.cpp
   ../../lib/Graphics/D3DTessellator.cpp)
 target_include_directories(warp-prototype-harness PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
@@ -592,6 +595,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsSM66Probe.cpp
    ../windows-adapter-probe/WarpGraphicsSM67Probe.cpp
     ../windows-adapter-probe/WarpGraphicsSM68Probe.cpp
+    ../windows-adapter-probe/WarpRaytracingASProbe.cpp
     ../../lib/Graphics/D3DTessellator.cpp)
   target_include_directories(warp-compiler-harness PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
@@ -1908,6 +1912,13 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${sm_mode}_source GraphicsSM68.hlsl)
       set(graphics_pipeline_${sm_mode}_model 6_8)
     endforeach()
+    # The acceleration-structure modes check W5 rows A4 and B1 to B14 under
+    # FEME_WARP_EXPERIMENTAL_RAYTRACING=1, which the harness sets for rt-*
+    # and *-rt modes. rt-as-traverse reads FeMe's built bytes back (white
+    # box), and the -rt caps modes check the gated answers against stock.
+    set(graphics_raytracing_modes rt-as-build rt-as-update rt-as-copy
+      rt-as-views rt-as-traverse caps-rt ddi-caps-rt)
+    list(APPEND graphics_owned_only_modes rt-as-traverse)
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)
@@ -1939,7 +1950,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         ${graphics_shader_model_modes} ${graphics_sm65_modes}
         ${graphics_sm66_feature_modes} ${graphics_sm66_modes}
         ${graphics_sm67_feature_modes}
-        ${graphics_sm68_feature_modes}
+        ${graphics_sm68_feature_modes} ${graphics_raytracing_modes}
         ${graphics_raster_feature_modes} ${graphics_tiled_modes}
         ${graphics_mesh_modes} ${graphics_feedback_modes}
         ${graphics_barrier_modes} ${graphics_present_modes})

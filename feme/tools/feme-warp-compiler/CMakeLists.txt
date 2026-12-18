@@ -98,8 +98,8 @@ target_compile_definitions(FeMeWarpCompilerService PRIVATE
   NOMINMAX WIN32_LEAN_AND_MEAN FEME_WARP_COMPILER_STATIC)
 
 add_feme_library(feme_warp_runtime SHARED PARTIAL_SOURCES_INTENDED
-  WarpCompilerFrontend.cpp WarpCompilerRevision.cpp
-  LINK_LIBS PRIVATE FeMeWarpCompilerService)
+  WarpCompilerFrontend.cpp WarpCompilerRevision.cpp WarpRayTracing.cpp
+  LINK_LIBS PRIVATE FeMeWarpCompilerService FeMeRayTracing)
 target_compile_definitions(feme_warp_runtime PRIVATE
   FEME_WARP_COMPILER_EXPORTS NOMINMAX WIN32_LEAN_AND_MEAN)
 add_dependencies(feme_warp_runtime llvm_vcsrevision_h)
@@ -109,8 +109,8 @@ set(FEME_WARP_COMPILER_LIBS
   FeMeGraphics FeMeDirect3D FeMeImportDXIL FeMeImage FeMeWarpStageOwnership
   FeMeWarpRootValidation FeMeWarpShaderRuntime)
 add_feme_library(feme_warp_compiler SHARED PARTIAL_SOURCES_INTENDED
-  WarpShaderCompiler.cpp WarpCompilerRevision.cpp
-  LINK_LIBS PRIVATE ${FEME_WARP_COMPILER_LIBS})
+  WarpShaderCompiler.cpp WarpCompilerRevision.cpp WarpRayTracing.cpp
+  LINK_LIBS PRIVATE ${FEME_WARP_COMPILER_LIBS} FeMeRayTracing)
 target_compile_definitions(feme_warp_compiler PRIVATE
   FEME_WARP_COMPILER_EXPORTS NOMINMAX WIN32_LEAN_AND_MEAN)
 add_dependencies(feme_warp_compiler llvm_vcsrevision_h)
