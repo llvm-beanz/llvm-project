@@ -1979,6 +1979,16 @@ from exhausting host stack or address space.
 
 ### Ray-tracing stage model
 
+Status (RT-D2): the implemented model uses native host recursion with checked
+limits instead of the continuations described in this section and in "Ray
+continuation wrappers". Ray stages compile at wave width 1 to
+`feme_cpu_entry_<name>(FemeRayStageArgs *)`, and `TraceRay` and `CallShader` are
+host calls that run traversal and invoke stage functions recursively. The
+recursion is bounded by the pipeline's maximum recursion depth and a checked
+stack budget. The contract, the DXIL and SPIR-V mapping tables and the ABI
+are in FeMeCPUDesign.md's "Ray tracing". Continuations remain a possible
+later step toward wavefront scheduling.
+
 The core stage set explicitly names ray generation, intersection, any-hit,
 closest-hit, miss, and callable stages. A ray pipeline also describes hit
 groups, payload and attribute layouts, callable parameter layouts, maximum
@@ -4616,6 +4626,40 @@ frontend uses it yet.
 - **Not done.** The engine uses host heap memory instead of the API scratch
   buffer. Visualization/tool decodes and the API-level features (Vulkan
   J4-J8, D3D DXR) are not implemented.
+- **Shader side (RT-D2).** One API-neutral contract covers every
+  ray-tracing operation: the canonical `feme.ray.*` calls in
+  `feme/include/feme/Transforms/CPU/RayCalls.h`.
+  - `feme::cpu::RayLoweringPass` lowers inline queries in compute and ray
+    stages to per-lane state and per-lane calls through the
+    `FemeRayContext` table. `FemeDispatchArgs::RayContext` supplies the
+    table.
+  - The pass wraps the six ray stages as width-1
+    `feme_cpu_entry_<name>(FemeRayStageArgs *)` functions.
+  - FeMeCPUDesign.md's "Ray tracing" covers the calls, the ABI and the
+    DXIL and SPIR-V mapping tables.
+- **Ray executor.** `feme/include/feme/RayTracing/Executor.h` provides the
+  API-neutral pieces both frontends use:
+  - `RayQueryContext`, a query-only `FemeRayContext` over an
+    `AddressResolver`;
+  - `RayPipeline`, the compiled `RayShaderGroup`s plus `RayPipelineLimits`;
+  - `PreparedTrace`, the four shader-table regions with strides, the record
+    data offset, a `ShaderRecordResolver`, the address resolver, the
+    resources and the launch size;
+  - `dispatchRays`, which runs raygen across the worker pool.
+
+  It enforces the recursion depth, the callable depth and the stack budget,
+  and it rejects out-of-range records.
+- **Shader-side tests.** `RayTracingStageTest.cpp` (13 tests) covers inline
+  queries at W=4/8/16 with divergent rays, and a full ray pipeline:
+  - closest-hit and miss;
+  - any-hit ignore and accept-and-end;
+  - intersection;
+  - callables;
+  - recursion;
+  - SBT record data and system values;
+  - limit errors.
+- **Not done (RT-D2).** DXIL and SPIR-V raising into the contract, and the
+  D3D and Vulkan API objects (pipelines, shader tables, dispatch).
 
 ### Tiling and scheduling
 
@@ -5582,6 +5626,11 @@ their patch/payload/output contracts remain explicit. Reuse the middle end,
 not the compute wrapper or dispatch ABI.
 
 ### Implement ray tracing with native host recursion
+
+Status: RT-D2 adopted this alternative for the first implementation. The
+executor enforces the recursion depth and a checked stack budget, which bounds
+the host stack a trace can use. The objections below still apply to a later
+wavefront executor.
 
 Direct calls from one JIT shader into traversal and another shader are simple
 for a prototype, but make recursion and stack bytes host-dependent, obstruct

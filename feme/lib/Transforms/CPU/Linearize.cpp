@@ -51,6 +51,7 @@
 #include "feme/Core/StageOps.h"
 #include "feme/Transforms/CPU/ImageCalls.h"
 #include "feme/Transforms/CPU/MaskIntrinsics.h"
+#include "feme/Transforms/CPU/RayCalls.h"
 #include "feme/Transforms/CPU/ResourceCalls.h"
 #include "feme/Transforms/CPU/WaveCalls.h"
 
@@ -353,6 +354,11 @@ static void renarrowAlreadyMaskedOp(CallInst *Call, Value *OldLive,
     if (M->Mask == (UsesSideEffect ? OldSideEffect : OldLive))
       Call->setArgOperand(Call->arg_size() - 1,
                           UsesSideEffect ? NewSideEffect : NewLive);
+    return;
+  }
+  if (matchLoweredRayQueryCall(*Call)) {
+    if (Call->getArgOperand(Call->arg_size() - 1) == OldLive)
+      Call->setArgOperand(Call->arg_size() - 1, NewLive);
   }
 }
 
@@ -1067,6 +1073,11 @@ void applyStageMasks(BasicBlock::iterator Begin, BasicBlock::iterator End,
           narrowCallMask(Call, Call->arg_size() - 1, Mask);
         }
       }
+      // A lowered inline ray-query call (`feme::cpu::RayLoweringPass`) only
+      // touches the calling lane's own query state, so it needs exactly
+      // the lanes live at this point.
+      if (matchLoweredRayQueryCall(*Call))
+        narrowCallMask(Call, Call->arg_size() - 1, Masks.Live);
       // (roadmap L85) `WaveActiveBallot`/`subgroupBallot`'s own predicate
       // operand (operand 0) must reflect exactly the invocations that are
       // both requesting a `true` bit *and* still active at this exact
@@ -2517,6 +2528,10 @@ public:
         } else if (std::optional<MatchedImageCall> IC =
                        matchImageCall(*Call)) {
           if (IC->Texel || IC->AtomicValue)
+            return true;
+        } else if (std::optional<RayQueryOp> RQ =
+                       matchLoweredRayQueryCall(*Call)) {
+          if (*RQ != RayQueryOp::GetU32 && *RQ != RayQueryOp::GetF32)
             return true;
         }
       }
@@ -6898,7 +6913,8 @@ bool LoopLinearizer::cycleHasMaskOps(CycleRef C) const {
            Kind == feme::StageOpKind::SetMeshOutputs ||
            Kind == feme::StageOpKind::EmitMeshTasks))
         return true;
-      if (matchResourceCall(*Call) || matchImageCall(*Call))
+      if (matchResourceCall(*Call) || matchImageCall(*Call) ||
+          matchLoweredRayQueryCall(*Call))
         return true;
     }
   }
@@ -10519,7 +10535,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
         // `dEQP-VK.spirv_assembly.instruction.graphics.variable_pointers.
         // graphics.writes_single_buffer_frag`'s own uniformly-offset
         // buffer-readback mismatch to this exact gap).
-        if (matchResourceCall(*Call) || matchImageCall(*Call)) {
+        if (matchResourceCall(*Call) || matchImageCall(*Call) ||
+            matchLoweredRayQueryCall(*Call)) {
           CycleHasMaskOps = true;
           break;
         }

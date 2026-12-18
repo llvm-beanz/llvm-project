@@ -11,6 +11,7 @@
 #include "DispatchArgsLayout.h"
 #include "feme/Core/ShaderStage.h"
 #include "feme/Transforms/CPU/EntryWrapper.h"
+#include "feme/Transforms/CPU/RayCalls.h"
 #include "feme/Transforms/CPU/ReferenceLowering.h"
 
 #include "llvm/ADT/SmallVector.h"
@@ -75,6 +76,8 @@ Function *buildWrapper(Function &Body) {
       Entry, ArgsTy, Args, ShaderResourcesFieldImageHeap, PtrTy);
   Value *ImageHeapCountVal = loadResourcesField(
       Entry, ArgsTy, Args, ShaderResourcesFieldImageHeapCount, I32Ty);
+  Value *RayContextVal =
+      loadArgsField(Entry, ArgsTy, Args, DispatchArgsField::RayContext, PtrTy);
   Value *GroupIDVec =
       loadArgsField(Entry, ArgsTy, Args, DispatchArgsField::GroupID, I32x3);
 
@@ -117,12 +120,15 @@ Function *buildWrapper(Function &Body) {
       CallArgs.push_back(ImageHeapVal);
     else if (Arg.getName() == "image_heap_count")
       CallArgs.push_back(ImageHeapCountVal);
+    else if (Arg.getName() == RayContextParamName)
+      CallArgs.push_back(RayContextVal);
     else
       llvm_unreachable(
           "unexpected parameter for ReferenceEntryWrapperPass: --reference "
           "runs before widening, so a shader body only ever takes the "
           "resource/root-constant/image parameters "
-          "feme::cpu::ResourceLoweringPass appends");
+          "feme::cpu::ResourceLoweringPass appends, plus the ray context "
+          "feme::cpu::RayLoweringPass appends");
   }
   BodyIR.CreateCall(&Body, CallArgs);
   Value *FlatNext = BodyIR.CreateAdd(Flat, BodyIR.getInt32(1), "flat.next");

@@ -111,6 +111,14 @@ ValueUniformity WaveTTIImpl::getValueUniformity(const Value *V) const {
          Callee->getName().starts_with("feme.cpu.image.atomic.")))
       return ValueUniformity::NeverUniform;
 
+    // Each lane owns its own inline ray-query state (see
+    // `feme::cpu::RayLoweringPass`), so a query's result is per-lane even
+    // when every operand of the call (the constant query handle) is
+    // uniform.
+    if (Callee && (Callee->getName().starts_with("feme.cpu.ray.query.") ||
+                   Callee->getName().starts_with("feme.ray.query.")))
+      return ValueUniformity::NeverUniform;
+
     StageOpKind Kind;
     if (Callee && feme::isStageOpCall(*CI, &Kind)) {
       switch (Kind) {

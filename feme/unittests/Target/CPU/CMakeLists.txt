@@ -14,6 +14,7 @@ add_feme_unittest(FeMeTargetCPUTests
   CompiledStageTest.cpp
   JITEngineTest.cpp
   PipelineTest.cpp
+  RayTracingStageTest.cpp
   ResourceHeapTest.cpp
   ResourceInfoTest.cpp
   WaveSizeTest.cpp
@@ -23,6 +24,7 @@ target_link_libraries(FeMeTargetCPUTests
   FeMeCore
   FeMeGraphics
   FeMeOptimizer
+  FeMeRayTracing
   FeMeTarget
   FeMeTargetCPU
   )

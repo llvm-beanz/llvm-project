@@ -35,6 +35,7 @@
 #ifndef FEME_TARGET_CPU_RUNTIMEABI_H
 #define FEME_TARGET_CPU_RUNTIMEABI_H
 
+#include <cstddef>
 #include <cstdint>
 
 namespace feme::cpu {
@@ -1881,6 +1882,333 @@ struct FemeExecutionGuard {
                                 uint32_t Index) = nullptr;
 };
 
+//===----------------------------------------------------------------------===//
+// Ray tracing (see "Ray tracing" in feme/docs/FeMeCPUDesign.md)
+//===----------------------------------------------------------------------===//
+
+/// Version of the ray-tracing ABI below (`FemeRayContext`,
+/// `FemeRayStageArgs`, `FemeRaySystemValues`, the field enums and the
+/// query state size). Independent of `StageArgsAbiVersion`: adding the
+/// ray context consumed `FemeDispatchArgs`'s last reserved slot, so no
+/// existing stage argument block changed size.
+constexpr uint32_t RayAbiVersion = 1;
+
+/// Bytes of per-lane storage one inline ray query occupies. Compiled code
+/// reserves this much (aligned to `FemeRayQueryStateAlign`) per query per
+/// lane and treats it as opaque; only the host side of `FemeRayContext`
+/// interprets it.
+constexpr uint32_t FemeRayQueryStateSize = 4096;
+constexpr uint32_t FemeRayQueryStateAlign = 16;
+/// Upper bound on one stage's total inline-query storage
+/// (`queries * wave size * FemeRayQueryStateSize`), which compiled code
+/// keeps on the native stack.
+constexpr uint32_t FemeRayQueryStorageLimit = 256 * 1024;
+
+/// Operand of `feme.ray.query.get.{i32,f32}`. Values below `0x10` are
+/// query-wide; values in `[0x10, 0x20)` read the committed hit, or the
+/// candidate hit when `Candidate` is ORed in. Multi-component fields take an
+/// element index; `ObjectToWorld`/`WorldToObject` are 3x4 row-major
+/// (index = row * 4 + column; element (row r, column c) of the 4x3 form is
+/// index c * 4 + r) and `TrianglePositions` is vertex * 3 + component.
+enum class RayQueryField : uint32_t {
+  CommittedStatus = 0,
+  CandidateType = 1,
+  RayFlags = 2,
+  CullMask = 3,
+  WorldRayOrigin = 4,
+  WorldRayDirection = 5,
+  RayTMin = 6,
+
+  T = 0x10,
+  Barycentrics = 0x11,
+  FrontFace = 0x12,
+  InstanceIndex = 0x13,
+  InstanceId = 0x14,
+  SbtRecordOffset = 0x15,
+  GeometryIndex = 0x16,
+  PrimitiveIndex = 0x17,
+  ObjectRayOrigin = 0x18,
+  ObjectRayDirection = 0x19,
+  ObjectToWorld = 0x1A,
+  WorldToObject = 0x1B,
+  TrianglePositions = 0x1C,
+  /// The candidate procedural primitive is non-opaque (D3D
+  /// `CandidateProceduralPrimitiveNonOpaque`).
+  NonOpaque = 0x1D,
+  HitKind = 0x1E,
+
+  Candidate = 0x100,
+};
+
+/// Operand of `feme.ray.sysval.{i32,f32}`: one `FemeRaySystemValues` field.
+enum class RaySystemValue : uint32_t {
+  LaunchIndex = 0,
+  LaunchSize = 1,
+  WorldRayOrigin = 2,
+  WorldRayDirection = 3,
+  RayTMin = 4,
+  RayTCurrent = 5,
+  ObjectRayOrigin = 6,
+  ObjectRayDirection = 7,
+  IncomingRayFlags = 8,
+  CullMask = 9,
+  InstanceIndex = 10,
+  InstanceId = 11,
+  GeometryIndex = 12,
+  PrimitiveIndex = 13,
+  HitKind = 14,
+  ObjectToWorld = 15,
+  WorldToObject = 16,
+  TrianglePositions = 17,
+};
+
+/// Operand of `feme.ray.incoming`.
+enum class RayIncoming : uint32_t {
+  /// The payload (miss, closest-hit, any-hit) or callable data (callable).
+  Payload = 0,
+  /// The hit attributes (closest-hit, any-hit).
+  Attributes = 1,
+  /// The shader record's local data (D3D local root arguments, Vulkan
+  /// `shaderRecordBufferKHR`).
+  ShaderRecord = 2,
+};
+
+/// `FemeRayStageArgs::Status` as written by an any-hit or intersection
+/// stage.
+enum class RayHitStatus : uint32_t {
+  Accept = 0,
+  Ignore = 1,
+  AcceptAndEndSearch = 2,
+};
+
+/// `FemeRayContext::ReportHit`'s result bits.
+enum FemeRayReportHitBits : uint32_t {
+  FEME_RAY_REPORT_HIT_ACCEPTED = 1u << 0,
+  /// The any-hit stage ended the search: the intersection stage returns.
+  FEME_RAY_REPORT_HIT_TERMINATE = 1u << 1,
+};
+
+/// Every ray-stage system value, refreshed by the executor before each
+/// stage invocation (and `RayTCurrent` again after a committed
+/// `ReportHit`). Fields a stage cannot observe are unspecified.
+struct FemeRaySystemValues {
+  uint32_t LaunchIndex[3];
+  uint32_t LaunchSize[3];
+  float WorldRayOrigin[3];
+  float WorldRayDirection[3];
+  float RayTMin;
+  float RayTCurrent;
+  float ObjectRayOrigin[3];
+  float ObjectRayDirection[3];
+  uint32_t IncomingRayFlags;
+  uint32_t CullMask;
+  uint32_t InstanceIndex;
+  uint32_t InstanceId;
+  uint32_t GeometryIndex;
+  uint32_t PrimitiveIndex;
+  uint32_t HitKind;
+  /// 3x4 row-major.
+  float ObjectToWorld[12];
+  float WorldToObject[12];
+  float TrianglePositions[9];
+  uint32_t Reserved[4];
+};
+
+/// The byte offset of \p V within `FemeRaySystemValues`, or `UINT32_MAX`.
+constexpr uint32_t getRaySystemValueOffset(RaySystemValue V) {
+  switch (V) {
+  case RaySystemValue::LaunchIndex:
+    return offsetof(FemeRaySystemValues, LaunchIndex);
+  case RaySystemValue::LaunchSize:
+    return offsetof(FemeRaySystemValues, LaunchSize);
+  case RaySystemValue::WorldRayOrigin:
+    return offsetof(FemeRaySystemValues, WorldRayOrigin);
+  case RaySystemValue::WorldRayDirection:
+    return offsetof(FemeRaySystemValues, WorldRayDirection);
+  case RaySystemValue::RayTMin:
+    return offsetof(FemeRaySystemValues, RayTMin);
+  case RaySystemValue::RayTCurrent:
+    return offsetof(FemeRaySystemValues, RayTCurrent);
+  case RaySystemValue::ObjectRayOrigin:
+    return offsetof(FemeRaySystemValues, ObjectRayOrigin);
+  case RaySystemValue::ObjectRayDirection:
+    return offsetof(FemeRaySystemValues, ObjectRayDirection);
+  case RaySystemValue::IncomingRayFlags:
+    return offsetof(FemeRaySystemValues, IncomingRayFlags);
+  case RaySystemValue::CullMask:
+    return offsetof(FemeRaySystemValues, CullMask);
+  case RaySystemValue::InstanceIndex:
+    return offsetof(FemeRaySystemValues, InstanceIndex);
+  case RaySystemValue::InstanceId:
+    return offsetof(FemeRaySystemValues, InstanceId);
+  case RaySystemValue::GeometryIndex:
+    return offsetof(FemeRaySystemValues, GeometryIndex);
+  case RaySystemValue::PrimitiveIndex:
+    return offsetof(FemeRaySystemValues, PrimitiveIndex);
+  case RaySystemValue::HitKind:
+    return offsetof(FemeRaySystemValues, HitKind);
+  case RaySystemValue::ObjectToWorld:
+    return offsetof(FemeRaySystemValues, ObjectToWorld);
+  case RaySystemValue::WorldToObject:
+    return offsetof(FemeRaySystemValues, WorldToObject);
+  case RaySystemValue::TrianglePositions:
+    return offsetof(FemeRaySystemValues, TrianglePositions);
+  }
+  return UINT32_MAX;
+}
+
+/// The number of 32-bit elements in \p V (0 if \p V is not a field) and
+/// whether they are floats.
+constexpr uint32_t getRaySystemValueCount(RaySystemValue V) {
+  switch (V) {
+  case RaySystemValue::LaunchIndex:
+  case RaySystemValue::LaunchSize:
+  case RaySystemValue::WorldRayOrigin:
+  case RaySystemValue::WorldRayDirection:
+  case RaySystemValue::ObjectRayOrigin:
+  case RaySystemValue::ObjectRayDirection:
+    return 3;
+  case RaySystemValue::ObjectToWorld:
+  case RaySystemValue::WorldToObject:
+    return 12;
+  case RaySystemValue::TrianglePositions:
+    return 9;
+  case RaySystemValue::RayTMin:
+  case RaySystemValue::RayTCurrent:
+  case RaySystemValue::IncomingRayFlags:
+  case RaySystemValue::CullMask:
+  case RaySystemValue::InstanceIndex:
+  case RaySystemValue::InstanceId:
+  case RaySystemValue::GeometryIndex:
+  case RaySystemValue::PrimitiveIndex:
+  case RaySystemValue::HitKind:
+    return 1;
+  }
+  return 0;
+}
+
+constexpr bool isRaySystemValueFloat(RaySystemValue V) {
+  switch (V) {
+  case RaySystemValue::WorldRayOrigin:
+  case RaySystemValue::WorldRayDirection:
+  case RaySystemValue::RayTMin:
+  case RaySystemValue::RayTCurrent:
+  case RaySystemValue::ObjectRayOrigin:
+  case RaySystemValue::ObjectRayDirection:
+  case RaySystemValue::ObjectToWorld:
+  case RaySystemValue::WorldToObject:
+  case RaySystemValue::TrianglePositions:
+    return true;
+  default:
+    return false;
+  }
+}
+
+struct FemeRayContext;
+
+/// The single argument a compiled ray-tracing stage entry point
+/// (ray generation, miss, closest-hit, any-hit, intersection, callable)
+/// takes:
+///
+/// \code
+///   void feme_cpu_entry_<name>(FemeRayStageArgs *Args);
+/// \endcode
+///
+/// Ray stages run one invocation per call (wave size 1). The executor owns
+/// this block; a nested `TraceRay`/`CallShader` passes it back as `Caller`
+/// so the host can find the invocation's frame.
+struct FemeRayStageArgs {
+  /// Must equal `RayAbiVersion`.
+  uint32_t AbiVersion;
+  /// Written by any-hit (`RayHitStatus`) when the stage ends through
+  /// `IgnoreHit`/`AcceptHitAndEndSearch`; preset to `Accept`.
+  uint32_t Status;
+  /// Identical in meaning to `FemeDispatchArgs::Resources`.
+  FemeShaderResources Resources;
+  /// The host's ray-tracing callbacks, used by inline ray queries and by
+  /// `TraceRay`/`ReportHit`/`CallShader`.
+  const FemeRayContext *RayContext;
+  /// Opaque executor state for this invocation (recursion depth, the
+  /// active traversal, ...).
+  void *HostFrame;
+  /// `RayIncoming::Payload`: the incoming payload or callable data.
+  void *Payload;
+  /// `RayIncoming::Attributes`: the committed (closest-hit) or candidate
+  /// (any-hit) hit attributes.
+  const void *Attributes;
+  /// `RayIncoming::ShaderRecord`: this shader record's local data.
+  const void *ShaderRecord;
+  FemeRaySystemValues SystemValues;
+  /// ABI headroom.
+  void *Reserved[4];
+};
+
+/// The host side of ray tracing: inline-query operations on opaque
+/// per-lane state, and the pipeline operations a ray stage performs.
+/// Compiled code calls these through the table rather than through linked
+/// symbols, so one compiled stage works with any executor.
+///
+/// Every `Query*` function takes `Active`; when it is zero the call must
+/// not touch `State` and returns zero (SIMD code calls once per lane).
+/// `AS` is an opaque 64-bit acceleration-structure address the host
+/// resolves (a D3D GPU virtual address or a Vulkan device address).
+struct FemeRayContext {
+  /// Must equal `RayAbiVersion`.
+  uint32_t AbiVersion;
+  /// `sizeof(FemeRayContext)`.
+  uint32_t Size;
+  /// Opaque executor data.
+  void *Host;
+  void (*QueryInitialize)(const FemeRayContext *Ctx, void *State,
+                          uint32_t Active, uint64_t AS, uint32_t RayFlags,
+                          uint32_t CullMask, float OriginX, float OriginY,
+                          float OriginZ, float TMin, float DirectionX,
+                          float DirectionY, float DirectionZ, float TMax);
+  uint32_t (*QueryProceed)(const FemeRayContext *Ctx, void *State,
+                           uint32_t Active);
+  void (*QueryAbort)(const FemeRayContext *Ctx, void *State, uint32_t Active);
+  void (*QueryCommitTriangle)(const FemeRayContext *Ctx, void *State,
+                              uint32_t Active);
+  void (*QueryCommitProcedural)(const FemeRayContext *Ctx, void *State,
+                                uint32_t Active, float T);
+  uint32_t (*QueryGetU32)(const FemeRayContext *Ctx, void *State,
+                          uint32_t Active, uint32_t Field, uint32_t Index);
+  float (*QueryGetF32)(const FemeRayContext *Ctx, void *State, uint32_t Active,
+                       uint32_t Field, uint32_t Index);
+  /// `TraceRay`/`traceRayEXT`: \p Payload is read and written in place.
+  void (*TraceRay)(const FemeRayContext *Ctx, FemeRayStageArgs *Caller,
+                   uint64_t AS, uint32_t RayFlags, uint32_t CullMask,
+                   uint32_t SbtOffset, uint32_t SbtStride, uint32_t MissIndex,
+                   float OriginX, float OriginY, float OriginZ, float TMin,
+                   float DirectionX, float DirectionY, float DirectionZ,
+                   float TMax, void *Payload, uint32_t PayloadSize);
+  /// `ReportHit`/`reportIntersectionEXT` from an intersection stage;
+  /// returns `FemeRayReportHitBits`.
+  uint32_t (*ReportHit)(const FemeRayContext *Ctx, FemeRayStageArgs *Caller,
+                        float T, uint32_t HitKind, const void *Attributes,
+                        uint32_t AttributeSize);
+  /// `CallShader`/`executeCallableEXT`: \p Data is read and written in
+  /// place.
+  void (*CallShader)(const FemeRayContext *Ctx, FemeRayStageArgs *Caller,
+                     uint32_t Index, void *Data, uint32_t DataSize);
+  void *Reserved[4];
+};
+
+/// Byte offset of each `FemeRayContext` function pointer; compiled code
+/// loads the callee from `Ctx + offset`.
+enum class RayContextFn : uint32_t {
+  QueryInitialize = offsetof(FemeRayContext, QueryInitialize),
+  QueryProceed = offsetof(FemeRayContext, QueryProceed),
+  QueryAbort = offsetof(FemeRayContext, QueryAbort),
+  QueryCommitTriangle = offsetof(FemeRayContext, QueryCommitTriangle),
+  QueryCommitProcedural = offsetof(FemeRayContext, QueryCommitProcedural),
+  QueryGetU32 = offsetof(FemeRayContext, QueryGetU32),
+  QueryGetF32 = offsetof(FemeRayContext, QueryGetF32),
+  TraceRay = offsetof(FemeRayContext, TraceRay),
+  ReportHit = offsetof(FemeRayContext, ReportHit),
+  CallShader = offsetof(FemeRayContext, CallShader),
+};
+
 /// The single argument every compiled compute entry point takes:
 ///
 /// \code
@@ -1917,9 +2245,10 @@ struct FemeDispatchArgs {
   /// These fields consume two reserved slots without changing the byte size.
   const FemeBoundResourceRange *BoundRanges;
   uint32_t BoundRangeCount;
-  /// ABI headroom for fields a future revision may add without breaking
-  /// binary compatibility with already-compiled shaders.
-  void *Reserved[1];
+  /// The ray-tracing context inline ray queries use (see FemeRayContext),
+  /// or null if the dispatch provides none. Consumes the last reserved
+  /// pointer slot without changing the argument size.
+  const FemeRayContext *RayContext;
 };
 
 /// The single argument a compiled mesh entry point takes:

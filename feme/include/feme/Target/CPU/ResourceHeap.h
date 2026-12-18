@@ -116,6 +116,9 @@ struct DispatchResources {
   /// Borrowed through invocation; only opt-in compute stages consume this.
   /// RecordFailure must persist the first failure for subsequent polls.
   const FemeExecutionGuard *ExecutionGuard = nullptr;
+  /// Borrowed through invocation; the context inline ray queries call into
+  /// (see FemeDispatchArgs::RayContext).
+  const FemeRayContext *RayContext = nullptr;
 };
 
 /// Caller-owned physical heaps and optional runtime range table. Storage must
@@ -162,6 +165,7 @@ public:
   FemeDispatchArgs argsFor(std::array<uint32_t, 3> GroupID,
                            llvm::MutableArrayRef<uint8_t> GroupShared) const;
   const FemeExecutionGuard *getExecutionGuard() const { return ExecutionGuard; }
+  const FemeRayContext *getRayContext() const { return RayContext; }
   /// Empty for finite-only dispatches; otherwise includes every reflected
   /// range.
   llvm::ArrayRef<PreparedBoundResourceRange> getBoundResourceRanges() const {
@@ -192,6 +196,7 @@ private:
   llvm::ArrayRef<uint8_t> RootConstants;
   std::array<uint32_t, 3> GroupCount;
   const FemeExecutionGuard *ExecutionGuard;
+  const FemeRayContext *RayContext = nullptr;
 };
 
 void invokeGroup(EntryPointFn EntryFn, const PreparedDispatch &Prepared,

@@ -20,6 +20,8 @@ add_feme_library(FeMeTransformsCPU
   MeshOutputWrapper.cpp
   PatchConstantWrapper.cpp
   Prepare.cpp
+  RayCalls.cpp
+  RayLowering.cpp
   StageMaskCalls.cpp
   ReferenceEntryWrapper.cpp
   ReferenceLowering.cpp
