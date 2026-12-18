@@ -45,6 +45,80 @@ namespace rt = feme::raytracing;
 
 namespace {
 
+/// glslangValidator -V --target-env vulkan1.2 (then spirv-opt --strip-debug)
+/// of: local_size_x = 4; invocation I traces a +Z ray from
+/// (0.25 + I, 0.25, 0) through the TLAS at set 0 binding 0 and stores
+/// vec4(committed t, custom index, primitive index, 1) to R[I] of the
+/// storage buffer at binding 1 on a committed triangle hit, else vec4(-1).
+const uint32_t RayQueryComputeSpirv[] = {
+    0x07230203, 0x00010500, 0x0008000b, 0x00000048, 0x00000000, 0x00020011,
+    0x00000001, 0x00020011, 0x00001178, 0x0006000a, 0x5f565053, 0x5f52484b,
+    0x5f796172, 0x72657571, 0x00000079, 0x0006000b, 0x00000001, 0x4c534c47,
+    0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
+    0x0009000f, 0x00000005, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000b,
+    0x00000012, 0x00000015, 0x00000036, 0x00060010, 0x00000004, 0x00000011,
+    0x00000004, 0x00000001, 0x00000001, 0x00040047, 0x0000000b, 0x0000000b,
+    0x0000001b, 0x00040047, 0x00000015, 0x00000021, 0x00000000, 0x00040047,
+    0x00000015, 0x00000022, 0x00000000, 0x00040047, 0x00000033, 0x00000006,
+    0x00000010, 0x00030047, 0x00000034, 0x00000002, 0x00050048, 0x00000034,
+    0x00000000, 0x00000023, 0x00000000, 0x00040047, 0x00000036, 0x00000021,
+    0x00000001, 0x00040047, 0x00000036, 0x00000022, 0x00000000, 0x00040047,
+    0x00000047, 0x0000000b, 0x00000019, 0x00020013, 0x00000002, 0x00030021,
+    0x00000003, 0x00000002, 0x00040015, 0x00000006, 0x00000020, 0x00000000,
+    0x00040020, 0x00000007, 0x00000007, 0x00000006, 0x00040017, 0x00000009,
+    0x00000006, 0x00000003, 0x00040020, 0x0000000a, 0x00000001, 0x00000009,
+    0x0004003b, 0x0000000a, 0x0000000b, 0x00000001, 0x0004002b, 0x00000006,
+    0x0000000c, 0x00000000, 0x00040020, 0x0000000d, 0x00000001, 0x00000006,
+    0x00021178, 0x00000010, 0x00040020, 0x00000011, 0x00000006, 0x00000010,
+    0x0004003b, 0x00000011, 0x00000012, 0x00000006, 0x000214dd, 0x00000013,
+    0x00040020, 0x00000014, 0x00000000, 0x00000013, 0x0004003b, 0x00000014,
+    0x00000015, 0x00000000, 0x0004002b, 0x00000006, 0x00000017, 0x000000ff,
+    0x00030016, 0x00000018, 0x00000020, 0x0004002b, 0x00000018, 0x00000019,
+    0x3e800000, 0x0004002b, 0x00000018, 0x0000001d, 0x00000000, 0x00040017,
+    0x0000001e, 0x00000018, 0x00000003, 0x0004002b, 0x00000018, 0x00000020,
+    0x3f800000, 0x0006002c, 0x0000001e, 0x00000021, 0x0000001d, 0x0000001d,
+    0x00000020, 0x0004002b, 0x00000018, 0x00000022, 0x42c80000, 0x00020014,
+    0x00000028, 0x00030029, 0x00000028, 0x0000002a, 0x00040015, 0x0000002b,
+    0x00000020, 0x00000001, 0x0004002b, 0x0000002b, 0x0000002c, 0x00000001,
+    0x0004002b, 0x00000006, 0x0000002e, 0x00000001, 0x00040017, 0x00000032,
+    0x00000018, 0x00000004, 0x0003001d, 0x00000033, 0x00000032, 0x0003001e,
+    0x00000034, 0x00000033, 0x00040020, 0x00000035, 0x0000000c, 0x00000034,
+    0x0004003b, 0x00000035, 0x00000036, 0x0000000c, 0x0004002b, 0x0000002b,
+    0x00000037, 0x00000000, 0x00040020, 0x0000003f, 0x0000000c, 0x00000032,
+    0x0004002b, 0x00000018, 0x00000043, 0xbf800000, 0x0007002c, 0x00000032,
+    0x00000044, 0x00000043, 0x00000043, 0x00000043, 0x00000043, 0x0004002b,
+    0x00000006, 0x00000046, 0x00000004, 0x0006002c, 0x00000009, 0x00000047,
+    0x00000046, 0x0000002e, 0x0000002e, 0x00050036, 0x00000002, 0x00000004,
+    0x00000000, 0x00000003, 0x000200f8, 0x00000005, 0x0004003b, 0x00000007,
+    0x00000008, 0x00000007, 0x00050041, 0x0000000d, 0x0000000e, 0x0000000b,
+    0x0000000c, 0x0004003d, 0x00000006, 0x0000000f, 0x0000000e, 0x0003003e,
+    0x00000008, 0x0000000f, 0x0004003d, 0x00000013, 0x00000016, 0x00000015,
+    0x0004003d, 0x00000006, 0x0000001a, 0x00000008, 0x00040070, 0x00000018,
+    0x0000001b, 0x0000001a, 0x00050081, 0x00000018, 0x0000001c, 0x00000019,
+    0x0000001b, 0x00060050, 0x0000001e, 0x0000001f, 0x0000001c, 0x00000019,
+    0x0000001d, 0x00091179, 0x00000012, 0x00000016, 0x0000000c, 0x00000017,
+    0x0000001f, 0x0000001d, 0x00000021, 0x00000022, 0x000200f9, 0x00000023,
+    0x000200f8, 0x00000023, 0x000400f6, 0x00000025, 0x00000026, 0x00000000,
+    0x000200f9, 0x00000027, 0x000200f8, 0x00000027, 0x0004117d, 0x00000028,
+    0x00000029, 0x00000012, 0x000400fa, 0x00000029, 0x00000024, 0x00000025,
+    0x000200f8, 0x00000024, 0x000200f9, 0x00000026, 0x000200f8, 0x00000026,
+    0x000200f9, 0x00000023, 0x000200f8, 0x00000025, 0x0005117f, 0x00000006,
+    0x0000002d, 0x00000012, 0x0000002c, 0x000500aa, 0x00000028, 0x0000002f,
+    0x0000002d, 0x0000002e, 0x000300f7, 0x00000031, 0x00000000, 0x000400fa,
+    0x0000002f, 0x00000030, 0x00000041, 0x000200f8, 0x00000030, 0x0004003d,
+    0x00000006, 0x00000038, 0x00000008, 0x00051782, 0x00000018, 0x00000039,
+    0x00000012, 0x0000002c, 0x00051783, 0x0000002b, 0x0000003a, 0x00000012,
+    0x0000002c, 0x0004006f, 0x00000018, 0x0000003b, 0x0000003a, 0x00051787,
+    0x0000002b, 0x0000003c, 0x00000012, 0x0000002c, 0x0004006f, 0x00000018,
+    0x0000003d, 0x0000003c, 0x00070050, 0x00000032, 0x0000003e, 0x00000039,
+    0x0000003b, 0x0000003d, 0x00000020, 0x00060041, 0x0000003f, 0x00000040,
+    0x00000036, 0x00000037, 0x00000038, 0x0003003e, 0x00000040, 0x0000003e,
+    0x000200f9, 0x00000031, 0x000200f8, 0x00000041, 0x0004003d, 0x00000006,
+    0x00000042, 0x00000008, 0x00060041, 0x0000003f, 0x00000045, 0x00000036,
+    0x00000037, 0x00000042, 0x0003003e, 0x00000045, 0x00000044, 0x000200f9,
+    0x00000031, 0x000200f8, 0x00000031, 0x000100fd, 0x00010038,
+};
+
 constexpr const char *GateVariable = "FEME_VULKAN_EXPERIMENTAL_RAY_TRACING";
 
 void setGate(bool Enabled) {
@@ -146,10 +220,16 @@ protected:
     QueueInfo.queueCount = 1;
     QueueInfo.pQueuePriorities = &Priority;
     const char *Extensions[] = {VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
-                                VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME};
+                                VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+                                VK_KHR_RAY_QUERY_EXTENSION_NAME};
+    VkPhysicalDeviceRayQueryFeaturesKHR RayQueryFeatures{};
+    RayQueryFeatures.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    RayQueryFeatures.rayQuery = VK_TRUE;
     VkPhysicalDeviceAccelerationStructureFeaturesKHR ASFeatures{};
     ASFeatures.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    ASFeatures.pNext = &RayQueryFeatures;
     ASFeatures.accelerationStructure = VK_TRUE;
     ASFeatures.accelerationStructureHostCommands = VK_TRUE;
     ASFeatures.accelerationStructureIndirectBuild = VK_TRUE;
@@ -158,7 +238,7 @@ protected:
     DevInfo.pNext = &ASFeatures;
     DevInfo.queueCreateInfoCount = 1;
     DevInfo.pQueueCreateInfos = &QueueInfo;
-    DevInfo.enabledExtensionCount = 2;
+    DevInfo.enabledExtensionCount = 3;
     DevInfo.ppEnabledExtensionNames = Extensions;
     ASSERT_EQ(vkCreateDevice(Physical, &DevInfo, nullptr, &Device), VK_SUCCESS);
     vkGetDeviceQueue(Device, 0, 0, &Queue);
@@ -443,6 +523,8 @@ TEST(AccelerationStructureGateTest, GateOffExposesNothing) {
 
   EXPECT_FALSE(hasExtension(Physical, "VK_KHR_acceleration_structure"));
   EXPECT_FALSE(hasExtension(Physical, "VK_KHR_deferred_host_operations"));
+  EXPECT_FALSE(hasExtension(Physical, "VK_KHR_ray_query"));
+  EXPECT_FALSE(hasExtension(Physical, "VK_KHR_ray_tracing_position_fetch"));
   EXPECT_EQ(getInstanceProcAddr(Instance, "vkCreateAccelerationStructureKHR"),
             nullptr);
   EXPECT_EQ(getInstanceProcAddr(Instance, "vkDeferredOperationJoinKHR"),
@@ -496,17 +578,28 @@ TEST(AccelerationStructureGateTest, GateOffExposesNothing) {
 TEST_F(AccelerationStructureTest, GateOnAdvertisesExtensionsAndFeatures) {
   EXPECT_TRUE(hasExtension(Physical, "VK_KHR_acceleration_structure"));
   EXPECT_TRUE(hasExtension(Physical, "VK_KHR_deferred_host_operations"));
+  EXPECT_TRUE(hasExtension(Physical, "VK_KHR_ray_query"));
+  EXPECT_TRUE(hasExtension(Physical, "VK_KHR_ray_tracing_position_fetch"));
   EXPECT_NE(vkGetDeviceProcAddr(Device, "vkCreateAccelerationStructureKHR"),
             nullptr);
   EXPECT_NE(vkGetDeviceProcAddr(Device, "vkDeferredOperationJoinKHR"), nullptr);
 
+  VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR PositionFetch{};
+  PositionFetch.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR;
+  VkPhysicalDeviceRayQueryFeaturesKHR RayQuery{};
+  RayQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+  RayQuery.pNext = &PositionFetch;
   VkPhysicalDeviceAccelerationStructureFeaturesKHR Features{};
   Features.sType =
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+  Features.pNext = &RayQuery;
   VkPhysicalDeviceFeatures2 Features2{};
   Features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
   Features2.pNext = &Features;
   vkGetPhysicalDeviceFeatures2(Physical, &Features2);
+  EXPECT_TRUE(RayQuery.rayQuery);
+  EXPECT_TRUE(PositionFetch.rayTracingPositionFetch);
   EXPECT_TRUE(Features.accelerationStructure);
   EXPECT_TRUE(Features.accelerationStructureHostCommands);
   EXPECT_TRUE(Features.accelerationStructureIndirectBuild);
@@ -1043,6 +1136,56 @@ TEST_F(AccelerationStructureTest, CreateValidatesBufferRange) {
   EXPECT_TRUE(Rejects(Bad));
 }
 
+TEST_F(AccelerationStructureTest, CreateOnUnboundBufferResolvesAfterBind) {
+  // Applications may create the structure before binding its buffer; the
+  // registry must key it once the memory arrives.
+  VkBufferCreateInfo BufInfo{};
+  BufInfo.size = 4096;
+  BufInfo.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
+                  VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+  BufferAlloc B;
+  ASSERT_EQ(vkCreateBuffer(Device, &BufInfo, nullptr, &B.Buf), VK_SUCCESS);
+  VkAccelerationStructureCreateInfoKHR Info{};
+  Info.buffer = B.Buf;
+  Info.size = BufInfo.size;
+  Info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+  VkAccelerationStructureKHR AS = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateAccelerationStructureKHR(Device, &Info, nullptr, &AS),
+            VK_SUCCESS);
+  Structures.push_back(AS);
+  VkMemoryRequirements Reqs{};
+  vkGetBufferMemoryRequirements(Device, B.Buf, &Reqs);
+  VkMemoryAllocateInfo Alloc{};
+  Alloc.allocationSize = Reqs.size;
+  ASSERT_EQ(vkAllocateMemory(Device, &Alloc, nullptr, &B.Memory), VK_SUCCESS);
+  Buffers.push_back(B);
+  ASSERT_EQ(vkBindBufferMemory(Device, B.Buf, B.Memory, 0), VK_SUCCESS);
+  VkBufferDeviceAddressInfo AddrInfo{};
+  AddrInfo.buffer = B.Buf;
+  EXPECT_EQ(addressOf(AS), vkGetBufferDeviceAddress(Device, &AddrInfo));
+
+  // A zero-primitive host build reads no geometry memory, so placeholder
+  // addresses and an unbounded maxVertex must not reject it.
+  VkAccelerationStructureGeometryKHR G{};
+  G.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+  G.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+  G.geometry.triangles.sType =
+      VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+  G.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+  G.geometry.triangles.vertexStride = 12;
+  G.geometry.triangles.maxVertex = UINT32_MAX;
+  G.geometry.triangles.indexType = VK_INDEX_TYPE_UINT16;
+  VkAccelerationStructureBuildGeometryInfoKHR Build =
+      buildInfo(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, &G, 1, AS);
+  VkAccelerationStructureBuildRangeInfoKHR Range{};
+  const VkAccelerationStructureBuildRangeInfoKHR *Ranges = &Range;
+  ASSERT_EQ(vkBuildAccelerationStructuresKHR(Device, VK_NULL_HANDLE, 1, &Build,
+                                             &Ranges),
+            VK_SUCCESS);
+  EXPECT_TRUE(isValidBlob(AS));
+  EXPECT_FALSE(trace(AS, 0.25f, 0.25f).Found);
+}
+
 TEST_F(AccelerationStructureTest, ForgedAndStaleAddressesNeverResolve) {
   VkAccelerationStructureKHR Blas = buildTriangleBlas();
   // A TLAS instance referencing an address that is not a live structure
@@ -1193,6 +1336,119 @@ TEST_F(AccelerationStructureTest, DescriptorWriteCopyAndTemplate) {
   vkDestroyDescriptorUpdateTemplate(Device, Template, nullptr);
   vkDestroyDescriptorPool(Device, DescPool, nullptr);
   vkDestroyDescriptorSetLayout(Device, Layout, nullptr);
+}
+
+//===----------------------------------------------------------------------===//
+// Inline ray queries (VK_KHR_ray_query)
+//===----------------------------------------------------------------------===//
+
+TEST_F(AccelerationStructureTest, ComputeRayQueryReadsDescriptorAddress) {
+  VkAccelerationStructureKHR Blas = buildTriangleBlas();
+  VkAccelerationStructureKHR Tlas = buildTlas(
+      {instance(addressOf(Blas), 0, 7), instance(addressOf(Blas), 2, 9)});
+  BufferAlloc &Out =
+      createBuffer(4 * 4 * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+
+  VkDescriptorSetLayoutBinding Bindings[2] = {};
+  Bindings[0].binding = 0;
+  Bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+  Bindings[0].descriptorCount = 1;
+  Bindings[0].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+  Bindings[1].binding = 1;
+  Bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  Bindings[1].descriptorCount = 1;
+  Bindings[1].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+  VkDescriptorSetLayoutCreateInfo SetLayoutInfo{};
+  SetLayoutInfo.bindingCount = 2;
+  SetLayoutInfo.pBindings = Bindings;
+  VkDescriptorSetLayout SetLayout = VK_NULL_HANDLE;
+  ASSERT_EQ(
+      vkCreateDescriptorSetLayout(Device, &SetLayoutInfo, nullptr, &SetLayout),
+      VK_SUCCESS);
+  VkDescriptorPoolSize PoolSizes[2] = {
+      {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1},
+      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}};
+  VkDescriptorPoolCreateInfo PoolInfo{};
+  PoolInfo.maxSets = 1;
+  PoolInfo.poolSizeCount = 2;
+  PoolInfo.pPoolSizes = PoolSizes;
+  VkDescriptorPool DescPool = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateDescriptorPool(Device, &PoolInfo, nullptr, &DescPool),
+            VK_SUCCESS);
+  VkDescriptorSetAllocateInfo AllocInfo{};
+  AllocInfo.descriptorPool = DescPool;
+  AllocInfo.descriptorSetCount = 1;
+  AllocInfo.pSetLayouts = &SetLayout;
+  VkDescriptorSet Set = VK_NULL_HANDLE;
+  ASSERT_EQ(vkAllocateDescriptorSets(Device, &AllocInfo, &Set), VK_SUCCESS);
+
+  VkWriteDescriptorSetAccelerationStructureKHR ASWrite{};
+  ASWrite.sType =
+      VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
+  ASWrite.accelerationStructureCount = 1;
+  ASWrite.pAccelerationStructures = &Tlas;
+  VkDescriptorBufferInfo OutInfo{Out.Buf, 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet Writes[2] = {};
+  Writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  Writes[0].pNext = &ASWrite;
+  Writes[0].dstSet = Set;
+  Writes[0].dstBinding = 0;
+  Writes[0].descriptorCount = 1;
+  Writes[0].descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+  Writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  Writes[1].dstSet = Set;
+  Writes[1].dstBinding = 1;
+  Writes[1].descriptorCount = 1;
+  Writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  Writes[1].pBufferInfo = &OutInfo;
+  vkUpdateDescriptorSets(Device, 2, Writes, 0, nullptr);
+
+  VkPipelineLayoutCreateInfo LayoutInfo{};
+  LayoutInfo.setLayoutCount = 1;
+  LayoutInfo.pSetLayouts = &SetLayout;
+  VkPipelineLayout Layout = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreatePipelineLayout(Device, &LayoutInfo, nullptr, &Layout),
+            VK_SUCCESS);
+  VkShaderModuleCreateInfo ShaderInfo{};
+  ShaderInfo.codeSize = sizeof(RayQueryComputeSpirv);
+  ShaderInfo.pCode = RayQueryComputeSpirv;
+  VkShaderModule Module = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateShaderModule(Device, &ShaderInfo, nullptr, &Module),
+            VK_SUCCESS);
+  VkComputePipelineCreateInfo PipelineInfo{};
+  PipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+  PipelineInfo.stage.module = Module;
+  PipelineInfo.stage.pName = "main";
+  PipelineInfo.layout = Layout;
+  VkPipeline Pipeline = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateComputePipelines(Device, VK_NULL_HANDLE, 1, &PipelineInfo,
+                                     nullptr, &Pipeline),
+            VK_SUCCESS);
+
+  submit([&](VkCommandBuffer Cmd) {
+    vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, Pipeline);
+    vkCmdBindDescriptorSets(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, Layout, 0, 1,
+                            &Set, 0, nullptr);
+    vkCmdDispatch(Cmd, 1, 1, 1);
+  });
+
+  // Lanes 0 and 2 land in the instances at x = 0 and x = 2; the geometry
+  // transform puts the triangle at z = 3. Lanes 1 and 3 pass between them.
+  const auto *R = reinterpret_cast<const float *>(Out.Data);
+  const float Expected[4][4] = {{3.0f, 7.0f, 0.0f, 1.0f},
+                                {-1.0f, -1.0f, -1.0f, -1.0f},
+                                {3.0f, 9.0f, 0.0f, 1.0f},
+                                {-1.0f, -1.0f, -1.0f, -1.0f}};
+  for (int Lane = 0; Lane != 4; ++Lane)
+    for (int C = 0; C != 4; ++C)
+      EXPECT_FLOAT_EQ(R[Lane * 4 + C], Expected[Lane][C])
+          << "lane " << Lane << " component " << C;
+
+  vkDestroyPipeline(Device, Pipeline, nullptr);
+  vkDestroyShaderModule(Device, Module, nullptr);
+  vkDestroyPipelineLayout(Device, Layout, nullptr);
+  vkDestroyDescriptorPool(Device, DescPool, nullptr);
+  vkDestroyDescriptorSetLayout(Device, SetLayout, nullptr);
 }
 
 } // namespace

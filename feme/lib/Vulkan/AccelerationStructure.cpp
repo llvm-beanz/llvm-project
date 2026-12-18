@@ -373,6 +373,13 @@ Error translateTriangles(const GeometrySnapshot &G,
   T.Format = *Format;
   T.VertexStride = G.VertexStride;
   T.TriangleCount = R.primitiveCount;
+  T.Indices = G.IndexType == VK_INDEX_TYPE_UINT16   ? rt::IndexFormat::UInt16
+              : G.IndexType == VK_INDEX_TYPE_UINT32 ? rt::IndexFormat::UInt32
+                                                    : rt::IndexFormat::None;
+  // An empty geometry reads no memory, so its addresses and ranges (which
+  // applications commonly leave as placeholders) are not validated.
+  if (R.primitiveCount == 0)
+    return Error::success();
 
   bool Overflow = false;
   uint64_t TriangleVertices = mulOr(R.primitiveCount, 3, Overflow);
@@ -871,6 +878,11 @@ VkResult toResult(Error E) {
 
 } // namespace
 
+uint64_t AccelerationStructure::address() const {
+  void *Data = Buf->data();
+  return Data ? reinterpret_cast<uintptr_t>(Data) + Offset : 0;
+}
+
 bool feme::vulkan::isAccelerationStructureVertexFormat(VkFormat Format) {
   return mapVertexFormat(Format).has_value();
 }
@@ -894,7 +906,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateAccelerationStructureKHR(
     return VK_ERROR_INITIALIZATION_FAILED;
   }
   Buffer *Buf = fromHandle<Buffer>(pCreateInfo->buffer);
-  if (!Buf || !Buf->isBound() || !Buf->data() ||
+  if (!Buf ||
       !(Buf->usage() &
         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR) ||
       pCreateInfo->offset % AccelerationStructureOffsetAlignment != 0)
@@ -904,12 +916,10 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateAccelerationStructureKHR(
   if (!End || *End > Buf->size())
     return VK_ERROR_INITIALIZATION_FAILED;
 
-  uint64_t Address =
-      reinterpret_cast<uintptr_t>(Buf->data()) + pCreateInfo->offset;
   Allocator Alloc(pAllocator);
   auto *AS = Alloc.create<AccelerationStructure>(
       VK_SYSTEM_ALLOCATION_SCOPE_OBJECT, Buf, pCreateInfo->offset,
-      pCreateInfo->size, pCreateInfo->type, Address);
+      pCreateInfo->size, pCreateInfo->type);
   if (!AS)
     return VK_ERROR_OUT_OF_HOST_MEMORY;
   fromHandle<Device>(device)

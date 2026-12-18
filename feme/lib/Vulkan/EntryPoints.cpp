@@ -2550,6 +2550,21 @@ void fillFeatures2Chain(void *pNext) {
       Features->descriptorBindingAccelerationStructureUpdateAfterBind = Enabled;
       break;
     }
+    // (roadmap J5) Inline ray queries, under the same gate.
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR: {
+      auto *Features =
+          reinterpret_cast<VkPhysicalDeviceRayQueryFeaturesKHR *>(Base);
+      Features->rayQuery =
+          isExperimentalRayTracingEnabled() ? VK_TRUE : VK_FALSE;
+      break;
+    }
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR: {
+      auto *Features = reinterpret_cast<
+          VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR *>(Base);
+      Features->rayTracingPositionFetch =
+          isExperimentalRayTracingEnabled() ? VK_TRUE : VK_FALSE;
+      break;
+    }
     default:
       break;
     }
@@ -2651,6 +2666,12 @@ bool hasUnsupportedEnabledFeature(const PhysicalDeviceInfo &Info,
       FEME_VALIDATE_FEATURE_STRUCT(
           VkPhysicalDeviceAccelerationStructureFeaturesKHR,
           VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR)
+      FEME_VALIDATE_FEATURE_STRUCT(
+          VkPhysicalDeviceRayQueryFeaturesKHR,
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR)
+      FEME_VALIDATE_FEATURE_STRUCT(
+          VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR,
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR)
 #undef FEME_VALIDATE_FEATURE_STRUCT
           default : break;
     }

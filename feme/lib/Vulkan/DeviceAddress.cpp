@@ -23,7 +23,17 @@ bool feme::vulkan::isExperimentalRayTracingEnabled() {
 }
 
 void DeviceAddressRegistry::registerBuffer(Buffer *Buf) {
-  if (!Buf || !(Buf->usage() & AddressableBufferUsage) || !Buf->isBound())
+  if (!Buf || !Buf->isBound() || !Buf->data())
+    return;
+  {
+    std::unique_lock<std::shared_mutex> Lock(Mutex);
+    for (auto &[AS, Key] : LiveStructures)
+      if (!Key && AS->buffer() == Buf) {
+        Key = AS->address();
+        StructuresByAddress.emplace(Key, AS);
+      }
+  }
+  if (!(Buf->usage() & AddressableBufferUsage))
     return;
   ArrayRef<MemoryRangeBinding> Bound = Buf->ranges();
   if (Bound.size() != 1 || !Buf->data())
@@ -52,20 +62,25 @@ void DeviceAddressRegistry::unregisterMemory(const DeviceMemory *Memory) {
 void DeviceAddressRegistry::registerAccelerationStructure(
     const AccelerationStructure *AS) {
   std::unique_lock<std::shared_mutex> Lock(Mutex);
-  StructuresByAddress.emplace(AS->address(), AS);
-  LiveStructures.insert(AS);
+  uint64_t Key = AS->address();
+  LiveStructures[AS] = Key;
+  if (Key)
+    StructuresByAddress.emplace(Key, AS);
 }
 
 void DeviceAddressRegistry::unregisterAccelerationStructure(
     const AccelerationStructure *AS) {
   std::unique_lock<std::shared_mutex> Lock(Mutex);
-  auto [Begin, End] = StructuresByAddress.equal_range(AS->address());
+  auto Live = LiveStructures.find(AS);
+  if (Live == LiveStructures.end())
+    return;
+  auto [Begin, End] = StructuresByAddress.equal_range(Live->second);
   for (auto It = Begin; It != End; ++It)
     if (It->second == AS) {
       StructuresByAddress.erase(It);
       break;
     }
-  LiveStructures.erase(AS);
+  LiveStructures.erase(Live);
 }
 
 bool DeviceAddressRegistry::isLiveAccelerationStructureLocked(

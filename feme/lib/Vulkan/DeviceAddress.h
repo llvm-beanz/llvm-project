@@ -52,7 +52,7 @@
 #include <cstdint>
 #include <map>
 #include <shared_mutex>
-#include <unordered_set>
+#include <unordered_map>
 
 namespace feme::vulkan {
 
@@ -93,6 +93,9 @@ public:
   /// Drops every registered range backed by \p Memory.
   void unregisterMemory(const DeviceMemory *Memory);
 
+  /// Makes \p AS resolvable by its address. A structure created on a
+  /// buffer that is not bound yet (allowed by the spec) has no address until
+  /// `registerBuffer` sees that buffer bound.
   void registerAccelerationStructure(const AccelerationStructure *AS);
   void unregisterAccelerationStructure(const AccelerationStructure *AS);
   bool isLiveAccelerationStructureLocked(const ReadScope &,
@@ -130,7 +133,9 @@ private:
   std::multimap<uint64_t, const AccelerationStructure *> StructuresByAddress;
   /// Not a DenseSet: host commands look up application-supplied handle values,
   /// which may collide with DenseSet's reserved empty/tombstone keys.
-  std::unordered_set<const AccelerationStructure *> LiveStructures;
+  /// Each live structure's key in `StructuresByAddress`, or 0 while its
+  /// buffer is unbound.
+  std::unordered_map<const AccelerationStructure *, uint64_t> LiveStructures;
 };
 
 /// `feme::raytracing::AddressResolver` over a registry the caller holds a

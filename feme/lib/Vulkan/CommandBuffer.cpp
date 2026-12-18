@@ -12,6 +12,7 @@
 #include "BCSamplingBridge.h"
 #include "Buffer.h"
 #include "Descriptor.h"
+#include "DeviceAddress.h"
 #include "ETC2SamplingBridge.h"
 #include "Format.h"
 #include "GraphicsPipeline.h"
@@ -32,6 +33,7 @@
 #include "feme/Graphics/LayeredRendering.h"
 #include "feme/Graphics/Pipeline.h"
 #include "feme/Graphics/PreparedDraw.h"
+#include "feme/RayTracing/Executor.h"
 #include "feme/Target/CPU/CompiledStage.h"
 #include "feme/Target/CPU/JITEngine.h"
 #include "feme/Target/CPU/ResourceHeap.h"
@@ -320,6 +322,28 @@ struct MaterializedBoundResources {
   /// something that outlives `buildBoundResources` itself, so the copy is
   /// kept here rather than in that function's own local variable.
   std::vector<std::vector<uint8_t>> InlineUniformBlockStorage;
+
+  /// (roadmap J5) The 64-bit device address behind each
+  /// acceleration-structure descriptor: the SPIR-V importer reads such a
+  /// binding as a read-only buffer holding that address (see
+  /// SPIRVRayLowering.cpp), so its `Kind::Raw` descriptor points here.
+  std::vector<std::vector<uint64_t>> AccelerationStructureAddressStorage;
+};
+
+/// (roadmap J5) The inline-ray-query context one dispatch or draw passes as
+/// `RayContext`. Holds the device's address registry shared lock for its
+/// whole lifetime, so every structure a query resolves stays live while the
+/// work runs. Nothing the work does may take the registry lock again.
+class RayQueryBinding {
+public:
+  explicit RayQueryBinding(Device &Dev)
+      : Scope(Dev.getAddressRegistry()), Resolver(Scope), Context(&Resolver) {}
+  const feme::cpu::FemeRayContext *get() const { return Context.get(); }
+
+private:
+  DeviceAddressRegistry::ReadScope Scope;
+  RegistryAddressResolver Resolver;
+  feme::raytracing::RayQueryContext Context;
 };
 
 /// The per-texel RGBA8 image a `decodeASTCImageForSampling` call produces:
@@ -969,6 +993,32 @@ buildBoundResources(llvm::ArrayRef<BoundSetState> BoundSets) {
       if (Array.empty())
         continue;
 
+      // (roadmap J5) An acceleration structure is written as its backing
+      // buffer range (Descriptor.cpp); the shader reads its device address,
+      // which is that range's host address. A null or unbound structure
+      // reads as address 0, which no query resolves.
+      if (BindingDecl.Type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
+        std::vector<uint64_t> &Addresses =
+            Result.AccelerationStructureAddressStorage.emplace_back(
+                Array.size(), 0);
+        std::vector<feme::cpu::FemeDescriptor> Descriptors(Array.size());
+        for (size_t J = 0; J != Array.size(); ++J) {
+          const DescriptorBufferBinding &Src = Array[J];
+          if (Src.Buf && Src.Buf->isBound())
+            if (void *Data = Src.Buf->dataForRange(Src.Offset, Src.Range))
+              Addresses[J] = reinterpret_cast<uintptr_t>(Data);
+          feme::cpu::FemeDescriptor &Dst = Descriptors[J];
+          Dst.Data = &Addresses[J];
+          Dst.SizeInBytes = sizeof(uint64_t);
+          Dst.Kind = static_cast<uint32_t>(feme::cpu::ResourceKind::Raw);
+          Dst.Flags = 0;
+        }
+        Result.Storage.push_back(std::move(Descriptors));
+        Result.Bindings.push_back(feme::cpu::BoundResourceBinding{
+            SetIdx, BindingDecl.Binding, Result.Storage.back()});
+        continue;
+      }
+
       std::vector<feme::cpu::FemeDescriptor> Descriptors(Array.size());
       for (size_t J = 0; J != Array.size(); ++J) {
         const DescriptorBufferBinding &Src = Array[J];
@@ -1211,6 +1261,11 @@ Error runDispatch(
   // them as RootConstants"); a shader with no root-constant access simply
   // never reads through the pointer.
   Resources.RootConstants = PushConstants;
+  std::optional<RayQueryBinding> Rays;
+  if (ExecutionDevice && isExperimentalRayTracingEnabled()) {
+    Rays.emplace(*ExecutionDevice);
+    Resources.RayContext = Rays->get();
+  }
   feme::cpu::PreparedDispatch Prepared = feme::cpu::PreparedDispatch::create(
       Stage.getResourceInfo(), Resources, Count);
 
@@ -1381,6 +1436,9 @@ Error runCopyQueryPoolResults(QueryPool *Pool, uint32_t FirstQuery,
 /// what makes the prepared draw a snapshot rather than a pipeline pointer"
 /// in feme/docs/FeMeVulkanDesign.md).
 struct GraphicsState {
+  /// (roadmap J5) The device executing the commands, for the inline
+  /// ray-query context of each draw; null outside a queue submission.
+  Device *ExecutionDevice = nullptr;
   const RenderPass *Pass = nullptr;
   const Framebuffer *Fb = nullptr;
   /// The attachment views the current render-pass instance actually binds:
@@ -2409,6 +2467,11 @@ Error runPreparedDraw(const GraphicsPipeline &Pipeline,
   Resources.BoundImages = Materialized.ImageBindings;
   Resources.BoundSamplers = Materialized.SamplerBindings;
   Resources.RootConstants = PushConstants;
+  std::optional<RayQueryBinding> Rays;
+  if (Gfx.ExecutionDevice && isExperimentalRayTracingEnabled()) {
+    Rays.emplace(*Gfx.ExecutionDevice);
+    Resources.RayContext = Rays->get();
+  }
 
   // The scissor array a draw actually rasterizes against is the intersection
   // of the pipeline's (or `vkCmdSetScissor*`'s) rectangles and the render
@@ -3138,6 +3201,7 @@ Error executeCommandsInto(
   // disabled, matching `PhaseTiming.h`'s own opt-in pattern.
   static const bool DebugCmdTimingEnabled =
       ::getenv("FEME_VULKAN_DEBUG_CMD_TIMING") != nullptr;
+  Gfx.ExecutionDevice = ExecutionDevice;
   for (const RecordedCommand &Cmd : Commands) {
     auto DebugCmdStart = std::chrono::steady_clock::now();
     auto ReportDebugCmdTiming = llvm::scope_exit([&] {

@@ -1725,8 +1725,14 @@ feme::vulkan::getSupportedDeviceExtensions() {
        VK_KHR_DEFERRED_HOST_OPERATIONS_SPEC_VERSION},
       {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
        VK_KHR_ACCELERATION_STRUCTURE_SPEC_VERSION},
+      // (roadmap J5) Inline ray queries in compute and graphics stages, and the
+      // triangle-vertex fetch the shared builder keeps for structures built
+      // with ALLOW_DATA_ACCESS.
+      {VK_KHR_RAY_QUERY_EXTENSION_NAME, VK_KHR_RAY_QUERY_SPEC_VERSION},
+      {VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME,
+       VK_KHR_RAY_TRACING_POSITION_FETCH_SPEC_VERSION},
   };
-  constexpr size_t ExperimentalRayTracingExtensionCount = 2;
+  constexpr size_t ExperimentalRayTracingExtensionCount = 4;
   llvm::ArrayRef<VkExtensionProperties> All(Extensions);
   return isExperimentalRayTracingEnabled()
              ? All

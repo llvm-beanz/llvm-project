@@ -49,21 +49,22 @@ constexpr uint64_t SerializedHeaderSize = 2 * VK_UUID_SIZE + 3 * 8;
 class AccelerationStructure {
 public:
   AccelerationStructure(Buffer *Buf, VkDeviceSize Offset, VkDeviceSize Size,
-                        VkAccelerationStructureTypeKHR Type, uint64_t Address)
-      : Buf(Buf), Offset(Offset), Size(Size), Type(Type), Address(Address) {}
+                        VkAccelerationStructureTypeKHR Type)
+      : Buf(Buf), Offset(Offset), Size(Size), Type(Type) {}
 
   Buffer *buffer() const { return Buf; }
   VkDeviceSize offset() const { return Offset; }
   VkDeviceSize size() const { return Size; }
   VkAccelerationStructureTypeKHR type() const { return Type; }
-  uint64_t address() const { return Address; }
+  /// The device address: the host address of the backing range, or 0
+  /// while the buffer is not bound yet (a structure may be created first).
+  uint64_t address() const;
 
 private:
   Buffer *Buf;
   VkDeviceSize Offset;
   VkDeviceSize Size;
   VkAccelerationStructureTypeKHR Type;
-  uint64_t Address;
 };
 
 /// One recorded device-side acceleration-structure command (build, copy or
