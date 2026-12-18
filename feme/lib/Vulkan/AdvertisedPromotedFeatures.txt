@@ -159,13 +159,23 @@ samplerMirrorClampToEdge
 drawIndirectCount = roadmap K6h: indirect draw counts are read from the count buffer
 samplerFilterMinmax = roadmap K6g: sampler reduction modes use component-wise min/max
 scalarBlockLayout = roadmap K6i-K6m: declared scalar offsets and nested array/matrix strides are honored
-# Roadmap L12: dynamic texel-buffer indexing and the descriptor binding
-# behaviors below are implemented and reported consistently by both the
-# aggregate Vulkan 1.2 and dedicated descriptor-indexing feature structs.
+# Roadmap L12/J2/K5: full descriptor indexing, reported consistently by both
+# the aggregate Vulkan 1.2 and dedicated descriptor-indexing feature structs.
+# Non-uniform indices are lowered per lane by WaveUniformity/SIMDize.
+descriptorIndexing
+shaderInputAttachmentArrayDynamicIndexing
 shaderUniformTexelBufferArrayDynamicIndexing
 shaderStorageTexelBufferArrayDynamicIndexing
+shaderUniformBufferArrayNonUniformIndexing
+shaderSampledImageArrayNonUniformIndexing
+shaderStorageBufferArrayNonUniformIndexing
+shaderStorageImageArrayNonUniformIndexing
+shaderInputAttachmentArrayNonUniformIndexing
+shaderUniformTexelBufferArrayNonUniformIndexing
+shaderStorageTexelBufferArrayNonUniformIndexing
 descriptorBindingUniformBufferUpdateAfterBind
 descriptorBindingSampledImageUpdateAfterBind
+descriptorBindingStorageImageUpdateAfterBind
 descriptorBindingStorageBufferUpdateAfterBind
 descriptorBindingUniformTexelBufferUpdateAfterBind
 descriptorBindingStorageTexelBufferUpdateAfterBind
@@ -230,9 +240,11 @@ computeFullSubgroups
 shaderZeroInitializeWorkgroupMemory
 # inlineUniformBlock: roadmap E14 -- VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK
 # is materialized out of Descriptor.{h,cpp}'s per-binding storage.
-# descriptorBindingInlineUniformBlockUpdateAfterBind stays VK_FALSE: no
-# update-after-bind path exists at all.
+# descriptorBindingInlineUniformBlockUpdateAfterBind: inline block bytes are
+# snapshotted at execution like every other descriptor, and the bit is
+# mandatory once descriptorIndexing is supported.
 inlineUniformBlock
+descriptorBindingInlineUniformBlockUpdateAfterBind
 #
 # --- Core Vulkan 1.4 (VkPhysicalDeviceVulkan14Features).
 #

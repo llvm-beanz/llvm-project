@@ -1655,39 +1655,77 @@ TEST_F(DescriptorTest, VariableDescriptorCountOnNonLastBindingIsRejected) {
             VK_ERROR_INITIALIZATION_FAILED);
 }
 
-/// `vkGetDescriptorSetLayoutSupport`'s own chained
-/// `VkDescriptorSetVariableDescriptorCountLayoutSupport` reports the
-/// flagged binding's own declared `descriptorCount` as its maximum -- this
-/// ICD advertises no narrower per-binding limit (see that function's own
-/// file comment).
+/// `vkGetDescriptorSetLayoutSupport`'s chained
+/// `VkDescriptorSetVariableDescriptorCountLayoutSupport` reports the largest
+/// count the flagged binding could be allocated with: independent of its own
+/// declared `descriptorCount`, bounded by the per-set limit for its type less
+/// what other bindings already consume, raised to the update-after-bind limit
+/// for an update-after-bind layout, and a byte size bounded by
+/// `maxInlineUniformBlockSize` for an inline uniform block
+/// (`dEQP-VK.api.maintenance3_check.support_count_*`).
 TEST_F(DescriptorTest, GetLayoutSupportReportsMaxVariableDescriptorCount) {
-  VkDescriptorSetLayoutBinding Binding{};
-  Binding.binding = 0;
-  Binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-  Binding.descriptorCount = 7;
+  VkPhysicalDeviceInlineUniformBlockProperties InlineProps{};
+  InlineProps.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INLINE_UNIFORM_BLOCK_PROPERTIES;
+  VkPhysicalDeviceProperties2 Props2{};
+  Props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+  Props2.pNext = &InlineProps;
+  vkGetPhysicalDeviceProperties2(Physical, &Props2);
+  const VkPhysicalDeviceLimits &Limits = Props2.properties.limits;
 
-  VkDescriptorBindingFlags Flag =
-      VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT;
+  VkDescriptorSetLayoutBinding Bindings[2]{};
+  Bindings[0].binding = 0;
+  Bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  Bindings[0].descriptorCount = 3;
+  Bindings[0].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+  Bindings[1].binding = 1;
+  Bindings[1].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+
+  VkDescriptorBindingFlags Flags[2] = {
+      0, VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT};
   VkDescriptorSetLayoutBindingFlagsCreateInfo FlagsInfo{};
   FlagsInfo.sType =
       VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
-  FlagsInfo.bindingCount = 1;
-  FlagsInfo.pBindingFlags = &Flag;
+  FlagsInfo.bindingCount = 2;
+  FlagsInfo.pBindingFlags = Flags;
 
   VkDescriptorSetLayoutCreateInfo LayoutInfo{};
   LayoutInfo.pNext = &FlagsInfo;
-  LayoutInfo.bindingCount = 1;
-  LayoutInfo.pBindings = &Binding;
+  LayoutInfo.bindingCount = 2;
+  LayoutInfo.pBindings = Bindings;
 
-  VkDescriptorSetVariableDescriptorCountLayoutSupport CountSupport{};
-  CountSupport.sType =
-      VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_LAYOUT_SUPPORT;
-  VkDescriptorSetLayoutSupport Support{};
-  Support.pNext = &CountSupport;
+  auto Query = [&](VkDescriptorType Type, uint32_t Count) {
+    Bindings[1].descriptorType = Type;
+    Bindings[1].descriptorCount = Count;
+    VkDescriptorSetVariableDescriptorCountLayoutSupport CountSupport{};
+    CountSupport.sType =
+        VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_LAYOUT_SUPPORT;
+    CountSupport.maxVariableDescriptorCount = ~0u;
+    VkDescriptorSetLayoutSupport Support{};
+    Support.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT;
+    Support.pNext = &CountSupport;
+    vkGetDescriptorSetLayoutSupport(Device, &LayoutInfo, &Support);
+    EXPECT_EQ(Support.supported, VK_TRUE);
+    return CountSupport.maxVariableDescriptorCount;
+  };
 
-  vkGetDescriptorSetLayoutSupport(Device, &LayoutInfo, &Support);
-  EXPECT_EQ(Support.supported, VK_TRUE);
-  EXPECT_EQ(CountSupport.maxVariableDescriptorCount, 7u);
+  const uint32_t StorageMax = Limits.maxDescriptorSetStorageBuffers - 3;
+  EXPECT_EQ(Query(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 0), StorageMax);
+  EXPECT_EQ(Query(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1), StorageMax);
+  EXPECT_EQ(Query(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, StorageMax), StorageMax);
+  // The storage buffers in binding 0 do not consume the sampled-image limit.
+  EXPECT_EQ(Query(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1),
+            Limits.maxDescriptorSetSampledImages);
+
+  LayoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+  EXPECT_EQ(Query(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1),
+            feme::vulkan::MaxUpdateAfterBindDescriptors - 3);
+  LayoutInfo.flags = 0;
+
+  const uint32_t InlineMax = Query(VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, 4);
+  EXPECT_EQ(InlineMax, InlineProps.maxInlineUniformBlockSize);
+  EXPECT_EQ(InlineMax % 4, 0u);
+  EXPECT_EQ(Query(VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, 0), InlineMax);
 }
 
 // (roadmap L228(j)) Regression test for the descriptor update-after-bind

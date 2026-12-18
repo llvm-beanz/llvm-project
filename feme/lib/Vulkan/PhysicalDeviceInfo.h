@@ -28,6 +28,11 @@
 
 namespace feme::vulkan {
 
+/// (roadmap J2/K5) The update-after-bind descriptor limit reported for every
+/// descriptor class without a smaller non-update-after-bind limit to mirror
+/// (see `fillDescriptorIndexingProperties` in EntryPoints.cpp).
+inline constexpr uint32_t MaxUpdateAfterBindDescriptors = 1u << 20;
+
 /// Roadmap H3 implements exactly Vulkan's mandatory `maxViewports` floor.
 constexpr uint32_t MaxViewportCount = 16;
 
@@ -163,9 +168,7 @@ struct PhysicalDeviceInfo {
   /// use sites (`maxPerStageDescriptorUpdateAfterBindInlineUniformBlocks`/
   /// `maxDescriptorSetUpdateAfterBindInlineUniformBlocks`): per spec those
   /// are required limits independent of
-  /// `descriptorBindingInlineUniformBlockUpdateAfterBind` (which stays
-  /// `VK_FALSE` -- no update-after-bind/descriptor-indexing mechanism
-  /// exists in this ICD at all yet) --
+  /// `descriptorBindingInlineUniformBlockUpdateAfterBind` --
   /// `dEQP-VK.api.info.vulkan1p2_limits_validation.ext_inline_uniform_block`
   /// enforces the same floor on them unconditionally once this extension
   /// is advertised.

@@ -15,6 +15,7 @@
 #include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
+#include <optional>
 
 using namespace feme::vulkan;
 using namespace llvm;
@@ -736,6 +737,99 @@ VKAPI_ATTR void VKAPI_CALL vkUpdateDescriptorSets(
   }
 }
 
+namespace {
+
+/// The per-set limit that bounds descriptors of type \p Type, or `nullopt`
+/// for a type no `VkPhysicalDeviceLimits` member counts. A combined image
+/// sampler counts against both the sampler and sampled-image limits; the
+/// update-after-bind variants (\p UpdateAfterBind) mirror
+/// `fillDescriptorIndexingProperties` in EntryPoints.cpp.
+std::optional<uint32_t> perSetDescriptorLimit(const VkPhysicalDeviceLimits &L,
+                                              VkDescriptorType Type,
+                                              bool UpdateAfterBind) {
+  auto Large = [&](uint32_t Limit) {
+    return UpdateAfterBind ? MaxUpdateAfterBindDescriptors : Limit;
+  };
+  switch (Type) {
+  case VK_DESCRIPTOR_TYPE_SAMPLER:
+    return Large(L.maxDescriptorSetSamplers);
+  case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+    return std::min(Large(L.maxDescriptorSetSamplers),
+                    Large(L.maxDescriptorSetSampledImages));
+  case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+  case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+    return Large(L.maxDescriptorSetSampledImages);
+  case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+  case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+    return Large(L.maxDescriptorSetStorageImages);
+  case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+    return L.maxDescriptorSetUniformBuffers;
+  case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+    return Large(L.maxDescriptorSetStorageBuffers);
+  case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+    return L.maxDescriptorSetInputAttachments;
+  default:
+    return std::nullopt;
+  }
+}
+
+/// Whether a descriptor of type \p A consumes the per-set limit that bounds
+/// type \p B (see `perSetDescriptorLimit`).
+bool sharesPerSetLimit(VkDescriptorType A, VkDescriptorType B) {
+  auto Classes = [](VkDescriptorType T) -> unsigned {
+    switch (T) {
+    case VK_DESCRIPTOR_TYPE_SAMPLER:
+      return 1;
+    case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+      return 1 | 2;
+    case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+    case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+      return 2;
+    case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+    case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+      return 4;
+    case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+      return 8;
+    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+      return 16;
+    case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+      return 32;
+    default:
+      return 0;
+    }
+  };
+  return (Classes(A) & Classes(B)) != 0;
+}
+
+/// The largest `descriptorCount` the variable-count binding \p VarIndex of
+/// \p CreateInfo may be allocated with. Per spec this is independent of that
+/// binding's own declared `descriptorCount` (`dEQP-VK.api.maintenance3_check.
+/// support_count_*` checks that 0, 1 and the reported maximum all report the
+/// same value). An inline uniform block's count is a byte size, bounded by
+/// `maxInlineUniformBlockSize`; every other type is bounded by its per-set
+/// limit, less what the layout's other bindings already consume.
+uint32_t maxVariableDescriptorCount(const PhysicalDeviceInfo &Info,
+                                    const VkDescriptorSetLayoutCreateInfo &CI,
+                                    uint32_t VarIndex) {
+  VkDescriptorType Type = CI.pBindings[VarIndex].descriptorType;
+  if (Type == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK)
+    return Info.MaxInlineUniformBlockSize;
+  bool UpdateAfterBind =
+      CI.flags & VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+  std::optional<uint32_t> Limit =
+      perSetDescriptorLimit(Info.Properties.limits, Type, UpdateAfterBind);
+  if (!Limit)
+    return Info.MaxPerSetDescriptors;
+  uint64_t Used = 0;
+  for (uint32_t I = 0; I != CI.bindingCount; ++I)
+    if (I != VarIndex &&
+        sharesPerSetLimit(CI.pBindings[I].descriptorType, Type))
+      Used += CI.pBindings[I].descriptorCount;
+  return Used >= *Limit ? 0 : *Limit - static_cast<uint32_t>(Used);
+}
+
+} // namespace
+
 /// Reports whether \p pCreateInfo could actually be used to create a
 /// `VkDescriptorSetLayout` on this device, per the same limits
 /// `vkCreateDescriptorSetLayout` itself enforces (this ICD advertises no
@@ -743,7 +837,7 @@ VKAPI_ATTR void VKAPI_CALL vkUpdateDescriptorSets(
 /// one this ICD implements" -- see `isSupportedDescriptorType`), rather than
 /// actually creating anything.
 VKAPI_ATTR void VKAPI_CALL vkGetDescriptorSetLayoutSupport(
-    VkDevice, const VkDescriptorSetLayoutCreateInfo *pCreateInfo,
+    VkDevice device, const VkDescriptorSetLayoutCreateInfo *pCreateInfo,
     VkDescriptorSetLayoutSupport *pSupport) {
   bool Supported = true;
   for (uint32_t I = 0; Supported && I != pCreateInfo->bindingCount; ++I)
@@ -751,10 +845,6 @@ VKAPI_ATTR void VKAPI_CALL vkGetDescriptorSetLayoutSupport(
         isSupportedDescriptorType(pCreateInfo->pBindings[I].descriptorType);
   pSupport->supported = Supported ? VK_TRUE : VK_FALSE;
 
-  // (roadmap L12c) This ICD advertises no descriptor-count limit beyond a
-  // binding's own declared `descriptorCount` (see this function's own file
-  // comment above), so the flagged binding's own maximum real count is
-  // exactly that same value -- no narrower cap exists to report here.
   for (auto *Next = static_cast<VkBaseOutStructure *>(pSupport->pNext); Next;
        Next = Next->pNext) {
     if (Next->sType ==
@@ -775,12 +865,15 @@ VKAPI_ATTR void VKAPI_CALL vkGetDescriptorSetLayoutSupport(
           break;
         }
       }
-      if (BindingFlags)
+      if (BindingFlags) {
+        const PhysicalDeviceInfo &Info =
+            fromHandle<Device>(device)->getPhysicalDevice().getInfo();
         for (uint32_t I = 0; I != pCreateInfo->bindingCount; ++I)
           if (BindingFlags[I] &
               VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT)
             Out->maxVariableDescriptorCount =
-                pCreateInfo->pBindings[I].descriptorCount;
+                maxVariableDescriptorCount(Info, *pCreateInfo, I);
+      }
       break;
     }
   }
