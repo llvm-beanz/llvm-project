@@ -77,7 +77,9 @@ bool isGatedOff(const Entry &E) {
     return false;
   return std::strcmp(E.OwningExtension, "VK_KHR_deferred_host_operations") ==
              0 ||
-         std::strcmp(E.OwningExtension, "VK_KHR_acceleration_structure") == 0;
+         std::strcmp(E.OwningExtension, "VK_KHR_acceleration_structure") == 0 ||
+         std::strcmp(E.OwningExtension, "VK_KHR_ray_tracing_pipeline") == 0 ||
+         std::strcmp(E.OwningExtension, "VK_KHR_ray_tracing_maintenance1") == 0;
 }
 
 } // namespace

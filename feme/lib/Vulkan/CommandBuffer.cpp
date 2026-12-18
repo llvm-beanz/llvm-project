@@ -23,6 +23,7 @@
 #include "PhaseTiming.h"
 #include "Pipeline.h"
 #include "QueryPool.h"
+#include "RayTracingPipeline.h"
 #include "RenderPass.h"
 #include "Sync.h"
 #include "YcbcrConversion.h"
@@ -139,6 +140,9 @@ const char *recordedCommandKindName(RecordedCommand::Kind K) {
   FEME_RECORDED_COMMAND_KIND(EndTransformFeedback)
   FEME_RECORDED_COMMAND_KIND(DrawIndirectByteCount)
   FEME_RECORDED_COMMAND_KIND(AccelerationStructureOp)
+  FEME_RECORDED_COMMAND_KIND(TraceRays)
+  FEME_RECORDED_COMMAND_KIND(TraceRaysIndirect)
+  FEME_RECORDED_COMMAND_KIND(TraceRaysIndirect2)
 #undef FEME_RECORDED_COMMAND_KIND
   }
   return "<unknown RecordedCommand::Kind>";
@@ -1306,6 +1310,204 @@ Error runDispatch(
     for (const ActivePipelineStatsQuery &Query : ActivePipelineStatsQueries)
       Query.Pool->accumulatePipelineStatistics(Query.Query, Counters);
   }
+  return Error::success();
+}
+
+/// (roadmap J6) The ray tracing bind point's own state: separate from both
+/// the graphics and compute bind points, like they are from each other.
+struct RayTracingBindState {
+  RayTracingPipeline *Pipeline = nullptr;
+  std::vector<BoundSetState> Sets;
+  std::vector<uint8_t> PushConstants;
+};
+
+/// Resolves one shader binding table region through the device address
+/// registry. A zero address or size is an empty region; otherwise the
+/// region covers as much of `[address, address + size)` as one live,
+/// addressable buffer does, so a record past the end of the buffer is
+/// reported by the executor as out of range rather than read.
+feme::raytracing::ShaderTableRegion
+resolveShaderTable(const DeviceAddressRegistry &Registry,
+                   const DeviceAddressRegistry::ReadScope &Scope,
+                   const VkStridedDeviceAddressRegionKHR &Region) {
+  feme::raytracing::ShaderTableRegion Result;
+  if (!Region.deviceAddress || !Region.size)
+    return Result;
+  ArrayRef<uint8_t> Bytes =
+      Registry.resolveAvailableLocked(Scope, Region.deviceAddress, Region.size);
+  if (Bytes.empty())
+    return Result;
+  Result.Base = Bytes.data();
+  Result.Stride = Region.stride;
+  Result.Size = Bytes.size();
+  return Result;
+}
+
+/// `vkCmdTraceRaysKHR` and its indirect forms. Every stage gets its own
+/// bindings, prepared from the ray tracing bind point's descriptor sets and
+/// push constants against that stage's reflected resource layout. The
+/// registry's shared lock is held for the whole trace, so the shader
+/// binding table and every acceleration structure stay live while rays run.
+/// Execution errors (an unresolvable indirect address, an over-limit
+/// launch, a bad shader record, too-deep recursion, ...) are undefined
+/// behavior in Vulkan; like acceleration-structure commands with bad
+/// inputs, the trace is skipped (or cut short) and the error is logged
+/// under `FEME_VULKAN_DEBUG_RAY_TRACING`, not reported as device loss.
+Error skipTrace(Error E) {
+  static const bool Debug =
+      ::getenv("FEME_VULKAN_DEBUG_RAY_TRACING") != nullptr;
+  if (Debug)
+    std::fprintf(stderr, "[FEME_VULKAN_DEBUG_RAY_TRACING] %s\n",
+                 toString(std::move(E)).c_str());
+  else
+    consumeError(std::move(E));
+  return Error::success();
+}
+
+Error runTraceRays(Device *ExecutionDevice, const RayTracingBindState &RT,
+                   const RecordedCommand &Cmd, const PhysicalDeviceInfo *Info,
+                   ThreadPoolInterface *ComputePool) {
+  if (!RT.Pipeline)
+    return createStringError(inconvertibleErrorCode(),
+                             "trace rays with no bound ray tracing pipeline");
+  if (!ExecutionDevice)
+    return createStringError(inconvertibleErrorCode(),
+                             "trace rays executed without a device");
+  const DeviceAddressRegistry &Registry = ExecutionDevice->getAddressRegistry();
+  DeviceAddressRegistry::ReadScope Scope(Registry);
+  RegistryAddressResolver Resolver(Scope);
+
+  std::array<VkStridedDeviceAddressRegionKHR, 4> Tables = Cmd.ShaderTables;
+  std::array<uint32_t, 3> LaunchSize = Cmd.Count;
+  if (Cmd.Op == RecordedCommand::Kind::TraceRaysIndirect) {
+    VkTraceRaysIndirectCommandKHR Indirect;
+    ArrayRef<uint8_t> Bytes =
+        Registry.resolveLocked(Scope, Cmd.IndirectAddress, sizeof(Indirect));
+    if (Bytes.empty())
+      return skipTrace(
+          createStringError(inconvertibleErrorCode(),
+                            "trace rays indirect address does not resolve"));
+    std::memcpy(&Indirect, Bytes.data(), sizeof(Indirect));
+    LaunchSize = {Indirect.width, Indirect.height, Indirect.depth};
+  } else if (Cmd.Op == RecordedCommand::Kind::TraceRaysIndirect2) {
+    VkTraceRaysIndirectCommand2KHR Indirect;
+    ArrayRef<uint8_t> Bytes =
+        Registry.resolveLocked(Scope, Cmd.IndirectAddress, sizeof(Indirect));
+    if (Bytes.empty())
+      return skipTrace(
+          createStringError(inconvertibleErrorCode(),
+                            "trace rays indirect address does not resolve"));
+    std::memcpy(&Indirect, Bytes.data(), sizeof(Indirect));
+    Tables = {
+        VkStridedDeviceAddressRegionKHR{Indirect.raygenShaderRecordAddress,
+                                        Indirect.raygenShaderRecordSize,
+                                        Indirect.raygenShaderRecordSize},
+        {Indirect.missShaderBindingTableAddress,
+         Indirect.missShaderBindingTableStride,
+         Indirect.missShaderBindingTableSize},
+        {Indirect.hitShaderBindingTableAddress,
+         Indirect.hitShaderBindingTableStride,
+         Indirect.hitShaderBindingTableSize},
+        {Indirect.callableShaderBindingTableAddress,
+         Indirect.callableShaderBindingTableStride,
+         Indirect.callableShaderBindingTableSize}};
+    LaunchSize = {Indirect.width, Indirect.height, Indirect.depth};
+  }
+  uint64_t Invocations =
+      uint64_t(LaunchSize[0]) * LaunchSize[1] * LaunchSize[2];
+  if (Invocations == 0)
+    return Error::success();
+  if (Invocations > MaxRayDispatchInvocationCount)
+    return skipTrace(createStringError(inconvertibleErrorCode(),
+                                       "trace rays launch size exceeds "
+                                       "maxRayDispatchInvocationCount"));
+  if (Info) {
+    const VkPhysicalDeviceLimits &L = Info->Properties.limits;
+    for (unsigned D = 0; D != 3; ++D)
+      if (uint64_t(LaunchSize[D]) > uint64_t(L.maxComputeWorkGroupCount[D]) *
+                                        L.maxComputeWorkGroupSize[D])
+        return skipTrace(createStringError(inconvertibleErrorCode(),
+                                           "trace rays launch size exceeds the "
+                                           "maxComputeWorkGroupCount x "
+                                           "maxComputeWorkGroupSize limit"));
+  }
+
+  auto PreparedResources = buildBoundResources(RT.Sets);
+  if (!PreparedResources)
+    return PreparedResources.takeError();
+  MaterializedBoundResources Materialized = std::move(*PreparedResources);
+  feme::cpu::DispatchResources Resources;
+  Resources.BoundResources = Materialized.Bindings;
+  Resources.BoundImages = Materialized.ImageBindings;
+  Resources.BoundSamplers = Materialized.SamplerBindings;
+  Resources.RootConstants = RT.PushConstants;
+
+  ArrayRef<RayTracingPipeline::Stage> Stages = RT.Pipeline->stages();
+  std::vector<feme::cpu::PreparedDispatch> Prepared;
+  Prepared.reserve(Stages.size());
+  for (const RayTracingPipeline::Stage &S : Stages) {
+    Expected<feme::cpu::PreparedDispatch> P =
+        feme::cpu::PreparedDispatch::createChecked(
+            S.Artifact->Stage->getResourceInfo(), Resources, {1, 1, 1});
+    if (!P)
+      return P.takeError();
+    Prepared.push_back(std::move(*P));
+  }
+  std::vector<feme::cpu::FemeShaderResources> StageResources;
+  StageResources.reserve(Stages.size());
+  for (const feme::cpu::PreparedDispatch &P : Prepared)
+    StageResources.push_back(P.argsFor({0, 0, 0}, {}).Resources);
+
+  feme::raytracing::RayPipeline Pipeline;
+  Pipeline.Limits = RT.Pipeline->limits();
+  Pipeline.RayFlags = RT.Pipeline->rayFlags();
+  auto Entry = [&](uint32_t Index) -> feme::raytracing::RayStageEntryFn {
+    if (Index == VK_SHADER_UNUSED_KHR)
+      return nullptr;
+    return reinterpret_cast<feme::raytracing::RayStageEntryFn>(
+        Stages[Index].Artifact->Stage->EntryFn);
+  };
+  auto Bindings =
+      [&](uint32_t Index) -> const feme::cpu::FemeShaderResources * {
+    return Index == VK_SHADER_UNUSED_KHR ? nullptr : &StageResources[Index];
+  };
+  for (const RayTracingPipeline::Group &G : RT.Pipeline->groups()) {
+    feme::raytracing::RayShaderGroup Group;
+    Group.General = Entry(G.General);
+    if (G.General != VK_SHADER_UNUSED_KHR) {
+      switch (Stages[G.General].StageBit) {
+      case VK_SHADER_STAGE_RAYGEN_BIT_KHR:
+        Group.GeneralKind = feme::raytracing::RayGeneralKind::RayGeneration;
+        break;
+      case VK_SHADER_STAGE_MISS_BIT_KHR:
+        Group.GeneralKind = feme::raytracing::RayGeneralKind::Miss;
+        break;
+      default:
+        Group.GeneralKind = feme::raytracing::RayGeneralKind::Callable;
+        break;
+      }
+    }
+    Group.ClosestHit = Entry(G.ClosestHit);
+    Group.AnyHit = Entry(G.AnyHit);
+    Group.Intersection = Entry(G.Intersection);
+    Group.GeneralResources = Bindings(G.General);
+    Group.ClosestHitResources = Bindings(G.ClosestHit);
+    Group.AnyHitResources = Bindings(G.AnyHit);
+    Group.IntersectionResources = Bindings(G.Intersection);
+    Pipeline.Groups.push_back(Group);
+  }
+
+  feme::raytracing::PreparedTrace Trace;
+  Trace.RayGen = resolveShaderTable(Registry, Scope, Tables[0]);
+  Trace.Miss = resolveShaderTable(Registry, Scope, Tables[1]);
+  Trace.HitGroup = resolveShaderTable(Registry, Scope, Tables[2]);
+  Trace.Callable = resolveShaderTable(Registry, Scope, Tables[3]);
+  Trace.RecordDataOffset = RayShaderGroupHandleSize;
+  Trace.Records = RT.Pipeline;
+  Trace.Resolver = &Resolver;
+  Trace.LaunchSize = LaunchSize;
+  if (Error E = feme::raytracing::dispatchRays(Pipeline, Trace, ComputePool))
+    return skipTrace(std::move(E));
   return Error::success();
 }
 
@@ -3188,7 +3390,7 @@ Error executeCommandsInto(
     std::vector<BoundSetState> &BoundGraphicsSets,
     std::vector<BoundSetState> &BoundComputeSets,
     std::vector<uint8_t> &PushConstantsGraphics,
-    std::vector<uint8_t> &PushConstantsCompute,
+    std::vector<uint8_t> &PushConstantsCompute, RayTracingBindState &RT,
     std::vector<ActiveOcclusionQuery> &ActiveOcclusionQueries,
     std::vector<ActivePipelineStatsQuery> &ActivePipelineStatsQueries,
     ExecutionProgress *Progress) {
@@ -3217,6 +3419,9 @@ Error executeCommandsInto(
     case RecordedCommand::Kind::BindPipeline:
       if (Cmd.Pipeline && Cmd.Pipeline->kind() == Pipeline::Kind::Graphics)
         BoundGraphicsPipeline = static_cast<GraphicsPipeline *>(Cmd.Pipeline);
+      else if (Cmd.Pipeline &&
+               Cmd.Pipeline->kind() == Pipeline::Kind::RayTracing)
+        RT.Pipeline = static_cast<RayTracingPipeline *>(Cmd.Pipeline);
       else
         BoundPipeline = static_cast<ComputePipeline *>(Cmd.Pipeline);
 
@@ -3227,7 +3432,9 @@ Error executeCommandsInto(
       // bind into whichever one `Cmd.BindPoint` selects.
       std::vector<BoundSetState> &BoundSets =
           Cmd.BindPoint == VK_PIPELINE_BIND_POINT_COMPUTE ? BoundComputeSets
-                                                          : BoundGraphicsSets;
+          : Cmd.BindPoint == VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR
+              ? RT.Sets
+              : BoundGraphicsSets;
       uint32_t Required = Cmd.FirstSet + Cmd.DescriptorSets.size();
       if (BoundSets.size() < Required)
         BoundSets.resize(Required);
@@ -3323,7 +3530,17 @@ Error executeCommandsInto(
       // both masks are checked independently and either, both, or (if
       // `StageFlags` is somehow empty) neither vector is written.
       bool ToCompute = (Cmd.StageFlags & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
-      bool ToGraphics = (Cmd.StageFlags & ~VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+      bool ToGraphics = (Cmd.StageFlags & ~(VK_SHADER_STAGE_COMPUTE_BIT |
+                                            RayTracingShaderStages)) != 0;
+      bool ToRayTracing = (Cmd.StageFlags & RayTracingShaderStages) != 0;
+      if (ToRayTracing) {
+        if (Cmd.DstOffset + Cmd.UpdateData.size() > RT.PushConstants.size())
+          return createStringError(inconvertibleErrorCode(),
+                                   "push constant range is out of range of "
+                                   "maxPushConstantsSize");
+        std::memcpy(RT.PushConstants.data() + Cmd.DstOffset,
+                    Cmd.UpdateData.data(), Cmd.UpdateData.size());
+      }
       if (ToGraphics) {
         if (Cmd.DstOffset + Cmd.UpdateData.size() >
             PushConstantsGraphics.size())
@@ -3432,7 +3649,8 @@ Error executeCommandsInto(
                 Secondary->commands(), DeviceInfo, ExecutionDevice, ComputePool,
                 BoundPipeline, BoundGraphicsPipeline, Gfx, BoundGraphicsSets,
                 BoundComputeSets, PushConstantsGraphics, PushConstantsCompute,
-                ActiveOcclusionQueries, ActivePipelineStatsQueries, Progress))
+                RT, ActiveOcclusionQueries, ActivePipelineStatsQueries,
+                Progress))
           return E;
       break;
     case RecordedCommand::Kind::CopyBufferToImage: {
@@ -4064,6 +4282,13 @@ Error executeCommandsInto(
         return E;
       break;
     }
+    case RecordedCommand::Kind::TraceRays:
+    case RecordedCommand::Kind::TraceRaysIndirect:
+    case RecordedCommand::Kind::TraceRaysIndirect2:
+      if (Error E =
+              runTraceRays(ExecutionDevice, RT, Cmd, DeviceInfo, ComputePool))
+        return E;
+      break;
     }
     if (Progress)
       Progress->record();
@@ -4097,12 +4322,15 @@ llvm::Error feme::vulkan::executeCommandBuffer(const CommandBuffer &CmdBuf,
       DeviceInfo ? DeviceInfo->Properties.limits.maxPushConstantsSize : 0, 0);
   std::vector<uint8_t> PushConstantsCompute(
       DeviceInfo ? DeviceInfo->Properties.limits.maxPushConstantsSize : 0, 0);
+  RayTracingBindState RT;
+  RT.PushConstants.assign(
+      DeviceInfo ? DeviceInfo->Properties.limits.maxPushConstantsSize : 0, 0);
   std::vector<ActiveOcclusionQuery> ActiveOcclusionQueries;
   std::vector<ActivePipelineStatsQuery> ActivePipelineStatsQueries;
   return executeCommandsInto(
       CmdBuf.commands(), DeviceInfo, ExecutionDevice, CmdBuf.getComputePool(),
       BoundPipeline, BoundGraphicsPipeline, Gfx, BoundGraphicsSets,
-      BoundComputeSets, PushConstantsGraphics, PushConstantsCompute,
+      BoundComputeSets, PushConstantsGraphics, PushConstantsCompute, RT,
       ActiveOcclusionQueries, ActivePipelineStatsQueries, Progress);
 }
 
@@ -4238,12 +4466,20 @@ vkResetCommandBuffer(VkCommandBuffer commandBuffer, VkCommandBufferResetFlags) {
   return VK_SUCCESS;
 }
 
+/// The bind points this ICD records state for: graphics, compute and, with
+/// experimental ray tracing enabled (roadmap J6), ray tracing.
+static bool isSupportedBindPoint(VkPipelineBindPoint BindPoint) {
+  return BindPoint == VK_PIPELINE_BIND_POINT_COMPUTE ||
+         BindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS ||
+         (BindPoint == VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR &&
+          isExperimentalRayTracingEnabled());
+}
+
 VKAPI_ATTR void VKAPI_CALL
 vkCmdBindPipeline(VkCommandBuffer commandBuffer,
                   VkPipelineBindPoint pipelineBindPoint, VkPipeline pipeline) {
-  if (pipelineBindPoint != VK_PIPELINE_BIND_POINT_COMPUTE &&
-      pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS)
-    return; // Ray tracing is V8.
+  if (!isSupportedBindPoint(pipelineBindPoint))
+    return;
   // Which bind point the object belongs to is recorded on the object itself
   // (`Pipeline::kind`), so the bind point argument only selects which
   // pipelines this ICD accepts at all.
@@ -4256,7 +4492,8 @@ vkCmdBindPipeline(VkCommandBuffer commandBuffer,
   // `vkCmdBindPipeline`. Skip recording the bind entirely, exactly like
   // the ray-tracing bind point and a protected-access-only pipeline are
   // silently rejected above/below.
-  if (P->kind() == Pipeline::Kind::GraphicsLibrary)
+  if (P->kind() == Pipeline::Kind::GraphicsLibrary ||
+      P->kind() == Pipeline::Kind::RayTracingLibrary)
     return;
   // (roadmap F9) `VK_EXT_pipeline_protected_access`: this ICD has no
   // protected-memory model at all (`protectedMemory` always reports
@@ -4282,9 +4519,8 @@ VKAPI_ATTR void VKAPI_CALL vkCmdBindDescriptorSets(
     VkPipelineLayout, uint32_t firstSet, uint32_t descriptorSetCount,
     const VkDescriptorSet *pDescriptorSets, uint32_t dynamicOffsetCount,
     const uint32_t *pDynamicOffsets) {
-  if (pipelineBindPoint != VK_PIPELINE_BIND_POINT_COMPUTE &&
-      pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS)
-    return; // Ray tracing is V8.
+  if (!isSupportedBindPoint(pipelineBindPoint))
+    return;
   // Each bind point keeps its own set of bound descriptor sets (see
   // `RecordedCommand::BindPoint`'s own comment) -- \p pipelineBindPoint
   // selects which one this bind updates.
@@ -4314,8 +4550,8 @@ VKAPI_ATTR void VKAPI_CALL vkCmdBindDescriptorSets(
 // picked only one bind point (compute if its bit was set, else graphics),
 // silently dropping the other -- fixed by recording a bind for each bind
 // point whose stage bit is actually present, mirroring `PushConstants`'s
-// own `ToCompute`/`ToGraphics` split above. Ray tracing stage bits never
-// appear here since this ICD advertises no ray-tracing bind point.
+// own `ToCompute`/`ToGraphics` split above, and (roadmap J6) likewise for the
+// ray tracing bind point's stage bits.
 VKAPI_ATTR void VKAPI_CALL vkCmdBindDescriptorSets2(
     VkCommandBuffer commandBuffer,
     const VkBindDescriptorSetsInfo *pBindDescriptorSetsInfo) {
@@ -4337,8 +4573,10 @@ VKAPI_ATTR void VKAPI_CALL vkCmdBindDescriptorSets2(
       (pBindDescriptorSetsInfo->stageFlags & VK_SHADER_STAGE_COMPUTE_BIT) !=
       0;
   bool ToGraphics =
-      (pBindDescriptorSetsInfo->stageFlags & ~VK_SHADER_STAGE_COMPUTE_BIT) !=
-      0;
+      (pBindDescriptorSetsInfo->stageFlags &
+       ~(VK_SHADER_STAGE_COMPUTE_BIT | RayTracingShaderStages)) != 0;
+  bool ToRayTracing =
+      (pBindDescriptorSetsInfo->stageFlags & RayTracingShaderStages) != 0;
   vulkan::CommandBuffer *CmdBuf =
       fromHandle<vulkan::CommandBuffer>(commandBuffer);
   if (ToGraphics)
@@ -4347,6 +4585,10 @@ VKAPI_ATTR void VKAPI_CALL vkCmdBindDescriptorSets2(
   if (ToCompute)
     CmdBuf->bindDescriptorSets(pBindDescriptorSetsInfo->firstSet, MakeSets(),
                                MakeOffsets(), VK_PIPELINE_BIND_POINT_COMPUTE);
+  if (ToRayTracing)
+    CmdBuf->bindDescriptorSets(pBindDescriptorSetsInfo->firstSet, MakeSets(),
+                               MakeOffsets(),
+                               VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR);
 }
 
 // (roadmap F12) `VK_KHR_push_descriptor`'s own binding-to-heap-slot
@@ -4407,9 +4649,8 @@ VKAPI_ATTR void VKAPI_CALL vkCmdPushDescriptorSet(
     VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint,
     VkPipelineLayout layout, uint32_t set, uint32_t descriptorWriteCount,
     const VkWriteDescriptorSet *pDescriptorWrites) {
-  if (pipelineBindPoint != VK_PIPELINE_BIND_POINT_COMPUTE &&
-      pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS)
-    return; // Ray tracing is V8.
+  if (!isSupportedBindPoint(pipelineBindPoint))
+    return;
   const auto *Layout = fromHandle<PipelineLayout>(layout);
   if (set >= Layout->setLayouts().size())
     return;
@@ -4485,8 +4726,10 @@ vkCmdPushDescriptorSet2(VkCommandBuffer commandBuffer,
   bool ToCompute =
       (pPushDescriptorSetInfo->stageFlags & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
   bool ToGraphics =
-      (pPushDescriptorSetInfo->stageFlags & ~VK_SHADER_STAGE_COMPUTE_BIT) !=
-      0;
+      (pPushDescriptorSetInfo->stageFlags &
+       ~(VK_SHADER_STAGE_COMPUTE_BIT | RayTracingShaderStages)) != 0;
+  bool ToRayTracing =
+      (pPushDescriptorSetInfo->stageFlags & RayTracingShaderStages) != 0;
   vulkan::CommandBuffer *CmdBuf =
       fromHandle<vulkan::CommandBuffer>(commandBuffer);
   llvm::ArrayRef<VkWriteDescriptorSet> Writes(
@@ -4500,6 +4743,11 @@ vkCmdPushDescriptorSet2(VkCommandBuffer commandBuffer,
     CmdBuf->pushDescriptorSet(pPushDescriptorSetInfo->set,
                               *Layout->setLayouts()[pPushDescriptorSetInfo->set],
                               Writes, VK_PIPELINE_BIND_POINT_COMPUTE);
+  if (ToRayTracing)
+    CmdBuf->pushDescriptorSet(
+        pPushDescriptorSetInfo->set,
+        *Layout->setLayouts()[pPushDescriptorSetInfo->set], Writes,
+        VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkCmdPushDescriptorSetWithTemplate2(
@@ -4541,6 +4789,49 @@ VKAPI_ATTR void VKAPI_CALL vkCmdDispatchIndirect(VkCommandBuffer commandBuffer,
   fromHandle<vulkan::CommandBuffer>(commandBuffer)
       ->dispatchIndirect(fromHandle<vulkan::Buffer>(buffer), offset);
 }
+
+// (roadmap J6) `VK_KHR_ray_tracing_pipeline`'s trace commands. Every
+// address is resolved through the device address registry at execution
+// time, like any other device address (see `runTraceRays`).
+VKAPI_ATTR void VKAPI_CALL vkCmdTraceRaysKHR(
+    VkCommandBuffer commandBuffer,
+    const VkStridedDeviceAddressRegionKHR *pRaygenShaderBindingTable,
+    const VkStridedDeviceAddressRegionKHR *pMissShaderBindingTable,
+    const VkStridedDeviceAddressRegionKHR *pHitShaderBindingTable,
+    const VkStridedDeviceAddressRegionKHR *pCallableShaderBindingTable,
+    uint32_t width, uint32_t height, uint32_t depth) {
+  fromHandle<vulkan::CommandBuffer>(commandBuffer)
+      ->traceRays(RecordedCommand::Kind::TraceRays,
+                  {*pRaygenShaderBindingTable, *pMissShaderBindingTable,
+                   *pHitShaderBindingTable, *pCallableShaderBindingTable},
+                  {width, height, depth}, 0);
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdTraceRaysIndirectKHR(
+    VkCommandBuffer commandBuffer,
+    const VkStridedDeviceAddressRegionKHR *pRaygenShaderBindingTable,
+    const VkStridedDeviceAddressRegionKHR *pMissShaderBindingTable,
+    const VkStridedDeviceAddressRegionKHR *pHitShaderBindingTable,
+    const VkStridedDeviceAddressRegionKHR *pCallableShaderBindingTable,
+    VkDeviceAddress indirectDeviceAddress) {
+  fromHandle<vulkan::CommandBuffer>(commandBuffer)
+      ->traceRays(RecordedCommand::Kind::TraceRaysIndirect,
+                  {*pRaygenShaderBindingTable, *pMissShaderBindingTable,
+                   *pHitShaderBindingTable, *pCallableShaderBindingTable},
+                  {0, 0, 0}, indirectDeviceAddress);
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdTraceRaysIndirect2KHR(
+    VkCommandBuffer commandBuffer, VkDeviceAddress indirectDeviceAddress) {
+  fromHandle<vulkan::CommandBuffer>(commandBuffer)
+      ->traceRays(RecordedCommand::Kind::TraceRaysIndirect2, {}, {0, 0, 0},
+                  indirectDeviceAddress);
+}
+
+// Ray stages run on the native stack, so a pipeline's dynamic stack size
+// has nothing to size.
+VKAPI_ATTR void VKAPI_CALL
+vkCmdSetRayTracingPipelineStackSizeKHR(VkCommandBuffer, uint32_t) {}
 
 VKAPI_ATTR void VKAPI_CALL vkCmdCopyBuffer(VkCommandBuffer commandBuffer,
                                            VkBuffer srcBuffer,

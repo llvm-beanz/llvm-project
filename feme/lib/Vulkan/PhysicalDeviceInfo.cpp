@@ -1744,8 +1744,14 @@ feme::vulkan::getSupportedDeviceExtensions() {
       {VK_KHR_RAY_QUERY_EXTENSION_NAME, VK_KHR_RAY_QUERY_SPEC_VERSION},
       {VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME,
        VK_KHR_RAY_TRACING_POSITION_FETCH_SPEC_VERSION},
+      // (roadmap J6/J7) Ray tracing pipelines, their pipeline libraries, and
+      // maintenance1's indirect trace and extra query types.
+      {VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME,
+       VK_KHR_RAY_TRACING_PIPELINE_SPEC_VERSION},
+      {VK_KHR_RAY_TRACING_MAINTENANCE_1_EXTENSION_NAME,
+       VK_KHR_RAY_TRACING_MAINTENANCE_1_SPEC_VERSION},
   };
-  constexpr size_t ExperimentalRayTracingExtensionCount = 4;
+  constexpr size_t ExperimentalRayTracingExtensionCount = 6;
   llvm::ArrayRef<VkExtensionProperties> All(Extensions);
   return isExperimentalRayTracingEnabled()
              ? All

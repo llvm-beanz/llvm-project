@@ -24,6 +24,7 @@
 #include "Icd.h"
 #include "Objects.h"
 #include "ProcAddr.h"
+#include "RayTracingPipeline.h"
 
 #include "feme/RayTracing/AccelerationStructure.h"
 #include "feme/RayTracing/Traversal.h"
@@ -33,6 +34,7 @@
 
 #include "gtest/gtest.h"
 
+#include <array>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -118,6 +120,8 @@ const uint32_t RayQueryComputeSpirv[] = {
     0x00000037, 0x00000042, 0x0003003e, 0x00000045, 0x00000044, 0x000200f9,
     0x00000031, 0x000200f8, 0x00000031, 0x000100fd, 0x00010038,
 };
+
+#include "RayTracingTestShaders.inc"
 
 constexpr const char *GateVariable = "FEME_VULKAN_EXPERIMENTAL_RAY_TRACING";
 
@@ -221,10 +225,25 @@ protected:
     QueueInfo.pQueuePriorities = &Priority;
     const char *Extensions[] = {VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
                                 VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
-                                VK_KHR_RAY_QUERY_EXTENSION_NAME};
+                                VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                                VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME,
+                                VK_KHR_RAY_TRACING_MAINTENANCE_1_EXTENSION_NAME,
+                                VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME};
+    VkPhysicalDeviceRayTracingMaintenance1FeaturesKHR Maintenance1{};
+    Maintenance1.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_MAINTENANCE_1_FEATURES_KHR;
+    Maintenance1.rayTracingMaintenance1 = VK_TRUE;
+    Maintenance1.rayTracingPipelineTraceRaysIndirect2 = VK_TRUE;
+    VkPhysicalDeviceRayTracingPipelineFeaturesKHR PipelineFeatures{};
+    PipelineFeatures.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
+    PipelineFeatures.pNext = &Maintenance1;
+    PipelineFeatures.rayTracingPipeline = VK_TRUE;
+    PipelineFeatures.rayTracingPipelineTraceRaysIndirect = VK_TRUE;
     VkPhysicalDeviceRayQueryFeaturesKHR RayQueryFeatures{};
     RayQueryFeatures.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    RayQueryFeatures.pNext = &PipelineFeatures;
     RayQueryFeatures.rayQuery = VK_TRUE;
     VkPhysicalDeviceAccelerationStructureFeaturesKHR ASFeatures{};
     ASFeatures.sType =
@@ -238,7 +257,7 @@ protected:
     DevInfo.pNext = &ASFeatures;
     DevInfo.queueCreateInfoCount = 1;
     DevInfo.pQueueCreateInfos = &QueueInfo;
-    DevInfo.enabledExtensionCount = 3;
+    DevInfo.enabledExtensionCount = std::size(Extensions);
     DevInfo.ppEnabledExtensionNames = Extensions;
     ASSERT_EQ(vkCreateDevice(Physical, &DevInfo, nullptr, &Device), VK_SUCCESS);
     vkGetDeviceQueue(Device, 0, 0, &Queue);
@@ -525,7 +544,13 @@ TEST(AccelerationStructureGateTest, GateOffExposesNothing) {
   EXPECT_FALSE(hasExtension(Physical, "VK_KHR_deferred_host_operations"));
   EXPECT_FALSE(hasExtension(Physical, "VK_KHR_ray_query"));
   EXPECT_FALSE(hasExtension(Physical, "VK_KHR_ray_tracing_position_fetch"));
+  EXPECT_FALSE(hasExtension(Physical, "VK_KHR_ray_tracing_pipeline"));
+  EXPECT_FALSE(hasExtension(Physical, "VK_KHR_ray_tracing_maintenance1"));
   EXPECT_EQ(getInstanceProcAddr(Instance, "vkCreateAccelerationStructureKHR"),
+            nullptr);
+  EXPECT_EQ(getInstanceProcAddr(Instance, "vkCreateRayTracingPipelinesKHR"),
+            nullptr);
+  EXPECT_EQ(getInstanceProcAddr(Instance, "vkCmdTraceRaysIndirect2KHR"),
             nullptr);
   EXPECT_EQ(getInstanceProcAddr(Instance, "vkDeferredOperationJoinKHR"),
             nullptr);
@@ -539,6 +564,12 @@ TEST(AccelerationStructureGateTest, GateOffExposesNothing) {
   vkGetPhysicalDeviceFeatures2(Physical, &Features2);
   EXPECT_FALSE(Features.accelerationStructure);
   EXPECT_FALSE(Features.accelerationStructureHostCommands);
+  VkPhysicalDeviceRayTracingPipelineFeaturesKHR PipelineFeatures{};
+  PipelineFeatures.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
+  Features2.pNext = &PipelineFeatures;
+  vkGetPhysicalDeviceFeatures2(Physical, &Features2);
+  EXPECT_FALSE(PipelineFeatures.rayTracingPipeline);
 
   VkFormatProperties Props{};
   vkGetPhysicalDeviceFormatProperties(Physical, VK_FORMAT_R32G32B32_SFLOAT,
@@ -580,13 +611,26 @@ TEST_F(AccelerationStructureTest, GateOnAdvertisesExtensionsAndFeatures) {
   EXPECT_TRUE(hasExtension(Physical, "VK_KHR_deferred_host_operations"));
   EXPECT_TRUE(hasExtension(Physical, "VK_KHR_ray_query"));
   EXPECT_TRUE(hasExtension(Physical, "VK_KHR_ray_tracing_position_fetch"));
+  EXPECT_TRUE(hasExtension(Physical, "VK_KHR_ray_tracing_pipeline"));
+  EXPECT_TRUE(hasExtension(Physical, "VK_KHR_ray_tracing_maintenance1"));
   EXPECT_NE(vkGetDeviceProcAddr(Device, "vkCreateAccelerationStructureKHR"),
             nullptr);
+  EXPECT_NE(vkGetDeviceProcAddr(Device, "vkCreateRayTracingPipelinesKHR"),
+            nullptr);
+  EXPECT_NE(vkGetDeviceProcAddr(Device, "vkCmdTraceRaysIndirect2KHR"), nullptr);
   EXPECT_NE(vkGetDeviceProcAddr(Device, "vkDeferredOperationJoinKHR"), nullptr);
 
+  VkPhysicalDeviceRayTracingMaintenance1FeaturesKHR Maintenance1{};
+  Maintenance1.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_MAINTENANCE_1_FEATURES_KHR;
+  VkPhysicalDeviceRayTracingPipelineFeaturesKHR PipelineFeatures{};
+  PipelineFeatures.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
+  PipelineFeatures.pNext = &Maintenance1;
   VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR PositionFetch{};
   PositionFetch.sType =
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR;
+  PositionFetch.pNext = &PipelineFeatures;
   VkPhysicalDeviceRayQueryFeaturesKHR RayQuery{};
   RayQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
   RayQuery.pNext = &PositionFetch;
@@ -604,10 +648,21 @@ TEST_F(AccelerationStructureTest, GateOnAdvertisesExtensionsAndFeatures) {
   EXPECT_TRUE(Features.accelerationStructureHostCommands);
   EXPECT_TRUE(Features.accelerationStructureIndirectBuild);
   EXPECT_FALSE(Features.accelerationStructureCaptureReplay);
+  EXPECT_TRUE(PipelineFeatures.rayTracingPipeline);
+  EXPECT_TRUE(PipelineFeatures.rayTracingPipelineTraceRaysIndirect);
+  EXPECT_TRUE(PipelineFeatures.rayTraversalPrimitiveCulling);
+  EXPECT_FALSE(
+      PipelineFeatures.rayTracingPipelineShaderGroupHandleCaptureReplay);
+  EXPECT_TRUE(Maintenance1.rayTracingMaintenance1);
+  EXPECT_TRUE(Maintenance1.rayTracingPipelineTraceRaysIndirect2);
 
+  VkPhysicalDeviceRayTracingPipelinePropertiesKHR PipelineProps{};
+  PipelineProps.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
   VkPhysicalDeviceAccelerationStructurePropertiesKHR Props{};
   Props.sType =
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
+  Props.pNext = &PipelineProps;
   VkPhysicalDeviceProperties2 Props2{};
   Props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
   Props2.pNext = &Props;
@@ -617,6 +672,9 @@ TEST_F(AccelerationStructureTest, GateOnAdvertisesExtensionsAndFeatures) {
   EXPECT_EQ(Props.maxPrimitiveCount, rt::MaxPrimitiveCount);
   EXPECT_GE(Props.maxPerStageDescriptorAccelerationStructures, 16u);
   EXPECT_EQ(Props.minAccelerationStructureScratchOffsetAlignment, 128u);
+  EXPECT_EQ(PipelineProps.shaderGroupHandleSize, 32u);
+  EXPECT_EQ(PipelineProps.maxRayRecursionDepth, 31u);
+  EXPECT_EQ(PipelineProps.shaderGroupBaseAlignment % 32, 0u);
 
   VkFormatProperties FormatProps{};
   vkGetPhysicalDeviceFormatProperties(Physical, VK_FORMAT_R32G32B32_SFLOAT,
@@ -1449,6 +1507,476 @@ TEST_F(AccelerationStructureTest, ComputeRayQueryReadsDescriptorAddress) {
   vkDestroyPipelineLayout(Device, Layout, nullptr);
   vkDestroyDescriptorPool(Device, DescPool, nullptr);
   vkDestroyDescriptorSetLayout(Device, SetLayout, nullptr);
+}
+
+//===----------------------------------------------------------------------===//
+// Ray tracing pipelines (roadmap J6/J7)
+//===----------------------------------------------------------------------===//
+
+/// One TLAS with the triangle BLAS instanced at x = 0 (custom index 7) and
+/// x = 2 (custom index 9), traced by `RayGenSpirv` with launch width 4: lanes
+/// 0 and 2 hit at t = 3 - Z, lanes 1 and 3 miss.
+class RayTracingPipelineTest : public AccelerationStructureTest {
+protected:
+  void SetUp() override {
+    AccelerationStructureTest::SetUp();
+    if (HasFatalFailure())
+      return;
+    VkAccelerationStructureKHR Blas = buildTriangleBlas();
+    Tlas = buildTlas(
+        {instance(addressOf(Blas), 0, 7), instance(addressOf(Blas), 2, 9)});
+    Out = &createBuffer(4 * 4 * sizeof(float),
+                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+
+    VkDescriptorSetLayoutBinding Bindings[2] = {};
+    Bindings[0].binding = 0;
+    Bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+    Bindings[0].descriptorCount = 1;
+    Bindings[0].stageFlags = VK_SHADER_STAGE_RAYGEN_BIT_KHR;
+    Bindings[1].binding = 1;
+    Bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    Bindings[1].descriptorCount = 1;
+    Bindings[1].stageFlags = VK_SHADER_STAGE_RAYGEN_BIT_KHR;
+    VkDescriptorSetLayoutCreateInfo SetLayoutInfo{};
+    SetLayoutInfo.bindingCount = 2;
+    SetLayoutInfo.pBindings = Bindings;
+    ASSERT_EQ(vkCreateDescriptorSetLayout(Device, &SetLayoutInfo, nullptr,
+                                          &SetLayout),
+              VK_SUCCESS);
+    VkDescriptorPoolSize PoolSizes[2] = {
+        {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}};
+    VkDescriptorPoolCreateInfo PoolInfo{};
+    PoolInfo.maxSets = 1;
+    PoolInfo.poolSizeCount = 2;
+    PoolInfo.pPoolSizes = PoolSizes;
+    ASSERT_EQ(vkCreateDescriptorPool(Device, &PoolInfo, nullptr, &DescPool),
+              VK_SUCCESS);
+    VkDescriptorSetAllocateInfo AllocInfo{};
+    AllocInfo.descriptorPool = DescPool;
+    AllocInfo.descriptorSetCount = 1;
+    AllocInfo.pSetLayouts = &SetLayout;
+    ASSERT_EQ(vkAllocateDescriptorSets(Device, &AllocInfo, &Set), VK_SUCCESS);
+    VkWriteDescriptorSetAccelerationStructureKHR ASWrite{};
+    ASWrite.sType =
+        VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
+    ASWrite.accelerationStructureCount = 1;
+    ASWrite.pAccelerationStructures = &Tlas;
+    VkDescriptorBufferInfo OutInfo{Out->Buf, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet Writes[2] = {};
+    Writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    Writes[0].pNext = &ASWrite;
+    Writes[0].dstSet = Set;
+    Writes[0].dstBinding = 0;
+    Writes[0].descriptorCount = 1;
+    Writes[0].descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+    Writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    Writes[1].dstSet = Set;
+    Writes[1].dstBinding = 1;
+    Writes[1].descriptorCount = 1;
+    Writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    Writes[1].pBufferInfo = &OutInfo;
+    vkUpdateDescriptorSets(Device, 2, Writes, 0, nullptr);
+
+    VkPushConstantRange Push{VK_SHADER_STAGE_RAYGEN_BIT_KHR, 0, 4};
+    VkPipelineLayoutCreateInfo LayoutInfo{};
+    LayoutInfo.setLayoutCount = 1;
+    LayoutInfo.pSetLayouts = &SetLayout;
+    LayoutInfo.pushConstantRangeCount = 1;
+    LayoutInfo.pPushConstantRanges = &Push;
+    ASSERT_EQ(vkCreatePipelineLayout(Device, &LayoutInfo, nullptr, &Layout),
+              VK_SUCCESS);
+    RayGen = createModule(RayGenSpirv, sizeof(RayGenSpirv));
+    Miss = createModule(MissSpirv, sizeof(MissSpirv));
+    ClosestHit = createModule(ClosestHitSpirv, sizeof(ClosestHitSpirv));
+  }
+
+  void TearDown() override {
+    for (VkPipeline P : Pipelines)
+      vkDestroyPipeline(Device, P, nullptr);
+    for (VkShaderModule M : {RayGen, Miss, ClosestHit})
+      vkDestroyShaderModule(Device, M, nullptr);
+    vkDestroyPipelineLayout(Device, Layout, nullptr);
+    vkDestroyDescriptorPool(Device, DescPool, nullptr);
+    vkDestroyDescriptorSetLayout(Device, SetLayout, nullptr);
+    AccelerationStructureTest::TearDown();
+  }
+
+  VkShaderModule createModule(const uint32_t *Code, size_t Size) {
+    VkShaderModuleCreateInfo Info{};
+    Info.codeSize = Size;
+    Info.pCode = Code;
+    VkShaderModule M = VK_NULL_HANDLE;
+    EXPECT_EQ(vkCreateShaderModule(Device, &Info, nullptr, &M), VK_SUCCESS);
+    return M;
+  }
+
+  static VkPipelineShaderStageCreateInfo stage(VkShaderStageFlagBits Bit,
+                                               VkShaderModule M) {
+    VkPipelineShaderStageCreateInfo S{};
+    S.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    S.stage = Bit;
+    S.module = M;
+    S.pName = "main";
+    return S;
+  }
+
+  static VkRayTracingShaderGroupCreateInfoKHR
+  group(VkRayTracingShaderGroupTypeKHR Type, uint32_t General,
+        uint32_t ClosestHit = VK_SHADER_UNUSED_KHR) {
+    VkRayTracingShaderGroupCreateInfoKHR G{};
+    G.sType = VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR;
+    G.type = Type;
+    G.generalShader = General;
+    G.closestHitShader = ClosestHit;
+    G.anyHitShader = VK_SHADER_UNUSED_KHR;
+    G.intersectionShader = VK_SHADER_UNUSED_KHR;
+    return G;
+  }
+
+  /// Raygen, miss and closest-hit stages in groups 0, 1 and 2.
+  VkRayTracingPipelineCreateInfoKHR fullPipelineInfo() {
+    StageInfos = {stage(VK_SHADER_STAGE_RAYGEN_BIT_KHR, RayGen),
+                  stage(VK_SHADER_STAGE_MISS_BIT_KHR, Miss),
+                  stage(VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR, ClosestHit)};
+    GroupInfos = {
+        group(VK_RAY_TRACING_SHADER_GROUP_TYPE_GENERAL_KHR, 0),
+        group(VK_RAY_TRACING_SHADER_GROUP_TYPE_GENERAL_KHR, 1),
+        group(VK_RAY_TRACING_SHADER_GROUP_TYPE_TRIANGLES_HIT_GROUP_KHR,
+              VK_SHADER_UNUSED_KHR, 2)};
+    VkRayTracingPipelineCreateInfoKHR Info{};
+    Info.sType = VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR;
+    Info.stageCount = StageInfos.size();
+    Info.pStages = StageInfos.data();
+    Info.groupCount = GroupInfos.size();
+    Info.pGroups = GroupInfos.data();
+    Info.maxPipelineRayRecursionDepth = 1;
+    Info.layout = Layout;
+    return Info;
+  }
+
+  VkPipeline create(const VkRayTracingPipelineCreateInfoKHR &Info) {
+    VkPipeline P = VK_NULL_HANDLE;
+    EXPECT_EQ(vkCreateRayTracingPipelinesKHR(Device, VK_NULL_HANDLE,
+                                             VK_NULL_HANDLE, 1, &Info, nullptr,
+                                             &P),
+              VK_SUCCESS);
+    if (P)
+      Pipelines.push_back(P);
+    return P;
+  }
+
+  std::vector<uint8_t> handles(VkPipeline P, uint32_t Count) {
+    std::vector<uint8_t> H(Count * RayShaderGroupHandleSize);
+    EXPECT_EQ(vkGetRayTracingShaderGroupHandlesKHR(Device, P, 0, Count,
+                                                   H.size(), H.data()),
+              VK_SUCCESS);
+    return H;
+  }
+
+  /// A shader binding table with the raygen record at 0, the miss record at
+  /// 64 and the hit record at 128; miss and hit records hold \p MissValue and
+  /// \p HitValue after their handles.
+  BufferAlloc &shaderTable(const uint8_t *RayGenHandle,
+                           const uint8_t *MissHandle, float MissValue,
+                           const uint8_t *HitHandle, float HitValue) {
+    BufferAlloc &B =
+        createBuffer(192, VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR |
+                              VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
+    std::memcpy(B.Data, RayGenHandle, RayShaderGroupHandleSize);
+    std::memcpy(B.Data + 64, MissHandle, RayShaderGroupHandleSize);
+    std::memcpy(B.Data + 64 + RayShaderGroupHandleSize, &MissValue, 4);
+    std::memcpy(B.Data + 128, HitHandle, RayShaderGroupHandleSize);
+    std::memcpy(B.Data + 128 + RayShaderGroupHandleSize, &HitValue, 4);
+    return B;
+  }
+
+  static std::array<VkStridedDeviceAddressRegionKHR, 4>
+  regions(const BufferAlloc &Table) {
+    return {VkStridedDeviceAddressRegionKHR{Table.Address, 64, 64},
+            {Table.Address + 64, 64, 64},
+            {Table.Address + 128, 64, 64},
+            {0, 0, 0}};
+  }
+
+  /// Binds \p P with the fixture's descriptor set and push constant \p Z.
+  void bind(VkCommandBuffer Cmd, VkPipeline P, float Z) {
+    vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, P);
+    vkCmdBindDescriptorSets(Cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, Layout,
+                            0, 1, &Set, 0, nullptr);
+    vkCmdPushConstants(Cmd, Layout, VK_SHADER_STAGE_RAYGEN_BIT_KHR, 0, 4, &Z);
+  }
+
+  void traceRays(VkPipeline P, const BufferAlloc &Table, float Z = 0.0f) {
+    std::memset(Out->Data, 0, 4 * 4 * sizeof(float));
+    std::array<VkStridedDeviceAddressRegionKHR, 4> R = regions(Table);
+    submit([&](VkCommandBuffer Cmd) {
+      bind(Cmd, P, Z);
+      vkCmdTraceRaysKHR(Cmd, &R[0], &R[1], &R[2], &R[3], 4, 1, 1);
+    });
+  }
+
+  /// Checks lanes 0 and 2 against a closest-hit payload (\p Hit standing in
+  /// for the whole payload when it is not a real hit) and lanes 1 and 3
+  /// against the miss payload.
+  void expectResults(float MissValue, float HitValue, float Z = 0.0f,
+                     bool HitRuns = true) {
+    const auto *R = reinterpret_cast<const float *>(Out->Data);
+    for (int Lane = 0; Lane != 4; ++Lane) {
+      float Expected[4] = {-1.0f, MissValue, 0.0f, 0.0f};
+      if (Lane % 2 == 0) {
+        float CustomIndex = Lane == 0 ? 7.0f : 9.0f;
+        float HitPayload[4] = {3.0f - Z, CustomIndex, HitValue, float(Lane)};
+        for (int C = 0; C != 4; ++C)
+          Expected[C] = HitRuns ? HitPayload[C] : -2.0f;
+      }
+      for (int C = 0; C != 4; ++C)
+        EXPECT_FLOAT_EQ(R[Lane * 4 + C], Expected[C])
+            << "lane " << Lane << " component " << C;
+    }
+  }
+
+  VkAccelerationStructureKHR Tlas = VK_NULL_HANDLE;
+  BufferAlloc *Out = nullptr;
+  VkDescriptorSetLayout SetLayout = VK_NULL_HANDLE;
+  VkDescriptorPool DescPool = VK_NULL_HANDLE;
+  VkDescriptorSet Set = VK_NULL_HANDLE;
+  VkPipelineLayout Layout = VK_NULL_HANDLE;
+  VkShaderModule RayGen = VK_NULL_HANDLE;
+  VkShaderModule Miss = VK_NULL_HANDLE;
+  VkShaderModule ClosestHit = VK_NULL_HANDLE;
+  std::vector<VkPipelineShaderStageCreateInfo> StageInfos;
+  std::vector<VkRayTracingShaderGroupCreateInfoKHR> GroupInfos;
+  std::vector<VkPipeline> Pipelines;
+};
+
+TEST_F(RayTracingPipelineTest, TraceRaysRunsStagesWithShaderRecords) {
+  VkPipeline P = create(fullPipelineInfo());
+  ASSERT_NE(P, VK_NULL_HANDLE);
+  std::vector<uint8_t> H = handles(P, 3);
+  BufferAlloc &Table = shaderTable(&H[0], &H[32], 5.0f, &H[64], 6.0f);
+  traceRays(P, Table);
+  expectResults(5.0f, 6.0f);
+  // Push constants reach the raygen stage at the ray tracing bind point.
+  traceRays(P, Table, 1.0f);
+  expectResults(5.0f, 6.0f, 1.0f);
+  // Shader records are read at execution time.
+  float NewHit = 8.0f;
+  std::memcpy(Table.Data + 128 + RayShaderGroupHandleSize, &NewHit, 4);
+  traceRays(P, Table);
+  expectResults(5.0f, 8.0f);
+
+  EXPECT_EQ(vkGetRayTracingShaderGroupStackSizeKHR(
+                Device, P, 2, VK_SHADER_GROUP_SHADER_ANY_HIT_KHR),
+            0u);
+  EXPECT_GT(vkGetRayTracingShaderGroupStackSizeKHR(
+                Device, P, 2, VK_SHADER_GROUP_SHADER_CLOSEST_HIT_KHR),
+            0u);
+}
+
+TEST_F(RayTracingPipelineTest, IndirectTracesReadArgumentsAtExecution) {
+  VkPipeline P = create(fullPipelineInfo());
+  ASSERT_NE(P, VK_NULL_HANDLE);
+  std::vector<uint8_t> H = handles(P, 3);
+  BufferAlloc &Table = shaderTable(&H[0], &H[32], 5.0f, &H[64], 6.0f);
+  std::array<VkStridedDeviceAddressRegionKHR, 4> R = regions(Table);
+  BufferAlloc &Args =
+      createBuffer(sizeof(VkTraceRaysIndirectCommand2KHR),
+                   VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                       VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
+
+  submit([&](VkCommandBuffer Cmd) {
+    bind(Cmd, P, 0.0f);
+    vkCmdTraceRaysIndirectKHR(Cmd, &R[0], &R[1], &R[2], &R[3], Args.Address);
+    VkTraceRaysIndirectCommandKHR Launch{4, 1, 1};
+    std::memcpy(Args.Data, &Launch, sizeof(Launch));
+  });
+  expectResults(5.0f, 6.0f);
+
+  std::memset(Out->Data, 0, 4 * 4 * sizeof(float));
+  submit([&](VkCommandBuffer Cmd) {
+    bind(Cmd, P, 0.0f);
+    vkCmdTraceRaysIndirect2KHR(Cmd, Args.Address);
+    VkTraceRaysIndirectCommand2KHR Launch{};
+    Launch.raygenShaderRecordAddress = R[0].deviceAddress;
+    Launch.raygenShaderRecordSize = R[0].size;
+    Launch.missShaderBindingTableAddress = R[1].deviceAddress;
+    Launch.missShaderBindingTableSize = R[1].size;
+    Launch.missShaderBindingTableStride = R[1].stride;
+    Launch.hitShaderBindingTableAddress = R[2].deviceAddress;
+    Launch.hitShaderBindingTableSize = R[2].size;
+    Launch.hitShaderBindingTableStride = R[2].stride;
+    Launch.width = 4;
+    Launch.height = 1;
+    Launch.depth = 1;
+    std::memcpy(Args.Data, &Launch, sizeof(Launch));
+  });
+  expectResults(5.0f, 6.0f);
+
+  // A zero-size indirect launch runs nothing.
+  std::memset(Out->Data, 0, 4 * 4 * sizeof(float));
+  std::memset(Args.Data, 0, sizeof(VkTraceRaysIndirectCommand2KHR));
+  submit([&](VkCommandBuffer Cmd) {
+    bind(Cmd, P, 0.0f);
+    vkCmdTraceRaysIndirectKHR(Cmd, &R[0], &R[1], &R[2], &R[3], Args.Address);
+  });
+  for (int I = 0; I != 16; ++I)
+    EXPECT_EQ(reinterpret_cast<const float *>(Out->Data)[I], 0.0f);
+}
+
+TEST_F(RayTracingPipelineTest, PipelineLibraryGroupsFollowOwnGroups) {
+  VkRayTracingPipelineCreateInfoKHR Full = fullPipelineInfo();
+  // The library holds the miss and hit stages as its groups 0 and 1.
+  VkPipelineShaderStageCreateInfo LibStages[2] = {StageInfos[1], StageInfos[2]};
+  VkRayTracingShaderGroupCreateInfoKHR LibGroups[2] = {
+      group(VK_RAY_TRACING_SHADER_GROUP_TYPE_GENERAL_KHR, 0),
+      group(VK_RAY_TRACING_SHADER_GROUP_TYPE_TRIANGLES_HIT_GROUP_KHR,
+            VK_SHADER_UNUSED_KHR, 1)};
+  VkRayTracingPipelineInterfaceCreateInfoKHR Interface{};
+  Interface.sType =
+      VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_INTERFACE_CREATE_INFO_KHR;
+  Interface.maxPipelineRayPayloadSize = 16;
+  Interface.maxPipelineRayHitAttributeSize = 8;
+  VkRayTracingPipelineCreateInfoKHR LibInfo = Full;
+  LibInfo.flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
+  LibInfo.stageCount = 2;
+  LibInfo.pStages = LibStages;
+  LibInfo.groupCount = 2;
+  LibInfo.pGroups = LibGroups;
+  LibInfo.pLibraryInterface = &Interface;
+  VkPipeline Library = create(LibInfo);
+  ASSERT_NE(Library, VK_NULL_HANDLE);
+
+  VkPipelineLibraryCreateInfoKHR Libraries{};
+  Libraries.sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR;
+  Libraries.libraryCount = 1;
+  Libraries.pLibraries = &Library;
+  VkRayTracingPipelineCreateInfoKHR LinkedInfo = Full;
+  LinkedInfo.stageCount = 1;
+  LinkedInfo.groupCount = 1;
+  LinkedInfo.pLibraryInfo = &Libraries;
+  LinkedInfo.pLibraryInterface = &Interface;
+  VkPipeline Linked = create(LinkedInfo);
+  ASSERT_NE(Linked, VK_NULL_HANDLE);
+
+  std::vector<uint8_t> H = handles(Linked, 3);
+  // A library's group handles stay valid in the pipelines linking it.
+  EXPECT_EQ(handles(Library, 2), std::vector<uint8_t>(H.begin() + 32, H.end()));
+  BufferAlloc &Table = shaderTable(&H[0], &H[32], 5.0f, &H[64], 6.0f);
+  traceRays(Linked, Table);
+  expectResults(5.0f, 6.0f);
+
+  // A linked pipeline's handle query range is bounds-checked against all of
+  // its groups.
+  uint8_t Extra[64];
+  EXPECT_NE(vkGetRayTracingShaderGroupHandlesKHR(Device, Linked, 2, 2,
+                                                 sizeof(Extra), Extra),
+            VK_SUCCESS);
+}
+
+TEST_F(RayTracingPipelineTest, NullAndForgedShaderRecordsAreContained) {
+  VkPipeline P = create(fullPipelineInfo());
+  ASSERT_NE(P, VK_NULL_HANDLE);
+  std::vector<uint8_t> H = handles(P, 3);
+  // A null hit group accepts the hit without running any shader.
+  uint8_t Null[32] = {};
+  BufferAlloc &NullHit = shaderTable(&H[0], &H[32], 5.0f, Null, 6.0f);
+  traceRays(P, NullHit);
+  expectResults(5.0f, 0.0f, 0.0f, /*HitRuns=*/false);
+
+  // Handles of another pipeline, flipped bits, and a hit table running off
+  // the end of its buffer never run a shader the table does not name.
+  VkPipeline Other = create(fullPipelineInfo());
+  std::vector<uint8_t> OtherH = handles(Other, 3);
+  // Corrupting the group id, the check word (keeping a valid id), or the
+  // reserved tail each yields a handle that names no group.
+  uint8_t Flipped[3][32];
+  for (int I = 0; I != 3; ++I)
+    std::memcpy(Flipped[I], &H[64], 32);
+  Flipped[0][3] ^= 1;
+  Flipped[1][8] ^= 1;
+  Flipped[2][20] ^= 1;
+  for (const uint8_t *Bad :
+       {OtherH.data() + 64, +Flipped[0], +Flipped[1], +Flipped[2]}) {
+    BufferAlloc &Table = shaderTable(&H[0], &H[32], 5.0f, Bad, 6.0f);
+    traceRays(P, Table);
+    const auto *R = reinterpret_cast<const float *>(Out->Data);
+    for (int Lane : {0, 2})
+      EXPECT_NE(R[Lane * 4 + 2], 6.0f) << "lane " << Lane;
+  }
+  // A miss group in the ray generation table (which would run the miss
+  // shader with no payload) runs nothing.
+  traceRays(P, shaderTable(&H[32], &H[32], 5.0f, &H[64], 6.0f));
+  const auto *Words = reinterpret_cast<const uint32_t *>(Out->Data);
+  for (int I = 0; I != 16; ++I)
+    EXPECT_EQ(Words[I], 0u) << "word " << I;
+  BufferAlloc &Table = shaderTable(&H[0], &H[32], 5.0f, &H[64], 6.0f);
+  std::array<VkStridedDeviceAddressRegionKHR, 4> R = regions(Table);
+  R[2].deviceAddress += 64;
+  R[2].size = 1 << 20;
+  submit([&](VkCommandBuffer Cmd) {
+    bind(Cmd, P, 0.0f);
+    vkCmdTraceRaysKHR(Cmd, &R[0], &R[1], &R[2], &R[3], 4, 1, 1);
+  });
+
+  // The pipeline still traces correctly afterwards.
+  traceRays(P, Table);
+  expectResults(5.0f, 6.0f);
+}
+
+TEST_F(RayTracingPipelineTest, DeferredCreationCompletesOnJoin) {
+  VkRayTracingPipelineCreateInfoKHR Info = fullPipelineInfo();
+  VkDeferredOperationKHR Op = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateDeferredOperationKHR(Device, nullptr, &Op), VK_SUCCESS);
+  VkPipeline P = reinterpret_cast<VkPipeline>(uintptr_t(1));
+  ASSERT_EQ(vkCreateRayTracingPipelinesKHR(Device, Op, VK_NULL_HANDLE, 1, &Info,
+                                           nullptr, &P),
+            VK_OPERATION_DEFERRED_KHR);
+  EXPECT_EQ(P, VK_NULL_HANDLE);
+  EXPECT_EQ(vkGetDeferredOperationResultKHR(Device, Op), VK_NOT_READY);
+  EXPECT_EQ(vkDeferredOperationJoinKHR(Device, Op), VK_SUCCESS);
+  EXPECT_EQ(vkGetDeferredOperationResultKHR(Device, Op), VK_SUCCESS);
+  vkDestroyDeferredOperationKHR(Device, Op, nullptr);
+  ASSERT_NE(P, VK_NULL_HANDLE);
+  Pipelines.push_back(P);
+
+  std::vector<uint8_t> H = handles(P, 3);
+  BufferAlloc &Table = shaderTable(&H[0], &H[32], 5.0f, &H[64], 6.0f);
+  traceRays(P, Table);
+  expectResults(5.0f, 6.0f);
+}
+
+TEST_F(RayTracingPipelineTest, CreationRejectsInvalidGroups) {
+  VkRayTracingPipelineCreateInfoKHR Info = fullPipelineInfo();
+  auto Rejects = [&] {
+    VkPipeline P = VK_NULL_HANDLE;
+    EXPECT_NE(vkCreateRayTracingPipelinesKHR(Device, VK_NULL_HANDLE,
+                                             VK_NULL_HANDLE, 1, &Info, nullptr,
+                                             &P),
+              VK_SUCCESS);
+    EXPECT_EQ(P, VK_NULL_HANDLE);
+    Info = fullPipelineInfo();
+  };
+  // A general group naming a closest-hit stage.
+  GroupInfos[1].generalShader = 2;
+  Rejects();
+  // A stage index past the end.
+  GroupInfos[2].closestHitShader = 3;
+  Rejects();
+  // A triangle hit group with an intersection shader.
+  GroupInfos[2].intersectionShader = 2;
+  Rejects();
+  // Recursion deeper than maxRayRecursionDepth.
+  Info.maxPipelineRayRecursionDepth = MaxRayRecursionDepth + 1;
+  Rejects();
+  // Linking something that is not a ray tracing library.
+  VkPipeline NotLibrary = create(fullPipelineInfo());
+  VkPipelineLibraryCreateInfoKHR Libraries{};
+  Libraries.sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR;
+  Libraries.libraryCount = 1;
+  Libraries.pLibraries = &NotLibrary;
+  Info.pLibraryInfo = &Libraries;
+  Rejects();
 }
 
 } // namespace

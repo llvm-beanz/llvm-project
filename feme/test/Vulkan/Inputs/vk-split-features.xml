@@ -235,5 +235,17 @@
         <command name="vkCmdBuildAccelerationStructuresKHR"/>
       </require>
     </extension>
+    <extension name="VK_KHR_ray_tracing_pipeline" number="348"
+               type="device" supported="vulkan">
+      <require>
+        <command name="vkCmdTraceRaysKHR"/>
+      </require>
+    </extension>
+    <extension name="VK_KHR_ray_tracing_maintenance1" number="387"
+               type="device" supported="vulkan">
+      <require>
+        <command name="vkCmdTraceRaysIndirect2KHR"/>
+      </require>
+    </extension>
   </extensions>
 </registry>

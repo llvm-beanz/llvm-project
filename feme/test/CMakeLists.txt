@@ -46,7 +46,8 @@ set(FEME_TEST_DEPENDS
   )
 if(FEME_HAVE_VULKAN_HEADERS)
   list(APPEND FEME_TEST_DEPENDS FeMeVulkanTests
-    feme-vulkan-pipeline-cache-fuzzer feme-vulkan-as-fuzzer)
+    feme-vulkan-pipeline-cache-fuzzer feme-vulkan-as-fuzzer
+    feme-vulkan-sbt-fuzzer)
 endif()
 if(WIN32)
   list(APPEND FEME_TEST_DEPENDS feme-warp-compiler-test
@@ -105,7 +106,7 @@ set(FEME_FUZZ_TARGETS
   )
 if(FEME_HAVE_VULKAN_HEADERS)
   list(APPEND FEME_FUZZ_TARGETS feme-vulkan-pipeline-cache-fuzzer
-    feme-vulkan-as-fuzzer)
+    feme-vulkan-as-fuzzer feme-vulkan-sbt-fuzzer)
 endif()
 
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Fuzz")

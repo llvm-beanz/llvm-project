@@ -208,6 +208,13 @@ public:
     /// `vkCmdBindPipeline` target -- see that command's own guard in
     /// `CommandBuffer.cpp`.
     GraphicsLibrary,
+    /// (roadmap J6) A `VK_KHR_ray_tracing_pipeline` pipeline
+    /// (RayTracingPipeline.h).
+    RayTracing,
+    /// A ray tracing pipeline created with
+    /// `VK_PIPELINE_CREATE_LIBRARY_BIT_KHR`: linkable and queryable for
+    /// group handles, never bindable.
+    RayTracingLibrary,
   };
 
   explicit Pipeline(Kind PipelineKind, VkPipelineCreateFlags CreateFlags = 0)

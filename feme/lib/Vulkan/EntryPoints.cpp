@@ -16,6 +16,7 @@
 #include "Image.h"
 #include "Objects.h"
 #include "ProcAddr.h"
+#include "RayTracingPipeline.h"
 #include "Surface.h"
 
 #include "feme/Graphics/LineRasterization.h"
@@ -1437,6 +1438,23 @@ void fillProperties2Chain(const PhysicalDeviceInfo &Info, void *pNext) {
       Props->minAccelerationStructureScratchOffsetAlignment = 128;
       break;
     }
+    // (roadmap J6) `VK_KHR_ray_tracing_pipeline`: see RayTracingPipeline.h.
+    // Stages run on the native stack, so the only real recursion limit is the
+    // shared executor's own stack budget.
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR: {
+      auto *Props =
+          reinterpret_cast<VkPhysicalDeviceRayTracingPipelinePropertiesKHR *>(
+              Base);
+      Props->shaderGroupHandleSize = RayShaderGroupHandleSize;
+      Props->maxRayRecursionDepth = MaxRayRecursionDepth;
+      Props->maxShaderGroupStride = 4096;
+      Props->shaderGroupBaseAlignment = 64;
+      Props->shaderGroupHandleCaptureReplaySize = RayShaderGroupHandleSize;
+      Props->maxRayDispatchInvocationCount = MaxRayDispatchInvocationCount;
+      Props->shaderGroupHandleAlignment = RayShaderGroupHandleSize;
+      Props->maxRayHitAttributeSize = 32;
+      break;
+    }
     default:
       break;
     }
@@ -2482,6 +2500,30 @@ void fillFeatures2Chain(void *pNext) {
           isExperimentalRayTracingEnabled() ? VK_TRUE : VK_FALSE;
       break;
     }
+    // (roadmap J6/J7) Ray tracing pipelines. Capture/replay is left false:
+    // handles name groups by a per-device id, not a stable replayable value.
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR: {
+      auto *Features =
+          reinterpret_cast<VkPhysicalDeviceRayTracingPipelineFeaturesKHR *>(
+              Base);
+      VkBool32 Enabled = isExperimentalRayTracingEnabled() ? VK_TRUE : VK_FALSE;
+      Features->rayTracingPipeline = Enabled;
+      Features->rayTracingPipelineShaderGroupHandleCaptureReplay = VK_FALSE;
+      Features->rayTracingPipelineShaderGroupHandleCaptureReplayMixed =
+          VK_FALSE;
+      Features->rayTracingPipelineTraceRaysIndirect = Enabled;
+      Features->rayTraversalPrimitiveCulling = Enabled;
+      break;
+    }
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_MAINTENANCE_1_FEATURES_KHR: {
+      auto *Features =
+          reinterpret_cast<VkPhysicalDeviceRayTracingMaintenance1FeaturesKHR *>(
+              Base);
+      VkBool32 Enabled = isExperimentalRayTracingEnabled() ? VK_TRUE : VK_FALSE;
+      Features->rayTracingMaintenance1 = Enabled;
+      Features->rayTracingPipelineTraceRaysIndirect2 = Enabled;
+      break;
+    }
     default:
       break;
     }
@@ -2589,6 +2631,12 @@ bool hasUnsupportedEnabledFeature(const PhysicalDeviceInfo &Info,
       FEME_VALIDATE_FEATURE_STRUCT(
           VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR,
           VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR)
+      FEME_VALIDATE_FEATURE_STRUCT(
+          VkPhysicalDeviceRayTracingPipelineFeaturesKHR,
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR)
+      FEME_VALIDATE_FEATURE_STRUCT(
+          VkPhysicalDeviceRayTracingMaintenance1FeaturesKHR,
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_MAINTENANCE_1_FEATURES_KHR)
 #undef FEME_VALIDATE_FEATURE_STRUCT
           default : break;
     }

@@ -123,6 +123,7 @@ add_feme_library(FeMeVulkanCore STATIC
   PrivateData.cpp
   ProcAddr.cpp
   QueryPool.cpp
+  RayTracingPipeline.cpp
   RenderPass.cpp
   SpecializationPatch.cpp
   Surface.cpp

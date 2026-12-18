@@ -33,6 +33,10 @@ tool has its own page:
   — libFuzzer harness for `feme::vulkan::parsePipelineCacheBlob`, the
   `vkCreatePipelineCache` blob parser; only built when Vulkan-Headers is
   found (`FEME_ENABLE_VULKAN`).
+- [`feme-vulkan-sbt-fuzzer`](feme-vulkan-sbt-fuzzer.md) — libFuzzer
+  harness for the ICD's `vkCmdTraceRays*` commands over hostile shader
+  binding tables, handles and indirect arguments; only built when
+  Vulkan-Headers is found (`FEME_ENABLE_VULKAN`).
 - `feme-vulkan-loader-smoke` — testing-only client for the FeMe Vulkan ICD
   (`libfeme_vulkan`, see
   [FeMeVulkanDesign.md](../FeMeVulkanDesign.md)), linked against the real

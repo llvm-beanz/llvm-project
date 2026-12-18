@@ -172,6 +172,12 @@ struct RecordedCommand {
     // VK_KHR_acceleration_structure build, copy and property-write
     // commands: \AccelerationStructureOp\ below carries the whole payload.
     AccelerationStructureOp,
+    // (roadmap J6) `vkCmdTraceRaysKHR`, `vkCmdTraceRaysIndirectKHR` and
+    // `VK_KHR_ray_tracing_maintenance1`'s `vkCmdTraceRaysIndirect2KHR`:
+    // `ShaderTables`, `Count` (the launch size) and `IndirectAddress` below.
+    TraceRays,
+    TraceRaysIndirect,
+    TraceRaysIndirect2,
   };
 
   Kind Op;
@@ -410,6 +416,12 @@ struct RecordedCommand {
   /// `AccelerationStructureOp`: the recorded build/copy/property write
   /// (AccelerationStructure.h). Property writes also set `TargetQueryPool`.
   std::shared_ptr<const AccelerationStructureCommand> AccelerationStructureOp;
+  /// `TraceRays*`: the raygen, miss, hit and callable shader binding table
+  /// regions (unused by `TraceRaysIndirect2`, which reads them from memory),
+  /// and the device address an indirect trace reads its
+  /// `VkTraceRaysIndirectCommand(2)KHR` from at execution time.
+  std::array<VkStridedDeviceAddressRegionKHR, 4> ShaderTables{};
+  VkDeviceAddress IndirectAddress = 0;
 };
 
 /// A `VkCommandBuffer`: an append-only typed command stream while
@@ -1145,6 +1157,19 @@ public:
     Cmd.Op = RecordedCommand::Kind::AccelerationStructureOp;
     Cmd.AccelerationStructureOp = std::move(Op);
     Cmd.TargetQueryPool = Pool;
+    Commands.push_back(std::move(Cmd));
+  }
+
+  /// Records a `TraceRays*` command (see `RecordedCommand::ShaderTables`).
+  void traceRays(RecordedCommand::Kind Op,
+                 const std::array<VkStridedDeviceAddressRegionKHR, 4> &Tables,
+                 std::array<uint32_t, 3> LaunchSize,
+                 VkDeviceAddress IndirectAddress) {
+    RecordedCommand Cmd;
+    Cmd.Op = Op;
+    Cmd.ShaderTables = Tables;
+    Cmd.Count = LaunchSize;
+    Cmd.IndirectAddress = IndirectAddress;
     Commands.push_back(std::move(Cmd));
   }
 
