@@ -128,6 +128,47 @@ ninja -C /home/dev/dev/VK-GL-CTS/build -j 4 deqp-vk
 video avoids its large, out-of-scope dependencies; video results must not be
 presented as tested implementation coverage.
 
+### Windows CTS
+
+Verified on x64 Windows with VS 2022 `cl` and CTS `df6aba78c4`; no CTS
+source patches are needed. If `fetch_sources.py` fails with
+`CERTIFICATE_VERIFY_FAILED`, `pip install truststore` and run it through the
+OS certificate store as below. Run the build in one `cmd.exe` process with
+`vcvars64.bat`; omitting `/DNDEBUG` is the MSVC equivalent of `-UNDEBUG`.
+
+```powershell
+cd C:\Users\cbieneman\dev\vk-gl-cts
+python -c "import truststore,sys,runpy; truststore.inject_into_ssl(); sys.argv=['external/fetch_sources.py']; runpy.run_path('external/fetch_sources.py', run_name='__main__')"
+& $env:ComSpec /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl "-DCMAKE_C_FLAGS_RELEASE=/O2 /Ob2" "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2" -DDEQP_TARGET=default -DDEQP_DISABLE_VK_VIDEO_TESTS=ON && ninja -C build-win -j 24 deqp-vk'
+```
+
+Select FeMe's build-tree manifest (from a non-elevated process) and run from
+the module directory. The generated `dEQP-VK-cases.txt` is about 1.1 GB;
+move it out of the build tree.
+
+```powershell
+$env:VK_DRIVER_FILES = 'C:\Users\cbieneman\dev\llvm-project\build-rel\tools\feme\tools\feme-vulkan\feme_icd.json'
+$env:VK_ICD_FILENAMES = $env:VK_DRIVER_FILES
+$env:FEME_VULKAN_SAFETY_NET_TIMEOUT_MS = '30000'
+$run = 'C:\Users\cbieneman\dev\vk-gl-cts\run'
+$mod = 'C:\Users\cbieneman\dev\vk-gl-cts\build-win\external\vulkancts\modules\vulkan'
+cd $mod
+.\deqp-vk.exe --deqp-case=dEQP-VK.info.device_properties --deqp-log-filename=$run\info.qpa
+.\deqp-vk.exe --deqp-runmode=txt-caselist
+Move-Item -Force dEQP-VK*-cases.txt $run
+Get-Content $run\dEQP-VK-cases.txt | ? { $_ -like 'TEST: *' } | % { $_.Substring(6) } |
+  Set-Content -Encoding ascii $run\all-cases.txt
+python C:\Users\cbieneman\dev\llvm-project\feme\utils\run_vulkan_cts.py `
+  --deqp-vk $mod\deqp-vk.exe --case-list $run\cases.txt --cwd $mod `
+  --output-dir $run\out --final-timeout 600
+```
+
+The QPA header must show `vendorID 0x10000` and
+`deviceName FeMe CPU Vulkan Device`. `cases.txt` is any subset of
+`all-cases.txt` (3,233,057 cases at `df6aba78c4`, including 49,471
+`ray_query` and 22,735 `ray_tracing_pipeline` cases; acceleration-structure
+cases live under those two groups).
+
 ## Select the driver and run tests
 
 Create `~/.config/feme/env.sh` with the following contents (adjust checkout

@@ -24,6 +24,19 @@
 // RUN: FileCheck --check-prefix=VERIFIED %s < %t.verified-failures.txt
 // RUN: %python %S/Inputs/run-vulkan-cts-verify-isolation.py %S/../../utils
 //
+// A relative --output-dir names a directory under the caller's working
+// directory, not under --cwd, where deqp-vk runs.
+// RUN: rm -rf %t.rel && mkdir -p %t.rel
+// RUN: cd %t.rel && %python %S/../../utils/run_vulkan_cts.py \
+// RUN:   --deqp-vk %S/Inputs/fake-deqp-vk.py \
+// RUN:   --case-list %S/Inputs/run-vulkan-cts-cases.txt \
+// RUN:   --cwd %t.cwd --output-dir out --batch-size 2 --workers 2 \
+// RUN:   --recovery-batch-sizes 1 --final-timeout 10
+// RUN: FileCheck --check-prefix=REL %s < %t.rel/out/report.txt
+//
+// REL: Completed cases: 4
+// REL: Unrun cases: 0
+//
 // CHECK: Total cases: 4
 // CHECK: Completed cases: 4
 // CHECK: Unrun cases: 0

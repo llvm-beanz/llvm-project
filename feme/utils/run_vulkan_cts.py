@@ -272,6 +272,13 @@ def main(argv):
     args = parser.parse_args(argv)
     if args.batch_timeout is not None and args.batch_timeout <= 0:
         parser.error("--batch-timeout must be positive")
+    # deqp-vk runs from --cwd, so caller-relative paths handed to it (case
+    # lists, QPA files, and the executable itself) must be absolute. POSIX
+    # and Windows also resolve a relative executable against different
+    # directories when `cwd` is set.
+    args.output_dir = os.path.abspath(args.output_dir)
+    if os.path.dirname(args.deqp_vk):
+        args.deqp_vk = os.path.abspath(args.deqp_vk)
 
     try:
         recovery_sizes = parse_recovery_sizes(args.recovery_batch_sizes)
