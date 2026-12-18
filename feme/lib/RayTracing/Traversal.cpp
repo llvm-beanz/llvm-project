@@ -362,9 +362,11 @@ bool RayQuery::testPrimitive(uint32_t RecordIndex) {
     if (!intersectTriangle(R.Data, ObjOrigin, ObjShear, WorldRay.TMin, TCurrent,
                            Hit))
       return false;
-    // Front-facing is a negative determinant with the default winding (the
-    // Vulkan "a < 0" rule, D3D clockwise).
-    bool Front = !Hit.PositiveDet;
+    // With the default winding a triangle is front facing when its vertices
+    // appear clockwise from the ray origin, so its geometric normal
+    // cross(v1 - v0, v2 - v0) points against the ray (positive determinant
+    // here). Stock WARP agrees (W5 row F3).
+    bool Front = Hit.PositiveDet;
     if (InstFlags & InstanceTriangleFrontCounterClockwise)
       Front = !Front;
     if (!(InstFlags & InstanceTriangleCullDisable) &&

@@ -20,9 +20,10 @@
 //    shared edges and closed-fan vertices are neither missed nor
 //    double-hit. A zero determinant (degenerate or edge-on) never hits.
 //  - Facing is determined in object space: with the default winding, a
-//    triangle is front-facing when dot(cross(v1 - v0, v2 - v0), dir) > 0
-//    (clockwise as seen from the ray origin in a left-handed system, the
-//    Vulkan "a < 0" rule). InstanceTriangleFrontCounterClockwise flips it.
+//    triangle is front-facing when dot(cross(v1 - v0, v2 - v0), dir) < 0,
+//    i.e. its right-handed geometric normal points back toward the ray
+//    origin (clockwise as seen from the origin in a left-handed system, as
+//    in DXR and Vulkan). InstanceTriangleFrontCounterClockwise flips it.
 //  - Opacity: the geometry OPAQUE flag, overridden by the instance
 //    FORCE_OPAQUE / FORCE_NON_OPAQUE flags, overridden by the ray
 //    OPAQUE / NO_OPAQUE flags; CULL_OPAQUE / CULL_NON_OPAQUE then cull by
