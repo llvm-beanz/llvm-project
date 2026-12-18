@@ -1,0 +1,9 @@
+add_feme_library(FeMeRayTracing
+  AccelerationStructure.cpp
+  Builder.cpp
+  BuildInput.cpp
+  Traversal.cpp
+
+  LINK_COMPONENTS
+  Support
+  )

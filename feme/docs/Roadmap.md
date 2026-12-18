@@ -222,7 +222,8 @@ Preserve those completions while extending remaining profile breadth.
 
 Ray-tracing engine/API completion remains G7/G8 and R36/R37, together with
 J3-J8. Existing schemas, builders or tests are foundations, not a Vulkan
-ray-tracing capability claim.
+ray-tracing capability claim. The shared acceleration-structure and traversal
+engine (`FeMeRayTracing`, RT-D1) exists; no API frontend uses it yet.
 
 ### 1.9 Vulkan runtime
 
@@ -330,7 +331,7 @@ ray-linked libraries are a different remaining contract.
 | J1(b) | Address stability for future sparse rebinding and ray build-input/device-address contracts. |
 | J2 / K5 | Complete remaining aggregate/nonuniform descriptor indexing, input-attachment dynamic indexing and storage-image update-after-bind. Runtime arrays, partially-bound/variable-count descriptors and several other update-after-bind classes already work. |
 | J3 | Deferred host operations and ownership/error/lifetime behavior. |
-| J4 / R36 | Vulkan acceleration-structure API, builders/updates/copies/queries and shared engine integration. |
+| J4 / R36 | Shared-engine half done (RT-D1: `FeMeRayTracing` provides the canonical blob, prebuild/build/refit/clone/compact/serialize and ray-query/trace traversal; see FeMeGraphicsDesign.md "Acceleration structures and ray execution"). Remaining: the Vulkan acceleration-structure API objects, build/update/copy/query commands, device-address resolution and serialization headers that call that engine. |
 | J5 | SPIR-V ray-query lowering and execution. |
 | J6 / R37 | All ray stage kinds, hit groups, pipelines, shader tables/dispatch and continuation semantics. |
 | J7 | Ray pipeline-library linkage and maintenance semantics. |
@@ -520,9 +521,10 @@ Centroid, Sample and PerPrimitiveEXT deserialization is complete.
 
 Prioritize remaining legal graphics/resource correctness and supported
 profile coverage, then scheduled optional H-series capabilities. R36/R37
-ray completion depends on shared engine/continuation work and J3-J8 API
-integration. R38 is resourceful round-trip verification, not the old
-misidentified opcode incompatibility.
+ray completion depends on continuation work and J3-J8 API integration. The
+shared acceleration-structure/traversal engine is done (RT-D1). R38 is
+resourceful round-trip verification, not the old misidentified opcode
+incompatibility.
 
 ### 3.3 API runtime tracks
 

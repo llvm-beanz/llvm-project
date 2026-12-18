@@ -29,6 +29,7 @@ set(FEME_TEST_DEPENDS
   feme-dxbc-import-fuzzer
   feme-spirv-import-fuzzer
   feme-cpu-restructure-fuzzer
+  feme-rt-blob-fuzzer
   FeMeUnitTests
   FeMeRuntimeCPU
   llc
@@ -100,6 +101,7 @@ set(FEME_FUZZ_TARGETS
   feme-spirv-import-fuzzer
   dxbc-as-fuzzer
   feme-cpu-restructure-fuzzer
+  feme-rt-blob-fuzzer
   )
 if(FEME_HAVE_VULKAN_HEADERS)
   list(APPEND FEME_FUZZ_TARGETS feme-vulkan-pipeline-cache-fuzzer)

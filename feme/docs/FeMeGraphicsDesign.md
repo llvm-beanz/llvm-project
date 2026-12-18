@@ -4550,6 +4550,73 @@ packets, but scalar scheduling is the reference semantics. Observable shader
 side effects follow API memory and invocation-order rules; deterministic mode
 does not serialize races into defined behavior.
 
+Status (RT-D1): the API-neutral engine half exists as `FeMeRayTracing`
+(`feme/include/feme/RayTracing`, `feme/lib/RayTracing`). No Vulkan or D3D12
+frontend uses it yet.
+
+- **Blob format.** `AccelerationStructure.h` documents the canonical
+  structure. It is a position-independent, versioned blob with:
+  - a 128-byte header (magic `FMAS`, version, kind, primitive type, build
+    flags, counts, offsets, root bounds, depth, used size, and an FNV-1a
+    header check);
+  - 16-byte geometry records;
+  - 32-byte index-based BVH nodes (children are always deeper in the array,
+    and depth is at most 64);
+  - for a BLAS, 48-byte primitive records holding post-transform float32
+    triangle vertices, which are also the position-fetch values, or AABBs,
+    plus the geometry index, primitive index and flags;
+  - for a TLAS, 160-byte instance records holding the 3x4 transform and its
+    inverse, the 24-bit ID, 8-bit mask, 24-bit SBT offset, instance flags,
+    the BLAS address and the input index.
+- **Validation.** Header validation is O(1) and runs on every traversal
+  entry; every record access is also bounds checked. Full validation is
+  O(n) and runs on update sources, copies and deserialization; it checks the
+  tree shape, shared children, depth, exact record coverage, the instance
+  index permutation, and flags/padding.
+- **Builder** (`BuildInput.h`, `Builder.h`):
+  - decodes all 13 vertex formats either API allows, with none/u16/u32
+    indices, optional geometry transforms, AABB inputs, and array or
+    array-of-pointers instance descriptors;
+  - skips inactive (NaN) primitives and treats out-of-span reads as inactive
+    primitives rather than errors;
+  - uses a deterministic binned SAH;
+  - returns prebuild sizes that are a conservative upper bound the build
+    never exceeds;
+  - refits in place, keeping the topology;
+  - supports clone, compaction (a checked copy of the used size), and
+    serialize/deserialize of the payload plus the BLAS pointer table.
+    Frontends write their own D3D or Vulkan serialization headers.
+  - A 1M-triangle build takes under a second, single-threaded.
+- **Traversal** (`Traversal.h`):
+  - `RayQuery` is a re-entrant `proceed`/commit/abort state machine for
+    D3D `RayQuery` and `SPV_KHR_ray_query`;
+  - `traceRay` drives any-hit and intersection callbacks for pipelines,
+    including `ReportHit`, any-hit only for non-opaque candidates, and
+    accept-and-end;
+  - the triangle test is a watertight Woop-style sheared test with a
+    top-left edge-ownership tie rule, so shared edges and vertices are hit
+    exactly once;
+  - supports every ray flag, instance and geometry flag of both APIs, and
+    the cull mask;
+  - exposes every committed and candidate query value;
+  - BLAS lookups go through a frontend `AddressResolver`. An unresolvable,
+    invalid or zero BLAS address leaves the instance inactive.
+- **Tests.** `FeMeRayTracingTests` (40 tests) and `feme-rt-blob-fuzzer`
+  cover the work. The tests include:
+  - vertex-format decoding;
+  - a randomized check that the prebuild bound is never exceeded;
+  - watertightness grids;
+  - flag/mask matrices;
+  - two-level transforms;
+  - procedural and any-hit paths;
+  - refit-versus-rebuild comparisons;
+  - copy/serialization round trips;
+  - 35 named blob corruptions plus random corruption;
+  - brute-force reference comparisons.
+- **Not done.** The engine uses host heap memory instead of the API scratch
+  buffer. Visualization/tool decodes and the API-level features (Vulkan
+  J4-J8, D3D DXR) are not implemented.
+
 ### Tiling and scheduling
 
 Tiles are fixed-size implementation units chosen by benchmark after the
