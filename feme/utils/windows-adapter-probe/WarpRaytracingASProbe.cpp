@@ -1682,8 +1682,11 @@ enum QueryField : UINT {
 // AS SRV t1.
 struct QueryTracer final : Tracer {
   enum Binding { Root, Table, Alternate };
+  // Row F7: the stage that runs the trace.
+  enum Stage { CSStage, VSStage, PSStage, MSStage, ASStage, StageCount };
   ComPtr<ID3D12RootSignature> Signature;
   ComPtr<ID3D12PipelineState> Pipelines[2];
+  ComPtr<ID3D12PipelineState> GraphicsPipelines[StageCount];
   ComPtr<ID3D12DescriptorHeap> Heap;
   ComPtr<ID3D12Resource> Output, Zero;
   std::deque<std::vector<unsigned char>> Blobs;
@@ -1692,6 +1695,7 @@ struct QueryTracer final : Tracer {
   Binding Bind = Root;
   // Per-trace knobs.
   UINT Entry = 0, Mode = 0, Count = 0;
+  Stage In = CSStage;
   float TMin = 0, TMax = 100;
   bool NullTable = false;
   static constexpr UINT ModeTable = 1, ModeAbort = 2, ModeSkipCommit = 4;
@@ -1765,6 +1769,82 @@ struct QueryTracer final : Tracer {
     Ready = true;
   }
 
+  // Build the graphics-stage pipelines (TraceVS, FullVS + TracePS, TraceMS,
+  // TraceAS + EmptyMS). Nothing reaches a render target: the shaders only
+  // write the record.
+  bool graphics() {
+    if (GraphicsPipelines[VSStage])
+      return true;
+    P.Case = "ray query graphics setup";
+    D3D12_RASTERIZER_DESC Raster{};
+    Raster.FillMode = D3D12_FILL_MODE_SOLID;
+    Raster.CullMode = D3D12_CULL_MODE_NONE;
+    Raster.DepthClipEnable = TRUE;
+    DXGI_SAMPLE_DESC Sample{1, 0};
+    for (Stage S : {VSStage, PSStage}) {
+      D3D12_GRAPHICS_PIPELINE_STATE_DESC Desc{};
+      Desc.pRootSignature = Signature.Get();
+      if (!shader(S == VSStage ? L"TraceVS" : L"FullVS", Desc.VS) ||
+          (S == PSStage && !shader(L"TracePS", Desc.PS)))
+        return false;
+      Desc.SampleMask = UINT_MAX;
+      Desc.RasterizerState = Raster;
+      Desc.PrimitiveTopologyType = S == VSStage
+                                       ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT
+                                       : D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+      Desc.SampleDesc = Sample;
+      if (!P.ok("CreateGraphicsPipelineState",
+                P.Device->CreateGraphicsPipelineState(
+                    &Desc, IID_PPV_ARGS(&GraphicsPipelines[S]))))
+        return false;
+    }
+    ComPtr<ID3D12Device2> Device2;
+    if (!P.ok("ID3D12Device2", P.Device.As(&Device2)))
+      return false;
+    for (Stage S : {MSStage, ASStage}) {
+      struct alignas(void *) RootSub {
+        D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type =
+            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE;
+        ID3D12RootSignature *Value;
+      };
+      struct alignas(void *) ShaderSub {
+        D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type;
+        D3D12_SHADER_BYTECODE Value;
+      };
+      struct alignas(void *) RasterSub {
+        D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type =
+            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER;
+        D3D12_RASTERIZER_DESC Value;
+      };
+      struct alignas(void *) DepthSub {
+        D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type =
+            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL;
+        D3D12_DEPTH_STENCIL_DESC Value{};
+      };
+      struct Stream {
+        RootSub Root;
+        ShaderSub AS;
+        ShaderSub MS;
+        RasterSub Raster;
+        DepthSub Depth;
+      } Desc{};
+      Desc.Root.Value = Signature.Get();
+      Desc.AS.Type = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_AS;
+      Desc.MS.Type = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MS;
+      Desc.Raster.Value = Raster;
+      if (S == ASStage ? !shader(L"TraceAS", Desc.AS.Value) ||
+                             !shader(L"EmptyMS", Desc.MS.Value)
+                       : !shader(L"TraceMS", Desc.MS.Value))
+        return false;
+      D3D12_PIPELINE_STATE_STREAM_DESC StreamDesc{sizeof(Desc), &Desc};
+      if (!P.ok("CreatePipelineState (mesh)",
+                Device2->CreatePipelineState(
+                    &StreamDesc, IID_PPV_ARGS(&GraphicsPipelines[S]))))
+        return false;
+    }
+    return true;
+  }
+
   // Trace and return the raw record.
   const std::vector<std::uint32_t> &run(UINT64 Scene, float X, float Y,
                                         UINT Mask, UINT Flags) {
@@ -1772,7 +1852,7 @@ struct QueryTracer final : Tracer {
     if (!Ready)
       return Record;
     bool UseTable = Bind == Table || (Bind == Alternate && (Count & 1));
-    bool Compute = Bind == Alternate && (Count & 2);
+    bool Compute = Bind == Alternate && (Count & 2) && In == CSStage;
     ++Count;
     D3D12_SHADER_RESOURCE_VIEW_DESC View{};
     View.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
@@ -1798,14 +1878,39 @@ struct QueryTracer final : Tracer {
                  D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ID3D12DescriptorHeap *Heaps[] = {Heap.Get()};
     L->SetDescriptorHeaps(1, Heaps);
-    L->SetComputeRootSignature(Signature.Get());
-    L->SetPipelineState(Pipelines[Entry].Get());
-    L->SetComputeRootShaderResourceView(0, Scene);
-    L->SetComputeRoot32BitConstants(1, 8, Constants, 0);
-    L->SetComputeRootUnorderedAccessView(2, Output->GetGPUVirtualAddress());
-    L->SetComputeRootDescriptorTable(
-        3, Heap->GetGPUDescriptorHandleForHeapStart());
-    L->Dispatch(1, 1, 1);
+    if (In != CSStage) {
+      L->SetGraphicsRootSignature(Signature.Get());
+      L->SetPipelineState(GraphicsPipelines[In].Get());
+      L->SetGraphicsRootShaderResourceView(0, Scene);
+      L->SetGraphicsRoot32BitConstants(1, 8, Constants, 0);
+      L->SetGraphicsRootUnorderedAccessView(2, Output->GetGPUVirtualAddress());
+      L->SetGraphicsRootDescriptorTable(
+          3, Heap->GetGPUDescriptorHandleForHeapStart());
+      D3D12_VIEWPORT Viewport{0, 0, 1, 1, 0, 1};
+      D3D12_RECT Scissor{0, 0, 1, 1};
+      L->RSSetViewports(1, &Viewport);
+      L->RSSetScissorRects(1, &Scissor);
+      if (In == VSStage || In == PSStage) {
+        L->IASetPrimitiveTopology(In == VSStage
+                                      ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
+                                      : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        L->DrawInstanced(In == VSStage ? 1 : 3, 1, 0, 0);
+      } else {
+        ComPtr<ID3D12GraphicsCommandList6> List6;
+        if (P.ok("ID3D12GraphicsCommandList6",
+                 L->QueryInterface(IID_PPV_ARGS(&List6))))
+          List6->DispatchMesh(1, 1, 1);
+      }
+    } else {
+      L->SetComputeRootSignature(Signature.Get());
+      L->SetPipelineState(Pipelines[Entry].Get());
+      L->SetComputeRootShaderResourceView(0, Scene);
+      L->SetComputeRoot32BitConstants(1, 8, Constants, 0);
+      L->SetComputeRootUnorderedAccessView(2, Output->GetGPUVirtualAddress());
+      L->SetComputeRootDescriptorTable(
+          3, Heap->GetGPUDescriptorHandleForHeapStart());
+      L->Dispatch(1, 1, 1);
+    }
     if (!P.submit())
       return Record;
     Bytes Data = P.readUAV(Output.Get(), QueryRecordWords * 4);
@@ -1930,6 +2035,35 @@ void exerciseQueryFields(Probe &P) {
   R = Q.run(TLAS.VA, 11.5f, 0.75f, 0xFF, 0);
   Committed(R);
   Q.Bind = QueryTracer::Root;
+
+  // Row F7: graphics stages trace like compute, record word for word.
+  if (Q.graphics()) {
+    const std::pair<QueryTracer::Stage, const char *> Stages[] = {
+        {QueryTracer::VSStage, "vertex"},
+        {QueryTracer::PSStage, "pixel"},
+        {QueryTracer::MSStage, "mesh"},
+        {QueryTracer::ASStage, "amplification"}};
+    for (UINT Flags : {0u, UINT(ForceNonOpaque)}) {
+      auto Want = Q.run(TLAS.VA, 11.5f, 0.75f, 0xFF, Flags);
+      for (const auto &[Stage, Name] : Stages) {
+        P.Case = std::string("query ") + Name + " stage" +
+                 (Flags ? " non-opaque" : "");
+        Q.In = Stage;
+        R = Q.run(TLAS.VA, 11.5f, 0.75f, 0xFF, Flags);
+        Q.In = QueryTracer::CSStage;
+        Committed(R);
+        Ray(R, 11.5f, 0.75f, Flags);
+        // Candidate order is unspecified (see below), so only a
+        // record with at most one candidate compares word for word.
+        if (Want[QCandidates] <= 1 && R[QCandidates] == Want[QCandidates])
+          for (UINT I = 0; I < QueryRecordWords; ++I)
+            if (R[I] != Want[I]) {
+              P.fail("word %u: got 0x%x, compute 0x%x", I, R[I], Want[I]);
+              break;
+            }
+      }
+    }
+  }
 
   // FORCE_NON_OPAQUE: both quads may become candidates. Candidate order is
   // unspecified: stock proposes both, FeMe proposes the nearer first and

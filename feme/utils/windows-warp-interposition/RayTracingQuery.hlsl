@@ -121,3 +121,54 @@ void put43(uint I, float4x3 M) {
   RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> Q;
   TRACE_BODY(Q)
 }
+
+// Row F7: the same trace from graphics stages. The probe draws one point
+// (TraceVS), rasterizes one pixel (FullVS + TracePS), or dispatches one mesh
+// group (TraceMS, or TraceAS feeding EmptyMS).
+float4 TraceVS() : SV_Position {
+  RayQuery<RAY_FLAG_NONE> Q;
+  TRACE_BODY(Q)
+  return float4(0, 0, 0, 1);
+}
+
+float4 FullVS(uint Id : SV_VertexID) : SV_Position {
+  float2 UV = float2((Id << 1) & 2, Id & 2);
+  return float4(UV * float2(2, -2) + float2(-1, 1), 0, 1);
+}
+
+void TracePS() {
+  RayQuery<RAY_FLAG_NONE> Q;
+  TRACE_BODY(Q)
+}
+
+struct MeshVertex {
+  float4 Position : SV_Position;
+};
+
+[numthreads(1, 1, 1)] [outputtopology("triangle")] void
+TraceMS(out vertices MeshVertex Verts[3], out indices uint3 Tris[1]) {
+  SetMeshOutputCounts(1, 0);
+  Verts[0].Position = float4(0, 0, 0, 1);
+  RayQuery<RAY_FLAG_NONE> Q;
+  TRACE_BODY(Q)
+}
+
+struct MeshPayload {
+  uint Unused;
+};
+
+groupshared MeshPayload Shared;
+
+[numthreads(1, 1, 1)] void TraceAS() {
+  RayQuery<RAY_FLAG_NONE> Q;
+  TRACE_BODY(Q)
+  Shared.Unused = 0;
+  DispatchMesh(1, 1, 1, Shared);
+}
+
+[numthreads(1, 1, 1)] [outputtopology("triangle")] void
+EmptyMS(in payload MeshPayload P, out vertices MeshVertex Verts[3],
+        out indices uint3 Tris[1]) {
+  SetMeshOutputCounts(1, 0);
+  Verts[0].Position = float4(0, 0, 0, 1);
+}

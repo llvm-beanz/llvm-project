@@ -7669,8 +7669,9 @@ F6, F7 for compute, and end-to-end hits for the B rows. Slice 3 (state
 objects and ray dispatch) covers A2, the rest of A3, C1 to C4, C8 to C10,
 D1 to D3, E1 to E8, G1 and G2. Slice 4 (local root arguments) covers C5,
 slice 5 (indirect ray dispatch and limits) covers D4 and G3, and slice 6
-(collection dependencies and library functions) covers C6 and C7. Every
-other row is a Gap ([W5 acceleration
+(collection dependencies and library functions) covers C6 and C7. Slice 7
+(graphics-stage queries and queries across group barriers) completes F7.
+Every other row is a Gap ([W5 acceleration
 structures](#w5-acceleration-structures), [W5 inline ray
 queries](#w5-inline-ray-queries), [W5 state objects and ray
 dispatch](#w5-state-objects-and-ray-dispatch)). Without the gate FeMe reports
@@ -7773,7 +7774,7 @@ every row is Covered on the production service package.
 | F4 | `CommittedStatus` (184) and the committed getters: transforms (188, 189), front face (192), barycentrics (194), t (200), instance index, instance ID, geometry and primitive index (207-210), object ray (211, 212) and instance contribution (215) | Covered under the gate (slice 2; `-graphics-rt-query-fields`): every committed getter against an analytic scaled and translated instance on owned and stock. Stock reports front face 0 for vertices that wind counterclockwise seen from the ray origin, as the DXR spec requires; the shared engine had this inverted and slice 2 fixed it (`feme/lib/RayTracing/Traversal.cpp`, `TraversalTest.cpp`) |
 | F5 | Candidate getters: transforms (186, 187), procedural non-opaque (190), front face (191), barycentrics (193), triangle t (199), instance index, instance ID, geometry and primitive index (201-204), object ray (205, 206) and instance contribution (214) (`JIT\ShaderInstructions.cpp`:5577-5614) | Covered under the gate (slice 2; `-graphics-rt-query-fields`): every candidate getter for a non-opaque triangle and a procedural candidate (including a forced-opaque procedural) on owned and stock |
 | F6 | Query values `RayFlags` (195), `WorldRayOrigin` (196), `WorldRayDirection` (197) and `RayTMin` (198) | Covered under the gate (slice 2; `-graphics-rt-query-fields`) on owned and stock |
-| F7 | `RayQuery` in every stage that stock's shared op table allows: compute, pixel, vertex, mesh, amplification and the ray stages (`JIT\ShaderInstructions.cpp`:5577-5614) | Partial (slice 2): compute, with AS root SRVs and table SRVs on direct and compute lists. Remaining: the graphics stages, where `RayLoweringPass` still diagnoses inline queries because the vertex, fragment, patch, domain, geometry, mesh and task argument structs have no ray context slot yet; and compute shaders with group barriers (the same diagnostic) |
+| F7 | `RayQuery` in every stage that stock's shared op table allows: compute, pixel, vertex, mesh, amplification and the ray stages (`JIT\ShaderInstructions.cpp`:5577-5614) | Covered under the gate (slices 2 and 7): compute, with AS root SRVs and table SRVs on direct and compute lists (slice 2). Slice 7 adds a ray context to the vertex, fragment, mesh and task argument structs, so `RayLoweringPass` accepts queries in vertex, pixel, mesh and amplification shaders; each draw carries the UMD resolver's `RayQueryContext` to every stage. `-graphics-rt-query-fields` traces the opaque and non-opaque triangle cases from `TraceVS` (one point), `TracePS` (one pixel), `TraceMS` and `TraceAS` (with `EmptyMS`), and requires each record to equal the compute record word for word on owned and stock. Raising: `feme/test/Tools/dxil-raise-ray-query-graphics.hlsl` (vs, ps, ms and as 6.5). Unit: `RayTracingStageTest.VertexStageRunsInlineQueries`. Compute shaders with group barriers: the shared entry wrapper now routes functions whose allocas, such as query state, live across a barrier through barrier continuations, which keep allocas in per-wave storage (`RayTracingStageTest.QueriesAcrossGroupBarriers`, two waves of four lanes). Hull, domain and geometry shaders still diagnose inline queries; stock's op table excludes them. Deliberate break: dropping the draw's ray context crashes the owned twin |
 | G1 | `MaxTraceRecursionDepth` up to 31 (Device.hpp:4874; DeviceFunctions.cpp:5748): recursion to the declared depth works. Stock does not enforce the depth; exceeding it is undefined, so FeMe's native-stack bound (W5-D2) is tested only up to the declared depth | Covered under the gate (slice 3; `-graphics-rt-pipeline-trace`): recursion to depths 2, 8 and 31 on owned and stock. FeMe links every pipeline with the API maximum of 31 and its native-stack budget, like stock, which does not enforce the declared depth |
 | G2 | Payload and attribute sizes: attributes up to `D3D12_RAYTRACING_MAX_ATTRIBUTE_SIZE_IN_BYTES` (32), payloads up to the declared maximum; collections take the smaller of the declared limits (Device.hpp:4876-4877; DeviceFunctions.cpp:4880-4883) | Covered under the gate (slice 3; `-graphics-rt-pipeline-objects`): attribute size 32 is accepted and 36 refused, and a declared depth of 32 refused, on owned and stock with the device healthy; the 20-byte payload and 8-byte procedural attributes pass through every stage |
 | G3 | Dispatch and scene limits: the largest `DispatchRays` the runtime allows (width times height times depth at most 2^30), 24-bit instance IDs and contributions, the 256-byte AS alignment and the 32-byte identifier and shader-record alignments | Covered under the gate (slice 5; `-graphics-rt-pipeline-trace`): a 2^30-ray launch (32768 x 32768) of an all-zero ray generation record runs nothing; instance ID and hit group contribution 0xFFFFFF trace through a TLAS placed 256 bytes into its buffer (InstanceID reads 0xFFFFFF); hit tables with 96- and 128-byte strides index correctly; on owned and stock. Past the limit stock's release runtime accepts a 2^31-ray launch (an all-zero ray generation record runs nothing), while FeMe fails the dispatch and removes the device; the API calls such launches invalid, so FeMe keeps its bound |
@@ -7792,7 +7793,7 @@ every row is Covered on the production service package.
    D3, E1 to E8, G1, G2): done; slice 4 adds C5's local root arguments
    and slice 6 C6 and C7's collection dependencies and library functions.
 4. **Indirect dispatch, limits and graphics queries** (D4, G3, F7): D4 and
-   G3 are done (slice 5).
+   G3 are done (slice 5), F7 in slice 7.
 5. **Caps, corpus, gap report and close** (A1, A2, H1 to H4).
 
 ### W5 acceleration structures
@@ -7871,6 +7872,40 @@ device on stock (FeMe traces nothing, owned-only check); with
 FORCE_NON_OPAQUE stock proposes every overlapping candidate, while FeMe
 skips candidates behind the committed t; a BLAS updated into a different
 destination traces as empty on stock.
+
+Slice 7 (row F7) extends inline queries to graphics stages and to compute
+shaders with group barriers. These shared-code changes:
+
+- `FemeVertexArgs`, `FemeMeshArgs` and `FemeTaskArgs` take a `RayContext`
+  from a reserved pointer, and `FemeFragmentArgs` appends one
+  (`RuntimeABI.h`, `StageArgsLayout.h`).
+- The vertex and fragment wrappers bind it, and the entry wrapper loads it
+  for mesh and task stages. `RayLoweringPass` accepts vertex, pixel, mesh
+  and amplification shaders.
+- The graphics executor forwards `DispatchResources::RayContext` to every
+  stage.
+- `splitAtGroupSyncBarriers` sends a multi-wave function to barrier
+  continuations when an entry alloca defined before the first barrier is
+  used after it. The linear region-outlining path spilled only the
+  alloca's address, and the storage died with the region frame. The
+  continuation path keeps such allocas in per-wave storage.
+
+The owned runtime gives each draw the UMD resolver's `RayQueryContext`
+(`FeMeWarpDrawGraphics`). The compiler ABI is unchanged, because each
+stage's dispatch descriptor already carried the resolver.
+
+Tests:
+
+- `-graphics-rt-query-fields` traces from `TraceVS`, `TracePS`, `TraceMS`
+  and `TraceAS`. Each record must equal the compute record.
+- `dxil-raise-ray-query-graphics.hlsl` raises each stage.
+- `RayTracingStageTest` runs queries in a vertex stage and across group
+  barriers in two waves.
+
+Deliberate breaks:
+
+- Without the draw's context, the owned twin crashes.
+- Without the continuation routing, the barrier unit test reads zeros.
 
 ### W5 state objects and ray dispatch
 

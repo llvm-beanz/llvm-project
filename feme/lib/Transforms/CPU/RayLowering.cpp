@@ -345,14 +345,16 @@ bool lowerFunction(Function &F, unsigned WaveSize) {
                       "' is only valid in a ray-tracing stage");
       return false;
     }
-    if (*Stage != ShaderStage::Compute) {
-      diagnose(F, "inline ray queries are only supported in compute and "
-                  "ray-tracing stages");
-      return false;
-    }
-    if (HasGroupBarrier) {
-      diagnose(F, "inline ray queries in a compute stage with group "
-                  "barriers are not supported");
+    switch (*Stage) {
+    case ShaderStage::Compute:
+    case ShaderStage::Vertex:
+    case ShaderStage::Fragment:
+    case ShaderStage::Mesh:
+    case ShaderStage::Amplification:
+      break;
+    default:
+      diagnose(F, "inline ray queries are only supported in compute, vertex, "
+                  "pixel, mesh, amplification and ray-tracing stages");
       return false;
     }
   }

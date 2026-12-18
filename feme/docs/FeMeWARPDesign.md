@@ -5714,8 +5714,10 @@ Deferred:
   AS SRVs and root SRVs bind as 8-byte address buffers, and each compute
   dispatch carries the engine's `RayQueryContext` over a UMD address
   resolver (compiler ABI 42; [W5 inline ray
-  queries](WARPRoadmap.md#w5-inline-ray-queries)). Graphics-stage queries
-  remain.
+  queries](WARPRoadmap.md#w5-inline-ray-queries)). Slice 7 extends inline
+  queries to vertex, pixel, mesh and amplification shaders (each draw's
+  stage arguments carry the same context) and to compute shaders with
+  group barriers.
 - Slices 3 and 4 (state objects, ray dispatch and local root arguments) are
   done behind the same gate: the UMD compiles each ray export of a DXIL
   library, links hit groups into the shared engine's `RayPipeline`, binds

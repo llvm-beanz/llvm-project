@@ -16,10 +16,12 @@
 
 #include "feme/Core/Context.h"
 #include "feme/Core/Module.h"
+#include "feme/Core/Signature.h"
 #include "feme/RayTracing/Executor.h"
 #include "feme/Target/CPU/CompiledStage.h"
 #include "feme/Target/CPU/JITEngine.h"
 #include "feme/Transforms/CPU/RayCalls.h"
+#include "feme/Transforms/DXIL/SignatureImport.h"
 
 #include "../../RayTracing/RayTracingTestUtils.h"
 
@@ -334,11 +336,28 @@ void checkInlineLane(ArrayRef<uint32_t> Out, unsigned Lane, float X) {
   }
 }
 
-void runInlineQueries(unsigned WaveSize, bool Reference) {
+// The same queries with a group barrier between them, so the 8-thread group
+// runs as cooperating waves whose query state crosses the barrier.
+std::string withGroupBarrier() {
+  std::string IR = InlineQueryIR;
+  auto Insert = [&](StringRef At, StringRef Text) {
+    size_t Pos = IR.find(At.str());
+    EXPECT_NE(Pos, std::string::npos);
+    IR.insert(Pos + At.size(), Text.str());
+  };
+  Insert("  done:\n", "    call void "
+                      "@llvm.dx.group.memory.barrier.with.group.sync()\n");
+  Insert("  declare i32 @llvm.dx.thread.id(i32)\n",
+         "  declare void @llvm.dx.group.memory.barrier.with.group.sync()\n");
+  return IR;
+}
+
+void runInlineQueries(unsigned WaveSize, bool Reference, bool Barrier = false) {
   InlineScene Scene;
   ASSERT_FALSE(Scene.Tlas.empty());
   Context Ctx;
-  auto Stage = compile(Ctx, InlineQueryIR, WaveSize, Reference);
+  std::string IR = Barrier ? withGroupBarrier() : std::string(InlineQueryIR);
+  auto Stage = compile(Ctx, IR, WaveSize, Reference);
   ASSERT_THAT_EXPECTED(Stage, Succeeded());
   if (!Reference)
     EXPECT_EQ((*Stage)->getWaveSize(), WaveSize);
@@ -368,8 +387,107 @@ TEST(RayTracingStageTest, ReferencePathRunsInlineQueries) {
   runInlineQueries(4, /*Reference=*/true);
 }
 
+TEST_P(InlineRayQueryTest, QueriesAcrossGroupBarriers) {
+  runInlineQueries(GetParam(), /*Reference=*/false, /*Barrier=*/true);
+}
+
 INSTANTIATE_TEST_SUITE_P(WaveSizes, InlineRayQueryTest,
                          ::testing::Values(4u, 8u, 16u));
+
+// A vertex stage reaches the ray context through FemeVertexArgs::RayContext.
+TEST(RayTracingStageTest, VertexStageRunsInlineQueries) {
+  constexpr char IR[] = R"(
+    define void @vs_main() #0 {
+    entry:
+      %x = call float @feme.stage.input.load.f32(i32 0, i32 0, i32 0, i32 0)
+      %q = call i32 @feme.ray.query.allocate(i32 1)
+      call void @feme.ray.query.trace_inline(i32 %q, i64 4096, i32 0,
+          i32 255, float %x, float 0.0, float 0.0, float 0.0,
+          float 0.0, float 0.0, float 1.0, float 100.0)
+      br label %loop
+    loop:
+      %more = call i1 @feme.ray.query.proceed(i32 %q)
+      br i1 %more, label %loop, label %done
+    done:
+      %status = call i32 @feme.ray.query.get.i32(i32 %q, i32 0, i32 0)
+      %t = call float @feme.ray.query.get.f32(i32 %q, i32 16, i32 0)
+      %sf = uitofp i32 %status to float
+      call void @feme.stage.output.store.f32(i32 1, i32 0, i32 0, float %t,
+          i32 0)
+      call void @feme.stage.output.store.f32(i32 2, i32 0, i32 0, float %sf,
+          i32 0)
+      ret void
+    }
+    declare float @feme.stage.input.load.f32(i32, i32, i32, i32)
+    declare void @feme.stage.output.store.f32(i32, i32, i32, float, i32)
+    declare i32 @feme.ray.query.allocate(i32)
+    declare void @feme.ray.query.trace_inline(i32, i64, i32, i32, float,
+        float, float, float, float, float, float, float)
+    declare i1 @feme.ray.query.proceed(i32)
+    declare i32 @feme.ray.query.get.i32(i32, i32, i32)
+    declare float @feme.ray.query.get.f32(i32, i32, i32)
+    attributes #0 = { "feme.shader.stage"="vertex" }
+  )";
+  InlineScene Scene;
+  Context Ctx;
+  SMDiagnostic Err;
+  auto LLVMMod = parseAssemblyString(IR, Err, Ctx.getLLVMContext());
+  ASSERT_TRUE(LLVMMod);
+  EntrySignature Sig;
+  for (uint32_t ID = 0; ID != 3; ++ID) {
+    SignatureElement Elt;
+    Elt.ElementID = ID;
+    Elt.Direction = ID ? SignatureDirection::Output : SignatureDirection::Input;
+    Elt.ComponentType = SignatureComponentType::Float;
+    Elt.BitWidth = 32;
+    Sig.Elements.push_back(Elt);
+  }
+  dxil::setEntrySignature(*LLVMMod->getFunction("vs_main"), Sig);
+  StageCompileOptions Opts;
+  Opts.Stage = ShaderStage::Vertex;
+  Opts.WaveSize = 4;
+  auto Stage = CompiledStage::create(
+      Ctx, feme::Module::fromLLVMIR(std::move(LLVMMod)), Opts);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+
+  constexpr unsigned N = 5;
+  FemeStageElement In[1] = {};
+  In[0].ComponentCount = 1;
+  In[0].RowCount = 1;
+  In[0].InvocationStride = 4;
+  FemeStageLayout InLayout{In, 1};
+  FemeStageElement OutElts[3] = {};
+  for (unsigned I = 1; I != 3; ++I) {
+    OutElts[I].ElementID = I;
+    OutElts[I].ComponentCount = 1;
+    OutElts[I].RowCount = 1;
+    OutElts[I].InvocationStride = 4;
+    OutElts[I].DataOffset = (I - 1) * N * 4;
+  }
+  FemeStageLayout OutLayout{OutElts, 3};
+  std::vector<float> Inputs = {0.0f, 4.0f, 20.0f, 0.5f, -0.5f};
+  std::vector<float> Outputs(2 * N, -1.0f);
+  FemeVertexInvocation Invocations[N] = {};
+  RayQueryContext Rays(&Scene.Resolver);
+  VertexResources Resources;
+  Resources.InputLayout = &InLayout;
+  Resources.Inputs = Inputs.data();
+  Resources.OutputLayout = &OutLayout;
+  Resources.Outputs = Outputs.data();
+  Resources.Invocations = Invocations;
+  Resources.RayContext = Rays.get();
+  PreparedVertexBatch Prepared =
+      PreparedVertexBatch::create((*Stage)->getResourceInfo(), Resources);
+  ASSERT_THAT_ERROR((*Stage)->invokeVertices(Prepared), Succeeded());
+  for (unsigned I = 0; I != N; ++I) {
+    SCOPED_TRACE("vertex " + std::to_string(I));
+    bool Tri = Inputs[I] >= -1 && Inputs[I] <= 1;
+    if (Tri)
+      EXPECT_EQ(Outputs[I], 5.0f);
+    EXPECT_EQ(Outputs[N + I],
+              float(Tri ? uint32_t(CommittedStatus::TriangleHit) : 0u));
+  }
+}
 
 TEST(RayTracingStageTest, PipelineOpsOutsideRayStagesAreRejected) {
   constexpr char IR[] = R"(

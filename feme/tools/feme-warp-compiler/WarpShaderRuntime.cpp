@@ -3247,6 +3247,20 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
       return Result;
     Draw.FragmentResources = &PixelResources;
   }
+  // Inline ray queries in any graphics stage resolve acceleration structures
+  // through the UMD; every stage's descriptor carries the same resolver.
+  const FeMeWarpRTResolver *RTResolver = nullptr;
+  for (const FeMeWarpDispatchDesc *Bindings :
+       {FirstBindings, Desc->AmplificationBindings, Desc->PixelBindings})
+    if (Bindings && Bindings->RayResolver && !RTResolver)
+      RTResolver = Bindings->RayResolver;
+  feme::warp::BridgeResolver RayResolver(RTResolver);
+  feme::raytracing::RayQueryContext RayQueries(&RayResolver);
+  if (RTResolver) {
+    Draw.Resources.RayContext = RayQueries.get();
+    AmplificationResources.RayContext = RayQueries.get();
+    PixelResources.RayContext = RayQueries.get();
+  }
   if (Object.Geometry) {
     if (auto Result = prepareStageBindings(
             Object.Geometry->Stage->getResourceInfo(),

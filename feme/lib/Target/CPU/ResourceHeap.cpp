@@ -504,6 +504,7 @@ PreparedVertexBatch::create(ResourceInfoView Info,
       Resources.RootConstants, Resources.InputLayout, Resources.Inputs,
       Resources.OutputLayout, Resources.Outputs, Resources.Invocations);
   attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+  Batch.RayContext = Resources.RayContext;
   return Batch;
 }
 
@@ -517,6 +518,7 @@ FemeVertexArgs PreparedVertexBatch::args() const {
   Args.OutputLayout = OutputLayout;
   Args.Outputs = Outputs;
   Args.Invocations = Invocations.data();
+  Args.RayContext = RayContext;
   return Args;
 }
 
@@ -571,6 +573,7 @@ PreparedFragmentBatch::create(ResourceInfoView Info,
       Resources.VertexInputs, Resources.VertexInputLayout,
       Resources.SamplePositions);
   attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+  Batch.RayContext = Resources.RayContext;
   return Batch;
 }
 
@@ -590,6 +593,7 @@ FemeFragmentArgs PreparedFragmentBatch::args() const {
   Args.VertexInputLayout = VertexInputLayout;
   Args.SamplePositions =
       reinterpret_cast<const float *>(SamplePositions.data());
+  Args.RayContext = RayContext;
   return Args;
 }
 
@@ -902,21 +906,22 @@ PreparedMeshBatch::PreparedMeshBatch(
 
 PreparedMeshBatch PreparedMeshBatch::create(ResourceInfoView Info,
                                             const MeshResources &Resources) {
-  return PreparedMeshBatch(
+  PreparedMeshBatch Batch(
       materializeResourceHeap(Info, Resources.BoundResources,
                               Resources.ResourceHeap),
       materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
       materializeSamplerHeap(Info, Resources.BoundSamplers,
                              Resources.SamplerHeap),
       Resources.RootConstants, Resources.GroupID, Resources.GroupCount,
-      Resources.DrawID,
-      Resources.GroupShared, Resources.MaxOutputVertices,
+      Resources.DrawID, Resources.GroupShared, Resources.MaxOutputVertices,
       Resources.MaxOutputPrimitives, Resources.OutputTopology,
       Resources.VertexOutputLayout, Resources.VertexOutputs,
       Resources.PrimitiveOutputLayout, Resources.PrimitiveOutputs,
       Resources.PrimitiveIndices, Resources.ActualVertexCount,
       Resources.ActualPrimitiveCount, Resources.PayloadLayout,
       Resources.Payload);
+  Batch.RayContext = Resources.RayContext;
+  return Batch;
 }
 
 FemeMeshArgs PreparedMeshBatch::args() const {
@@ -942,6 +947,7 @@ FemeMeshArgs PreparedMeshBatch::args() const {
   Args.ActualPrimitiveCount = ActualPrimitiveCount;
   Args.PayloadLayout = PayloadLayout;
   Args.Payload = Payload.data();
+  Args.RayContext = RayContext;
   return Args;
 }
 
@@ -974,7 +980,7 @@ PreparedTaskBatch::PreparedTaskBatch(
 
 PreparedTaskBatch PreparedTaskBatch::create(ResourceInfoView Info,
                                             const TaskResources &Resources) {
-  return PreparedTaskBatch(
+  PreparedTaskBatch Batch(
       materializeResourceHeap(Info, Resources.BoundResources,
                               Resources.ResourceHeap),
       materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
@@ -983,6 +989,8 @@ PreparedTaskBatch PreparedTaskBatch::create(ResourceInfoView Info,
       Resources.RootConstants, Resources.GroupID, Resources.GroupCount,
       Resources.DrawID, Resources.GroupShared, Resources.Payload,
       Resources.MeshGroupCount);
+  Batch.RayContext = Resources.RayContext;
+  return Batch;
 }
 
 FemeTaskArgs PreparedTaskBatch::args() const {
@@ -999,6 +1007,7 @@ FemeTaskArgs PreparedTaskBatch::args() const {
   Args.MaxPayloadBytes = static_cast<uint32_t>(Payload.size());
   Args.Payload = Payload.data();
   Args.MeshGroupCount = MeshGroupCount;
+  Args.RayContext = RayContext;
   return Args;
 }
 

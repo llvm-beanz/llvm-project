@@ -221,6 +221,8 @@ struct VertexResources {
   const FemeStageLayout *OutputLayout = nullptr;
   void *Outputs = nullptr;
   llvm::ArrayRef<FemeVertexInvocation> Invocations;
+  /// Borrowed through invocation; the context inline ray queries call into.
+  const FemeRayContext *RayContext = nullptr;
 };
 
 /// One prepared vertex batch: materialized resources plus borrowed stage
@@ -255,6 +257,7 @@ private:
   const FemeStageLayout *OutputLayout = nullptr;
   void *Outputs = nullptr;
   llvm::ArrayRef<FemeVertexInvocation> Invocations;
+  const FemeRayContext *RayContext = nullptr;
 };
 
 /// Caller-owned storage and invocation/result records for one fragment batch.
@@ -300,6 +303,8 @@ struct FragmentResources {
   /// condition as `Primitives` -- see `FemeFragmentArgs::SamplePositions`'s
   /// own comment.
   llvm::ArrayRef<std::array<float, 2>> SamplePositions;
+  /// Borrowed through invocation; the context inline ray queries call into.
+  const FemeRayContext *RayContext = nullptr;
 };
 
 /// One prepared fragment batch: materialized resources plus borrowed stage
@@ -347,6 +352,7 @@ private:
   const void *VertexInputs = nullptr;
   const FemeStageLayout *VertexInputLayout = nullptr;
   llvm::ArrayRef<std::array<float, 2>> SamplePositions;
+  const FemeRayContext *RayContext = nullptr;
 };
 
 /// Caller-owned storage for one control-point batch (roadmap R34's
@@ -692,6 +698,8 @@ struct MeshResources {
   uint32_t *ActualPrimitiveCount = nullptr;
   const FemeStageLayout *PayloadLayout = nullptr;
   llvm::ArrayRef<uint8_t> Payload;
+  /// Borrowed through invocation; the context inline ray queries call into.
+  const FemeRayContext *RayContext = nullptr;
 };
 
 /// One prepared mesh batch: materialized resources plus one workgroup's own
@@ -745,6 +753,7 @@ private:
   uint32_t *ActualPrimitiveCount = nullptr;
   const FemeStageLayout *PayloadLayout = nullptr;
   llvm::ArrayRef<uint8_t> Payload;
+  const FemeRayContext *RayContext = nullptr;
 };
 
 /// Caller-owned storage for one task workgroup invocation (roadmap H6c):
@@ -768,6 +777,8 @@ struct TaskResources {
   llvm::MutableArrayRef<uint8_t> GroupShared;
   llvm::MutableArrayRef<uint8_t> Payload;
   uint32_t *MeshGroupCount = nullptr;
+  /// Borrowed through invocation; the context inline ray queries call into.
+  const FemeRayContext *RayContext = nullptr;
 };
 
 /// One prepared task batch: materialized resources plus one workgroup's own
@@ -803,6 +814,7 @@ private:
   llvm::MutableArrayRef<uint8_t> GroupShared;
   llvm::MutableArrayRef<uint8_t> Payload;
   uint32_t *MeshGroupCount = nullptr;
+  const FemeRayContext *RayContext = nullptr;
 };
 
 } // namespace feme::cpu

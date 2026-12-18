@@ -1665,6 +1665,9 @@ Function *buildWrapper(Function &Body) {
       CallArgs.push_back(Env.SamplePositions);
     else if (Arg.getName() == QuadCountParamName)
       CallArgs.push_back(Env.QuadCount);
+    else if (Arg.getName() == "ray_context")
+      CallArgs.push_back(loadStructField(
+          BodyIR, ArgsTy, Args, FragmentArgsFieldRayContext, Arg.getType()));
     else
       llvm_unreachable("unexpected parameter for FragmentWrapperPass");
   }
