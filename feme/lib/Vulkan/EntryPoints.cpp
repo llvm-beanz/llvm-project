@@ -2534,8 +2534,10 @@ void fillFeatures2Chain(void *pNext) {
     // implemented (AccelerationStructure.cpp) but only exposed under
     // FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1 (RT-D3); otherwise every bit is
     // false like any other unadvertised extension's. Capture/replay is not
-    // implemented, and update-after-bind follows `descriptorIndexing`
-    // (false).
+    // implemented. Update-after-bind is mandatory with the extension and
+    // already holds: an AS descriptor is just an address in the set, which
+    // `buildBoundResources` reads at execution time like every other
+    // update-after-bind descriptor (see `DescriptorSet`).
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR: {
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceAccelerationStructureFeaturesKHR *>(
@@ -2545,8 +2547,7 @@ void fillFeatures2Chain(void *pNext) {
       Features->accelerationStructureCaptureReplay = VK_FALSE;
       Features->accelerationStructureIndirectBuild = Enabled;
       Features->accelerationStructureHostCommands = Enabled;
-      Features->descriptorBindingAccelerationStructureUpdateAfterBind =
-          VK_FALSE;
+      Features->descriptorBindingAccelerationStructureUpdateAfterBind = Enabled;
       break;
     }
     default:

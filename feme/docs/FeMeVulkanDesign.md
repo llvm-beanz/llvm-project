@@ -3254,8 +3254,13 @@ so a shader-side consumer reads it as the structure's 64-bit device
 address; a null handle writes a null descriptor. Limits follow the engine:
 `maxGeometryCount` and `maxInstanceCount` are 2^24-1, `maxPrimitiveCount` is
 2^29-1, and the per-stage and per-set descriptor limits are 16.
-Capture/replay and update-after-bind for this descriptor type are not
-supported.
+Capture/replay is not supported. Update-after-bind is (the extension makes
+it mandatory): descriptor sets are read when a command executes, so a later
+write is seen like any other update-after-bind descriptor's. One
+conformance gap remains under the gate: with the extension, a Vulkan 1.2
+device must also report `descriptorIndexing`, which stays false until the
+importer handles `NonUniform` (roadmap L12b), so the CTS case
+`dEQP-VK.info.device_mandatory_features` fails while the gate is set.
 
 ## Error Handling and Security
 
