@@ -1614,12 +1614,21 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
     bool IsComparisonImplicit = ID == Intrinsic::dx_resource_samplecmp ||
                                 ID == Intrinsic::dx_resource_samplecmp_clamp;
     bool IsComparisonLevel = isFemeDXResourceCall(*CI, "samplecmplevel");
+    bool IsComparisonBias = isFemeDXResourceCall(*CI, "samplecmpbias");
+    bool IsComparisonGrad = isFemeDXResourceCall(*CI, "samplecmpgrad");
     if (ID == Intrinsic::dx_resource_samplecmplevelzero ||
-        IsComparisonImplicit || IsComparisonLevel) {
+        IsComparisonImplicit || IsComparisonLevel || IsComparisonBias ||
+        IsComparisonGrad) {
       if (!(IsComparisonImplicit ? isSupportedDXILSampleCmp(*CI)
             : IsComparisonLevel  ? isSupportedDXILSampleCmpLevel(*CI)
-                                 : isSupportedDXILSampleCmpLevelZero(*CI)))
+            : IsComparisonBias || IsComparisonGrad
+                ? isSupportedDXILSampleCmpBiasOrGrad(*CI)
+                : isSupportedDXILSampleCmpLevelZero(*CI)))
         continue;
+      // SampleCmpBias derives its LOD like SampleCmp; SampleCmpGrad derives
+      // it from its explicit gradients. Both disable the explicit-LOD path.
+      bool UsesDerivatives =
+          IsComparisonImplicit || IsComparisonBias || IsComparisonGrad;
       IRBuilder<> Builder(CI);
       auto *Image = cast<CallInst>(CI->getArgOperand(0));
       auto Kind = cast<dxil::TextureExtType>(Image->getType())->getDimension();
@@ -1640,14 +1649,29 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
           ConstantFP::getInfinity(Builder.getFloatTy(), /*Negative=*/true);
       Value *MinLodClamp = ID == Intrinsic::dx_resource_samplecmp_clamp
                                ? CI->getArgOperand(5)
-                               : NoClamp;
+                           : IsComparisonBias ? CI->getArgOperand(6)
+                           : IsComparisonGrad ? CI->getArgOperand(7)
+                                              : NoClamp;
+      if (isa<UndefValue>(MinLodClamp))
+        MinLodClamp = NoClamp;
+      Value *Bias = IsComparisonBias ? CI->getArgOperand(5) : Zero;
+      // SampleCmpGrad's explicit gradients: component I of ddx or ddy.
+      auto Grad = [&](bool IsY, unsigned I) -> Value * {
+        Value *G = CI->getArgOperand(IsY ? 6 : 5);
+        return G->getType()->isFloatTy() ? G
+                                         : Builder.CreateExtractElement(G, I);
+      };
       CallInst *NewCall;
       if (Kind == dxil::ResourceKind::TextureCube ||
           Kind == dxil::ResourceKind::TextureCubeArray) {
         Value *V = Builder.CreateExtractElement(Coord, uint64_t{1});
         Value *Z = Builder.CreateExtractElement(Coord, uint64_t{2});
         CubeDirectionDerivatives D =
-            IsComparisonImplicit
+            IsComparisonGrad
+                ? CubeDirectionDerivatives{Grad(false, 0), Grad(true, 0),
+                                           Grad(false, 1), Grad(true, 1),
+                                           Grad(false, 2), Grad(true, 2)}
+            : UsesDerivatives
                 ? getOrSynthesizeSampleCubeDerivatives(Builder, F, U, V, Z)
                 : CubeDirectionDerivatives{Zero, Zero, Zero, Zero, Zero, Zero};
         if (Kind == dxil::ResourceKind::TextureCubeArray) {
@@ -1655,53 +1679,56 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
           NewCall = createSampleCmpCubeArray(
               Builder, Env, ImageIndex, SamplerIndex, U, V, Z, D.DDirXdX,
               D.DDirXdY, D.DDirYdX, D.DDirYdY, D.DDirZdX, D.DDirZdY, Layer, Lod,
-              Builder.getInt1(!IsComparisonImplicit), CI->getArgOperand(3),
-              Zero, MinLodClamp, Builder.getTrue(), CI->getName());
+              Builder.getInt1(!UsesDerivatives), CI->getArgOperand(3), Bias,
+              MinLodClamp, Builder.getTrue(), CI->getName());
         } else {
           NewCall = createSampleCmpCube(
               Builder, Env, ImageIndex, SamplerIndex, U, V, Z, D.DDirXdX,
               D.DDirXdY, D.DDirYdX, D.DDirYdY, D.DDirZdX, D.DDirZdY, Lod,
-              Builder.getInt1(!IsComparisonImplicit), CI->getArgOperand(3),
-              Zero, MinLodClamp, Builder.getTrue(), CI->getName());
+              Builder.getInt1(!UsesDerivatives), CI->getArgOperand(3), Bias,
+              MinLodClamp, Builder.getTrue(), CI->getName());
         }
       } else if (Kind == dxil::ResourceKind::Texture1D ||
                  Kind == dxil::ResourceKind::Texture1DArray) {
         SampleDerivatives1D D =
-            IsComparisonImplicit
+            IsComparisonGrad
+                ? SampleDerivatives1D{Grad(false, 0), Grad(true, 0)}
+            : UsesDerivatives
                 ? getOrSynthesizeSample1DDerivatives(Builder, F, U)
                 : SampleDerivatives1D{Zero, Zero};
         if (Kind == dxil::ResourceKind::Texture1DArray) {
           Value *Layer = Builder.CreateExtractElement(Coord, uint64_t{1});
           NewCall = createSampleCmpArray1D(
               Builder, Env, ImageIndex, SamplerIndex, U, Layer, D.DUdX, D.DUdY,
-              Lod, Builder.getInt1(!IsComparisonImplicit), CI->getArgOperand(3),
-              Zero, OffsetX, MinLodClamp, Builder.getTrue(), CI->getName());
+              Lod, Builder.getInt1(!UsesDerivatives), CI->getArgOperand(3),
+              Bias, OffsetX, MinLodClamp, Builder.getTrue(), CI->getName());
         } else {
           NewCall = createSampleCmp1D(
               Builder, Env, ImageIndex, SamplerIndex, U, D.DUdX, D.DUdY, Lod,
-              Builder.getInt1(!IsComparisonImplicit), CI->getArgOperand(3),
-              Zero, OffsetX, MinLodClamp, Builder.getTrue(), CI->getName());
+              Builder.getInt1(!UsesDerivatives), CI->getArgOperand(3), Bias,
+              OffsetX, MinLodClamp, Builder.getTrue(), CI->getName());
         }
       } else {
         Value *V = Builder.CreateExtractElement(Coord, uint64_t{1});
         Value *OffsetY = wrapTexelOffset(Builder, Offset, 1);
         SampleDerivatives D =
-            IsComparisonImplicit
+            IsComparisonGrad ? SampleDerivatives{Grad(false, 0), Grad(true, 0),
+                                                 Grad(false, 1), Grad(true, 1)}
+            : UsesDerivatives
                 ? getOrSynthesizeSample2DDerivatives(Builder, F, U, V)
                 : SampleDerivatives{Zero, Zero, Zero, Zero};
         if (Kind == dxil::ResourceKind::Texture2DArray) {
           Value *Layer = Builder.CreateExtractElement(Coord, uint64_t{2});
           NewCall = createSampleCmpArray2D(
               Builder, Env, ImageIndex, SamplerIndex, U, V, Layer, D.DUdX,
-              D.DUdY, D.DVdX, D.DVdY, Lod,
-              Builder.getInt1(!IsComparisonImplicit), CI->getArgOperand(3),
-              Zero, OffsetX, OffsetY, MinLodClamp, Builder.getTrue(),
-              CI->getName());
+              D.DUdY, D.DVdX, D.DVdY, Lod, Builder.getInt1(!UsesDerivatives),
+              CI->getArgOperand(3), Bias, OffsetX, OffsetY, MinLodClamp,
+              Builder.getTrue(), CI->getName());
         } else {
           NewCall = createSampleCmp2D(
               Builder, Env, ImageIndex, SamplerIndex, U, V, D.DUdX, D.DUdY,
-              D.DVdX, D.DVdY, Lod, Builder.getInt1(!IsComparisonImplicit),
-              CI->getArgOperand(3), Zero, OffsetX, OffsetY, MinLodClamp,
+              D.DVdX, D.DVdY, Lod, Builder.getInt1(!UsesDerivatives),
+              CI->getArgOperand(3), Bias, OffsetX, OffsetY, MinLodClamp,
               Builder.getTrue(), CI->getName());
         }
       }
@@ -1903,6 +1930,7 @@ bool hasImageAccesses(const Function &F) {
     if (isSupportedDXILImageAtomic(*CI) || isSupportedDXILGetDimensions(*CI) ||
         isSupportedDXILLoad(*CI) || isSupportedDXILStore(*CI) ||
         isSupportedDXILStoreSample(*CI) || isSupportedDXILSampleCmpLevel(*CI) ||
+        isSupportedDXILSampleCmpBiasOrGrad(*CI) ||
         isSupportedDXILSampleLevel(*CI) || isSupportedDXILSample(*CI))
       return true;
     if (ID == Intrinsic::dx_resource_samplegrad ||
@@ -2456,6 +2484,33 @@ bool feme::cpu::isSupportedDXILSampleCmpLevel(const CallInst &CI) {
   return isFemeDXResourceCall(CI, "samplecmplevel") && CI.arg_size() == 6 &&
          CI.getArgOperand(5)->getType()->isFloatTy() &&
          isSupportedDXILComparisonSample(CI);
+}
+
+bool feme::cpu::isSupportedDXILSampleCmpBiasOrGrad(const CallInst &CI) {
+  bool IsGrad = isFemeDXResourceCall(CI, "samplecmpgrad");
+  if ((!IsGrad && !isFemeDXResourceCall(CI, "samplecmpbias")) ||
+      CI.arg_size() != (IsGrad ? 8u : 7u) ||
+      !CI.getArgOperand(CI.arg_size() - 1)->getType()->isFloatTy() ||
+      !isSupportedDXILComparisonSample(CI))
+    return false;
+  if (!IsGrad)
+    return CI.getArgOperand(5)->getType()->isFloatTy() &&
+           allowsDXILImplicitDerivatives(*CI.getFunction());
+  // One gradient component per spatial coordinate (no array layer).
+  auto *TextureTy = cast<dxil::TextureExtType>(CI.getArgOperand(0)->getType());
+  dxil::ResourceKind Kind = TextureTy->getDimension();
+  unsigned NumGrad = Kind == dxil::ResourceKind::Texture1D ||
+                             Kind == dxil::ResourceKind::Texture1DArray
+                         ? 1
+                     : Kind == dxil::ResourceKind::TextureCube ||
+                             Kind == dxil::ResourceKind::TextureCubeArray
+                         ? 3
+                         : 2;
+  Type *FloatTy = Type::getFloatTy(CI.getContext());
+  Type *GradTy =
+      NumGrad == 1 ? FloatTy : FixedVectorType::get(FloatTy, NumGrad);
+  return CI.getArgOperand(5)->getType() == GradTy &&
+         CI.getArgOperand(6)->getType() == GradTy;
 }
 
 bool feme::cpu::isSupportedDXILStoreSample(const CallInst &CI) {

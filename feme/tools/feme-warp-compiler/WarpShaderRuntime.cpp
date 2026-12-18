@@ -3131,6 +3131,13 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     Command.VertexOffset = Desc->BaseVertex;
     Command.VertexIDExcludesVertexOffset = true;
   }
+  // The data offsets above leave the command's own bases zero; SM 6.8
+  // SV_StartVertexLocation/SV_StartInstanceLocation still see the D3D
+  // arguments (BaseVertexLocation for an indexed draw).
+  Command.ShaderBaseVertex =
+      Command.Indexed ? Desc->BaseVertex
+                      : static_cast<std::int32_t>(Desc->StartVertexOrIndex);
+  Command.ShaderBaseInstance = Desc->StartInstance;
   PreparedDraw Draw;
   Draw.Attachments = llvm::MutableArrayRef(Attachments).take_front(TargetCount);
   if (Desc->SamplePositionCount) {

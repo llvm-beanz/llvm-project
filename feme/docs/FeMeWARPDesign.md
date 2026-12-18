@@ -1290,6 +1290,11 @@ Specific reporting rules include:
   W6 slice 3 implements them and reports shader model 6.6. W6 slice 4 adds
   the 6.7 operations (advanced texture ops, writeable MSAA UAVs, quad votes,
   `WaveOpsIncludeHelperLanes` and the A12 sampler flags) and reports 6.7.
+  W6 slice 5 adds the 6.8 operations other than work graphs (`SampleCmpBias`
+  and `SampleCmpGrad`, `SV_StartVertexLocation` and
+  `SV_StartInstanceLocation`, ranged `WaveSize` and the memory-type and
+  handle barriers) and reports 6.8 with `WorkGraphsTier` NOT_SUPPORTED, which
+  the runtime accepts.
 - The format table is operation-specific. A format is not advertised for
   sampling, filtering, typed load/store, render target, blend, depth/stencil,
   multisampling, resolve, display, or atomic access until that exact operation
@@ -5678,7 +5683,8 @@ Deferred:
 - W6: SM 6.6 64-bit atomics and mesh derivatives (B9, B10; closed in W6
   slice 3); executing A12 sampler flags at SM 6.7 (closed in W6 slice 4);
   relaxed casting with enhanced barriers
-  (G7); enhanced barriers and work graphs (G10).
+  (G7); enhanced barriers and work graphs (G10; enhanced barriers closed in W6
+  slice 1; work graphs follow W5, W6-D2).
 - W7: feature level 12_2 reporting (H1); stock's values for the options
   outside W4 (G10); bit-exact sloped per-sample depth (plane equation
   rather than barycentric interpolation); a guard band, if the inbox

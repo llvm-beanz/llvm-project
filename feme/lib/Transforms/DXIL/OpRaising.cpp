@@ -23,6 +23,7 @@
 #include "llvm/Support/DXILABI.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/Transforms/Utils/Local.h"
 #include <array>
 #include <limits>
 #include <optional>
@@ -484,6 +485,66 @@ bool raiseBarrierCall(CallInst &CI) {
     return true;
   }
   return false; // An unrecognized mode: leave the call unmodified.
+}
+
+/// Raises SM 6.8 `BarrierByMemoryType` (244: memory-type flags, semantic
+/// flags) or `BarrierByMemoryHandle` (245: UAV handle, semantic flags) onto
+/// the same six barrier intrinsics `Barrier` (80) raises to. The memory side
+/// picks group (groupshared only), device (UAV or node memory, or a UAV
+/// handle) or all (both) memory; the `GroupSync` semantic flag (bit 0) picks
+/// the `_with_group_sync` form. Scope flags only narrow visibility, so the
+/// raised barrier is at least as strong as the requested one. A barrier
+/// naming no memory and no sync is a no-op and is erased.
+bool raiseBarrierByMemoryCall(CallInst &CI, bool IsHandle) {
+  if (CI.arg_size() != 3)
+    return false;
+  std::optional<uint64_t> Semantics = getConstInt(CI.getArgOperand(2));
+  if (!Semantics)
+    return false;
+  constexpr uint64_t UAVMemory = 1, GroupSharedMemory = 2, NodeMemory = 0xC;
+  constexpr uint64_t GroupSync = 1;
+  uint64_t MemoryTypes = UAVMemory;
+  if (!IsHandle) {
+    std::optional<uint64_t> Flags = getConstInt(CI.getArgOperand(1));
+    if (!Flags)
+      return false;
+    MemoryTypes = *Flags;
+  }
+  bool Device = MemoryTypes & (UAVMemory | NodeMemory);
+  bool Group = MemoryTypes & GroupSharedMemory;
+  bool Sync = *Semantics & GroupSync;
+  // The handle only names the memory. Drop it with the call once unused: an
+  // already-raised handle is a `dx.resource.casthandle` call, which is not
+  // trivially dead, and its aggregate result cannot be widened.
+  auto *Handle =
+      IsHandle ? dyn_cast<Instruction>(CI.getArgOperand(1)) : nullptr;
+  auto Erase = [&] {
+    CI.eraseFromParent();
+    if (!Handle || !Handle->use_empty())
+      return;
+    SmallVector<Value *, 2> Operands(Handle->operands());
+    Handle->eraseFromParent();
+    for (Value *Op : Operands)
+      RecursivelyDeleteTriviallyDeadInstructions(Op);
+  };
+  if (!Device && !Group && !Sync) {
+    Erase();
+    return true;
+  }
+  Intrinsic::ID ID;
+  if (Device && Group)
+    ID = Sync ? Intrinsic::dx_all_memory_barrier_with_group_sync
+              : Intrinsic::dx_all_memory_barrier;
+  else if (Device)
+    ID = Sync ? Intrinsic::dx_device_memory_barrier_with_group_sync
+              : Intrinsic::dx_device_memory_barrier;
+  else
+    ID = Sync ? Intrinsic::dx_group_memory_barrier_with_group_sync
+              : Intrinsic::dx_group_memory_barrier;
+  IRBuilder<> Builder(&CI);
+  Builder.CreateCall(Intrinsic::getOrInsertDeclaration(CI.getModule(), ID));
+  Erase();
+  return true;
 }
 
 /// The `WaveOpKind_*`/`SignedOpKind_*`/`WaveBitOpKind_*`/`QuadOpKind_*`
@@ -2051,6 +2112,98 @@ bool raiseSampleCmp(CallInst &CI, bool IsLevelZero, bool IsLevel = false) {
   return true;
 }
 
+/// Raises SM 6.8 FP32 `SampleCmpBias` (255) or `SampleCmpGrad` (254, \p
+/// IsGrad) into `feme.dx.resource.samplecmpbias` (handle, sampler,
+/// coordinate, reference, offset, bias, clamp) or
+/// `feme.dx.resource.samplecmpgrad` (handle, sampler, coordinate, reference,
+/// offset, ddx, ddy, clamp). Neither has an LLVM intrinsic; ResourceLowering
+/// lowers both like `samplecmp`, with the bias or the explicit derivatives.
+/// An undef clamp means "no clamp" and is kept undef. Gradient components
+/// beyond the texture's spatial dimensions must be undef or zero.
+bool raiseSampleCmpBiasOrGrad(CallInst &CI, bool IsGrad) {
+  if (CI.arg_size() != (IsGrad ? 18u : 13u))
+    return false;
+  auto *RetTy = dyn_cast<StructType>(CI.getType());
+  if (!RetTy || RetTy->getNumElements() != 5 ||
+      !RetTy->getElementType(0)->isFloatTy() || !getResRetExtracts(CI, 1))
+    return false;
+  Value *Handle = lookThroughCastHandle(CI.getArgOperand(1));
+  auto *HandleTy =
+      Handle ? dyn_cast<dxil::TextureExtType>(Handle->getType()) : nullptr;
+  Value *Sampler = lookThroughCastHandle(CI.getArgOperand(2));
+  auto *SamplerTy =
+      Sampler ? dyn_cast<dxil::SamplerExtType>(Sampler->getType()) : nullptr;
+  if (!HandleTy || HandleTy->getNumTypeParameters() != 1 ||
+      HandleTy->getNumIntParameters() < 4 || !SamplerTy ||
+      !SamplerTy->getNumIntParameters() ||
+      SamplerTy->getIntParameter(0) !=
+          static_cast<unsigned>(dxil::SamplerType::Comparison) ||
+      HandleTy->getDimension() == dxil::ResourceKind::Texture3D)
+    return false;
+  unsigned NumCoords = getTextureCoordComponents(HandleTy->getDimension());
+  if (!NumCoords)
+    return false;
+  unsigned NumOffsets = getTextureOffsetComponents(HandleTy->getDimension());
+  for (unsigned I = 0; I != NumCoords; ++I)
+    if (!CI.getArgOperand(3 + I)->getType()->isFloatTy())
+      return false;
+  for (unsigned I = 0; I != NumOffsets; ++I)
+    if (!CI.getArgOperand(7 + I)->getType()->isIntegerTy(32))
+      return false;
+  for (unsigned I = 10; I < CI.arg_size(); ++I)
+    if (!CI.getArgOperand(I)->getType()->isFloatTy())
+      return false;
+  unsigned NumGrad = NumOffsets ? NumOffsets : 3;
+  if (IsGrad)
+    for (unsigned Start : {11u, 14u})
+      for (unsigned I = NumGrad; I < 3; ++I) {
+        auto *Grad = dyn_cast<Constant>(CI.getArgOperand(Start + I));
+        if (!Grad || (!isa<UndefValue>(Grad) && !Grad->isNullValue()))
+          return false;
+      }
+
+  IRBuilder<> Builder(&CI);
+  SmallVector<Value *, 4> Coords;
+  for (unsigned I = 0; I != NumCoords; ++I)
+    Coords.push_back(CI.getArgOperand(3 + I));
+  SmallVector<Value *, 3> Offsets;
+  for (unsigned I = 0; I != NumOffsets; ++I)
+    Offsets.push_back(CI.getArgOperand(7 + I));
+  Value *Coord = packTextureVector(Builder, Coords);
+  Value *Offset = packTextureVector(Builder, Offsets);
+  if (!Offset)
+    Offset = PoisonValue::get(Builder.getInt32Ty());
+  SmallVector<Value *, 8> Args = {Handle, Sampler, Coord, CI.getArgOperand(10),
+                                  Offset};
+  if (IsGrad) {
+    for (unsigned Start : {11u, 14u}) {
+      SmallVector<Value *, 3> Components;
+      for (unsigned I = 0; I < NumGrad; ++I)
+        Components.push_back(CI.getArgOperand(Start + I));
+      Args.push_back(packTextureVector(Builder, Components));
+    }
+    Args.push_back(CI.getArgOperand(17));
+  } else {
+    Args.push_back(CI.getArgOperand(11));
+    Args.push_back(CI.getArgOperand(12));
+  }
+  SmallVector<Type *, 8> Types;
+  std::string Name = IsGrad ? "feme.dx.resource.samplecmpgrad"
+                            : "feme.dx.resource.samplecmpbias";
+  raw_string_ostream OS(Name);
+  for (Value *Arg : Args) {
+    Types.push_back(Arg->getType());
+    OS << "." << *Arg->getType();
+  }
+  FunctionCallee SampleFn = CI.getModule()->getOrInsertFunction(
+      Name, FunctionType::get(Builder.getFloatTy(), Types, false));
+  Value *Loaded = Builder.CreateCall(SampleFn, Args);
+  if (!replaceResRetExtracts(CI, 1, Loaded, Builder))
+    llvm_unreachable("comparison result uses were validated before mutation");
+  CI.eraseFromParent();
+  return true;
+}
+
 /// Raises `TextureGather` (73) or `TextureGatherCmp` (74) into
 /// `llvm.dx.resource.gather`/`gather_cmp`. A gather always returns four
 /// values -- one per footprint texel -- whatever the texture's own width, so
@@ -3216,6 +3369,12 @@ bool raiseResourceOps(Module &M, bool ResidencyStatus) {
   Changed |= forEachDXOpCall(224, [](CallInst &CI) { // SampleCmpLevel
     return raiseSampleCmp(CI, /*IsLevelZero=*/false, /*IsLevel=*/true);
   });
+  Changed |= forEachDXOpCall(254, [](CallInst &CI) { // SampleCmpGrad
+    return raiseSampleCmpBiasOrGrad(CI, /*IsGrad=*/true);
+  });
+  Changed |= forEachDXOpCall(255, [](CallInst &CI) { // SampleCmpBias
+    return raiseSampleCmpBiasOrGrad(CI, /*IsGrad=*/false);
+  });
   Changed |= forEachDXOpCall(66, [](CallInst &CI) { // TextureLoad
     return raiseTextureLoad(CI);
   });
@@ -3534,6 +3693,11 @@ PreservedAnalyses OpRaisingPass::run(Module &M, ModuleAnalysisManager &AM) {
 
       if (Opcode == 80) { // Barrier
         Changed |= raiseBarrierCall(*CI);
+        continue;
+      }
+
+      if (Opcode == 244 || Opcode == 245) { // BarrierByMemory{Type,Handle}
+        Changed |= raiseBarrierByMemoryCall(*CI, /*IsHandle=*/Opcode == 245);
         continue;
       }
 

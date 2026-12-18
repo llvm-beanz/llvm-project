@@ -174,6 +174,12 @@ bool isSupportedDXILSampleCmpLevelZero(const llvm::CallInst &CI);
 /// `SampleCmpLevel`): the `samplecmplevelzero` forms with an explicit FP32 LOD.
 bool isSupportedDXILSampleCmpLevel(const llvm::CallInst &CI);
 
+/// Tests a Shader Model 6.8 `feme.dx.resource.samplecmpbias` (fragment-like
+/// stages only) or `feme.dx.resource.samplecmpgrad` call (raised from
+/// `SampleCmpBias`/`SampleCmpGrad`): the `samplecmp` forms with an FP32 bias
+/// or explicit per-spatial-coordinate gradients, and an FP32 MinLod clamp.
+bool isSupportedDXILSampleCmpBiasOrGrad(const llvm::CallInst &CI);
+
 /// Tests heap-backed scalar FP32 1D/2D/cube (including array) implicit
 /// comparison in a fragment stage, with optional MinLod clamp and supported
 /// offsets.

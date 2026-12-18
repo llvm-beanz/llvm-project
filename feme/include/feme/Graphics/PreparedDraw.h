@@ -191,6 +191,15 @@ struct DrawCommand {
   /// mirrors `MeshDrawCommand::DrawID`'s own meaning for the mesh
   /// pipeline.
   uint32_t DrawID = 0;
+  /// Direct3D 12's Shader Model 6.8 `SV_StartVertexLocation`/
+  /// `SV_StartInstanceLocation`: the draw's `StartVertexLocation` (or, for an
+  /// indexed draw, `BaseVertexLocation`) and `StartInstanceLocation` as the
+  /// application passed them. A Direct3D front end that rebases vertex data
+  /// itself (leaving `FirstVertex`/`FirstInstance`/`VertexOffset` zero) sets
+  /// these so the shader still observes the original values; unset, the
+  /// shader-visible base vertex/instance derive from the fields above.
+  std::optional<int32_t> ShaderBaseVertex;
+  std::optional<uint32_t> ShaderBaseInstance;
 };
 
 /// One mesh-pipeline draw command (roadmap H6e), used in place of

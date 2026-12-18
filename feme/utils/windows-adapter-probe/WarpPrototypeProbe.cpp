@@ -20604,8 +20604,10 @@ int wmain(int Argc, wchar_t **Argv) {
                       D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE
               ? 4
               : 0;
+      // The owned driver reports shader model 6.8, so the runtime also asks
+      // for SHADER_MODEL_6_8_OPTIONS.
       ValidOwned &= Open == 1 && Size == 1 && Versions == 2 &&
-                    Caps == 24 + ImportCaps && Optional == 1 && Fill == 5 &&
+                    Caps == 25 + ImportCaps && Optional == 1 && Fill == 5 &&
                     Create == 1 && Close == 1 && Destroy == 1;
     } else {
       Result = report("Missing owned lifecycle counters", E_FAIL);

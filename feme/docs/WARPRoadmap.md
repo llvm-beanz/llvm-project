@@ -7715,11 +7715,11 @@ is the highest DDI the runtime negotiates (W4 DDI findings).
 | D4 | The `WaveOpsIncludeHelperLanes` entry attribute | Covered (slice 4): `-graphics-sm67-helper-lanes` counts and sums wave lanes in a one-pixel quad with and without the attribute |
 | D5 | Executing the 0096 sampler flags (W4 row A12): UINT border colours and non-normalized coordinates, on dynamic and static samplers | Covered (slice 4): with shader model 6.7 reported, the owned `-graphics-sampler-flags` twin now runs its static and descriptor sampler cases instead of the refusal path and matches stock |
 | D6 | `SHADER_MODELS` lists 6.7 | Covered (slice 4): FeMe reports 6.7 (W6-D1); `-graphics-caps`, `-graphics-ddi-caps` and `-graphics-gap-report` match the new values |
-| E1 | `SampleCmpGrad` and `SampleCmpBias` (`SampleCmpGradientAndBiasSupported` 1; JIT\ShaderInstructions.cpp:5661-5662, 12374-12381) | Gap |
-| E2 | `StartVertexLocation` and `StartInstanceLocation` (`ExtendedCommandInfoSupported` 1; JIT\ShaderInstructions.cpp:5663-5664, 18063-18080) | Gap |
-| E3 | The `WaveSizeRange` entry attribute | Gap |
-| E4 | `BarrierByMemoryType` and `BarrierByMemoryHandle` outside work graphs (JIT\ShaderInstructions.cpp:5651-5652) | Gap |
-| E5 | `SHADER_MODELS` lists 6.8, stock's `HighestShaderModel` | Gap |
+| E1 | `SampleCmpGrad` and `SampleCmpBias` (`SampleCmpGradientAndBiasSupported` 1; JIT\ShaderInstructions.cpp:5661-5662, 12374-12381) | Covered (slice 5, [W6 SM 6.8](#w6-sm-68)): `-graphics-sm68-sample-cmp` checks `SampleCmpBias` in a pixel shader at biases -1, 0 and 1, with an offset and with a MinLOD clamp, and `SampleCmpGrad` in a compute shader at three gradient sizes, with an offset and with a clamp. FeMe reports the cap, as stock does |
+| E2 | `StartVertexLocation` and `StartInstanceLocation` (`ExtendedCommandInfoSupported` 1; JIT\ShaderInstructions.cpp:5663-5664, 18063-18080) | Covered (slice 5): `-graphics-sm68-start-location` reads both values and `SV_VertexID`/`SV_InstanceID` in direct, indexed, indirect and indexed indirect draws. FeMe reports the cap, as stock does |
+| E3 | The `WaveSizeRange` entry attribute | Covered (slice 5): `-graphics-sm68-wave-size-range`. Ranges containing 4 run with four-lane waves; the runtime refuses ranges that exclude 4 at pipeline creation and the device stays healthy |
+| E4 | `BarrierByMemoryType` and `BarrierByMemoryHandle` outside work graphs (JIT\ShaderInstructions.cpp:5651-5652) | Covered (slice 5): `-graphics-sm68-barriers` exchanges values between waves through groupshared memory and the UAV across group-synchronizing memory-type and handle barriers, and runs the non-synchronizing forms |
+| E5 | `SHADER_MODELS` lists 6.8, stock's `HighestShaderModel` | Covered (slice 5): FeMe reports 6.8 (W6-D1) with `WorkGraphsTier` NOT_SUPPORTED (W6-D2); `-graphics-caps`, `-graphics-ddi-caps` and `-graphics-gap-report` match the new values |
 | E6 | Work graphs (`WorkGraphsTier` 1.0, OPTIONS21) | Deferred: after W5 (W6-D2) |
 | F1 | Caps: every option matches stock except the W5 and W7 deferrals, with no W6 entries left in the owned-deviation tables | Gap |
 | F2 | Off-screen corpus with W6 features | Gap |
@@ -8137,6 +8137,104 @@ Results: the eight new twins and the caps, sampler-flags and corpus
 twins pass; the package filter
 `admission|quota|dispatch|graphics|barrier|castable|enhanced|present|sm66|sm67|sampler`
 passes 4809/4809; the full package lit passes 11345/11350 with only the known private-ordinal/public-exports/reference-forwarding failures and the two stride-2048 load timeouts; warp-compiler lit passes 25/25; check-feme passes 4639 tests with no failures (13 feme-run admission tests that only checked rejection of dynamic texel offsets were removed, the nine bias-LOD runtime unit tests now use unit derivatives because a zero-derivative implicit LOD is -inf, and the UnsupportedOps unit tests now expect dynamic offsets to be admitted).
+
+### W6 SM 6.8
+
+W6 slice 5 closes rows E1 to E5 of the
+[W6 finite acceptance list](#w6-finite-acceptance-list-from-stock-warp).
+FeMe reports shader model 6.8 (W6-D1), `SampleCmpGradientAndBiasSupported`
+and `ExtendedCommandInfoSupported`, as stock does. Work graphs (E6) follow
+W5 (W6-D2), so FeMe reports `WorkGraphsTier` NOT_SUPPORTED. The OPTIONS13
+fields and the 0102 heap sizes stay in W7 (W6-D3).
+
+**Stock behavior.** Measured through the public API on stock WARP:
+
+- The runtime accepts shader model 6.8 with `WorkGraphsTier`
+  NOT_SUPPORTED: device creation succeeds and every 6.8 pipeline other
+  than work graphs is created.
+- The runtime checks `WaveSize` ranges against the driver's
+  `WaveLaneCountMin` and `WaveLaneCountMax` (4 on both drivers) before the
+  driver sees the pipeline. Ranges that exclude 4 fail with E_INVALIDARG,
+  and ranges that contain 4 run with four-lane waves.
+- `SV_StartVertexLocation` is the draw's `BaseVertexLocation` for indexed
+  draws and `StartVertexLocation` otherwise; `SV_StartInstanceLocation` is
+  `StartInstanceLocation`. `SV_VertexID` and `SV_InstanceID` exclude both.
+
+**Design.**
+
+- E1: `SampleCmpBias` and `SampleCmpGrad` raise to compare samples with a
+  bias or explicit gradients, an offset and a MinLOD clamp. CPU resource
+  lowering computes the LOD as for `SampleBias` and `SampleGrad`, clamps
+  it, and selects the mip for the comparison.
+- E2: metadata raising and stage canonicalization map the start-location
+  system values (ops 256 and 257) to two extra vertex inputs. The prepared
+  draw carries `ShaderBaseVertex` and `ShaderBaseInstance`, which the
+  runtime fills from the direct and indirect draw arguments.
+- E3: metadata raising reads the ranged wave-size tag (23) as
+  `min,max,preferred`. FeMe runs four-lane waves, which is inside every
+  range the runtime admits.
+- E4: `BarrierByMemoryType` and `BarrierByMemoryHandle` raise to the same
+  group, device or all-memory barriers as `Barrier` (op 80), in the
+  `_with_group_sync` form when the `GroupSync` flag is set. Scope flags
+  only narrow visibility, so the raised barrier is at least as strong as
+  requested. The handle form erases its handle when nothing else uses it,
+  because an unused `dx.resource.casthandle` result is an aggregate that
+  SIMDize cannot widen.
+- E5: `SHADER_MODELS` and `HighestShaderModel` report 6.8, and the
+  bootstrap answers SHADER_MODEL_6_8_OPTIONS_0110. The owned caps
+  deviation tables in `WarpGraphicsCorpusProbe.cpp` and the W4 gap report
+  lose their `SampleCmpGradientAndBias`, `ExtendedCommandInfo` and
+  `HighestShaderModel` entries; `WorkGraphsTier` stays a documented
+  deviation.
+
+**Tests.** Each mode has an owned and a stock-reference twin
+(`os-routed-warp-compiler-{owned,reference}-graphics-sm68-*`), compiled
+at 6.8 from `GraphicsSM68.hlsl` and checked against an analytic model:
+
+- `sm68-sample-cmp` (E1): `SampleCmpBias` in a pixel shader at biases -1,
+  0 and 1, with an offset and with a MinLOD of 2, and `SampleCmpGrad` in a
+  compute shader with gradients of one, two and four texels, with an
+  offset and with a MinLOD of 1. Each case compares against the texel's
+  value and the value plus 0.5.
+- `sm68-start-location` (E2): direct, indexed, indirect and indexed
+  indirect draws with non-zero start vertices, base vertices and start
+  instances.
+- `sm68-wave-size-range` (E3): `[WaveSize(4, 16, 8)]` and
+  `[WaveSize(4, 64)]` run with four-lane waves; `[WaveSize(8, 16)]` and
+  `[WaveSize(16, 128, 32)]` are refused and the device stays usable.
+- `sm68-barriers` (E4): values exchanged between waves through
+  groupshared memory and the UAV across the group-synchronizing barriers,
+  and the non-synchronizing forms.
+- `-graphics-caps`, `-graphics-ddi-caps` and `-graphics-gap-report` (E5).
+- feme-opt lit tests: `dxil-raise-sm68-ops.ll` (ops 244, 245, 254 and
+  255), `dxil-raise-metadata-wave-size-range.ll` (tag 23),
+  `dxil-canonicalize-stage-sm68.ll` (ops 256 and 257) and
+  `dxil-resource-lowering-sm68.ll` (the bias and gradient compare
+  samples).
+
+Deliberate breaks:
+
+- E1: dropping the bias and the gradient clamp failed `sm68-sample-cmp`.
+- E2: leaving `ShaderBaseVertex` and `ShaderBaseInstance` at 0 failed
+  `sm68-start-location`.
+- E3: ignoring tag 23 is not detectable, because the runtime refuses the
+  ranges that exclude 4 and FeMe's default is four lanes. Resolving each
+  range to its maximum as a required size failed `sm68-wave-size-range`
+  (wave size 4 conflicts with the required 16).
+- E4: making every barrier non-synchronizing failed `sm68-barriers` on
+  the exchanged values.
+- E5: reporting 6.7 again failed `-graphics-ddi-caps`
+  (`HighestShaderModel` 0x67) and every 6.8 pipeline (E_INVALIDARG).
+
+All breaks were reverted and the owned modes passed again.
+
+Reporting 6.8 makes the runtime query SHADER_MODEL_6_8_OPTIONS, so the
+owned bootstrap gate in `WarpPrototypeProbe.cpp` now expects 25 caps
+calls rather than 24.
+
+Results: the eight new twins and the caps, ddi-caps and gap-report twins pass; the package filter
+`admission|quota|dispatch|graphics|barrier|castable|enhanced|present|sm66|sm67|sm68|sampler`
+passes 4817/4817; the full package lit passes 11353/11358 with only the known private-ordinal/public-exports/reference-forwarding failures and the two stride-2048 load timeouts; warp-compiler lit passes 25/25; check-feme passes 4643 tests with no failures.
 Root-signature lifecycle, pipeline admission, indirect signature admission
 and compute root binding check the live root registry. Shader creation and
 destruction check live registration and device ownership. Pipeline sizing

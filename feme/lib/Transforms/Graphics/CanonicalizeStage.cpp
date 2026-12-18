@@ -366,6 +366,15 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig,
   Changed |= forEachDXOpCall(F, 138, [&](CallInst &CI) { // ViewID
     return raiseSystemValueInput(CI, SignatureSystemValue::ViewIndex);
   });
+  // ... and unpacked SM 6.8 SV_StartVertexLocation/SV_StartInstanceLocation
+  // inputs.
+  Changed |= forEachDXOpCall(F, 256, [&](CallInst &CI) { // StartVertexLocation
+    return raiseSystemValueInput(CI, SignatureSystemValue::BaseVertex);
+  });
+  Changed |=
+      forEachDXOpCall(F, 257, [&](CallInst &CI) { // StartInstanceLocation
+        return raiseSystemValueInput(CI, SignatureSystemValue::BaseInstance);
+      });
 
   // Mesh outputs: DXIL numbers the per-vertex and per-primitive lists
   // independently, and EmitIndices writes the unpacked index element

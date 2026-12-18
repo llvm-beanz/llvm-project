@@ -70,6 +70,22 @@ Error checkSupportedRaisedOps(const Module &M) {
           "LLVM IR before reaching the FeMe CPU target",
           F.getName().str().c_str());
 
+    if (F.getName().starts_with("feme.dx.resource.samplecmpbias.") ||
+        F.getName().starts_with("feme.dx.resource.samplecmpgrad.")) {
+      if (llvm::all_of(F.users(), [](const User *U) {
+            const auto *CI = dyn_cast<CallInst>(U);
+            return CI && isSupportedDXILSampleCmpBiasOrGrad(*CI);
+          }))
+        continue;
+      return createStringError(
+          inconvertibleErrorCode(),
+          "unsupported raised operation: '%s' requires scalar FP32 "
+          "1D/2D/cube comparison sampling with heap handles, shape-matched "
+          "coordinates and gradients, supported offsets, and (for bias) a "
+          "stage with implicit derivatives",
+          F.getName().str().c_str());
+    }
+
     if (F.getName().starts_with("feme.dx.resource.samplecmplevel.") ||
         F.getName().starts_with("feme.dx.resource.storesample.")) {
       bool IsStore = F.getName().starts_with("feme.dx.resource.storesample.");

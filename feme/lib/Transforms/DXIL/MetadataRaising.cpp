@@ -53,6 +53,9 @@ enum EntryPropTag : unsigned {
   // than by reference to a separate named metadata node. FeMe does not
   // interpret the blob here; the separate checked binding-plan reader does.
   EntryRootSigTag = 12,
+  // `DxilMDHelper::kDxilRangedWaveSizeTag`: SM 6.8's (min, max, preferred)
+  // `[WaveSize]` range; SM 6.6's single size stays under `WaveSizeTag`.
+  RangedWaveSizeTag = 23,
 };
 
 /// Maps a DXIL shader model profile string (the first operand of
@@ -362,10 +365,11 @@ std::optional<Triple::EnvironmentType> applyEntryProps(Function &F,
       continue;
     }
 
-    if (*Tag == WaveSizeTag) {
-      // SM 6.6 encodes a single preferred size, SM 6.8 a (min, max,
-      // preferred) range; `DXILMetadataAnalysis` always expects the latter's
-      // three-component spelling, so widen the single-value form to it.
+    if (*Tag == WaveSizeTag || *Tag == RangedWaveSizeTag) {
+      // SM 6.6 encodes a single preferred size (tag 11), SM 6.8 a (min, max,
+      // preferred) range (tag 23, preferred 0 when omitted);
+      // `DXILMetadataAnalysis` always expects the latter's three-component
+      // spelling, so widen the single-value form to it.
       const auto *Sizes = dyn_cast_or_null<MDNode>(Value);
       if (!Sizes ||
           (Sizes->getNumOperands() != 1 && Sizes->getNumOperands() != 3))
@@ -726,6 +730,15 @@ PreservedAnalyses MetadataRaisingPass::run(Module &M, ModuleAnalysisManager &) {
       if (callsDXOp(*F, "dx.op.viewID."))
         appendUnpackedInput(Sig, "SV_ViewID",
                             feme::SignatureSystemValue::ViewIndex);
+      // Shader Model 6.8's SV_StartVertexLocation/SV_StartInstanceLocation
+      // are read through the StartVertexLocation/StartInstanceLocation ops.
+      if (callsDXOp(*F, "dx.op.startVertexLocation."))
+        appendUnpackedInput(Sig, "SV_StartVertexLocation",
+                            feme::SignatureSystemValue::BaseVertex,
+                            feme::SignatureComponentType::SInt);
+      if (callsDXOp(*F, "dx.op.startInstanceLocation."))
+        appendUnpackedInput(Sig, "SV_StartInstanceLocation",
+                            feme::SignatureSystemValue::BaseInstance);
       feme::dxil::setEntrySignature(*F, Sig);
     }
   }

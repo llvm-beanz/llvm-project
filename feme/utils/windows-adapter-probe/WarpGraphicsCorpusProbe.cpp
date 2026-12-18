@@ -370,12 +370,12 @@ struct DDICap {
 };
 const DDICap DDICaps[] = {
     // FeMe stays at feature level 11_1, which rasterizer ordered views need,
-    // until W7 and at shader model 6.7 (W6 rows D1 to D6) until W5 adds the
-    // DXR library targets and W6 shader model 6.8.
+    // until W7. It reports shader model 6.8 (W6 row E5) like stock; the DXR
+    // library targets follow in W5.
     {"FEATURE_LEVELS.MaxSupportedFeatureLevel", D3D_FEATURE_LEVEL_12_1,
      D3D_FEATURE_LEVEL_11_1},
     {"SHADER_MODEL.HighestShaderModel", D3D_SHADER_MODEL_6_8,
-     D3D_SHADER_MODEL_6_7},
+     D3D_SHADER_MODEL_6_8},
     // Shader model 6.6 64-bit atomics (W6 row C3) and mesh and amplification
     // derivatives (W6 row C7).
     {"OPTIONS9.AtomicInt64OnTypedResourceSupported", 1, 1},
@@ -385,8 +385,9 @@ const DDICap DDICaps[] = {
     {"ROOT_SIGNATURE.HighestVersion", D3D_ROOT_SIGNATURE_VERSION_1_2,
      D3D_ROOT_SIGNATURE_VERSION_1_2},
     // Mesh and amplification shaders (W4 E rows), sampler feedback (W4 F rows)
-    // and enhanced barriers (W6 B rows) match stock; work graphs (W6 row E6)
-    // do not yet.
+    // and enhanced barriers (W6 B rows) match stock; work graphs (W6 row E6,
+    // after W5 per decision W6-D2) do not yet. Shader model 6.8 does not
+    // require them: the runtime accepts a 6.8 driver without work graphs.
     {"OPTIONS7.MeshShaderTier", D3D12_MESH_SHADER_TIER_1,
      D3D12_MESH_SHADER_TIER_1},
     {"OPTIONS7.SamplerFeedbackTier", D3D12_SAMPLER_FEEDBACK_TIER_1_0,
@@ -431,9 +432,11 @@ const DDICap DDICaps[] = {
     // arguments (W4 row E4).
     {"OPTIONS21.ExecuteIndirectTier", D3D12_EXECUTE_INDIRECT_TIER_1_1,
      D3D12_EXECUTE_INDIRECT_TIER_1_1},
-    // SHADER_MODEL_6_8_OPTIONS_0110 (W6).
-    {"OPTIONS21.SampleCmpGradientAndBiasSupported", 1, 0},
-    {"OPTIONS21.ExtendedCommandInfoSupported", 1, 0},
+    // SHADER_MODEL_6_8_OPTIONS_0110: SampleCmpGrad and SampleCmpBias (W6 row
+    // E1) and SV_StartVertexLocation and SV_StartInstanceLocation (W6 row
+    // E2).
+    {"OPTIONS21.SampleCmpGradientAndBiasSupported", 1, 1},
+    {"OPTIONS21.ExtendedCommandInfoSupported", 1, 1},
 };
 
 std::vector<CapValue> ddiCaps(ID3D12Device *Device) {
@@ -584,10 +587,14 @@ HRESULT checkNegotiatedVersion() {
   // Every cap the runtime asks a DDI 0110 driver for is answered. It asks for
   // SHADER_MODEL_6_8_OPTIONS_0110 only from a shader model 6.8 driver.
   constexpr D3D12DDICAPS_TYPE Required[] = {
-      D3D12DDICAPS_TYPE_OPTIONS_0090, D3D12DDICAPS_TYPE_OPTIONS_0091,
-      D3D12DDICAPS_TYPE_OPTIONS_0093, D3D12DDICAPS_TYPE_OPTIONS_0102,
-      D3D12DDICAPS_TYPE_OPTIONS_0109, D3D12DDICAPS_TYPE_OPTIONS_0110,
-      D3D12DDICAPS_TYPE_OPTIONS1_0103};
+      D3D12DDICAPS_TYPE_OPTIONS_0090,
+      D3D12DDICAPS_TYPE_OPTIONS_0091,
+      D3D12DDICAPS_TYPE_OPTIONS_0093,
+      D3D12DDICAPS_TYPE_OPTIONS_0102,
+      D3D12DDICAPS_TYPE_OPTIONS_0109,
+      D3D12DDICAPS_TYPE_OPTIONS_0110,
+      D3D12DDICAPS_TYPE_OPTIONS1_0103,
+      D3D12DDICAPS_TYPE_SHADER_MODEL_6_8_OPTIONS_0110};
   UINT32 Logged = Count <= 0 ? 0 : std::min(UINT32(Count), Size);
   for (D3D12DDICAPS_TYPE Type : Required) {
     bool Answered = false;
@@ -704,7 +711,7 @@ const GapRequirement GapRequirements[] = {
     {"FEATURE_LEVELS.MaxSupportedFeatureLevel", "12_2", D3D_FEATURE_LEVEL_12_2,
      false, D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_11_1, "H1", "W7"},
     {"SHADER_MODEL.HighestShaderModel", "6.5", D3D_SHADER_MODEL_6_5, false,
-     D3D_SHADER_MODEL_6_8, D3D_SHADER_MODEL_6_7, "B1", nullptr},
+     D3D_SHADER_MODEL_6_8, D3D_SHADER_MODEL_6_8, "B1", nullptr},
     {"OPTIONS5.RaytracingTier", "1.1", D3D12_RAYTRACING_TIER_1_1, false,
      D3D12_RAYTRACING_TIER_1_1, D3D12_RAYTRACING_TIER_NOT_SUPPORTED, "H2",
      "W5"},

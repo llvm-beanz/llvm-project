@@ -1575,7 +1575,7 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
         Models->pShaderModelsSupported ? *Models->pNumShaderModelsSupported : 0;
     constexpr UINT ModelCount =
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-        9;
+        10;
 #else
         1;
 #endif
@@ -1586,7 +1586,8 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
       Models->pShaderModelsSupported[0] =
           D3D12DDI_SHADER_MODEL_5_1_RELEASE_0011;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-      // Shader models 6.1 to 6.7 without the DXR library targets (W5).
+      // Shader models 6.1 to 6.8 without the DXR library targets (W5) or
+      // work graphs (W6-D2).
       Models->pShaderModelsSupported[1] =
           D3D12DDI_SHADER_MODEL_6_0_RELEASE_0011;
       Models->pShaderModelsSupported[2] =
@@ -1603,6 +1604,8 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
           D3D12DDI_SHADER_MODEL_6_6_RELEASE_0082;
       Models->pShaderModelsSupported[8] =
           D3D12DDI_SHADER_MODEL_6_7_RELEASE_0093;
+      Models->pShaderModelsSupported[9] =
+          D3D12DDI_SHADER_MODEL_6_8_RELEASE_0108;
 #endif
     }
     return RecordResult(S_OK);
@@ -1663,9 +1666,19 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     return Options(Value);
   }
   case D3D12DDICAPS_TYPE_OPTIONS1_0103:
+    // WorkGraphsTier stays NOT_SUPPORTED until work graphs land (W6-D2);
+    // stock reports 1_0.
     return Options(D3D12DDI_OPTIONS1_DATA_0103{});
-  case D3D12DDICAPS_TYPE_SHADER_MODEL_6_8_OPTIONS_0110:
-    return Options(D3D12DDI_SHADER_MODEL_6_8_OPTIONS_0110{});
+  case D3D12DDICAPS_TYPE_SHADER_MODEL_6_8_OPTIONS_0110: {
+    // Shader Model 6.8's SampleCmpBias/SampleCmpGrad and
+    // SV_StartVertexLocation/SV_StartInstanceLocation, as stock reports.
+    D3D12DDI_SHADER_MODEL_6_8_OPTIONS_0110 Value{};
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    Value.SampleCmpGradientAndBiasSupported = TRUE;
+    Value.ExtendedCommandInfoSupported = TRUE;
+#endif
+    return Options(Value);
+  }
   // Stock answers neither; its fallback is E_UNEXPECTED.
   case D3D12DDICAPS_TYPE_OPTIONS_0098:
   case D3D12DDICAPS_TYPE_OPTIONS_0101:

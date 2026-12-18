@@ -6893,9 +6893,10 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         cpu::FemeVertexInvocation &Inv = Invocations[Flat];
         Inv.VertexID = VertexID;
         Inv.InstanceID = Cmd.FirstInstance + Inst;
-        Inv.BaseVertex = Cmd.Indexed ? Cmd.VertexOffset
-                                     : static_cast<int32_t>(Cmd.FirstVertex);
-        Inv.BaseInstance = Cmd.FirstInstance;
+        Inv.BaseVertex = Cmd.ShaderBaseVertex.value_or(
+            Cmd.Indexed ? Cmd.VertexOffset
+                        : static_cast<int32_t>(Cmd.FirstVertex));
+        Inv.BaseInstance = Cmd.ShaderBaseInstance.value_or(Cmd.FirstInstance);
         Inv.DrawID = Cmd.DrawID;
         // (roadmap L110) Same device-index substitution as the fragment
         // site above, for the vertex stage's own pre-rasterization group.
@@ -7199,9 +7200,9 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           if (!Binding->PerInstance) {
             FetchIndex = VertexIndices[Flat];
           } else if (Binding->Divisor == 0) {
-            FetchIndex = Invocations[Flat].BaseInstance;
+            FetchIndex = Cmd.FirstInstance;
           } else {
-            uint32_t FirstInstance = Invocations[Flat].BaseInstance;
+            uint32_t FirstInstance = Cmd.FirstInstance;
             FetchIndex =
                 FirstInstance + (Invocations[Flat].InstanceID - FirstInstance) /
                                     Binding->Divisor;
