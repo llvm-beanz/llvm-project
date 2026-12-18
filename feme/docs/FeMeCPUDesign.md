@@ -4772,7 +4772,21 @@ and SPIR-V importers raise their ray operations into the canonical
 
 - Inline ray queries run in compute, graphics and ray-tracing stages at the
   stage's wave width. Each lane has its own query state, and SIMDization emits
-  per-lane scalar host calls.
+  per-lane scalar host calls. Query state up to `FemeRayQueryStorageLimit`
+  (256 KiB per wave) is a stack allocation. In compute, task and mesh stages,
+  larger state (up to 16 MiB per wave) instead arrives through a trailing
+  `ray_query_storage` wave-body parameter. The entry wrapper carves it out of
+  the host's per-group buffer: one region shared by every wave when waves run
+  to completion one after another, or one region per wave when a barrier
+  interleaves them. Other stages still diagnose state above the limit.
+- The entry wrapper places a barrier context larger than 64 KiB per group
+  (spilled registers and private allocations of every wave) in the same
+  per-group buffer instead of on the worker thread's stack. A private
+  allocation whose address is used after a barrier always uses the
+  continuation lowering, which moves the allocation into the per-wave
+  context. The wrapper records the bytes it uses past the groupshared layout
+  in `!feme.cpu.group_scratch`, and `addEntryWrapperGroupScratch` folds them
+  into the artifact's `GroupSharedSize`, which every host already allocates.
 - Ray-tracing pipeline stages compile at wave width 1. `TraceRay` and
   `CallShader` recurse on the native stack. The pipeline's maximum
   recursion depth and a checked stack budget bound the recursion.

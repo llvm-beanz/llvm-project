@@ -911,6 +911,26 @@ GroupSharedRequirements getGroupSharedRequirements(const Module &M) {
   return GroupSharedRequirements{Layout.TotalSize, Layout.Alignment};
 }
 
+static constexpr StringLiteral GroupScratchMDName = "feme.cpu.group_scratch";
+
+void recordEntryWrapperGroupScratch(Module &M, uint64_t Size) {
+  NamedMDNode *MD = M.getOrInsertNamedMetadata(GroupScratchMDName);
+  MD->clearOperands();
+  MD->addOperand(MDNode::get(M.getContext(),
+                             ConstantAsMetadata::get(ConstantInt::get(
+                                 Type::getInt64Ty(M.getContext()), Size))));
+}
+
+void addEntryWrapperGroupScratch(const Module &M,
+                                 GroupSharedRequirements &Reqs) {
+  const NamedMDNode *MD = M.getNamedMetadata(GroupScratchMDName);
+  if (!MD || MD->getNumOperands() != 1)
+    return;
+  if (auto *Size =
+          mdconst::dyn_extract<ConstantInt>(MD->getOperand(0)->getOperand(0)))
+    Reqs.Size = std::max(Reqs.Size, Size->getZExtValue());
+}
+
 bool rewriteGroupSharedGlobals(Function &F, Value *GroupSharedBase,
                                const GroupSharedLayout &Layout) {
   Module &M = *F.getParent();

@@ -85,6 +85,11 @@ struct GroupSharedLayout {
 /// comment above.
 GroupSharedLayout computeGroupSharedLayout(const llvm::Module &M);
 
+/// Records that `feme::cpu::EntryWrapperPass` uses the first \p Size bytes
+/// of the host-supplied per-group buffer (groupshared memory followed by
+/// wrapper scratch), for `addEntryWrapperGroupScratch` to report.
+void recordEntryWrapperGroupScratch(llvm::Module &M, uint64_t Size);
+
 /// Rewrites every use of every groupshared global \p Layout describes,
 /// within \p F only, into a flat byte offset off \p GroupSharedBase (an
 /// `ptr` value, e.g. `feme::cpu::WaveBodyEnv::GroupShared`): "the address

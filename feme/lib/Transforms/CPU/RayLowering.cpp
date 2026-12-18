@@ -304,7 +304,6 @@ bool lowerFunction(Function &F, unsigned WaveSize) {
 
   SmallVector<std::pair<CallInst *, RayQueryOp>, 8> Queries;
   SmallVector<std::pair<CallInst *, RayPipelineOp>, 8> PipelineOps;
-  bool HasGroupBarrier = false;
   for (Instruction &I : instructions(F)) {
     auto *CI = dyn_cast<CallInst>(&I);
     if (!CI)
@@ -317,8 +316,6 @@ bool lowerFunction(Function &F, unsigned WaveSize) {
       PipelineOps.push_back({CI, *Op});
       continue;
     }
-    if (std::optional<MatchedBarrier> Barrier = matchBarrierCall(*CI))
-      HasGroupBarrier |= Barrier->GroupSync;
     if (Function *Callee = CI->getCalledFunction();
         Callee && isRayCallName(Callee->getName())) {
       diagnose(F, "unknown ray-tracing operation '" + Callee->getName() + "'");
@@ -347,13 +344,6 @@ bool lowerFunction(Function &F, unsigned WaveSize) {
     }
     if (*Stage == ShaderStage::Library) {
       diagnose(F, "inline ray queries are not supported in library stages");
-      return false;
-    }
-    if ((*Stage == ShaderStage::Compute ||
-         *Stage == ShaderStage::Amplification || *Stage == ShaderStage::Mesh) &&
-        HasGroupBarrier) {
-      diagnose(F, "inline ray queries in a compute, task, or mesh stage "
-                  "with group barriers are not supported");
       return false;
     }
   }
@@ -385,7 +375,15 @@ bool lowerFunction(Function &F, unsigned WaveSize) {
   if (HasQueryOps && NumSlots == 0)
     NumSlots = 1;
   uint64_t StateBytes = uint64_t(NumSlots) * W * FemeRayQueryStateSize;
-  if (StateBytes > FemeRayQueryStorageLimit) {
+  // Storage too large for the native stack comes from the wrapper's
+  // host-supplied per-group buffer instead, one region per wave, so it
+  // also stays private to each wave across group barriers.
+  bool HostStorage =
+      StateBytes > FemeRayQueryStorageLimit &&
+      (*Stage == ShaderStage::Compute || *Stage == ShaderStage::Amplification ||
+       *Stage == ShaderStage::Mesh) &&
+      StateBytes <= RayQueryHostStorageLimit;
+  if (StateBytes > FemeRayQueryStorageLimit && !HostStorage) {
     diagnose(F, "inline ray query storage (" + Twine(StateBytes) +
                     " bytes) exceeds the " + Twine(FemeRayQueryStorageLimit) +
                     "-byte limit");
@@ -394,8 +392,18 @@ bool lowerFunction(Function &F, unsigned WaveSize) {
 
   Function *NF = appendPtrParam(F, IsRayStage ? RayStageArgsParamName
                                               : RayContextParamName);
-  RayFunctionLowering L{NF, W, *Stage, IsRayStage};
   Argument *Param = NF->getArg(NF->arg_size() - 1);
+  if (HostStorage && HasQueryOps) {
+    NF = appendPtrParam(*NF, RayQueryStorageParamName);
+    Param = NF->getArg(NF->arg_size() - 2);
+    Module &M = *NF->getParent();
+    NamedMDNode *MD = M.getOrInsertNamedMetadata(RayQueryStorageMDName);
+    MD->clearOperands();
+    MD->addOperand(MDNode::get(
+        M.getContext(), ConstantAsMetadata::get(ConstantInt::get(
+                            Type::getInt64Ty(M.getContext()), StateBytes))));
+  }
+  RayFunctionLowering L{NF, W, *Stage, IsRayStage};
   IRBuilder<> EB(&*NF->getEntryBlock().getFirstInsertionPt());
   if (IsRayStage) {
     L.Args = Param;
@@ -407,7 +415,9 @@ bool lowerFunction(Function &F, unsigned WaveSize) {
   } else {
     L.Ctx = Param;
   }
-  if (HasQueryOps) {
+  if (HostStorage && HasQueryOps) {
+    L.State = NF->getArg(NF->arg_size() - 1);
+  } else if (HasQueryOps) {
     AllocaInst *State = EB.CreateAlloca(
         ArrayType::get(EB.getInt8Ty(), StateBytes), nullptr, "ray.query.state");
     State->setAlignment(Align(FemeRayQueryStateAlign));

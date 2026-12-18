@@ -371,6 +371,130 @@ TEST(RayTracingStageTest, ReferencePathRunsInlineQueries) {
 INSTANTIATE_TEST_SUITE_P(WaveSizes, InlineRayQueryTest,
                          ::testing::Values(4u, 8u, 16u));
 
+// The first half of the group traces at the triangle and the second half
+// past it; with \p Barrier the query proceeds only after a group barrier,
+// so a later wave's initialization would clobber an earlier wave's state
+// if the waves shared storage. The last of \p Queries queries is used.
+std::string queryAcrossWavesIR(bool Barrier, unsigned Queries,
+                               unsigned Threads) {
+  std::string IR = R"(
+    define void @main() #0 {
+      %h = call target("dx.RawBuffer", i8, 1, 0)
+          @llvm.dx.resource.handlefromheap(i32 0)
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %wave1 = icmp uge i32 %tid, )" +
+                   std::to_string(Threads / 2) + R"(
+      %x = select i1 %wave1, float 20.0, float 0.0
+  )";
+  for (unsigned I = 1; I != Queries; ++I)
+    IR += "  %q" + std::to_string(I) +
+          " = call i32 @feme.ray.query.allocate(i32 0)\n";
+  IR += R"(
+      %q = call i32 @feme.ray.query.allocate(i32 0)
+      call void @feme.ray.query.trace_inline(i32 %q, i64 4096, i32 0,
+          i32 255, float %x, float 0.0, float 0.0, float 0.0,
+          float 0.0, float 0.0, float 1.0, float 100.0)
+  )";
+  if (Barrier)
+    IR += "  call void @llvm.dx.group.memory.barrier.with.group.sync()\n";
+  IR += R"(
+      br label %loop
+    loop:
+      %more = call i1 @feme.ray.query.proceed(i32 %q)
+      br i1 %more, label %body, label %done
+    body:
+      call void @feme.ray.query.commit_triangle(i32 %q)
+      br label %loop
+    done:
+      %status = call i32 @feme.ray.query.get.i32(i32 %q, i32 0, i32 0)
+      %iid = call i32 @feme.ray.query.get.i32(i32 %q, i32 20, i32 0)
+      %base = mul i32 %tid, 8
+      %a1 = add i32 %base, 4
+      call void @llvm.dx.resource.store.rawbuffer.i32(
+          target("dx.RawBuffer", i8, 1, 0) %h, i32 %base, i32 poison,
+          i32 %status)
+      call void @llvm.dx.resource.store.rawbuffer.i32(
+          target("dx.RawBuffer", i8, 1, 0) %h, i32 %a1, i32 poison, i32 %iid)
+      ret void
+    }
+    declare target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefromheap(i32)
+    declare void @llvm.dx.resource.store.rawbuffer.i32(
+        target("dx.RawBuffer", i8, 1, 0), i32, i32, i32)
+    declare i32 @llvm.dx.thread.id(i32)
+    declare void @llvm.dx.group.memory.barrier.with.group.sync()
+    declare i32 @feme.ray.query.allocate(i32)
+    declare void @feme.ray.query.trace_inline(i32, i64, i32, i32, float, float,
+        float, float, float, float, float, float)
+    declare i1 @feme.ray.query.proceed(i32)
+    declare void @feme.ray.query.commit_triangle(i32)
+    declare i32 @feme.ray.query.get.i32(i32, i32, i32)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"=")" +
+        std::to_string(Threads) + R"(,1,1" }
+  )";
+  return IR;
+}
+
+void runQueryAcrossWaves(const std::string &IR, unsigned WaveSize,
+                         unsigned Threads, uint64_t MinShared,
+                         uint64_t MaxShared) {
+  InlineScene Scene;
+  ASSERT_FALSE(Scene.Tlas.empty());
+  Context Ctx;
+  auto Stage = compile(Ctx, IR, WaveSize);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  uint32_t SharedSize = (*Stage)->getArtifactInfo().GroupSharedSize;
+  EXPECT_GE(SharedSize, MinShared);
+  EXPECT_LT(SharedSize, MaxShared);
+
+  std::vector<uint32_t> Out(Threads * 2, 0xDEADBEEF);
+  FemeDescriptor D = uavOver(Out);
+  RayQueryContext Rays(&Scene.Resolver);
+  DispatchResources Resources;
+  Resources.ResourceHeap = {&D, 1};
+  Resources.RayContext = Rays.get();
+  auto Prepared = PreparedDispatch::create((*Stage)->getResourceInfo(),
+                                           Resources, {1, 1, 1});
+  std::vector<uint8_t> Shared(SharedSize, 0xCD);
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, Shared),
+                    Succeeded());
+  for (unsigned Lane = 0; Lane != Threads; ++Lane) {
+    SCOPED_TRACE("lane " + std::to_string(Lane));
+    if (Lane < Threads / 2) {
+      EXPECT_EQ(Out[Lane * 2], uint32_t(CommittedStatus::TriangleHit));
+      EXPECT_EQ(Out[Lane * 2 + 1], 7u);
+    } else {
+      EXPECT_EQ(Out[Lane * 2], uint32_t(CommittedStatus::Nothing));
+    }
+  }
+}
+
+class LargeQueryStateTest : public ::testing::TestWithParam<bool> {};
+
+// Five queries at wave size 16 need 320 KiB of query state per wave, more
+// than `FemeRayQueryStorageLimit` allows on the native stack, so it lives
+// in the host-supplied per-group buffer: one region per wave when a
+// barrier interleaves the two waves, else one shared region.
+TEST_P(LargeQueryStateTest, LivesInPerGroupHostStorage) {
+  bool Barrier = GetParam();
+  constexpr uint64_t PerWave = 5 * 16 * FemeRayQueryStateSize;
+  static_assert(PerWave > FemeRayQueryStorageLimit);
+  runQueryAcrossWaves(queryAcrossWavesIR(Barrier, 5, 32), 16, 32,
+                      (Barrier ? 2 : 1) * PerWave, (Barrier ? 3 : 2) * PerWave);
+}
+
+INSTANTIATE_TEST_SUITE_P(Barrier, LargeQueryStateTest, ::testing::Bool());
+
+// One query at wave size 4 stays on the stack, but a barrier spills it into
+// the per-wave continuation context; 64 waves of it exceed what the
+// wrapper keeps on a worker thread's stack, so the context moves to the
+// host-supplied per-group buffer.
+TEST(RayTracingStageTest, LargeBarrierSpillLivesInHostStorage) {
+  constexpr uint64_t Spill = 64 * 4 * FemeRayQueryStateSize;
+  runQueryAcrossWaves(queryAcrossWavesIR(/*Barrier=*/true, 1, 256), 4, 256,
+                      Spill, 2 * Spill);
+}
+
 TEST(RayTracingStageTest, PipelineOpsOutsideRayStagesAreRejected) {
   constexpr char IR[] = R"(
     define void @main() #0 {

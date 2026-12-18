@@ -124,7 +124,9 @@
 #include "DispatchArgsLayout.h"
 #include "GroupShared.h"
 #include "feme/Core/ShaderStage.h"
+#include "feme/Target/CPU/RuntimeABI.h"
 #include "feme/Transforms/CPU/BoundResourceNormalization.h"
+#include "feme/Transforms/CPU/RayCalls.h"
 #include "feme/Transforms/CPU/SIMDize.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -280,6 +282,14 @@ void guardWaveLoops(Function &F, Value *Guard, Function *Continue) {
 /// thread's stack.
 constexpr uint64_t GroupSharedStackLimit = 16 * 1024;
 
+/// The largest barrier-spill context (`[WavesPerGroup x SpillTy]`) the
+/// wrapper places on its own stack. Host worker threads may have only the
+/// platform-default stack (1 MiB on Windows), and a context holding large
+/// entry-block allocas -- inline ray query state, for example -- for every
+/// wave of a big group would overflow it; a larger one lives in the
+/// host-supplied per-group buffer after the groupshared region instead.
+constexpr uint64_t BarrierSpillStackLimit = 64 * 1024;
+
 /// Builds the entry-mask lane comparison for wave \p W (see the file
 /// comment above): lane `L` of wave `w` is active iff
 /// `w * WaveSize + L < GroupSizeTotal`.
@@ -340,6 +350,12 @@ struct WrapperEnv {
   /// this needs no synchronization beyond the barrier's own fence.
   Value *BarrierSpill;
   Value *BarrierPending = nullptr;
+  /// Host-supplied inline ray query storage for a wave body taking a
+  /// `ray_query_storage` parameter (see `feme::cpu::RayLoweringPass`), and
+  /// the byte stride between waves' regions (0 when every wave shares one
+  /// region because the waves never interleave).
+  Value *RayQueryStorage = nullptr;
+  uint64_t RayQueryStorageStride = 0;
 
   /// The `FemeMeshArgs`-only fields `feme::cpu::MeshOutputWrapperPass`
   /// (roadmap H6c-a-a) appends to a mesh entry's wave body before this
@@ -416,7 +432,9 @@ WrapperEnv buildWrapperEnv(IRBuilder<> &Entry, StructType *ArgsTy, Value *Args,
                            const GroupSharedLayout &GSLayout,
                            StructType *SpillTy, uint32_t WavesPerGroup,
                            bool IsMesh = false, bool IsTask = false,
-                           Function *ExecutionContinue = nullptr) {
+                           Function *ExecutionContinue = nullptr,
+                           Align SpillAlign = Align(1),
+                           bool ShareRayQueryStorage = false) {
   Type *PtrTy = PointerType::get(Entry.getContext(), 0);
   Type *I32Ty = Entry.getInt32Ty();
   Type *I32x3 = ArrayType::get(I32Ty, 3);
@@ -494,11 +512,47 @@ WrapperEnv buildWrapperEnv(IRBuilder<> &Entry, StructType *ArgsTy, Value *Args,
                        Align(GSLayout.Alignment));
   }
 
+  // Scratch placed after the groupshared region of the host-supplied
+  // per-group buffer; each region is realigned at run time, since the host
+  // only guarantees the groupshared alignment.
+  Module &M = *Entry.GetInsertBlock()->getModule();
+  uint64_t HostScratchEnd = GSLayout.TotalSize;
+  auto AllocateHostScratch = [&](uint64_t Bytes, Align Alignment,
+                                 const Twine &Name) -> Value * {
+    Value *Base = loadArgsField(Entry, ArgsTy, Args,
+                                DispatchArgsField::GroupShared, PtrTy);
+    Value *Unaligned = Entry.CreateConstInBoundsGEP1_64(
+        Entry.getInt8Ty(), Base, HostScratchEnd + Alignment.value() - 1);
+    HostScratchEnd += Alignment.value() - 1 + Bytes;
+    recordEntryWrapperGroupScratch(M, HostScratchEnd);
+    return Entry.CreateIntrinsic(
+        Intrinsic::ptrmask, {PtrTy, Entry.getInt64Ty()},
+        {Unaligned, Entry.getInt64(~(Alignment.value() - 1))}, nullptr, Name);
+  };
+
   Env.BarrierSpill = nullptr;
   if (SpillTy) {
-    AllocaInst *Buf = Entry.CreateAlloca(ArrayType::get(SpillTy, WavesPerGroup),
-                                         nullptr, "barrier.spill");
-    Env.BarrierSpill = Buf;
+    const DataLayout &DL = M.getDataLayout();
+    Type *SpillArrayTy = ArrayType::get(SpillTy, WavesPerGroup);
+    uint64_t SpillBytes = DL.getTypeAllocSize(SpillArrayTy).getFixedValue();
+    Align Alignment =
+        std::max({SpillAlign, DL.getPrefTypeAlign(SpillTy), Align(16)});
+    if (SpillBytes > BarrierSpillStackLimit) {
+      Env.BarrierSpill =
+          AllocateHostScratch(SpillBytes, Alignment, "barrier.spill");
+    } else {
+      AllocaInst *Buf =
+          Entry.CreateAlloca(SpillArrayTy, nullptr, "barrier.spill");
+      Buf->setAlignment(Alignment);
+      Env.BarrierSpill = Buf;
+    }
+  }
+
+  if (std::optional<uint64_t> Bytes = getRayQueryHostStorageSize(M)) {
+    Env.RayQueryStorageStride = ShareRayQueryStorage ? 0 : *Bytes;
+    Env.RayQueryStorage = AllocateHostScratch(
+        ShareRayQueryStorage ? *Bytes : *Bytes * WavesPerGroup,
+        Align(FemeRayQueryStateAlign), "ray.query.storage");
   }
 
   if (IsMesh) {
@@ -564,6 +618,7 @@ bool isKnownWaveBodyParameter(StringRef Name) {
       "image_heap",
       "image_heap_count",
       "ray_context",
+      "ray_query_storage",
       "wave_group_id_x",
       "wave_group_id_y",
       "wave_group_id_z",
@@ -666,8 +721,17 @@ BasicBlock *buildWaveLoop(Function &Wrapper, BasicBlock *Pred,
       CallArgs.push_back(Env.ImageHeap);
     else if (Arg.getName() == "image_heap_count")
       CallArgs.push_back(Env.ImageHeapCount);
-    else if (Arg.getName() == "ray_context")
+    else if (Arg.getName() == RayContextParamName)
       CallArgs.push_back(Env.RayContext);
+    else if (Arg.getName() == RayQueryStorageParamName)
+      CallArgs.push_back(
+          Env.RayQueryStorageStride
+              ? Body.CreateGEP(
+                    Body.getInt8Ty(), Env.RayQueryStorage,
+                    Body.CreateMul(Body.CreateZExt(W, Body.getInt64Ty()),
+                                   Body.getInt64(Env.RayQueryStorageStride)),
+                    "ray.query.storage.wave")
+              : Env.RayQueryStorage);
     else if (Arg.getName() == "wave_group_id_x")
       CallArgs.push_back(Env.GroupIDX);
     else if (Arg.getName() == "wave_group_id_y")
@@ -1676,6 +1740,47 @@ splitAtGroupSyncBarriers(Function *&WaveBody,
           Scopes.push_back(Matched->MemoryScope);
         }
     }
+  }
+
+  // Spilling a private allocation's address across a barrier would leave a
+  // later region pointing into an earlier region's dead frame; only the
+  // continuation lowering moves the allocation itself into the per-wave
+  // context.
+  auto UsedAfterBarrier = [&](AllocaInst *AI) {
+    unsigned Def = IndexOf.lookup(AI);
+    auto Next = find_if(Barriers, [&](CallInst *Barrier) {
+      return IndexOf.lookup(Barrier) > Def;
+    });
+    if (Next == Barriers.end())
+      return false;
+    unsigned Cut = IndexOf.lookup(*Next);
+    SmallVector<Instruction *, 16> Work{AI};
+    SmallPtrSet<Instruction *, 16> Seen{AI};
+    while (!Work.empty()) {
+      Instruction *I = Work.pop_back_val();
+      for (User *U : I->users()) {
+        auto *UI = cast<Instruction>(U);
+        auto It = IndexOf.find(UI);
+        if (It == IndexOf.end() || It->second > Cut)
+          return true;
+        if (UI->getType()->isPtrOrPtrVectorTy() && Seen.insert(UI).second)
+          Work.push_back(UI);
+      }
+    }
+    return false;
+  };
+  if (any_of(instructions(*WaveBody), [&](Instruction &I) {
+        auto *AI = dyn_cast<AllocaInst>(&I);
+        return AI && UsedAfterBarrier(AI);
+      })) {
+    if (SingleWave) {
+      replaceInPlaceBarriers(*WaveBody, /*SingleWave=*/true);
+      SpillTyOut = nullptr;
+      return SmallVector<Function *, 4>{WaveBody};
+    }
+    if (!lowerBarrierContinuations(WaveBody, SpillTyOut, Continuation))
+      return std::nullopt;
+    return SmallVector<Function *, 4>{WaveBody};
   }
 
   if (!spillValuesLiveAcrossBarriers(WaveBody, Order, Barriers, IndexOf,
@@ -3587,14 +3692,15 @@ Function *buildWrapper(Function &WaveBodyIn, Function *ExecutionContinue) {
 
   BasicBlock *EntryBB = BasicBlock::Create(Ctx, "entry", Wrapper);
   IRBuilder<> Entry(EntryBB);
-  WrapperEnv WEnv =
-      buildWrapperEnv(Entry, ArgsTy, Args, GSLayout, SpillTy, WavesPerGroup,
-                      IsMesh, IsTask, ExecutionContinue);
+  WrapperEnv WEnv = buildWrapperEnv(
+      Entry, ArgsTy, Args, GSLayout, SpillTy, WavesPerGroup, IsMesh, IsTask,
+      ExecutionContinue,
+      Continuation.Enabled ? Continuation.Alignment : Align(1),
+      /*ShareRayQueryStorage=*/Regions.size() == 1 && !Continuation.Enabled);
 
   BasicBlock *Pred = EntryBB;
   BasicBlock *Phase = nullptr;
   if (Continuation.Enabled) {
-    cast<AllocaInst>(WEnv.BarrierSpill)->setAlignment(Continuation.Alignment);
     Entry.CreateMemSet(
         WEnv.BarrierSpill, Entry.getInt8(0),
         M.getDataLayout().getTypeAllocSize(SpillTy).getFixedValue() *

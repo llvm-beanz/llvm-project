@@ -15,6 +15,7 @@
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/Module.h"
 
 using namespace llvm;
 
@@ -227,4 +228,14 @@ StructType *getRayStageArgsType(LLVMContext &Ctx) {
        ArrayType::get(PtrTy, 4)});
 }
 
+std::optional<uint64_t> getRayQueryHostStorageSize(const Module &M) {
+  const NamedMDNode *MD = M.getNamedMetadata(RayQueryStorageMDName);
+  if (!MD || MD->getNumOperands() != 1 ||
+      MD->getOperand(0)->getNumOperands() != 1)
+    return std::nullopt;
+  if (auto *Size =
+          mdconst::dyn_extract<ConstantInt>(MD->getOperand(0)->getOperand(0)))
+    return Size->getZExtValue();
+  return std::nullopt;
+}
 } // namespace feme::cpu

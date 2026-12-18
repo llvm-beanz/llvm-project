@@ -52,6 +52,15 @@ struct GroupSharedRequirements {
 /// as it does so before `feme::cpu::EntryWrapperPass` runs.
 GroupSharedRequirements getGroupSharedRequirements(const llvm::Module &M);
 
+/// Grows \p Reqs to cover per-group scratch `feme::cpu::EntryWrapperPass`
+/// placed after the groupshared region of the host-supplied buffer (a
+/// barrier-spill context too large for a worker thread's stack). Call on
+/// the module after the pass has run; the host buffer must then be at
+/// least `Reqs.Size` bytes even when the groupshared region alone would
+/// have fit on the wrapper's stack.
+void addEntryWrapperGroupScratch(const llvm::Module &M,
+                                 GroupSharedRequirements &Reqs);
+
 } // namespace feme::cpu
 
 #endif // FEME_TRANSFORMS_CPU_GROUPSHAREDINFO_H

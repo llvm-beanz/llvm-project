@@ -151,6 +151,20 @@ llvm::StructType *getRayStageArgsType(llvm::LLVMContext &Ctx);
 constexpr llvm::StringLiteral RayContextParamName = "ray_context";
 constexpr llvm::StringLiteral RayStageArgsParamName = "ray_args";
 
+/// A compute, task, or mesh stage whose inline query state exceeds
+/// `FemeRayQueryStorageLimit` (too large for the native stack) instead
+/// takes it through a `ray_query_storage` wave-body parameter, which
+/// `feme::cpu::EntryWrapperPass` points into the host-supplied per-group
+/// buffer. `RayQueryStorageMDName` records the per-wave byte count, up to
+/// `RayQueryHostStorageLimit`.
+constexpr llvm::StringLiteral RayQueryStorageParamName = "ray_query_storage";
+constexpr llvm::StringLiteral RayQueryStorageMDName =
+    "feme.cpu.ray_query_storage";
+constexpr uint64_t RayQueryHostStorageLimit = 16 * 1024 * 1024;
+
+/// The per-wave host query storage `RayLoweringPass` requested for \p M,
+/// if any.
+std::optional<uint64_t> getRayQueryHostStorageSize(const llvm::Module &M);
 } // namespace feme::cpu
 
 #endif // FEME_TRANSFORMS_CPU_RAYCALLS_H

@@ -409,6 +409,7 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
         inconvertibleErrorCode(),
         "feme-cpu pipeline did not produce wrapper '%s' for entry point '%s'",
         WrapperName.c_str(), EntryName.c_str());
+  addEntryWrapperGroupScratch(Mod, GroupSharedReqs);
 
   std::optional<ResourceInfo> Info = ResourceInfo::fromModule(Mod, EntryName);
   ResourceInfo ResolvedInfo = Info.value_or([&] {

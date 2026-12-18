@@ -515,6 +515,7 @@ llvm::Expected<DriverResult> Driver::run(llvm::MemoryBufferRef Input,
         feme::cpu::runPipeline(M, PipeOpts);
     if (!Result)
       return Result.takeError();
+    feme::cpu::addEntryWrapperGroupScratch(M, GroupSharedReqs);
 
     // Embed the same versioned reflection artifact a JIT host reads back
     // from `feme::cpu::CompiledStage::getArtifactInfo` (roadmap R22), so an
