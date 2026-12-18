@@ -4,6 +4,7 @@ set(LLVM_LINK_COMPONENTS
   )
 
 add_feme_unittest(FeMeVulkanTests
+  AccelerationStructureTest.cpp
   ASTCDecodeTest.cpp
   BC6HDecodeTest.cpp
   BC7DecodeTest.cpp
