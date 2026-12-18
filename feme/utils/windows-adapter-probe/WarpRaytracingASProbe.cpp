@@ -337,15 +337,16 @@ struct Probe {
   }
   UINT64 upload(const Bytes &Data) { return upload(Data.data(), Data.size()); }
 
-  AS allocateAS(UINT64 Size) {
+  // Offset places the structure that many bytes into its buffer.
+  AS allocateAS(UINT64 Size, UINT64 Offset = 0) {
     AS Out;
     Out.Size = alignUp(std::max<UINT64>(Size, ASAlignment), ASAlignment);
     Out.Resource =
-        buffer(D3D12_HEAP_TYPE_DEFAULT, Out.Size,
+        buffer(D3D12_HEAP_TYPE_DEFAULT, Out.Size + Offset,
                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
     if (Out.Resource)
-      Out.VA = Out.Resource->GetGPUVirtualAddress();
+      Out.VA = Out.Resource->GetGPUVirtualAddress() + Offset;
     return Out;
   }
 
@@ -524,14 +525,15 @@ struct Probe {
   // ones and the postbuild relationships. Instances is the TLAS instance
   // count (zero for a BLAS).
   AS build(const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS &In,
-           UINT64 Instances, bool Compute = false, bool Relations = true) {
+           UINT64 Instances, bool Compute = false, bool Relations = true,
+           UINT64 Offset = 0) {
     AS Out;
     auto Prebuild = prebuild(In);
     if (!Prebuild.ResultDataMaxSizeInBytes) {
       fail("prebuild reports no result size");
       return Out;
     }
-    Out = allocateAS(Prebuild.ResultDataMaxSizeInBytes);
+    Out = allocateAS(Prebuild.ResultDataMaxSizeInBytes, Offset);
     Out.Prebuild = Prebuild;
     Out.Type = In.Type;
     auto Scratch = scratch(std::max(Prebuild.ScratchDataSizeInBytes,
@@ -2245,7 +2247,7 @@ struct PipelineTracer {
   UINT64 TableVA = 0;
   ComPtr<ID3D12CommandAllocator> BundleAllocator;
   ComPtr<ID3D12GraphicsCommandList4> Bundle;
-  AS TLAS;
+  AS QuadBLAS, BoxBLAS, TLAS;
   bool Ready = false;
   // Replaces DispatchRays when set (ExecuteIndirect, D4).
   std::function<void(ID3D12GraphicsCommandList4 *,
@@ -2342,9 +2344,9 @@ struct PipelineTracer {
     P.Case = "pipeline scene";
     D3D12_RAYTRACING_GEOMETRY_DESC Quads[] = {liftedQuad(P, 2),
                                               liftedQuad(P, 0)};
-    AS QuadBLAS = P.build(bottom(Quads, 2), 0);
+    QuadBLAS = P.build(bottom(Quads, 2), 0);
     auto Boxes = aabbs(P, 3, 32);
-    AS BoxBLAS = P.build(bottom(&Boxes, 1), 0);
+    BoxBLAS = P.build(bottom(&Boxes, 1), 0);
     D3D12_RAYTRACING_INSTANCE_DESC Instances[] = {instance(BoxBLAS.VA, 11, 0),
                                                   instance(QuadBLAS.VA, 9, 10)};
     Instances[1].Transform[0][0] = 2;
@@ -2808,7 +2810,18 @@ void exercisePipelineTrace(Probe &P) {
   Null.RayGen = nullptr;
   R = T.run(Object.Get(), Null, C);
   expectWord(P, "ray generation", R, RGen, 0);
-
+  // G3: the largest launch, 2^30 rays, of an all-zero ray generation
+  // record runs nothing.
+  P.Case = "pipeline largest launch";
+  T.Dispatcher = [](ID3D12GraphicsCommandList4 *L,
+                    const D3D12_DISPATCH_RAYS_DESC &Desc) {
+    auto Launch = Desc;
+    Launch.Width = Launch.Height = 1u << 15;
+    L->DispatchRays(&Launch);
+  };
+  R = T.run(Object.Get(), Null, C);
+  T.Dispatcher = nullptr;
+  expectWord(P, "ray generation", R, RGen, 0);
   // Stride 0 repeats the first record for every index (D3).
   P.Case = "pipeline hit table stride 0";
   auto Repeat = Tables;
@@ -2818,13 +2831,40 @@ void exercisePipelineTrace(Probe &P) {
   R = T.run(Object.Get(), Repeat, C);
   expectWord(P, "tag", R, RTag, TagHit);
 
-  // A wider stride with records at 128-byte steps.
-  P.Case = "pipeline hit table stride 128";
-  auto Wide = Tables;
-  Wide.Hit.Stride = 128;
-  R = T.run(Object.Get(), Wide, C);
-  expectWord(P, "tag", R, RTag, TagHit2);
+  // Wider strides with records at 128-byte steps and at 96-byte steps,
+  // aligned to the 32-byte record alignment only (G3).
+  for (UINT Stride : {128u, 96u}) {
+    P.Case = "pipeline hit table stride " + std::to_string(Stride);
+    auto Wide = Tables;
+    Wide.Hit.Stride = Stride;
+    R = T.run(Object.Get(), Wide, C);
+    expectWord(P, "tag", R, RTag, TagHit2);
+  }
 
+  // G3: the largest 24-bit instance ID and hit group contribution, with
+  // the TLAS 256 bytes (the AS alignment) into its buffer. Multiplier 0
+  // makes the contribution the hit group index, which a stride-0 table
+  // serves.
+  P.Case = "pipeline 24-bit instance fields";
+  {
+    auto Wide = instance(T.QuadBLAS.VA, 0xFFFFFF, 10);
+    Wide.Transform[0][0] = 2;
+    Wide.InstanceContributionToHitGroupIndex = 0xFFFFFF;
+    AS WideTLAS = P.build(top(P.upload(&Wide, sizeof(Wide)), 1), 1, false, true,
+                          ASAlignment);
+    auto Largest = Tables;
+    Largest.Hit.Ids = {Tables.Hit.Ids[3]};
+    Largest.Hit.Stride = 0;
+    C = {};
+    C.Multiplier = 0;
+    std::swap(T.TLAS, WideTLAS);
+    R = T.run(Object.Get(), Largest, C);
+    std::swap(T.TLAS, WideTLAS);
+    expectWord(P, "tag", R, RTag, TagHit2);
+    expectWord(P, "InstanceID", R, RInstanceId, 0xFFFFFF);
+    expectWord(P, "InstanceIndex", R, RInstanceIndex, 0);
+    expectWord(P, "PrimitiveIndex", R, RPrimitive, 1);
+  }
   // D4: ExecuteIndirect with DISPATCH_RAYS signatures. Each command is
   // the Multiplier and MissIndex constants (with Constants) followed by a
   // D3D12_DISPATCH_RAYS_DESC; the commands' widths are 1, 2 and 3.

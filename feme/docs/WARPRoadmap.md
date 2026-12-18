@@ -7668,7 +7668,7 @@ command-list entries it needs. Slice 2 (compute `RayQuery`) covers F1 to
 F6, F7 for compute, and end-to-end hits for the B rows. Slice 3 (state
 objects and ray dispatch) covers A2, the rest of A3, C1 to C4, C8 to C10,
 D1 to D3, E1 to E8, G1 and G2; C6 and C7 are Partial. Slice 4 (local root
-arguments) covers C5, and slice 5 (indirect ray dispatch) covers D4. Every other row is a Gap ([W5 acceleration
+arguments) covers C5, and slice 5 (indirect ray dispatch and limits) covers D4 and G3. Every other row is a Gap ([W5 acceleration
 structures](#w5-acceleration-structures), [W5 inline ray
 queries](#w5-inline-ray-queries), [W5 state objects and ray
 dispatch](#w5-state-objects-and-ray-dispatch)). Without the gate FeMe reports
@@ -7774,7 +7774,7 @@ every row is Covered on the production service package.
 | F7 | `RayQuery` in every stage that stock's shared op table allows: compute, pixel, vertex, mesh, amplification and the ray stages (`JIT\ShaderInstructions.cpp`:5577-5614) | Partial (slice 2): compute, with AS root SRVs and table SRVs on direct and compute lists. Remaining: the graphics stages, where `RayLoweringPass` still diagnoses inline queries because the vertex, fragment, patch, domain, geometry, mesh and task argument structs have no ray context slot yet; and compute shaders with group barriers (the same diagnostic) |
 | G1 | `MaxTraceRecursionDepth` up to 31 (Device.hpp:4874; DeviceFunctions.cpp:5748): recursion to the declared depth works. Stock does not enforce the depth; exceeding it is undefined, so FeMe's native-stack bound (W5-D2) is tested only up to the declared depth | Covered under the gate (slice 3; `-graphics-rt-pipeline-trace`): recursion to depths 2, 8 and 31 on owned and stock. FeMe links every pipeline with the API maximum of 31 and its native-stack budget, like stock, which does not enforce the declared depth |
 | G2 | Payload and attribute sizes: attributes up to `D3D12_RAYTRACING_MAX_ATTRIBUTE_SIZE_IN_BYTES` (32), payloads up to the declared maximum; collections take the smaller of the declared limits (Device.hpp:4876-4877; DeviceFunctions.cpp:4880-4883) | Covered under the gate (slice 3; `-graphics-rt-pipeline-objects`): attribute size 32 is accepted and 36 refused, and a declared depth of 32 refused, on owned and stock with the device healthy; the 20-byte payload and 8-byte procedural attributes pass through every stage |
-| G3 | Dispatch and scene limits: the largest `DispatchRays` the runtime allows (width times height times depth at most 2^30), 24-bit instance IDs and contributions, the 256-byte AS alignment and the 32-byte identifier and shader-record alignments | Gap |
+| G3 | Dispatch and scene limits: the largest `DispatchRays` the runtime allows (width times height times depth at most 2^30), 24-bit instance IDs and contributions, the 256-byte AS alignment and the 32-byte identifier and shader-record alignments | Covered under the gate (slice 5; `-graphics-rt-pipeline-trace`): a 2^30-ray launch (32768 x 32768) of an all-zero ray generation record runs nothing; instance ID and hit group contribution 0xFFFFFF trace through a TLAS placed 256 bytes into its buffer (InstanceID reads 0xFFFFFF); hit tables with 96- and 128-byte strides index correctly; on owned and stock. Past the limit stock's release runtime accepts a 2^31-ray launch (an all-zero ray generation record runs nothing), while FeMe fails the dispatch and removes the device; the API calls such launches invalid, so FeMe keeps its bound |
 | H1 | Caps match stock with no W5-owned deviations: the W6 F1 deviation for `OPTIONS5.RaytracingTier` (`WarpGraphicsCorpusProbe.cpp`:760-761, 1157-1158) is removed | Gap |
 | H2 | W5 corpus scenes with owned and stock-reference twins: triangle and procedural BLAS, multi-instance TLAS, any-hit alpha test, callable shaders, recursion, refit, compaction and serialization round trips, and `RayQuery` in compute and pixel shaders | Gap |
 | H3 | Generated W5 gap report `feme/docs/WARPW5GapReport.json` with no open rows | Gap |
@@ -7788,8 +7788,8 @@ every row is Covered on the production service package.
    into end-to-end hits.
 3. **State objects, dispatch and ray shaders** (A2, A3, C1 to C10, D1 to
    D3, E1 to E8, G1, G2): done; slice 4 adds C5's local root arguments.
-4. **Indirect dispatch, limits and graphics queries** (D4, G3, F7): D4 is
-   done (slice 5).
+4. **Indirect dispatch, limits and graphics queries** (D4, G3, F7): D4 and
+   G3 are done (slice 5).
 5. **Caps, corpus, gap report and close** (A1, A2, H1 to H4).
 
 ### W5 acceleration structures
