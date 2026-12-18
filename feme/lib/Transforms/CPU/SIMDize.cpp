@@ -2871,13 +2871,17 @@ void FunctionWidener::widenStageOp(CallInst &CI, feme::StageOpKind Kind,
   bool FirstOperandIsConstantTaskPayloadOffset =
       Kind == feme::StageOpKind::TaskPayloadLoad &&
       isa<Constant>(CI.getArgOperand(0));
-  // `SubpassLoad`'s `attachment_index`/`component` operands (0 and 1) are
-  // always compile-time constants (baked from the shader's own
-  // `InputAttachmentIndex` decoration and the read's component selector),
-  // exactly like `InputLoad`'s element ID above -- never a genuinely
-  // divergent per-lane value -- so both stay scalar rather than being
-  // widened into a vector `lowerFragmentSubpassLoad` (FragmentWrapper.cpp)
-  // would then have to re-collapse. Its third operand, `sample` (roadmap
+  // `SubpassLoad`'s `component` operand (1) is always a compile-time
+  // constant (the read's component selector), exactly like `InputLoad`'s
+  // element ID above, so it stays scalar. Its `attachment_index` operand
+  // (0) is usually a constant baked from the shader's own
+  // `InputAttachmentIndex` decoration, but a dynamically (possibly
+  // `NonUniform`-ly) indexed `subpassInput` array adds a runtime array
+  // index to it (`SubpassLoadPattern`, SPIRVToLLVMPatterns.cpp) -- so it
+  // stays scalar only while it is wave-uniform (not in `Widened`), and is
+  // otherwise passed as its per-lane `<W x i32>` vector, which
+  // `lowerFragmentSubpassLoad` (FragmentWrapper.cpp) reads lane by lane
+  // (`extractLaneOrScalar`). Its third operand, `sample` (roadmap
   // F8c), is an ordinary value-like operand -- `SubpassLoadPattern`
   // (SPIRVToLLVMPatterns.cpp) synthesizes a constant `0` for the common
   // implicit-sample case, but a real `OpImageRead` `Sample` image operand
@@ -2888,20 +2892,16 @@ void FunctionWidener::widenStageOp(CallInst &CI, feme::StageOpKind Kind,
   // handle-typed call with the resolved-image-heap-index one (this pass
   // always runs after that resolution, so the handle-typed shape with its
   // non-numeric `target("spirv.Image", ...)` operand is never observed
-  // here), is the resolved image-heap slot index -- a single value shared
-  // by every invocation executing this call, exactly like `attachment_index`
-  // /`component`, so it stays scalar too rather than being (invalidly, for
-  // a non-numeric handle) or needlessly (for the already-scalar resolved
-  // index) widened.
-  bool FirstTwoOperandsAreConstantIDs =
-      Kind == feme::StageOpKind::SubpassLoad;
-  bool FourthOperandIsConstantImageIndex =
-      Kind == feme::StageOpKind::SubpassLoad;
+  // here), is the resolved image-heap slot index -- treated exactly like
+  // `attachment_index`: scalar while wave-uniform, per-lane once a
+  // divergent array index feeds it.
+  bool IsSubpassLoad = Kind == feme::StageOpKind::SubpassLoad;
   auto KeepOperandScalar = [&](unsigned I) {
-    return (I == 0 && (FirstOperandIsElementID ||
-                       FirstOperandIsConstantTaskPayloadOffset)) ||
-           (I <= 1 && FirstTwoOperandsAreConstantIDs) ||
-           (I == 3 && FourthOperandIsConstantImageIndex);
+    if (IsSubpassLoad)
+      return I == 1 ||
+             ((I == 0 || I == 3) && !Widened.contains(CI.getArgOperand(I)));
+    return I == 0 &&
+           (FirstOperandIsElementID || FirstOperandIsConstantTaskPayloadOffset);
   };
 
   // (Roadmap H171) `Derivative{X,Y}{Fine,Coarse}`/`QuadRead` are the only

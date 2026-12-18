@@ -4510,3 +4510,63 @@ TEST(SIMDizeTest, KeepsSubpassLoadResolvedImageIndexOperandScalar) {
   }
   EXPECT_TRUE(FoundWidenedCall);
 }
+
+// `descriptorIndexing`'s `shaderInputAttachmentArrayNonUniformIndexing`: a
+// `subpassInput` array indexed by a per-lane divergent value
+// (`uAttachments[nonuniformEXT(i)]`) makes both `attachment_index`
+// (operand 0, `InputAttachmentIndex + i`) and the resolved image-heap index
+// (operand 3) divergent, so -- unlike the uniform case above -- both are
+// widened to `<4 x i32>`, under a callee name distinct from the
+// scalar-index overload. `component` (operand 1) stays a scalar constant.
+TEST(SIMDizeTest, WidensDivergentSubpassLoadAttachmentAndResolvedIndex) {
+  LLVMContext Ctx;
+  std::unique_ptr<Module> M = parseIR(Ctx, R"(
+    define void @main() #0 {
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %att = add i32 1, %tid
+      %res = add i32 %att, 10
+      %v = call float @feme.stage.subpass.load.resolved.f32(
+          i32 %att, i32 0, i32 0, i32 %res)
+      %u = call float @feme.stage.subpass.load.resolved.f32(
+          i32 2, i32 0, i32 0, i32 7)
+      %s = fadd float %v, %u
+      call void @feme.stage.output.store.f32(i32 0, i32 0, i32 0, float %s, i32 0)
+      ret void
+    }
+    declare i32 @llvm.dx.thread.id(i32)
+    declare float @feme.stage.subpass.load.resolved.f32(i32, i32, i32, i32)
+    declare void @feme.stage.output.store.f32(i32, i32, i32, float, i32)
+    attributes #0 = { "hlsl.shader"="pixel" }
+  )");
+  ASSERT_TRUE(M);
+
+  ModuleAnalysisManager MAM;
+  LinearizePass().run(*M, MAM);
+  SIMDizePass(4).run(*M, MAM);
+
+  Function *F = M->getFunction("main");
+  ASSERT_TRUE(F);
+  EXPECT_FALSE(verifyModule(*M, &errs()));
+
+  CallInst *Divergent = nullptr, *Uniform = nullptr;
+  for (Instruction &I : instructions(F)) {
+    auto *CI = dyn_cast<CallInst>(&I);
+    if (!CI || !CI->getCalledFunction() ||
+        !CI->getCalledFunction()->getName().starts_with(
+            "feme.stage.subpass.load"))
+      continue;
+    ASSERT_EQ(CI->arg_size(), 4u);
+    (isa<ConstantInt>(CI->getArgOperand(1)) &&
+             isa<ConstantInt>(CI->getArgOperand(0))
+         ? Uniform
+         : Divergent) = CI;
+  }
+  ASSERT_TRUE(Divergent);
+  ASSERT_TRUE(Uniform);
+  auto *V4I32 = FixedVectorType::get(Type::getInt32Ty(Ctx), 4);
+  EXPECT_EQ(Divergent->getArgOperand(0)->getType(), V4I32);
+  EXPECT_TRUE(isa<ConstantInt>(Divergent->getArgOperand(1)));
+  EXPECT_EQ(Divergent->getArgOperand(3)->getType(), V4I32);
+  EXPECT_TRUE(Uniform->getArgOperand(3)->getType()->isIntegerTy(32));
+  EXPECT_NE(Divergent->getCalledFunction(), Uniform->getCalledFunction());
+}

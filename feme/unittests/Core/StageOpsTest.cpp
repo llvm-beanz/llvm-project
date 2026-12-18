@@ -233,6 +233,29 @@ TEST_F(StageOpsTest, SubpassLoadFourthOperandTypeIsMangledIndependently) {
             "feme.stage.subpass.load.i32.handle");
 }
 
+/// A divergently indexed `subpassInput` array (`descriptorIndexing`'s
+/// `shaderInputAttachmentArrayNonUniformIndexing`) widens only
+/// `attachment_index` (operand 0) to a per-lane vector when the resolved
+/// image-heap index (operand 3) happens to stay wave-uniform. Neither the
+/// result type nor operand 3 then distinguishes the two shapes, so operand
+/// 0's own type must be mangled too -- but only when it is a vector, so the
+/// common scalar case keeps its existing name.
+TEST_F(StageOpsTest, SubpassLoadVectorAttachmentIndexIsMangledIndependently) {
+  Type *I32 = B.getInt32Ty();
+  Type *V4I32 = FixedVectorType::get(I32, 4);
+  Type *V4F32 = FixedVectorType::get(B.getFloatTy(), 4);
+
+  FunctionCallee ScalarIndex = getOrInsertStageOp(
+      *M, StageOpKind::SubpassLoad, V4F32, {I32, I32, V4I32, I32});
+  FunctionCallee VectorIndex = getOrInsertStageOp(
+      *M, StageOpKind::SubpassLoad, V4F32, {V4I32, I32, V4I32, I32});
+
+  EXPECT_NE(ScalarIndex.getCallee(), VectorIndex.getCallee());
+  EXPECT_EQ(ScalarIndex.getCallee()->getName(),
+            "feme.stage.subpass.load.v4f32.i32");
+  EXPECT_EQ(VectorIndex.getCallee()->getName(),
+            "feme.stage.subpass.load.v4f32.i32.idxv4i32");
+}
 /// (Roadmap H6i) `TaskPayloadStore` is overloaded on its `value` operand --
 /// the second argument, unlike `OutputStore`'s fourth -- and its first
 /// (`offset`) operand round-trips as an ordinary constant `i32`.
