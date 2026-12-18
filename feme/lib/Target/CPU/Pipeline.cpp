@@ -23,6 +23,7 @@
 #include "feme/Transforms/CPU/MeshOutputWrapper.h"
 #include "feme/Transforms/CPU/PatchConstantWrapper.h"
 #include "feme/Transforms/CPU/Prepare.h"
+#include "feme/Transforms/CPU/RayLowering.h"
 #include "feme/Transforms/CPU/ResourceLowering.h"
 #include "feme/Transforms/CPU/RootConstantLowering.h"
 #include "feme/Transforms/CPU/SIMDize.h"
@@ -217,6 +218,9 @@ void alignRuntimeModuleTriple(Module &RuntimeMod, const Module &M) {
 } // namespace
 
 namespace feme::cpu {
+
+static Expected<PipelineResult> finishPipeline(Module &M, std::string EntryName,
+                                               feme::ShaderStage Stage);
 
 Expected<PipelineResult> runPipeline(Module &M,
                                      const StageCompileOptions &Opts) {
@@ -495,6 +499,18 @@ Expected<PipelineResult> runPipeline(Module &M,
     };
     if (Error E = runAndCheck("lowering resources for", ResourceLoweringPass()))
       return std::move(E);
+    // Ray-tracing stages compile as one scalar invocation per call (see
+    // "Ray tracing" in feme/docs/FeMeCPUDesign.md); inline ray queries in a
+    // compute stage lower to calls `SIMDizePass` scalarizes per lane.
+    bool IsRayStage = feme::isRayTracingStage(Opts.Stage);
+    if (Error E = runAndCheck("lowering ray-tracing operations for",
+                              RayLoweringPass(IsRayStage ? 1 : Opts.WaveSize)))
+      return std::move(E);
+    if (IsRayStage) {
+      if (Error E = runAndCheck("wrapping", RayStageWrapperPass()))
+        return std::move(E);
+      return finishPipeline(M, std::move(EntryName), Opts.Stage);
+    }
     // Roadmap K6x: `DiamondFlattener` (inside `LinearizePass` below)
     // assumes every one of a loop header's "entry" edges (i.e. every
     // predecessor outside the loop's own cycle) has already been merged
@@ -720,19 +736,27 @@ Expected<PipelineResult> runPipeline(Module &M,
       if (Error E = runAndCheck("wrapping", EntryWrapperPass()))
         return std::move(E);
       break;
-    case feme::ShaderStage::Library:
     case feme::ShaderStage::RayGeneration:
     case feme::ShaderStage::AnyHit:
     case feme::ShaderStage::ClosestHit:
     case feme::ShaderStage::Miss:
     case feme::ShaderStage::Intersection:
     case feme::ShaderStage::Callable:
+      llvm_unreachable("ray-tracing stages are wrapped right after "
+                       "feme::cpu::RayLoweringPass");
+    case feme::ShaderStage::Library:
     case feme::ShaderStage::NumStages:
       llvm_unreachable(
           "unsupported stage reached runPipeline wrapper selection");
     }
   }
 
+  return finishPipeline(M, std::move(EntryName), Opts.Stage);
+}
+
+/// Checks the wrapper exists and links in the runtime helpers it uses.
+static Expected<PipelineResult> finishPipeline(Module &M, std::string EntryName,
+                                               feme::ShaderStage Stage) {
   std::string WrapperName = getEntrySymbolName(EntryName);
   if (!M.getFunction(WrapperName))
     return createStringError(
@@ -767,8 +791,7 @@ Expected<PipelineResult> runPipeline(Module &M,
     return createStringError(inconvertibleErrorCode(),
                              "failed to link libFeMeRuntimeCPU");
 
-  return PipelineResult{std::move(EntryName), std::move(WrapperName),
-                        Opts.Stage};
+  return PipelineResult{std::move(EntryName), std::move(WrapperName), Stage};
 }
 
 Expected<PipelineResult> runPipeline(Module &M, StringRef EntryPoint,

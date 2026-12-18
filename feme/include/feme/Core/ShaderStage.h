@@ -68,6 +68,12 @@ enum class ShaderStage : uint8_t {
   NumStages,
 };
 
+/// Whether \p Stage is a ray-tracing pipeline stage (ray generation through
+/// callable).
+constexpr bool isRayTracingStage(ShaderStage Stage) {
+  return Stage >= ShaderStage::RayGeneration && Stage <= ShaderStage::Callable;
+}
+
 /// The name of the function attribute recording an entry point's
 /// ShaderStage, spelled with `getShaderStageName`'s canonical name as its
 /// value.

@@ -304,6 +304,9 @@ struct WrapperEnv {
   Function *ExecutionContinue = nullptr;
   Value *BoundRanges = nullptr;
   Value *BoundRangeCount = nullptr;
+  /// `FemeDispatchArgs::RayContext`, for a body with inline ray queries
+  /// (see `feme::cpu::RayLoweringPass`); null otherwise.
+  Value *RayContext = nullptr;
   Value *ResourceHeap;
   Value *ResourceHeapCount;
   Value *SamplerHeap;
@@ -431,6 +434,9 @@ WrapperEnv buildWrapperEnv(IRBuilder<> &Entry, StructType *ArgsTy, Value *Args,
         Entry, ArgsTy, Args, DispatchArgsField::ExecutionGuard, PtrTy);
     Env.ExecutionContinue = ExecutionContinue;
   }
+  if (!IsMesh && !IsTask)
+    Env.RayContext = loadArgsField(Entry, ArgsTy, Args,
+                                   DispatchArgsField::RayContext, PtrTy);
   Env.ResourceHeap = loadResourcesField(
       Entry, ArgsTy, Args, ShaderResourcesFieldResourceHeap, PtrTy);
   Env.ResourceHeapCount = loadResourcesField(
@@ -553,6 +559,7 @@ bool isKnownWaveBodyParameter(StringRef Name) {
       "root_constant_size",
       "image_heap",
       "image_heap_count",
+      "ray_context",
       "wave_group_id_x",
       "wave_group_id_y",
       "wave_group_id_z",
@@ -655,6 +662,8 @@ BasicBlock *buildWaveLoop(Function &Wrapper, BasicBlock *Pred,
       CallArgs.push_back(Env.ImageHeap);
     else if (Arg.getName() == "image_heap_count")
       CallArgs.push_back(Env.ImageHeapCount);
+    else if (Arg.getName() == "ray_context")
+      CallArgs.push_back(Env.RayContext);
     else if (Arg.getName() == "wave_group_id_x")
       CallArgs.push_back(Env.GroupIDX);
     else if (Arg.getName() == "wave_group_id_y")
@@ -2394,9 +2403,10 @@ bool isUniformWaveBodyArgument(Argument &Arg) {
          Name == "sampler_heap" || Name == "sampler_heap_count" ||
          Name == "root_constants" || Name == "root_constant_size" ||
          Name == "image_heap" || Name == "image_heap_count" ||
-         Name == "wave_group_id_x" || Name == "wave_group_id_y" ||
-         Name == "wave_group_id_z" || Name == "wave_group_count_x" ||
-         Name == "wave_group_count_y" || Name == "wave_group_count_z";
+         Name == "ray_context" || Name == "wave_group_id_x" ||
+         Name == "wave_group_id_y" || Name == "wave_group_id_z" ||
+         Name == "wave_group_count_x" || Name == "wave_group_count_y" ||
+         Name == "wave_group_count_z";
 }
 
 /// The shape "Barrier inside a surviving branch" (see the file comment
@@ -3396,6 +3406,8 @@ Function *buildWrapperForBranch(Function &WaveBodyIn, BranchShape Shape,
       EnvVal = WEnv.ImageHeap;
     else if (Name == "image_heap_count")
       EnvVal = WEnv.ImageHeapCount;
+    else if (Name == "ray_context")
+      EnvVal = WEnv.RayContext;
     else if (Name == "wave_group_id_x")
       EnvVal = WEnv.GroupIDX;
     else if (Name == "wave_group_id_y")
