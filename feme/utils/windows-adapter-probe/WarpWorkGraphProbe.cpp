@@ -1325,6 +1325,57 @@ void exerciseStateObjects(Probe &P) {
   checkGrow(P, Parent, false, "parent after addition");
 }
 
+// B9: the released runtimes (inbox D3D12Core and Agility SDK 1.619) refuse a
+// lib_6_8 compute export in a state object before calling the driver, with
+// or without a GENERIC_PROGRAM subobject naming it, so neither driver sees a
+// generic program. FeMe refuses the subobject (E_NOTIMPL) if a runtime
+// passes it.
+void exerciseGenericProgram(Probe &P) {
+  ComPtr<ID3D12Device7> Device7;
+  D3D12_SHADER_BYTECODE Generic{};
+  if (!P.ok("ID3D12Device7", P.Device.As(&Device7)) ||
+      !P.shader(L"Generic68LIB", Generic))
+    return;
+  for (bool Program : {false, true}) {
+    P.Case = Program ? "generic program" : "compute export";
+    Subobjects S;
+    S.add(D3D12_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY,
+          D3D12_DXIL_LIBRARY_DESC{Generic, 0, nullptr});
+    S.add(D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE,
+          D3D12_GLOBAL_ROOT_SIGNATURE{P.Global.Get()});
+    LPCWSTR Exports[] = {S.name(L"Generic")};
+    if (Program)
+      S.add(D3D12_STATE_SUBOBJECT_TYPE_GENERIC_PROGRAM,
+            D3D12_GENERIC_PROGRAM_DESC{S.name(L"GenericProgram"), 1, Exports, 0,
+                                       nullptr});
+    ComPtr<ID3D12StateObject> Object;
+    auto Desc = S.desc(D3D12_STATE_OBJECT_TYPE_EXECUTABLE);
+    HRESULT Hr = Device7->CreateStateObject(&Desc, IID_PPV_ARGS(&Object));
+    if (Hr != E_INVALIDARG)
+      P.fail("CreateStateObject returned 0x%08lx, not the runtime's "
+             "E_INVALIDARG",
+             Hr);
+  }
+  // SetProgram's GENERIC_PIPELINE type reaches the driver. No generic
+  // program exists to name, so FeMe refuses it and removes the device; stock
+  // records a pipeline-state bind of the null program it reads from the
+  // identifier and closes the list.
+  P.Case = "generic pipeline";
+  P.begin();
+  D3D12_SET_PROGRAM_DESC Set{D3D12_PROGRAM_TYPE_GENERIC_PIPELINE};
+  P.Current->SetProgram(&Set);
+  HRESULT Closed = P.Current->Close();
+  HRESULT Health = P.Device->GetDeviceRemovedReason();
+  std::printf("generic pipeline Close 0x%08lx device 0x%08lx\n",
+              static_cast<unsigned long>(Closed),
+              static_cast<unsigned long>(Health));
+  P.expect(SUCCEEDED(Closed), "Close failed");
+  if (P.Owned) {
+    P.DeviceRemovedExpected = true;
+    P.expect(FAILED(Health), "the device survived a generic pipeline");
+  }
+}
+
 using Exercise = void (*)(Probe &);
 struct ModeEntry {
   const wchar_t *Name;
@@ -1346,6 +1397,7 @@ const ModeEntry Modes[] = {
     {L"wg-over-index", exerciseInvalidCase<Invalid::OverIndex>},
     {L"wg-ray-program", exerciseInvalidCase<Invalid::RayProgram>},
     {L"wg-state-objects", exerciseStateObjects},
+    {L"wg-generic-program", exerciseGenericProgram},
 };
 } // namespace
 

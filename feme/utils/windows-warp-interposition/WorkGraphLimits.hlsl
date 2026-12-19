@@ -16,6 +16,9 @@
 // The wg-state-objects mode (rows B5 and B6, Out 26-30) links Grow and
 // Leaf0 with Leaf1 and Late, which the library compiled with ADDITION holds
 // alone, through a collection and through an AddToStateObject addition.
+//
+// The wg-generic-program mode (row B9) offers Generic, which the library
+// compiled with GENERIC holds alone, to a GENERIC_PROGRAM subobject.
 
 RWStructuredBuffer<uint> Out : register(u0);
 
@@ -23,7 +26,13 @@ struct CountRecord {
   uint value;
 };
 
-#ifndef ADDITION
+#if defined(GENERIC)
+
+[Shader("compute")]
+[NumThreads(1, 1, 1)]
+void Generic() { InterlockedAdd(Out[31], 1); }
+
+#elif !defined(ADDITION)
 
 // A 32 KiB record, the largest input record, and 32 KiB of groupshared
 // memory, the most a node may use.

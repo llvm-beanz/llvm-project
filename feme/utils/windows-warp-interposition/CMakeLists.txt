@@ -1984,13 +1984,16 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_workgraph_limit_modes wg-limits wg-backing-large
       wg-backing-small wg-backing-zero wg-grid-above-max wg-bad-cpu-entry
       wg-bad-gpu-entry wg-over-alloc wg-over-index wg-ray-program
-      wg-state-objects)
+      wg-state-objects wg-generic-program)
     foreach(wg_mode IN LISTS graphics_workgraph_limit_modes)
       set(graphics_pipeline_${wg_mode}_source WorkGraphLimits.hlsl)
       set(graphics_pipeline_${wg_mode}_entries Graph68LIB)
     endforeach()
     # wg-state-objects (rows B5 and B6) adds nodes from a second library.
     list(APPEND graphics_pipeline_wg-state-objects_entries Addition68LIB)
+    # wg-generic-program (row B9) offers a compute export to a generic
+    # program, which the released runtimes refuse.
+    list(APPEND graphics_pipeline_wg-generic-program_entries Generic68LIB)
     # Stock crashes the process on a bad entrypoint or array index and
     # removes the device past MaxRecords, so these run on FeMe only.
     list(APPEND graphics_owned_only_modes wg-bad-cpu-entry wg-bad-gpu-entry
@@ -2073,6 +2076,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
             list(APPEND entry_args -DEXT_HELPER)
           elseif(entry MATCHES "^Addition")
             list(APPEND entry_args -DADDITION)
+          elseif(entry MATCHES "^Generic")
+            list(APPEND entry_args -DGENERIC)
           endif()
         elseif(entry MATCHES "LIB$")
           # Ray-tracing libraries start at lib_6_3 and export every shader.
