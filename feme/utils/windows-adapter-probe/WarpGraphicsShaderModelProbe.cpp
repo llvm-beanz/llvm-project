@@ -12,8 +12,8 @@
 // denorm modes, 64-bit integers and doubles, dot4add and dot2add, WaveMatch
 // and WaveMultiPrefix. The shaders in GraphicsShaderModel.hlsl write their
 // results to a raw buffer and the expected values come from an analytic
-// model. The refusal mode checks that FeMe refuses DXR and inline ray tracing
-// cleanly, which stock accepts.
+// model. The sm65-rays mode checks that DXR and inline ray tracing pipelines
+// are created with a healthy device, on FeMe (since W5) as on stock.
 //
 //===----------------------------------------------------------------------===//
 
@@ -59,11 +59,6 @@ HRESULT pass(const std::string &Name, HRESULT Result) {
   else
     std::fprintf(stderr, "Graphics %s FAIL\n", Name.c_str());
   return Result;
-}
-
-bool ownedDriver() {
-  return GetModuleHandleW(L"feme_warp_runtime.dll") ||
-         GetModuleHandleW(L"feme_warp_compiler.dll");
 }
 
 template <typename T> void put(Bytes &B, size_t Offset, T Value) {
@@ -816,33 +811,26 @@ HRESULT exerciseWaveMatch(Context &Ctx) {
 }
 
 //===----------------------------------------------------------------------===//
-// sm65-refusals
+// sm65-rays
 //===----------------------------------------------------------------------===//
 
-/// Stock WARP accepts the feature. FeMe refuses it with a failure HRESULT and
-/// leaves the device healthy, unless the W5 ray tracing gate is on (the
-/// sm65-rays-rt mode), where it accepts it like stock (W5 row A2).
-HRESULT refusal(Context &Ctx, const char *What, HRESULT Created) {
-  std::string Name = std::string("sm65-refusals ") + What;
-  wchar_t Gate[4] = {};
-  bool Owned = ownedDriver() &&
-               !(GetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_RAYTRACING",
-                                         Gate, 4) == 1 &&
-                 Gate[0] == L'1');
+/// Stock WARP and FeMe (since W5, row A2) accept the feature and leave the
+/// device healthy.
+HRESULT acceptance(Context &Ctx, const char *What, HRESULT Created) {
+  std::string Name = std::string("sm65-rays ") + What;
   std::printf("%s: 0x%08lx\n", Name.c_str(),
               static_cast<unsigned long>(Created));
   HRESULT Health = Ctx.Device->GetDeviceRemovedReason();
   if (FAILED(Health))
     return pass(Name, check("Device health", Health));
-  if (Owned ? SUCCEEDED(Created) : FAILED(Created)) {
-    std::fprintf(stderr, "%s: expected %s\n", Name.c_str(),
-                 Owned ? "a refusal" : "success");
+  if (FAILED(Created)) {
+    std::fprintf(stderr, "%s: expected success\n", Name.c_str());
     return pass(Name, E_FAIL);
   }
   return pass(Name, S_OK);
 }
 
-HRESULT rayQueryRefusal(Context &Ctx) {
+HRESULT rayQueryAcceptance(Context &Ctx) {
   D3D12_ROOT_PARAMETER Params[2]{};
   Params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
   Params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -856,12 +844,12 @@ HRESULT rayQueryRefusal(Context &Ctx) {
     return Result;
   Desc.pRootSignature = Root.Get();
   ComPtr<ID3D12PipelineState> Pipeline;
-  return refusal(
+  return acceptance(
       Ctx, "inline ray tracing",
       Ctx.Device->CreateComputePipelineState(&Desc, IID_PPV_ARGS(&Pipeline)));
 }
 
-HRESULT libraryRefusal(Context &Ctx) {
+HRESULT libraryAcceptance(Context &Ctx) {
   ComPtr<ID3D12Device5> Device5;
   HRESULT Result = check("ID3D12Device5",
                          Ctx.Device->QueryInterface(IID_PPV_ARGS(&Device5)));
@@ -881,13 +869,13 @@ HRESULT libraryRefusal(Context &Ctx) {
   D3D12_STATE_OBJECT_DESC Desc{D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE,
                                UINT(std::size(Subobjects)), Subobjects};
   ComPtr<ID3D12StateObject> Object;
-  return refusal(Ctx, "lib_6_3 ray generation",
-                 Device5->CreateStateObject(&Desc, IID_PPV_ARGS(&Object)));
+  return acceptance(Ctx, "lib_6_3 ray generation",
+                    Device5->CreateStateObject(&Desc, IID_PPV_ARGS(&Object)));
 }
 
-HRESULT exerciseRefusals(Context &Ctx) {
+HRESULT exerciseRays(Context &Ctx) {
   HRESULT Result = S_OK;
-  for (HRESULT Case : {rayQueryRefusal(Ctx), libraryRefusal(Ctx)})
+  for (HRESULT Case : {rayQueryAcceptance(Ctx), libraryAcceptance(Ctx)})
     if (FAILED(Case))
       Result = E_FAIL;
   return Result;
@@ -907,8 +895,7 @@ const ModeEntry Modes[] = {
     {L"sm60-int64-double", exerciseInt64Double},
     {L"sm64-dot", exerciseDot},
     {L"sm65-wave-match", exerciseWaveMatch},
-    {L"sm65-refusals", exerciseRefusals},
-    {L"sm65-rays-rt", exerciseRefusals},
+    {L"sm65-rays", exerciseRays},
 };
 } // namespace
 

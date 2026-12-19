@@ -263,6 +263,8 @@ void RayQuery::initialize(ArrayRef<uint8_t> TopLevel, const AddressResolver *R,
   CandType = CandidateType::NonOpaqueTriangle;
   Candidate = HitState();
   CommittedHit = HitState();
+  // With nothing committed, CommittedRayT() is the ray's TMax.
+  CommittedHit.T = WorldRay.TMax;
   Top.StackDepth = Bottom.StackDepth = 0;
   Top.LeafCursor = Top.LeafEnd = Bottom.LeafCursor = Bottom.LeafEnd = 0;
   if (hasNaN(WorldRay.Origin) || hasNaN(WorldRay.Direction) ||

@@ -18162,22 +18162,6 @@ int wmain(int Argc, wchar_t **Argv) {
       return 1;
     }
   }
-  // Graphics modes named rt-* or *-rt run under the experimental ray tracing
-  // gate (W5); stock ignores it.
-  if (Argc == 4 &&
-      (std::wcscmp(Argv[1], L"--graphics-pipeline") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-graphics-pipeline") == 0)) {
-    std::wstring_view Mode = Argv[2];
-    if ((Mode.size() > 3 && Mode.substr(0, 3) == L"rt-") ||
-        (Mode.size() > 3 && Mode.substr(Mode.size() - 3) == L"-rt")) {
-      if (!SetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_RAYTRACING",
-                                   L"1")) {
-        report("Configure ray tracing gate",
-               HRESULT_FROM_WIN32(GetLastError()));
-        return 1;
-      }
-    }
-  }
   bool UAVHistory = false, TextureUAVHistory = false, LegacyUAVHistory = false;
   bool TextureAliasUAVHistory = false;
   auto UAVProducerType = D3D12_COMMAND_LIST_TYPE_DIRECT;

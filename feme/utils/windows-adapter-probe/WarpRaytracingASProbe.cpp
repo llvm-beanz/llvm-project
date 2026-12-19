@@ -19,7 +19,10 @@
 // engine's ray query (FeMeWarpRTTraceRay). End-to-end hits through RayQuery
 // and DispatchRays come with the W5 shader slices.
 //
-// Every rt-* mode runs with FEME_WARP_EXPERIMENTAL_RAYTRACING=1.
+// rt-corpus (row H2) renders RayTracingCorpus.hlsl's scene through a
+// pipeline, compute and pixel inline queries, and compacted, deserialized
+// and refit acceleration structures, and compares every image with a hash
+// captured from stock WARP.
 //
 //===----------------------------------------------------------------------===//
 
@@ -3550,6 +3553,433 @@ void exercisePipelineObjects(Probe &P) {
   P.ok("Device health", P.Device->GetDeviceRemovedReason());
 }
 
+//===----------------------------------------------------------------------===//
+// rt-corpus: rendered ray tracing scenes compared with stock golden hashes
+// (row H2).
+//===----------------------------------------------------------------------===//
+
+constexpr UINT CorpusWidth = 40, CorpusHeight = 30;
+constexpr UINT CorpusPixels = CorpusWidth * CorpusHeight;
+constexpr UINT CorpusMirrorId = 4, CorpusMaxDepth = 2;
+
+// The corpus BLAS: a 2 x 2 grid of unit quads in z = 0 (eight opaque
+// triangles) as geometry 0 and the unit quad at (0.5, 0.5, -0.5) as
+// non-opaque geometry 1, which the alpha test cuts into stripes. Lift moves
+// every grid vertex with an odd x + y to z = -Lift (refit).
+struct CorpusGeometry {
+  std::array<D3D12_RAYTRACING_GEOMETRY_DESC, 2> Descs{};
+};
+
+CorpusGeometry corpusGeometry(Probe &P, float Lift) {
+  std::vector<float> Grid, Alpha;
+  for (UINT Y = 0; Y < 2; ++Y)
+    for (UINT X = 0; X < 2; ++X)
+      for (const auto &V : QuadTriangles) {
+        float GX = X + V[0], GY = Y + V[1];
+        bool Odd = (int(GX) + int(GY)) & 1;
+        Grid.insert(Grid.end(), {GX, GY, Odd ? -Lift : 0.0f});
+      }
+  for (const auto &V : QuadTriangles)
+    Alpha.insert(Alpha.end(), {V[0] + 0.5f, V[1] + 0.5f, -0.5f});
+  CorpusGeometry G;
+  auto Fill = [&](D3D12_RAYTRACING_GEOMETRY_DESC &D,
+                  const std::vector<float> &Vertices) {
+    D.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+    D.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+    D.Triangles.VertexCount = UINT(Vertices.size() / 3);
+    D.Triangles.VertexBuffer.StartAddress =
+        P.upload(Vertices.data(), Vertices.size() * sizeof(float));
+    D.Triangles.VertexBuffer.StrideInBytes = 12;
+  };
+  Fill(G.Descs[0], Grid);
+  G.Descs[0].Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+  Fill(G.Descs[1], Alpha);
+  G.Descs[1].Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
+  return G;
+}
+
+// The corpus TLAS instances: the grid BLAS twice (IDs 1 and 2, the second
+// rotated, scaled and moved Shift along x), the sphere BLAS (ID 3, hit
+// group 2) and the Mirror grid BLAS (Grid by default) scaled into a floor
+// at y = -2 (ID 4, the mirror, hit groups 3 and 4).
+std::array<D3D12_RAYTRACING_INSTANCE_DESC, 4>
+corpusInstances(UINT64 Grid, UINT64 Spheres, float Shift, UINT64 Mirror = 0) {
+  std::array<D3D12_RAYTRACING_INSTANCE_DESC, 4> I{};
+  I[0] = instance(Grid, 1, -2.5f);
+  I[0].Transform[1][3] = -1;
+  I[0].Transform[2][3] = 3;
+  I[1] = instance(Grid, 2, 0.5f + Shift);
+  const float Turned[3][4] = {
+      {0.7f, 0.2f, 0, 0.5f + Shift}, {-0.2f, 0.7f, 0, -0.5f}, {0, 0, 1, 4}};
+  std::memcpy(I[1].Transform, Turned, sizeof(Turned));
+  I[2] = instance(Spheres, 3, -5);
+  I[2].Transform[1][3] = 1.2f;
+  I[2].Transform[2][3] = 3.5f;
+  I[2].InstanceContributionToHitGroupIndex = 2;
+  I[3] = instance(Mirror ? Mirror : Grid, CorpusMirrorId, 0);
+  const float Floor[3][4] = {{4, 0, 0, -4}, {0, 0, 1, -2}, {0, 4, 0, 2}};
+  std::memcpy(I[3].Transform, Floor, sizeof(Floor));
+  I[3].InstanceContributionToHitGroupIndex = 3;
+  return I;
+}
+
+struct CorpusRenderer {
+  enum Path { Pipeline, ComputeQuery, PixelQuery };
+  Probe &P;
+  ComPtr<ID3D12RootSignature> Root;
+  ComPtr<ID3D12StateObject> Object;
+  ComPtr<ID3D12PipelineState> Compute, Graphics;
+  ComPtr<ID3D12Resource> Output, Zero, Tables;
+  D3D12_DISPATCH_RAYS_DESC Rays{};
+  std::deque<Bytes> Blobs;
+  bool Ready = false;
+
+  bool shader(const wchar_t *Name, D3D12_SHADER_BYTECODE &Out) {
+    std::wstring File = P.Prefix + L"-" + Name + L".dxil";
+    FILE *Input = nullptr;
+    if (_wfopen_s(&Input, File.c_str(), L"rb") || !Input) {
+      P.fail("open %ls failed", File.c_str());
+      return false;
+    }
+    Bytes Data;
+    unsigned char Chunk[4096];
+    size_t Read;
+    while ((Read = std::fread(Chunk, 1, sizeof(Chunk), Input)) != 0)
+      Data.insert(Data.end(), Chunk, Chunk + Read);
+    std::fclose(Input);
+    Blobs.push_back(std::move(Data));
+    Out = {Blobs.back().data(), Blobs.back().size()};
+    return !Blobs.back().empty();
+  }
+
+  explicit CorpusRenderer(Probe &P) : P(P) {
+    P.Case = "corpus setup";
+    // One root signature serves the ray pipeline (as its global root
+    // signature), the compute query and the pixel query.
+    D3D12_ROOT_PARAMETER Params[3]{};
+    Params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    Params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    Params[1].Constants.Num32BitValues = 4;
+    Params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    D3D12_ROOT_SIGNATURE_DESC Desc{3, Params};
+    ComPtr<ID3DBlob> Blob, Error;
+    D3D12_SHADER_BYTECODE Lib{}, CS{}, VS{}, PS{};
+    if (!P.ok("D3D12SerializeRootSignature",
+              D3D12SerializeRootSignature(&Desc, D3D_ROOT_SIGNATURE_VERSION_1,
+                                          &Blob, &Error)) ||
+        !P.ok("CreateRootSignature",
+              P.Device->CreateRootSignature(0, Blob->GetBufferPointer(),
+                                            Blob->GetBufferSize(),
+                                            IID_PPV_ARGS(&Root))) ||
+        !shader(L"Corpus65LIB", Lib) || !shader(L"QueryCS", CS) ||
+        !shader(L"FullVS", VS) || !shader(L"QueryPS", PS))
+      return;
+
+    Subobjects S;
+    S.library(Lib, {{L"RayGen", nullptr},
+                    {L"Miss", nullptr},
+                    {L"Sky", nullptr},
+                    {L"Tint", nullptr},
+                    {L"TriHit", nullptr},
+                    {L"AlphaAny", nullptr},
+                    {L"Sphere", nullptr},
+                    {L"SphereHit", nullptr},
+                    {L"MirrorHit", nullptr}});
+    S.hitGroup(L"TriGroup", D3D12_HIT_GROUP_TYPE_TRIANGLES, nullptr, L"TriHit");
+    S.hitGroup(L"AlphaGroup", D3D12_HIT_GROUP_TYPE_TRIANGLES, L"AlphaAny",
+               L"TriHit");
+    S.hitGroup(L"SphereGroup", D3D12_HIT_GROUP_TYPE_PROCEDURAL_PRIMITIVE,
+               nullptr, L"SphereHit", L"Sphere");
+    S.hitGroup(L"MirrorGroup", D3D12_HIT_GROUP_TYPE_TRIANGLES, nullptr,
+               L"MirrorHit");
+    // An 8-byte payload, the spheres' 12-byte normal and the camera ray
+    // plus one reflection.
+    S.configs(8, 12, CorpusMaxDepth);
+    S.global(Root.Get());
+    auto ObjectDesc = S.desc(D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE);
+    if (!P.ok("CreateStateObject",
+              P.Device->CreateStateObject(&ObjectDesc, IID_PPV_ARGS(&Object))))
+      return;
+
+    D3D12_COMPUTE_PIPELINE_STATE_DESC ComputeDesc{Root.Get(), CS};
+    if (!P.ok("CreateComputePipelineState",
+              P.Device->CreateComputePipelineState(&ComputeDesc,
+                                                   IID_PPV_ARGS(&Compute))))
+      return;
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC GraphicsDesc{};
+    GraphicsDesc.pRootSignature = Root.Get();
+    GraphicsDesc.VS = VS;
+    GraphicsDesc.PS = PS;
+    GraphicsDesc.SampleMask = UINT_MAX;
+    GraphicsDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    GraphicsDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    GraphicsDesc.RasterizerState.DepthClipEnable = TRUE;
+    GraphicsDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    GraphicsDesc.SampleDesc = {1, 0};
+    if (!P.ok("CreateGraphicsPipelineState",
+              P.Device->CreateGraphicsPipelineState(&GraphicsDesc,
+                                                    IID_PPV_ARGS(&Graphics))))
+      return;
+
+    // Ray generation; miss Miss; hit groups TriGroup, AlphaGroup,
+    // SphereGroup, MirrorGroup and AlphaGroup (the floor's geometry 1);
+    // callables Sky and Tint.
+    ComPtr<ID3D12StateObjectProperties> Properties;
+    if (!P.ok("ID3D12StateObjectProperties", Object.As(&Properties)))
+      return;
+    const std::initializer_list<const wchar_t *> Records[] = {
+        {L"RayGen"},
+        {L"Miss"},
+        {L"TriGroup", L"AlphaGroup", L"SphereGroup", L"MirrorGroup",
+         L"AlphaGroup"},
+        {L"Sky", L"Tint"}};
+    Bytes Data(4 * TableSpan);
+    for (UINT T = 0; T < 4; ++T) {
+      UINT R = 0;
+      for (const wchar_t *Name : Records[T]) {
+        const void *Id = Properties->GetShaderIdentifier(Name);
+        if (!P.expect(Id != nullptr, "corpus export has no identifier"))
+          return;
+        std::memcpy(Data.data() + T * TableSpan + R++ * IdentifierSize, Id,
+                    IdentifierSize);
+      }
+    }
+    UINT64 Base = P.upload(Data);
+    Rays.RayGenerationShaderRecord = {Base, IdentifierSize};
+    Rays.MissShaderTable = {Base + TableSpan, IdentifierSize, IdentifierSize};
+    Rays.HitGroupTable = {Base + 2 * TableSpan, 5 * IdentifierSize,
+                          IdentifierSize};
+    Rays.CallableShaderTable = {Base + 3 * TableSpan, 2 * IdentifierSize,
+                                IdentifierSize};
+    Rays.Width = CorpusWidth;
+    Rays.Height = CorpusHeight;
+    Rays.Depth = 1;
+
+    Output = P.buffer(D3D12_HEAP_TYPE_DEFAULT, CorpusPixels * 4,
+                      D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                      D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    Bytes Zeros(CorpusPixels * 4);
+    Zero =
+        P.buffer(D3D12_HEAP_TYPE_UPLOAD, Zeros.size(), D3D12_RESOURCE_FLAG_NONE,
+                 D3D12_RESOURCE_STATE_GENERIC_READ);
+    void *Mapped = nullptr;
+    if (!Output || !Zero || !P.ok("Map zeros", Zero->Map(0, nullptr, &Mapped)))
+      return;
+    std::memset(Mapped, 0, Zeros.size());
+    Zero->Unmap(0, nullptr);
+    Ready = true;
+  }
+
+  // Render the camera over Scene along Path; returns one word per pixel.
+  std::vector<std::uint32_t> render(UINT64 Scene, Path Along) {
+    std::vector<std::uint32_t> Pixels(CorpusPixels, 0);
+    if (!Ready)
+      return Pixels;
+    const std::uint32_t Constants[4] = {CorpusWidth, CorpusHeight,
+                                        CorpusMaxDepth, CorpusMirrorId};
+    P.begin(Along == ComputeQuery);
+    auto *L = P.Current;
+    P.transition(Output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_COPY_DEST);
+    L->CopyBufferRegion(Output.Get(), 0, Zero.Get(), 0, CorpusPixels * 4);
+    P.transition(Output.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (Along == PixelQuery) {
+      L->SetGraphicsRootSignature(Root.Get());
+      L->SetPipelineState(Graphics.Get());
+      L->SetGraphicsRootShaderResourceView(0, Scene);
+      L->SetGraphicsRoot32BitConstants(1, 4, Constants, 0);
+      L->SetGraphicsRootUnorderedAccessView(2, Output->GetGPUVirtualAddress());
+      D3D12_VIEWPORT Viewport{0, 0, CorpusWidth, CorpusHeight, 0, 1};
+      D3D12_RECT Scissor{0, 0, CorpusWidth, CorpusHeight};
+      L->RSSetViewports(1, &Viewport);
+      L->RSSetScissorRects(1, &Scissor);
+      L->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+      L->DrawInstanced(3, 1, 0, 0);
+    } else {
+      L->SetComputeRootSignature(Root.Get());
+      L->SetComputeRootShaderResourceView(0, Scene);
+      L->SetComputeRoot32BitConstants(1, 4, Constants, 0);
+      L->SetComputeRootUnorderedAccessView(2, Output->GetGPUVirtualAddress());
+      if (Along == Pipeline) {
+        L->SetPipelineState1(Object.Get());
+        L->DispatchRays(&Rays);
+      } else {
+        L->SetPipelineState(Compute.Get());
+        L->Dispatch((CorpusWidth + 7) / 8, (CorpusHeight + 7) / 8, 1);
+      }
+    }
+    if (!P.submit())
+      return Pixels;
+    Bytes Data = P.readUAV(Output.Get(), CorpusPixels * 4);
+    std::memcpy(Pixels.data(), Data.data(), CorpusPixels * 4);
+    return Pixels;
+  }
+};
+
+std::uint64_t fnv1a(const std::vector<std::uint32_t> &Words) {
+  std::uint64_t Hash = 0xcbf29ce484222325ull;
+  for (std::uint32_t W : Words)
+    for (UINT B = 0; B < 4; ++B)
+      Hash = (Hash ^ ((W >> (8 * B)) & 0xFF)) * 0x100000001b3ull;
+  return Hash;
+}
+
+struct CorpusGolden {
+  const char *Scene;
+  std::uint64_t Hash;
+};
+
+// Captured from stock WARP. Every path and every rebuilt form of the scene
+// renders the same image.
+const CorpusGolden CorpusGoldens[] = {
+    {"scene", 0x434120b56fd8aac4ull},
+    {"refit", 0xeed6bbe321bf52f2ull},
+};
+
+// Check one image: every pixel written with a known kind, every kind
+// present, enough distinct pixels, and the hash against the stock golden.
+void checkCorpusImage(Probe &P, const char *Scene,
+                      const std::vector<std::uint32_t> &Pixels,
+                      const char *Golden) {
+  P.Case = std::string("corpus ") + Scene;
+  UINT Kinds[6] = {};
+  for (std::uint32_t Pixel : Pixels) {
+    UINT Kind = Pixel >> 24;
+    if (Kind < 1 || Kind > 5) {
+      P.fail("pixel of unknown kind 0x%08x", Pixel);
+      return;
+    }
+    ++Kinds[Kind];
+  }
+  for (UINT Kind = 1; Kind <= 5; ++Kind)
+    if (Kinds[Kind] < 4)
+      P.fail("%u pixels of kind %u, expected at least 4", Kinds[Kind], Kind);
+  std::vector<std::uint32_t> Sorted = Pixels;
+  std::sort(Sorted.begin(), Sorted.end());
+  size_t Distinct = std::unique(Sorted.begin(), Sorted.end()) - Sorted.begin();
+  if (Distinct < 64)
+    P.fail("%zu distinct pixels, expected at least 64", Distinct);
+  std::uint64_t Hash = fnv1a(Pixels);
+  std::uint64_t Want = 0;
+  for (const auto &G : CorpusGoldens)
+    if (std::strcmp(G.Scene, Golden) == 0)
+      Want = G.Hash;
+  if (Hash != Want) {
+    P.fail("hash 0x%016llx, expected 0x%016llx",
+           static_cast<unsigned long long>(Hash),
+           static_cast<unsigned long long>(Want));
+    std::printf("    {\"%s\", 0x%016llxull},\n", Golden,
+                static_cast<unsigned long long>(Hash));
+  } else {
+    std::printf("Ray tracing corpus %s: %zu distinct pixels, kinds "
+                "%u/%u/%u/%u/%u, matches stock\n",
+                Scene, Distinct, Kinds[1], Kinds[2], Kinds[3], Kinds[4],
+                Kinds[5]);
+  }
+}
+
+// Scenes: the pipeline and both inline-query paths over the same TLAS;
+// the scene rebuilt from compacted and from deserialized (retargeted)
+// structures, which must render like the original; and the scene refitted
+// in place.
+void exerciseCorpus(Probe &P) {
+  CorpusRenderer R(P);
+  if (!R.Ready)
+    return;
+  P.Case = "corpus scene";
+  constexpr auto Compaction =
+      D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_COMPACTION;
+  auto Geometry = corpusGeometry(P, 0);
+  AS Grid = P.build(bottom(Geometry.Descs.data(), 2, Compaction), 0);
+  auto Boxes = aabbs(P, 3, 32);
+  AS Spheres = P.build(bottom(&Boxes, 1, Compaction), 0);
+  auto Instances = corpusInstances(Grid.VA, Spheres.VA, 0);
+  AS TLAS = P.build(top(P.upload(Instances.data(), sizeof(Instances)), 4,
+                        D3D12_ELEMENTS_LAYOUT_ARRAY, Compaction),
+                    4);
+  if (FAILED(P.Result))
+    return;
+  auto Image = R.render(TLAS.VA, CorpusRenderer::Pipeline);
+  checkCorpusImage(P, "pipeline", Image, "scene");
+  auto Query = R.render(TLAS.VA, CorpusRenderer::ComputeQuery);
+  checkCorpusImage(P, "query compute", Query, "scene");
+  checkCorpusImage(P, "query pixel",
+                   R.render(TLAS.VA, CorpusRenderer::PixelQuery), "scene");
+
+  // Compaction: compact both BLASes, build a TLAS over them and compact it.
+  P.Case = "corpus compaction";
+  AS SmallGrid =
+      cloneInto(P, Grid, Grid.Info.Compacted,
+                D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
+  AS SmallSpheres =
+      cloneInto(P, Spheres, Spheres.Info.Compacted,
+                D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
+  auto SmallInstances = corpusInstances(SmallGrid.VA, SmallSpheres.VA, 0);
+  AS SmallTop =
+      P.build(top(P.upload(SmallInstances.data(), sizeof(SmallInstances)), 4,
+                  D3D12_ELEMENTS_LAYOUT_ARRAY, Compaction),
+              4);
+  AS Compacted =
+      cloneInto(P, SmallTop, SmallTop.Info.Compacted,
+                D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
+  checkCorpusImage(P, "compacted",
+                   R.render(Compacted.VA, CorpusRenderer::Pipeline), "scene");
+
+  // Serialization: deserialize both BLASes to new addresses, retarget the
+  // TLAS's pointer list to them and deserialize it.
+  P.Case = "corpus serialization";
+  std::vector<std::pair<UINT64, UINT64>> Moved;
+  for (const AS *Bottom : {&Grid, &Spheres}) {
+    Bytes Data = serialize(P, *Bottom);
+    auto Header = checkSerialized(P, *Bottom, Data, {});
+    Moved.push_back({Bottom->VA, deserialize(P, Data, Header).VA});
+  }
+  Bytes Data = serialize(P, TLAS);
+  auto Header =
+      checkSerialized(P, TLAS, Data, {Grid.VA, Grid.VA, Spheres.VA, Grid.VA});
+  if (Header.Pointers != 4 ||
+      Data.size() < SerializedHeaderSize + 8 * Header.Pointers)
+    return;
+  for (UINT64 I = 0; I < Header.Pointers; ++I) {
+    UINT64 Pointer;
+    std::memcpy(&Pointer, Data.data() + SerializedHeaderSize + 8 * I, 8);
+    for (const auto &[From, To] : Moved)
+      if (Pointer == From)
+        Pointer = To;
+    std::memcpy(Data.data() + SerializedHeaderSize + 8 * I, &Pointer, 8);
+  }
+  AS Restored = deserialize(P, Data, Header);
+  checkCorpusImage(P, "deserialized",
+                   R.render(Restored.VA, CorpusRenderer::Pipeline), "scene");
+
+  // Refit: an updatable copy of the scene renders like the original, then
+  // its grid is lifted and its second instance moved by in-place updates.
+  // The mirror keeps the flat grid: stock WARP commits a reflection ray's
+  // hit on the lifted grid it starts on at t ~ 0, below the ray's TMin
+  // (W5-D4 in feme/docs/WARPRoadmap.md).
+  P.Case = "corpus refit";
+  constexpr auto Update =
+      D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE;
+  AS Live = P.build(bottom(Geometry.Descs.data(), 2, Update), 0);
+  auto LiveInstances = corpusInstances(Live.VA, Spheres.VA, 0, Grid.VA);
+  AS LiveTop =
+      P.build(top(P.upload(LiveInstances.data(), sizeof(LiveInstances)), 4,
+                  D3D12_ELEMENTS_LAYOUT_ARRAY, Update),
+              4);
+  checkCorpusImage(P, "updatable",
+                   R.render(LiveTop.VA, CorpusRenderer::Pipeline), "scene");
+  auto Lifted = corpusGeometry(P, 0.4f);
+  P.update(bottom(Lifted.Descs.data(), 2, Update), Live, Live);
+  auto Shifted = corpusInstances(Live.VA, Spheres.VA, 0.6f, Grid.VA);
+  P.update(top(P.upload(Shifted.data(), sizeof(Shifted)), 4,
+               D3D12_ELEMENTS_LAYOUT_ARRAY, Update),
+           LiveTop, LiveTop);
+  checkCorpusImage(P, "refit", R.render(LiveTop.VA, CorpusRenderer::Pipeline),
+                   "refit");
+  P.ok("Device health", P.Device->GetDeviceRemovedReason());
+}
+
 using Exercise = void (*)(Probe &);
 struct ModeEntry {
   const wchar_t *Name;
@@ -3566,6 +3996,7 @@ const ModeEntry Modes[] = {
     {L"rt-query-fields", exerciseQueryFields, false},
     {L"rt-pipeline-trace", exercisePipelineTrace, false},
     {L"rt-pipeline-objects", exercisePipelineObjects, false},
+    {L"rt-corpus", exerciseCorpus, false},
 };
 } // namespace
 

@@ -5063,9 +5063,10 @@ private:
   /// in anything but an `UnCondBr`/`CondBr` terminator, or a `CondBr`
   /// that is itself genuinely divergent (only \p To's own check may be
   /// that).
-  /// With \p AllowDivergentDiamonds, also admit simple, closed diamonds in
-  /// this cycle, without empty arms, child/control boundaries or invocation
-  /// mask changes. The caller must flatten them with its real entry masks.
+  /// With \p AllowDivergentDiamonds, also admit closed diamonds (nested
+  /// diamonds included) in this cycle, without empty arms, child/control
+  /// boundaries or invocation mask changes. The caller must flatten them
+  /// with its real entry masks.
   std::optional<SmallPtrSet<BasicBlock *, 8>> collectUniformPassThroughRegion(
       BasicBlock *From, BasicBlock *To, BasicBlock *ExitBlock, CycleRef C,
       const SmallPtrSetImpl<BasicBlock *> &PeeledFrom,
@@ -7156,9 +7157,7 @@ LoopLinearizer::collectUniformPassThroughRegion(
                                 &Blocks) &&
             !Blocks.contains(To) && !Blocks.contains(ExitBlock) &&
             llvm::all_of(Blocks, [&](BasicBlock *BB) {
-              return CI.getCycle(BB) == C &&
-                     (BB == Cur || isa<UncondBrInst>(BB->getTerminator())) &&
-                     !hasInvocationMaskOps(BB);
+              return CI.getCycle(BB) == C && !hasInvocationMaskOps(BB);
             })) {
           Visited.insert(Blocks.begin(), Blocks.end());
           Worklist.push_back(R);
@@ -7560,6 +7559,12 @@ bool LoopLinearizer::flattenTaintedBranchesInRegion(
     }
     if (Candidates.empty())
       return true;
+    // Flatten enclosing diamonds first, so that a nested diamond is lowered
+    // under its enclosing arm's masks rather than the region's.
+    DT.updateDFSNumbers();
+    llvm::sort(Candidates, [&](BasicBlock *A, BasicBlock *B) {
+      return DT.getNode(A)->getDFSNumIn() < DT.getNode(B)->getDFSNumIn();
+    });
     for (BasicBlock *BB : Candidates) {
       // A sibling candidate's own flatten may have already folded this one
       // away as one of its own arms.

@@ -5337,8 +5337,6 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
     TerminalBytes = 3 * sizeof(UINT);
     break;
   case D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS:
-    if (!FeMeWarpExperimentalRayTracing())
-      return E_NOTIMPL;
     TerminalBytes = sizeof(D3D12DDIARG_DISPATCH_RAYS_0054);
     break;
   default:
@@ -12040,20 +12038,18 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnCreateQueryHeap = createQueryHeap;
     Table.pfnDestroyQueryHeap = destroyQueryHeap;
     Table.pfnGetPresentPrivateDriverDataSize = presentDataSize;
-    // Ray tracing tier 1.1 is a development gate until W5 completes.
-    if (FeMeWarpExperimentalRayTracing()) {
-      Table.pfnGetRaytracingAccelerationStructurePrebuildInfo = asPrebuildInfo;
-      Table.pfnCheckDriverMatchingIdentifier = asCheckDriverMatchingIdentifier;
-      Table.pfnCalcPrivateStateObjectSize = stateObjectSize;
-      Table.pfnCreateStateObject = createStateObject;
-      Table.pfnDestroyStateObject = destroyStateObject;
-      Table.pfnGetShaderIdentifier = getShaderIdentifier;
-      Table.pfnGetShaderStackSize = getShaderStackSize;
-      Table.pfnGetPipelineStackSize = getPipelineStackSize;
-      Table.pfnSetPipelineStackSize = setPipelineStackSize;
-      Table.pfnCalcPrivateAddToStateObjectSize = addToStateObjectSize;
-      Table.pfnAddToStateObject = addToStateObject;
-    }
+    // Ray tracing tier 1.1, as stock reports.
+    Table.pfnGetRaytracingAccelerationStructurePrebuildInfo = asPrebuildInfo;
+    Table.pfnCheckDriverMatchingIdentifier = asCheckDriverMatchingIdentifier;
+    Table.pfnCalcPrivateStateObjectSize = stateObjectSize;
+    Table.pfnCreateStateObject = createStateObject;
+    Table.pfnDestroyStateObject = destroyStateObject;
+    Table.pfnGetShaderIdentifier = getShaderIdentifier;
+    Table.pfnGetShaderStackSize = getShaderStackSize;
+    Table.pfnGetPipelineStackSize = getPipelineStackSize;
+    Table.pfnSetPipelineStackSize = setPipelineStackSize;
+    Table.pfnCalcPrivateAddToStateObjectSize = addToStateObjectSize;
+    Table.pfnAddToStateObject = addToStateObject;
 #endif
     return publish(Destination, Size, Table, 0);
   }
@@ -12159,8 +12155,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
   WARP_REFUSED_LIST_WORK(pfnDispatchGraph)
     WARP_REFUSED_LIST_WORK_ENTRIES
     Table.pfnBarrier = barrier;
-    if (FeMeWarpExperimentalRayTracing() &&
-        TableIndex != D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
+    if (TableIndex != D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
       Table.pfnBuildRaytracingAccelerationStructure = asBuild;
       Table.pfnEmitRaytracingAccelerationStructurePostbuildInfo =
           asEmitPostbuildInfo;
@@ -12212,10 +12207,8 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnDrawIndexedInstanced = BundleLogged<drawIndexedInstanced>::call;
       Table.pfnDispatchMesh = BundleLogged<dispatchMesh>::call;
       Table.pfnExecuteIndirect = BundleLogged<executeIndirect>::call;
-      if (FeMeWarpExperimentalRayTracing()) {
-        Table.pfnSetPipelineState1 = BundleLogged<setPipelineState1>::call;
-        Table.pfnDispatchRays = bundleDispatchRays;
-      }
+      Table.pfnSetPipelineState1 = BundleLogged<setPipelineState1>::call;
+      Table.pfnDispatchRays = bundleDispatchRays;
       Table.pfnSetDescriptorHeaps = bundleSetDescriptorHeaps;
       Table.pfnSetMarker = BundleLogged<setMarker>::call;
       Table.pfnClearRootArguments = BundleLogged<clearRootArguments>::call;

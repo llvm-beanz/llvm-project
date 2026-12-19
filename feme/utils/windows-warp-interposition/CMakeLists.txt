@@ -1731,6 +1731,13 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         NAME os-routed-warp-compiler-${owner}-graphics-gap-report
         COMMAND warp-compiler-harness "--${mode}graphics-pipeline" gap-report
           "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/WARPW4GapReport.json")
+      # gap-report-w5 checks the W5 capability answers, rows and accepted
+      # deviations against the checked-in W5 gap report.
+      feme_add_probe_test(
+        NAME os-routed-warp-compiler-${owner}-graphics-gap-report-w5
+        COMMAND warp-compiler-harness "--${mode}graphics-pipeline"
+          gap-report-w5
+          "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/WARPW5GapReport.json")
       # gap-report-w6 checks the W6 capability answers and the deferrals that
       # remain after W6 against the checked-in W6 gap report.
       feme_add_probe_test(
@@ -1758,7 +1765,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     # 6.5 and compare each operation family with an analytic model.
     set(graphics_shader_model_modes sm61-view-id sm61-barycentrics
       sm62-native16 sm62-min-precision sm62-denorm sm60-int64-double sm64-dot
-      sm65-wave-match sm65-refusals sm65-rays-rt)
+      sm65-wave-match sm65-rays)
     set(graphics_pipeline_sm61-view-id_entries ViewVS ViewPS)
     set(graphics_pipeline_sm61-barycentrics_entries BaryVS BaryPS
       BaryLinearPS)
@@ -1768,9 +1775,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_pipeline_sm60-int64-double_entries WideCS)
     set(graphics_pipeline_sm64-dot_entries HalfDotCS)
     set(graphics_pipeline_sm65-wave-match_entries WaveCS)
-    set(graphics_pipeline_sm65-refusals_entries RayQueryCS RayLIB)
-    # Under the W5 gate FeMe accepts what sm65-refusals refuses (row A2).
-    set(graphics_pipeline_sm65-rays-rt_entries RayQueryCS RayLIB)
+    # FeMe accepts DXR and inline ray tracing like stock since W5 (row A2).
+    set(graphics_pipeline_sm65-rays_entries RayQueryCS RayLIB)
     foreach(sm_mode IN LISTS graphics_shader_model_modes)
       set(graphics_pipeline_${sm_mode}_source GraphicsShaderModel.hlsl)
       set(graphics_pipeline_${sm_mode}_model 6_5)
@@ -1914,18 +1920,18 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${sm_mode}_source GraphicsSM68.hlsl)
       set(graphics_pipeline_${sm_mode}_model 6_8)
     endforeach()
-    # The acceleration-structure modes check W5 rows A4 and B1 to B14 under
-    # FEME_WARP_EXPERIMENTAL_RAYTRACING=1, which the harness sets for rt-*
-    # and *-rt modes. rt-as-traverse reads FeMe's built bytes back (white
-    # box), and the -rt caps modes check the gated answers against stock.
-    # The rt-query modes run RayTracingQuery.hlsl's inline queries (rows F1
-    # to F6) over the same scenes and every RayQuery getter. The rt-pipeline
-    # modes run RayTracingPipeline.hlsl's libraries (lib_6_5, lib_6_3 and a
+    # The acceleration-structure modes check W5 rows A4 and B1 to B14.
+    # rt-as-traverse reads FeMe's built bytes back (white box). The rt-query
+    # modes run RayTracingQuery.hlsl's inline queries (rows F1 to F6) over
+    # the same scenes and every RayQuery getter. The rt-pipeline modes run
+    # RayTracingPipeline.hlsl's libraries (lib_6_5, lib_6_3 and a
     # PAQ-annotated lib_6_7) through state objects and DispatchRays (rows C,
-    # D, E and G).
+    # D, E and G). rt-corpus renders RayTracingCorpus.hlsl's scenes through
+    # a pipeline and inline queries and compares them with stock golden
+    # hashes (row H2).
     set(graphics_raytracing_modes rt-as-build rt-as-update rt-as-copy
       rt-as-views rt-as-traverse rt-query-traverse rt-query-fields
-      rt-pipeline-trace rt-pipeline-objects caps-rt ddi-caps-rt)
+      rt-pipeline-trace rt-pipeline-objects rt-corpus)
     list(APPEND graphics_owned_only_modes rt-as-traverse)
     foreach(rt_mode IN ITEMS rt-query-traverse rt-query-fields)
       set(graphics_pipeline_${rt_mode}_source RayTracingQuery.hlsl)
@@ -1938,6 +1944,13 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${rt_mode}_entries Pipeline65LIB Pipeline63LIB
         Paq67LIB)
     endforeach()
+    set(graphics_pipeline_rt-corpus_source RayTracingCorpus.hlsl)
+    set(graphics_pipeline_rt-corpus_entries Corpus65LIB QueryCS FullVS QueryPS)
+    set(graphics_pipeline_rt-corpus_model 6_5)
+    # Strict IEEE math: DXC's default fast-math flags let each compiler
+    # reassociate the camera and sphere math differently, which moves edge
+    # pixels between FeMe and stock.
+    set(graphics_pipeline_rt-corpus_flags -Gis)
     # ExtCall65LIB calls a function that ExtHelper65LIB defines.
     list(APPEND graphics_pipeline_rt-pipeline-objects_entries ExtCall65LIB
       ExtHelper65LIB)
@@ -2022,6 +2035,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           set(profile lib_6_3)
           set(entry_args -DLIB)
         endif()
+        list(APPEND entry_args ${graphics_pipeline_${pipeline_mode}_flags})
         if(entry MATCHES "^Half")
           list(APPEND entry_args -enable-16bit-types)
         elseif(entry MATCHES "^Ftz")
