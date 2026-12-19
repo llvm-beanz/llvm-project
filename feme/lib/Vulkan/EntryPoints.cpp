@@ -1455,7 +1455,10 @@ void fillProperties2Chain(const PhysicalDeviceInfo &Info, void *pNext) {
       Props->shaderGroupBaseAlignment = 64;
       Props->shaderGroupHandleCaptureReplaySize = RayShaderGroupHandleSize;
       Props->maxRayDispatchInvocationCount = MaxRayDispatchInvocationCount;
-      Props->shaderGroupHandleAlignment = RayShaderGroupHandleSize;
+      // Handles and shader records are read with unaligned loads (shader
+      // record accesses are relaxed to byte alignment, see
+      // SPIRVRayRaising), so records may be packed at any stride.
+      Props->shaderGroupHandleAlignment = 1;
       Props->maxRayHitAttributeSize = 32;
       break;
     }
