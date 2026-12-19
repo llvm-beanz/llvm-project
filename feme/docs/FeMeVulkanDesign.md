@@ -3201,18 +3201,79 @@ owned here:
   records requires the same checked arithmetic the pipeline-cache blob parser
   uses, and a malformed table must fail the trace, not index out of the buffer.
 
-**Status (roadmap J1(b)/J3/J4 API half):** `VK_KHR_deferred_host_operations`
-and the whole `VK_KHR_acceleration_structure` command set are implemented
-but exposed only when the environment variable
-`FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1` is set (roadmap RT-D3). With it
-unset nothing changes: neither extension is advertised, their entry points
-are not returned by `vkGet*ProcAddr`, the acceleration-structure features
-are false, the acceleration-structure descriptor and query types are
-rejected and no format reports
-`VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR`. The gate
-stays until ray query (J5) or ray tracing pipelines (J6) can consume the
-structures; until then the extensions are recorded as planned, not
-supported, in VulkanExtensionInventory.md.
+**Status (roadmap J1(b)/J3-J8):** `VK_KHR_deferred_host_operations`,
+`VK_KHR_acceleration_structure`, `VK_KHR_ray_query`,
+`VK_KHR_ray_tracing_position_fetch`, `VK_KHR_ray_tracing_pipeline` and
+`VK_KHR_ray_tracing_maintenance1` are implemented but exposed only when the
+environment variable `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1` is set
+(roadmap RT-D3). With it unset nothing changes: none of the six extensions
+is advertised, their entry points are not returned by `vkGet*ProcAddr`, the
+ray features are false, the acceleration-structure descriptor and query
+types are rejected and no format reports
+`VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR`. With it
+set, `dEQP-VK.ray_query.*` and `dEQP-VK.ray_tracing_pipeline.*` run with no
+`Fail`, crash or timeout (VulkanCTSReport.md, "Ray tracing (gated)"). The
+gate is not lifted yet: the inventory records the extensions as
+implemented-but-gated until the default flips.
+
+Features deliberately left false, each of which accounts for some of the
+remaining `NotSupported` cases: `accelerationStructureCaptureReplay` and
+both `rayTracingPipelineShaderGroupHandleCaptureReplay*` bits (handles and
+structure addresses are per-device ids and host pointers, not replayable
+values); `sparseBinding` (no sparse resources); the opacity-micromap,
+linear-swept-sphere, invocation-reorder, pipeline-library-group-handles and
+device-address-commands extensions (not implemented); optional
+acceleration-structure vertex formats beyond the mandatory set;
+`shaderInt64`/`shaderFloat64`/robustness2/long vectors, which are absent
+device-wide; and a few device-wide limits (`maxImageDimension3D`,
+`maxStorageBufferRange`, `maxComputeWorkGroupCount`) that some large cases
+exceed.
+
+#### Ray queries and ray tracing stages
+
+SPIR-V ray instructions are raised by `SPIRVRayRaising` onto the canonical
+`feme.ray.*` operations (FeMeCPUDesign.md, "Ray tracing"), so ray queries
+run in compute, every graphics stage and the ray stages through the shared
+`FeMeRayTracing` traversal engine. A query object is a handle allocated in
+the entry block; its committed hit starts at `TMax`, as both APIs specify.
+Ray-stage `Private` storage is localized to allocas aligned for the
+strictest access the import emits. Incoming payload, callable data, hit
+attributes and the shader record bind to `feme.ray.incoming`, whose
+accesses are relaxed to byte alignment because the caller (or the
+application's SBT) owns that memory. Position fetch reads the triangle
+vertices the builder keeps for structures built with
+`ALLOW_DATA_ACCESS`.
+
+#### Ray tracing pipelines
+
+`RayTracingPipeline` (`RayTracingPipeline.{h,cpp}`) compiles every stage
+on its own as a cached artifact and flattens linked libraries' stages and
+groups into the pipeline, so a linked pipeline never refers back to a
+library object. Creation accepts every group type, libraries via
+`VK_KHR_pipeline_library`, deferred creation on a
+`VkDeferredOperationKHR`, `maxPipelineRayRecursionDepth` up to 31 and the
+dynamic stack-size state (accepted and ignored: stages run on the native
+stack, and `vkGetRayTracingShaderGroupStackSizeKHR` reports a fixed
+conservative estimate).
+
+Shader group handles are 32 bytes: a process-unique group id, the id mixed
+with a constant, and zeros. A group keeps its id when its library is
+linked, so library handles stay valid in every linking pipeline; an
+all-zero handle is the null shader; anything else the pipeline does not
+recognize resolves to an out-of-range group that the executor rejects.
+Handles and records are read with unaligned loads, so
+`shaderGroupHandleAlignment` is 1.
+
+`vkCmdTraceRaysKHR`, `vkCmdTraceRaysIndirectKHR` and
+`vkCmdTraceRaysIndirect2KHR` resolve the shader binding table regions and
+indirect arguments through the device-address registry while holding its
+shared lock for the whole trace. Each stage gets its own bindings from the
+ray tracing bind point's descriptor sets and push constants. A malformed
+table, an unresolvable address, an over-limit launch or too-deep recursion
+is undefined behavior in Vulkan; the trace is skipped or cut short (logged
+under `FEME_VULKAN_DEBUG_RAY_TRACING`), never read out of bounds or
+reported as device loss. `feme-vulkan-sbt-fuzzer` exercises this path with
+forged handles and addresses.
 
 ### Device addresses
 

@@ -223,7 +223,8 @@ Preserve those completions while extending remaining profile breadth.
 Ray-tracing engine/API completion remains G7/G8 and R36/R37, together with
 J3-J8. Existing schemas, builders or tests are foundations, not a Vulkan
 ray-tracing capability claim. The shared acceleration-structure and traversal
-engine (`FeMeRayTracing`, RT-D1) exists; no API frontend uses it yet.
+engine (`FeMeRayTracing`, RT-D1) backs both the D3D12 ray path and the gated
+Vulkan ray extensions (J3-J8).
 
 ### 1.9 Vulkan runtime
 
@@ -336,13 +337,13 @@ false (emulated, not native).
 
 | Remaining item | Work |
 |---|---|
-| J1(b) | Ray build-input/device-address contract done (gated): a per-device registry resolves addresses only inside live, bound, addressable buffers and validated acceleration structures (FeMeVulkanDesign.md "Device addresses"). Remaining: address stability for future sparse rebinding and the shader-binding-table consumer. |
-| J3 | Done, gated behind `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1` (FeMeVulkanDesign.md "Deferred host operations"). Remaining: lift the gate with J5/J6; ray pipeline creation will reuse it. |
-| J4 / R36 | Shared-engine half done (RT-D1: `FeMeRayTracing` provides the canonical blob, prebuild/build/refit/clone/compact/serialize and ray-query/trace traversal; see FeMeGraphicsDesign.md "Acceleration structures and ray execution"). Vulkan API half done, gated behind `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1`: objects, device/indirect/host build and update, copy/compact/serialize/deserialize with the specification's serialization header, all four property queries, compatibility, acceleration-structure descriptors, vertex-format feature bits and a fuzzer over build inputs (FeMeVulkanDesign.md "Acceleration structures"). Remaining: lift the gate once J5 or J6 consumes the structures (Vulkan 1.2 `descriptorIndexing`, mandatory with the extension, is now true), and the shader-visible CTS groups that need them. |
-| J5 | SPIR-V ray-query lowering and execution. |
-| J6 / R37 | All ray stage kinds, hit groups, pipelines, shader tables/dispatch and continuation semantics. |
-| J7 | Ray pipeline-library linkage and maintenance semantics. |
-| J8 | Position fetch and dependent ray-extension breadth after the core ray paths work. |
+| J1(b) | Ray build-input/device-address contract done (gated): a per-device registry resolves addresses only inside live, bound, addressable buffers and validated acceleration structures (FeMeVulkanDesign.md "Device addresses"). The shader binding table and indirect trace arguments resolve through the same registry. Remaining: address stability for future sparse rebinding. |
+| J3 | Done, gated behind `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1` (FeMeVulkanDesign.md "Deferred host operations"); deferred ray-pipeline creation uses it. Remaining: lift the gate. |
+| J4 / R36 | Shared-engine half done (RT-D1: `FeMeRayTracing` provides the canonical blob, prebuild/build/refit/clone/compact/serialize and ray-query/trace traversal; see FeMeGraphicsDesign.md "Acceleration structures and ray execution"). Vulkan API half done, gated behind `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1`: objects, device/indirect/host build and update, copy/compact/serialize/deserialize with the specification's serialization header, all four property queries, compatibility, acceleration-structure descriptors, vertex-format feature bits and a fuzzer over build inputs (FeMeVulkanDesign.md "Acceleration structures"). J5/J6 consume the structures and the shader-visible CTS groups pass (VulkanCTSReport.md "Ray tracing (gated)"). Remaining: lift the gate; capture/replay and sparse-backed structures. |
+| J5 | Done, gated: SPIR-V ray queries in compute, every graphics stage and the ray stages; `dEQP-VK.ray_query.*` has no Fail/crash/timeout (FeMeVulkanDesign.md "Ray queries and ray tracing stages"). Remaining: lift the gate; opacity micromaps. |
+| J6 / R37 | Done, gated: every ray stage and group type, pipelines, SBT resolution, direct/indirect traces, recursion limits; `dEQP-VK.ray_tracing_pipeline.*` has no Fail/crash/timeout (FeMeVulkanDesign.md "Ray tracing pipelines"). Remaining: lift the gate; shader-group-handle capture/replay, invocation reorder. |
+| J7 | Done, gated: `VK_KHR_pipeline_library` ray libraries (handles stay valid across linking), deferred creation and `VK_KHR_ray_tracing_maintenance1` (indirect2 traces, query types, cull mask). Remaining: lift the gate; `VK_KHR_pipeline_library_group_handles`. |
+| J8 | Position fetch done, gated (`VK_KHR_ray_tracing_position_fetch`, ray queries and hit stages). Remaining: dependent ray-extension breadth (opacity micromaps, linear swept spheres, device-address commands). |
 
 Completed ray schema/test infrastructure is not completion of these APIs.
 

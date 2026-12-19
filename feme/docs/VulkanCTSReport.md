@@ -1,5 +1,54 @@
 # Vulkan CTS status
 
+## Ray tracing (gated)
+
+With `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1`, FeMe advertises
+`VK_KHR_deferred_host_operations`, `VK_KHR_acceleration_structure`,
+`VK_KHR_ray_query`, `VK_KHR_ray_tracing_position_fetch`,
+`VK_KHR_ray_tracing_pipeline` and `VK_KHR_ray_tracing_maintenance1`
+(FeMeVulkanDesign.md, "Mesh shading and ray tracing exposure"). The gate is
+off by default. Complete runs of both groups with the gate on
+(`feme/utils/run_vulkan_cts.py`, safety-net timeout 30 s):
+
+| Group | Total | Pass | NotSupported | Fail/Crash/Timeout |
+|---|---:|---:|---:|---:|
+| `dEQP-VK.ray_query.*` | 49,471 | 22,767 | 26,704 | 0 |
+| `dEQP-VK.ray_tracing_pipeline.*` | 22,735 | 9,988 | 12,747 | 0 |
+
+Every `NotSupported` result comes from an optional feature, extension or
+limit FeMe deliberately does not provide:
+
+| Reason | ray_query | ray_tracing_pipeline |
+|---|---:|---:|
+| Opacity micromaps (`VK_KHR_opacity_micromap`, `VK_EXT_opacity_micromap`) | 14,416 | 8,298 |
+| `sparseBinding` (no sparse resources) | 10,408 | 3,253 |
+| Optional acceleration-structure vertex formats | 1,596 | 217 |
+| `VK_KHR_device_address_commands` | 258 | 96 |
+| `VK_NV_ray_tracing_linear_swept_spheres` | 0 | 416 |
+| `VK_{KHR,EXT}_pipeline_library_group_handles` | 0 | 217 |
+| `VK_EXT_ray_tracing_invocation_reorder` | 0 | 63 |
+| Acceleration-structure / group-handle capture-replay | 0 | 43 |
+| `shaderInt64` / `shaderFloat64` | 0 | 57 |
+| 3D result images beyond `maxImageDimension3D` (512) | 0 | 74 |
+| Result buffers beyond `maxStorageBufferRange` | 0 | 6 |
+| `longVector` | 0 | 6 |
+| robustness2 | 24 | 1 |
+| Ray count beyond `maxComputeWorkGroupCount[0]` (stress compute) | 2 | 0 |
+
+The `ray_tracing_pipeline` handle-alignment cases (5 more `Pass`) and the
+`ray_query` `call_shader` cases (previously crashing) were rerun with the
+final ICD after `shaderGroupHandleAlignment` dropped to 1 and the
+localized-storage alignment fix respectively; the table merges those reruns
+into the full runs.
+`dEQP-VK.ray_query.*` has 21,415 passing `acceleration_structures` cases;
+all other subgroups (builtins, ray flags, traversal control, watertightness,
+position fetch, multiple queries, helper invocations, stress) pass wherever
+supported. `dEQP-VK.ray_tracing_pipeline.*` passes every case of
+`barrier`, `build`, `callable_shader`, `complexcontrolflow`,
+`direction_length`, `indirect_acceleration_structure`, `inside_aabbs`,
+`large_shader_set`, `memguarantee`, `pipeline_no_null_shaders_flag`,
+`trace_rays_cmds*`, `trace_rays_indirect2` and `traversal_control`.
+
 ## Verified descriptor indexing
 
 FeMe now reports Vulkan 1.2 `descriptorIndexing = VK_TRUE` and advertises
@@ -7562,8 +7611,9 @@ complete baseline:
 | ray_query | 49,359 | 0 | 49,359 |
 | ray_tracing_pipeline | 22,707 | 0 | 22,707 |
 
-These measurements satisfy roadmap J9's baseline requirement without
-changing the open J1-J8 implementation prerequisites.
+These measurements satisfy roadmap J9's baseline requirement. They predate
+the gated ray-tracing implementation; see "Ray tracing (gated)" at the top
+of this file for current results with the gate on.
 
 ## Current failure ownership
 
