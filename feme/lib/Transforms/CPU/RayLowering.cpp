@@ -446,6 +446,22 @@ bool lowerFunction(Function &F, unsigned WaveSize) {
   return true;
 }
 
+/// Lowers every raised memory barrier in a ray-tracing stage to a `fence`.
+/// A ray stage runs one invocation per call (width 1) with no workgroup, so
+/// only the memory-ordering half of a barrier needs code; every scope maps
+/// to `System`, since a ray stage's memory may be shared with any thread
+/// running other invocations of the same dispatch.
+void lowerRayStageBarriers(Function &F) {
+  for (Instruction &I : make_early_inc_range(instructions(F))) {
+    auto *CI = dyn_cast<CallInst>(&I);
+    if (!CI || !matchBarrierCall(*CI))
+      continue;
+    IRBuilder<> B(CI);
+    B.CreateFence(AtomicOrdering::AcquireRelease, SyncScope::System);
+    CI->eraseFromParent();
+  }
+}
+
 } // namespace
 
 PreservedAnalyses RayLoweringPass::run(Module &M, ModuleAnalysisManager &) {
@@ -479,6 +495,7 @@ PreservedAnalyses RayStageWrapperPass::run(Module &M, ModuleAnalysisManager &) {
                     "' was not lowered by feme-cpu-ray-lowering");
       continue;
     }
+    lowerRayStageBarriers(*Body);
     Function *Wrapper = Function::Create(
         FunctionType::get(Type::getVoidTy(Ctx), {PtrTy}, false),
         GlobalValue::ExternalLinkage, getEntrySymbolName(Body->getName()), M);

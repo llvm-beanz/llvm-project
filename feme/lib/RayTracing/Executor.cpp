@@ -307,7 +307,6 @@ void setRay(FemeRaySystemValues &SV, const RayQuery &Q) {
   std::copy(R.Direction.begin(), R.Direction.end(), SV.WorldRayDirection);
   SV.RayTMin = R.TMin;
   SV.RayTCurrent = Q.getCurrentT();
-  SV.IncomingRayFlags = Q.getRayFlags();
   SV.CullMask = Q.getCullMask();
 }
 
@@ -453,13 +452,16 @@ void traceRayThunk(const FemeRayContext *, FemeRayStageArgs *Caller,
   R.TMin = TMin;
   R.Direction = {DirectionX, DirectionY, DirectionZ};
   R.TMax = TMax;
+  // The pipeline's skip flags constrain traversal but are not part of the
+  // ray's flags as IncomingRayFlags reports them.
+  FemeRaySystemValues Launch = {};
+  Launch.IncomingRayFlags = RayFlags;
   RayQuery Query;
   RayFlags |= S.Pipeline.RayFlags;
   Query.initialize(resolveAS(S.Resolver, AS), S.Resolver, RayFlags,
                    CullMask & 0xFF, R);
 
   // Launch index/size carry through every stage the ray reaches.
-  FemeRaySystemValues Launch = {};
   std::copy(std::begin(Caller->SystemValues.LaunchIndex),
             std::end(Caller->SystemValues.LaunchIndex), Launch.LaunchIndex);
   std::copy(std::begin(Caller->SystemValues.LaunchSize),

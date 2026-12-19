@@ -752,6 +752,28 @@ TEST(RayTracingStageTest, TraceRayIsRejectedInAnyHit) {
 // Ray tracing pipeline
 //===----------------------------------------------------------------------===//
 
+// A ray stage runs one invocation at a time with no group to synchronize
+// with, so its memory barriers become plain fences rather than reaching
+// instruction selection as target intrinsics.
+TEST(RayTracingStageTest, RayStageBarriersBecomeFences) {
+  constexpr char IR[] = R"(
+    define void @call() #0 {
+      %d = call ptr @feme.ray.incoming(i32 0)
+      store i32 1, ptr %d
+      call void @llvm.spv.all.memory.barrier()
+      call void @llvm.dx.device.memory.barrier()
+      store i32 2, ptr %d
+      ret void
+    }
+    declare ptr @feme.ray.incoming(i32)
+    declare void @llvm.spv.all.memory.barrier()
+    declare void @llvm.dx.device.memory.barrier()
+    attributes #0 = { "hlsl.shader"="callable" }
+  )";
+  Context Ctx;
+  EXPECT_THAT_EXPECTED(compile(Ctx, IR), Succeeded());
+}
+
 constexpr char PipelineDecls[] = R"(
   declare void @feme.ray.trace(i64, i32, i32, i32, i32, i32, float, float,
       float, float, float, float, float, float, ptr, i32)
@@ -825,7 +847,7 @@ const std::string RayGenIR = stage("raygeneration", R"(
   }
 )");
 
-// Miss 0: kind 100, RayTCurrent (= TMax), the launch index.
+// Miss 0: kind 100, RayTCurrent (= TMax), the launch index, IncomingRayFlags.
 const std::string Miss0IR = stage("miss", R"(
   define void @miss0() #0 {
     %p = call ptr @feme.ray.incoming(i32 0)
@@ -836,6 +858,9 @@ const std::string Miss0IR = stage("miss", R"(
     %i = call i32 @feme.ray.sysval.i32(i32 0, i32 0)
     %p2 = getelementptr i32, ptr %p, i32 2
     store i32 %i, ptr %p2
+    %fl = call i32 @feme.ray.sysval.i32(i32 8, i32 0)
+    %p4 = getelementptr i32, ptr %p, i32 4
+    store i32 %fl, ptr %p4
     ret void
   }
 )");
@@ -1229,6 +1254,8 @@ TEST_F(RayPipelineTest, PipelineRayFlagsApplyToEveryTrace) {
   // runs. Triangles still hit.
   EXPECT_EQ(launch(3)[0], 100u);
   EXPECT_EQ(launch(4)[0], 100u);
+  // IncomingRayFlags reports the ray's own flags, without the pipeline's.
+  EXPECT_EQ(launch(3)[4], 0u);
   EXPECT_EQ(Output[60], 0u);
   EXPECT_EQ(launch(0)[0], 1u);
   EXPECT_EQ(launch(0)[6], 227u);
