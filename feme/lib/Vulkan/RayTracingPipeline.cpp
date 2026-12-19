@@ -226,8 +226,35 @@ CreateOutcome createOne(Device &Dev, PipelineCache *Cache,
     }
   }
 
+  // Libraries' stages and groups follow this pipeline's own, in
+  // `pLibraries` order; group ids (and so handles) are kept. The stages are
+  // appended before this pipeline's groups are validated, since those
+  // groups may name library stages by their index in that concatenation.
+  std::vector<RayTracingPipeline::Group> LibraryGroups;
+  if (CreateInfo.pLibraryInfo) {
+    for (uint32_t L = 0; L != CreateInfo.pLibraryInfo->libraryCount; ++L) {
+      auto *Library =
+          fromHandle<Pipeline>(CreateInfo.pLibraryInfo->pLibraries[L]);
+      if (!Library || Library->kind() != Pipeline::Kind::RayTracingLibrary)
+        return {VK_ERROR_INITIALIZATION_FAILED};
+      const auto &Lib = static_cast<const RayTracingPipeline &>(*Library);
+      uint32_t StageBase = Stages.size();
+      auto Offset = [&](uint32_t Index) {
+        return Index == VK_SHADER_UNUSED_KHR ? Index : Index + StageBase;
+      };
+      Stages.insert(Stages.end(), Lib.stages().begin(), Lib.stages().end());
+      for (RayTracingPipeline::Group G : Lib.groups()) {
+        G.General = Offset(G.General);
+        G.ClosestHit = Offset(G.ClosestHit);
+        G.AnyHit = Offset(G.AnyHit);
+        G.Intersection = Offset(G.Intersection);
+        LibraryGroups.push_back(G);
+      }
+    }
+  }
+
   std::vector<RayTracingPipeline::Group> Groups;
-  Groups.reserve(CreateInfo.groupCount);
+  Groups.reserve(CreateInfo.groupCount + LibraryGroups.size());
   constexpr VkShaderStageFlags GeneralStages = VK_SHADER_STAGE_RAYGEN_BIT_KHR |
                                                VK_SHADER_STAGE_MISS_BIT_KHR |
                                                VK_SHADER_STAGE_CALLABLE_BIT_KHR;
@@ -270,30 +297,7 @@ CreateOutcome createOne(Device &Dev, PipelineCache *Cache,
       return {VK_ERROR_INITIALIZATION_FAILED};
     Groups.push_back(G);
   }
-
-  // Libraries' stages and groups follow this pipeline's own, in
-  // `pLibraries` order; group ids (and so handles) are kept.
-  if (CreateInfo.pLibraryInfo) {
-    for (uint32_t L = 0; L != CreateInfo.pLibraryInfo->libraryCount; ++L) {
-      auto *Library =
-          fromHandle<Pipeline>(CreateInfo.pLibraryInfo->pLibraries[L]);
-      if (!Library || Library->kind() != Pipeline::Kind::RayTracingLibrary)
-        return {VK_ERROR_INITIALIZATION_FAILED};
-      const auto &Lib = static_cast<const RayTracingPipeline &>(*Library);
-      uint32_t StageBase = Stages.size();
-      auto Offset = [&](uint32_t Index) {
-        return Index == VK_SHADER_UNUSED_KHR ? Index : Index + StageBase;
-      };
-      Stages.insert(Stages.end(), Lib.stages().begin(), Lib.stages().end());
-      for (RayTracingPipeline::Group G : Lib.groups()) {
-        G.General = Offset(G.General);
-        G.ClosestHit = Offset(G.ClosestHit);
-        G.AnyHit = Offset(G.AnyHit);
-        G.Intersection = Offset(G.Intersection);
-        Groups.push_back(G);
-      }
-    }
-  }
+  llvm::append_range(Groups, LibraryGroups);
 
   rt::RayPipelineLimits Limits;
   Limits.MaxRecursionDepth = CreateInfo.maxPipelineRayRecursionDepth;

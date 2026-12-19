@@ -1874,6 +1874,55 @@ TEST_F(RayTracingPipelineTest, PipelineLibraryGroupsFollowOwnGroups) {
             VK_SUCCESS);
 }
 
+TEST_F(RayTracingPipelineTest, LinkedGroupsMayNameLibraryStages) {
+  VkRayTracingPipelineCreateInfoKHR Full = fullPipelineInfo();
+  VkRayTracingPipelineInterfaceCreateInfoKHR Interface{};
+  Interface.sType =
+      VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_INTERFACE_CREATE_INFO_KHR;
+  Interface.maxPipelineRayPayloadSize = 16;
+  Interface.maxPipelineRayHitAttributeSize = 8;
+  // Two group-less libraries split the stages: raygen + miss, then hit.
+  VkRayTracingPipelineCreateInfoKHR LibInfo = Full;
+  LibInfo.flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
+  LibInfo.groupCount = 0;
+  LibInfo.pGroups = nullptr;
+  LibInfo.pLibraryInterface = &Interface;
+  LibInfo.stageCount = 2;
+  VkPipeline Libs[2];
+  Libs[0] = create(LibInfo);
+  LibInfo.pStages += 2;
+  LibInfo.stageCount = 1;
+  Libs[1] = create(LibInfo);
+  ASSERT_NE(Libs[0], VK_NULL_HANDLE);
+  ASSERT_NE(Libs[1], VK_NULL_HANDLE);
+
+  // With no stages of its own, the linked pipeline's groups index the
+  // libraries' stages in `pLibraries` order.
+  VkPipelineLibraryCreateInfoKHR Libraries{};
+  Libraries.sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR;
+  Libraries.libraryCount = 2;
+  Libraries.pLibraries = Libs;
+  VkRayTracingPipelineCreateInfoKHR LinkedInfo = Full;
+  LinkedInfo.stageCount = 0;
+  LinkedInfo.pStages = nullptr;
+  LinkedInfo.pLibraryInfo = &Libraries;
+  LinkedInfo.pLibraryInterface = &Interface;
+  VkPipeline Linked = create(LinkedInfo);
+  ASSERT_NE(Linked, VK_NULL_HANDLE);
+  std::vector<uint8_t> H = handles(Linked, 3);
+  traceRays(Linked, shaderTable(&H[0], &H[32], 5.0f, &H[64], 6.0f));
+  expectResults(5.0f, 6.0f);
+
+  // Indices past the libraries' stages are still rejected.
+  GroupInfos[2].closestHitShader = 3;
+  VkPipeline Bad = VK_NULL_HANDLE;
+  EXPECT_EQ(vkCreateRayTracingPipelinesKHR(Device, VK_NULL_HANDLE,
+                                           VK_NULL_HANDLE, 1, &LinkedInfo,
+                                           nullptr, &Bad),
+            VK_ERROR_INITIALIZATION_FAILED);
+  EXPECT_EQ(Bad, VK_NULL_HANDLE);
+}
+
 TEST_F(RayTracingPipelineTest, NullAndForgedShaderRecordsAreContained) {
   VkPipeline P = create(fullPipelineInfo());
   ASSERT_NE(P, VK_NULL_HANDLE);
