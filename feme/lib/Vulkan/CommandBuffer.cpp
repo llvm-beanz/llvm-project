@@ -1461,6 +1461,7 @@ Error runTraceRays(Device *ExecutionDevice, const RayTracingBindState &RT,
   feme::raytracing::RayPipeline Pipeline;
   Pipeline.Limits = RT.Pipeline->limits();
   Pipeline.RayFlags = RT.Pipeline->rayFlags();
+  Pipeline.IncomingRayFlagsIncludePipelineFlags = false;
   auto Entry = [&](uint32_t Index) -> feme::raytracing::RayStageEntryFn {
     if (Index == VK_SHADER_UNUSED_KHR)
       return nullptr;

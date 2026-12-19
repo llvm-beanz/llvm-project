@@ -116,6 +116,10 @@ struct RayPipeline {
   /// SKIP_TRIANGLES/SKIP_PROCEDURAL_PRIMITIVES, which share the ray flag
   /// bits; Vulkan pipeline skip flags).
   uint32_t RayFlags = 0;
+  /// Whether `RayFlags` shows up in the stages' incoming ray flags. D3D12's
+  /// `RayFlags()` reports the pipeline config1 flags; Vulkan's
+  /// `IncomingRayFlagsKHR` reports only the flags passed to the trace.
+  bool IncomingRayFlagsIncludePipelineFlags = true;
 };
 
 /// A host view of one shader binding table region: records of `Stride`

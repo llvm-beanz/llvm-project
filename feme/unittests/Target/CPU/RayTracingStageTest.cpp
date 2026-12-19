@@ -1254,11 +1254,20 @@ TEST_F(RayPipelineTest, PipelineRayFlagsApplyToEveryTrace) {
   // runs. Triangles still hit.
   EXPECT_EQ(launch(3)[0], 100u);
   EXPECT_EQ(launch(4)[0], 100u);
-  // IncomingRayFlags reports the ray's own flags, without the pipeline's.
-  EXPECT_EQ(launch(3)[4], 0u);
+  // D3D12's RayFlags() includes the pipeline's flags.
+  EXPECT_EQ(launch(3)[4], uint32_t(RayFlagSkipProceduralPrimitives));
   EXPECT_EQ(Output[60], 0u);
   EXPECT_EQ(launch(0)[0], 1u);
   EXPECT_EQ(launch(0)[6], 227u);
+}
+
+TEST_F(RayPipelineTest, PipelineRayFlagsCanStayOutOfIncomingRayFlags) {
+  Pipeline.RayFlags = RayFlagSkipProceduralPrimitives;
+  Pipeline.IncomingRayFlagsIncludePipelineFlags = false;
+  ASSERT_THAT_ERROR(dispatchRays(Pipeline, Trace), Succeeded());
+  EXPECT_EQ(launch(3)[0], 100u);
+  // Vulkan's IncomingRayFlagsKHR reports only the trace's own flags.
+  EXPECT_EQ(launch(3)[4], 0u);
 }
 
 } // namespace
