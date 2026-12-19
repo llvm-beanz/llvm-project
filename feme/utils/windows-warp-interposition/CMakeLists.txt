@@ -1989,6 +1989,11 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${wg_mode}_source WorkGraphLimits.hlsl)
       set(graphics_pipeline_${wg_mode}_entries Graph68LIB)
     endforeach()
+    # wg-corpus (row H2) renders WorkGraphCorpus.hlsl's scenes and compares
+    # them with an analytic render and with stock golden hashes.
+    set(graphics_pipeline_wg-corpus_source WorkGraphCorpus.hlsl)
+    set(graphics_pipeline_wg-corpus_entries Graph68LIB)
+    list(APPEND graphics_workgraph_limit_modes wg-corpus)
     # wg-state-objects (rows B5 and B6) adds nodes from a second library.
     list(APPEND graphics_pipeline_wg-state-objects_entries Addition68LIB)
     # wg-generic-program (row B9) offers a compute export to a generic

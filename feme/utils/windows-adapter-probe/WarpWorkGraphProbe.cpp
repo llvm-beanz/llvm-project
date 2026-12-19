@@ -13,10 +13,6 @@
 // (WG-D3). Values that are not part of the contract (memory sizes, wave
 // sizes, batch sizes, CSInvocations) are printed as measurements.
 //
-// The owned driver exposes work graphs only with
-// FEME_WARP_EXPERIMENTAL_WORK_GRAPHS=1 (WG-D4), which the harness sets for
-// the wg-* modes.
-//
 //===----------------------------------------------------------------------===//
 
 #include <windows.h>
@@ -1376,6 +1372,309 @@ void exerciseGenericProgram(Probe &P) {
   }
 }
 
+//===----------------------------------------------------------------------===//
+// wg-corpus: WorkGraphCorpus.hlsl's scenes compared with a CPU render of the
+// same graph and with stock golden hashes (row H2).
+//===----------------------------------------------------------------------===//
+
+constexpr UINT CorpusWidth = 64, CorpusHeight = 48;
+constexpr UINT CorpusPixels = CorpusWidth * CorpusHeight;
+constexpr UINT CorpusWords = CorpusPixels + 6;
+// Spiral's NodeMaxRecursionDepth.
+constexpr UINT CorpusSpiralDepth = 15;
+
+struct CorpusFrame {
+  std::uint32_t CX, CY, R2, Period;
+};
+struct CorpusSpiral {
+  std::int32_t X, Y, DX, DY;
+  std::uint32_t Steps;
+};
+static_assert(sizeof(CorpusSpiral) == 20);
+
+struct CorpusScene {
+  const char *Name;
+  CorpusFrame Frame;
+  std::array<CorpusSpiral, 4> Spirals;
+  // Captured from stock WARP.
+  std::uint64_t Golden;
+};
+
+const CorpusScene CorpusScenes[] = {
+    {"centered",
+     {32, 24, 196, 7},
+     {{{4, 4, 2, 0, 15},
+       {58, 40, -2, 0, 15},
+       {6, 40, 0, -2, 14},
+       {56, 6, 0, 2, 13}}},
+     0xf8522066b7817464ull},
+    {"shifted",
+     {18, 30, 324, 5},
+     {{{40, 4, 1, 1, 15},
+       {60, 44, -1, 0, 11},
+       {2, 2, 0, 1, 9},
+       {40, 4, 1, 1, 15}}},
+     0x2ab2b0790d57e7bbull},
+    {"small",
+     {50, 12, 49, 9},
+     {{{30, 30, 3, 0, 15},
+       {30, 30, -3, 0, 15},
+       {10, 10, 0, 3, 12},
+       {50, 40, 0, -3, 12}}},
+     0x9f67db5c51770ea2ull},
+};
+
+// The image WorkGraphCorpus.hlsl renders for one Frame record and the
+// Spiral records, or an empty vector if a pixel's fields could carry.
+Words corpusImage(const CorpusScene &S) {
+  Words Img(CorpusWords, 0);
+  const CorpusFrame &F = S.Frame;
+  std::uint32_t Tiles[8 * 6] = {};
+  for (UINT Y = 0; Y < CorpusHeight; ++Y)
+    for (UINT X = 0; X < CorpusWidth; ++X) {
+      UINT Index = Y * CorpusWidth + X;
+      Img[Index] += X * 4 | (Y * 5) << 8;
+      int DX = int(X) - int(F.CX), DY = int(Y) - int(F.CY);
+      std::uint32_t D2 = std::uint32_t(DX * DX + DY * DY);
+      bool Disc = D2 < F.R2;
+      bool Stripe = !Disc && (X + Y) % F.Period < 2;
+      UINT Slot = (X / 8 + Y / 8) & 1;
+      if (Disc) {
+        std::uint32_t Value = 255 - D2 * 255 / F.R2;
+        Img[Index] += Value << 16;
+        Img[CorpusPixels] += Value;
+        Img[CorpusPixels + 4] += Value > 200;
+        Img[CorpusPixels + 5] += Value;
+        ++Tiles[(Y / 8) * 8 + X / 8];
+      }
+      if (Stripe) {
+        Img[Index] |= Slot ? 1u << 31 : 1u << 24;
+        Img[CorpusPixels + 1] += Slot + 1;
+      }
+    }
+  for (UINT T = 0; T < 48; ++T) {
+    if (!Tiles[T])
+      continue;
+    UINT Grid = std::min<UINT>(1 + Tiles[T] / 24, 3);
+    for (UINT G = 0; G < Grid; ++G) {
+      for (UINT Lane = 0; Lane < 8; ++Lane)
+        Img[(T / 8) * 8 * CorpusWidth + (T % 8) * 8 + Lane] |= 1u << (28 + G);
+      ++Img[CorpusPixels + 2];
+    }
+  }
+  std::vector<UINT> Visits(CorpusPixels, 0);
+  for (CorpusSpiral R : S.Spirals) {
+    for (UINT Depth = 0;; ++Depth) {
+      if (std::uint32_t(R.X) < CorpusWidth && std::uint32_t(R.Y) < CorpusHeight)
+        ++Visits[R.Y * CorpusWidth + R.X];
+      ++Img[CorpusPixels + 3];
+      if (!R.Steps || Depth == CorpusSpiralDepth)
+        break;
+      if (R.Steps % 4 == 0)
+        R = {R.X, R.Y, -R.DY, R.DX, R.Steps};
+      R.X += R.DX;
+      R.Y += R.DY;
+      --R.Steps;
+    }
+  }
+  for (UINT I = 0; I < CorpusPixels; ++I) {
+    if (Visits[I] > 7)
+      return {};
+    Img[I] += Visits[I] << 25;
+  }
+  return Img;
+}
+
+std::uint64_t fnv1a(const Words &Values) {
+  std::uint64_t Hash = 0xcbf29ce484222325ull;
+  for (std::uint32_t W : Values)
+    for (UINT B = 0; B < 4; ++B)
+      Hash = (Hash ^ ((W >> (8 * B)) & 0xFF)) * 0x100000001b3ull;
+  return Hash;
+}
+
+void checkCorpus(Probe &P, const CorpusScene &S, const char *Path,
+                 const Words &Got) {
+  P.Case = std::string("corpus ") + S.Name + " (" + Path + ")";
+  Words Want = corpusImage(S);
+  if (!P.expect(!Want.empty(), "a spiral visits a pixel more than 7 times") ||
+      !P.expect(Got.size() == CorpusWords, "no image"))
+    return;
+  for (UINT I = CorpusPixels; I < CorpusWords; ++I)
+    P.expect(Want[I] != 0, "the scene leaves a node idle");
+  UINT Mismatches = 0;
+  for (UINT I = 0; I < CorpusWords; ++I)
+    if (Got[I] != Want[I] && Mismatches++ < 8) {
+      if (I < CorpusPixels)
+        P.fail("pixel (%u, %u) = 0x%08x, expected 0x%08x", I % CorpusWidth,
+               I / CorpusWidth, Got[I], Want[I]);
+      else
+        P.fail("total %u = %u, expected %u", I - CorpusPixels, Got[I], Want[I]);
+    }
+  std::uint64_t Hash = fnv1a(Got);
+  if (Hash != S.Golden) {
+    P.fail("hash 0x%016llx, expected 0x%016llx",
+           static_cast<unsigned long long>(Hash),
+           static_cast<unsigned long long>(S.Golden));
+    return;
+  }
+  if (!Mismatches)
+    std::printf("Work graph corpus %s (%s): shade %u, stripes %u, tile groups "
+                "%u, spiral launches %u, core %u, halo %u; matches stock\n",
+                S.Name, Path, Got[CorpusPixels], Got[CorpusPixels + 1],
+                Got[CorpusPixels + 2], Got[CorpusPixels + 3],
+                Got[CorpusPixels + 4], Got[CorpusPixels + 5]);
+}
+
+// Seven renders of three scenes: each scene from CPU records in one
+// multi-node dispatch, and the first also through two single-node
+// dispatches on a compute list, GPU records and a bundle, and the second
+// through GPU records on a compute list. Every path renders its scene's
+// image.
+void exerciseCorpus(Probe &P) {
+  P.Case = "corpus graph";
+  NamedGraph G;
+  if (!P.ok("CreateStateObject (corpus)",
+            createNamedGraph(
+                P, G, L"Corpus", {L"Frame", L"Spiral"},
+                {L"Disc", L"Halo", L"Stripe0", L"Stripe1", L"Tile", L"Core"})))
+    return;
+  std::printf("work graph corpus memory min %llu max %llu\n",
+              G.Memory.MinSizeInBytes, G.Memory.MaxSizeInBytes);
+  auto Backing = P.uav(std::max<UINT64>(G.Memory.MinSizeInBytes, 8));
+  auto Image = P.uav(CorpusWords * 4);
+  auto Zero = P.upload(nullptr, CorpusWords * 4);
+  if (!Backing || !Image || !Zero)
+    return;
+  auto Bind = [&] {
+    P.Current->SetComputeRootSignature(P.Global.Get());
+    P.Current->SetComputeRootUnorderedAccessView(0,
+                                                 Image->GetGPUVirtualAddress());
+    P.Current->SetComputeRoot32BitConstant(1, GlobalValue, 0);
+    setNamedProgram(P, G, Backing.Get(), Backing->GetDesc().Width);
+  };
+  auto CPUInputs = [&](const CorpusScene &S) {
+    return std::array<D3D12_NODE_CPU_INPUT, 2>{
+        {{G.Entrypoints[0], 1, &S.Frame, sizeof(CorpusFrame)},
+         {G.Entrypoints[1], UINT(S.Spirals.size()), S.Spirals.data(),
+          sizeof(CorpusSpiral)}}};
+  };
+  auto MultiCPU = [&](const std::array<D3D12_NODE_CPU_INPUT, 2> &Inputs) {
+    D3D12_DISPATCH_GRAPH_DESC Desc{};
+    Desc.Mode = D3D12_DISPATCH_MODE_MULTI_NODE_CPU_INPUT;
+    Desc.MultiNodeCPUInput = {UINT(Inputs.size()), Inputs.data(),
+                              sizeof(D3D12_NODE_CPU_INPUT)};
+    P.Current->DispatchGraph(&Desc);
+  };
+  // GPU records for each entry, and a MULTI_NODE_GPU_INPUT naming them.
+  auto MultiGPU = [&](const CorpusScene &S) -> D3D12_GPU_VIRTUAL_ADDRESS {
+    auto Frame = P.upload(&S.Frame, sizeof(S.Frame));
+    auto Spirals = P.upload(S.Spirals.data(), sizeof(S.Spirals));
+    if (!Frame || !Spirals)
+      return 0;
+    const D3D12_NODE_GPU_INPUT Inputs[] = {
+        {G.Entrypoints[0],
+         1,
+         {Frame->GetGPUVirtualAddress(), sizeof(CorpusFrame)}},
+        {G.Entrypoints[1],
+         UINT(S.Spirals.size()),
+         {Spirals->GetGPUVirtualAddress(), sizeof(CorpusSpiral)}}};
+    auto Array = P.upload(Inputs, sizeof(Inputs));
+    if (!Array)
+      return 0;
+    D3D12_MULTI_NODE_GPU_INPUT Multi{
+        UINT(std::size(Inputs)),
+        {Array->GetGPUVirtualAddress(), sizeof(D3D12_NODE_GPU_INPUT)}};
+    auto Desc = P.upload(&Multi, sizeof(Multi));
+    return Desc ? Desc->GetGPUVirtualAddress() : 0;
+  };
+  auto Render = [&](const CorpusScene &S, const char *Path, bool Compute,
+                    const std::function<void()> &Record) {
+    P.Case = std::string("corpus ") + S.Name + " (" + Path + ")";
+    auto Readback =
+        P.buffer(D3D12_HEAP_TYPE_READBACK, CorpusWords * 4,
+                 D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    if (!Readback)
+      return;
+    P.begin(Compute);
+    P.transition(Image.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_COPY_DEST);
+    P.Current->CopyBufferRegion(Image.Get(), 0, Zero.Get(), 0, CorpusWords * 4);
+    P.transition(Image.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    Record();
+    P.uavBarrier(Image.Get());
+    P.transition(Image.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_COPY_SOURCE);
+    P.Current->CopyBufferRegion(Readback.Get(), 0, Image.Get(), 0,
+                                CorpusWords * 4);
+    P.transition(Image.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (!P.submit())
+      return;
+    Words Got(CorpusWords);
+    void *Mapped = nullptr;
+    if (!P.ok("Map corpus readback", Readback->Map(0, nullptr, &Mapped)))
+      return;
+    std::memcpy(Got.data(), Mapped, CorpusWords * 4);
+    Readback->Unmap(0, nullptr);
+    checkCorpus(P, S, Path, Got);
+  };
+
+  for (const CorpusScene &S : CorpusScenes) {
+    auto Inputs = CPUInputs(S);
+    Render(S, "multi-node CPU input", false, [&] {
+      Bind();
+      MultiCPU(Inputs);
+    });
+  }
+  const CorpusScene &First = CorpusScenes[0];
+  auto FirstInputs = CPUInputs(First);
+  Render(First, "node CPU inputs, compute list", true, [&] {
+    Bind();
+    for (const auto &Input : FirstInputs) {
+      D3D12_DISPATCH_GRAPH_DESC Desc{};
+      Desc.Mode = D3D12_DISPATCH_MODE_NODE_CPU_INPUT;
+      Desc.NodeCPUInput = Input;
+      P.Current->DispatchGraph(&Desc);
+    }
+  });
+  for (UINT I : {0u, 1u}) {
+    D3D12_GPU_VIRTUAL_ADDRESS Multi = MultiGPU(CorpusScenes[I]);
+    if (!Multi)
+      return;
+    Render(CorpusScenes[I],
+           I ? "multi-node GPU input, compute list" : "multi-node GPU input",
+           I != 0, [&] {
+             Bind();
+             D3D12_DISPATCH_GRAPH_DESC Desc{};
+             Desc.Mode = D3D12_DISPATCH_MODE_MULTI_NODE_GPU_INPUT;
+             Desc.MultiNodeGPUInput = Multi;
+             P.Current->DispatchGraph(&Desc);
+           });
+  }
+
+  P.Case = "corpus bundle";
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList10> Bundle;
+  if (!P.ok("Bundle allocator",
+            P.Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_BUNDLE,
+                                             IID_PPV_ARGS(&Allocator))) ||
+      !P.ok("Bundle", P.Device->CreateCommandList(
+                          0, D3D12_COMMAND_LIST_TYPE_BUNDLE, Allocator.Get(),
+                          nullptr, IID_PPV_ARGS(&Bundle))))
+    return;
+  P.Current = Bundle.Get();
+  Bind();
+  MultiCPU(FirstInputs);
+  if (!P.ok("Bundle close", Bundle->Close()))
+    return;
+  Render(First, "bundle", false, [&] {
+    P.Current->SetComputeRootSignature(P.Global.Get());
+    P.Current->ExecuteBundle(Bundle.Get());
+  });
+}
+
 using Exercise = void (*)(Probe &);
 struct ModeEntry {
   const wchar_t *Name;
@@ -1398,6 +1697,7 @@ const ModeEntry Modes[] = {
     {L"wg-ray-program", exerciseInvalidCase<Invalid::RayProgram>},
     {L"wg-state-objects", exerciseStateObjects},
     {L"wg-generic-program", exerciseGenericProgram},
+    {L"wg-corpus", exerciseCorpus},
 };
 } // namespace
 
