@@ -254,6 +254,14 @@ struct Probe {
   ComPtr<ID3D12RootSignature> Global, LocalRoot;
   ComPtr<ID3D12Resource> Out, Zero, LocalTable;
 
+  // Cross-group sharing (rows F2 and F3) runs on the owned driver only. The
+  // installed stock intermittently releases Cross's shared read-write input
+  // record while its groups still use it: FinishedCrossGroupSharing is lost
+  // or fires early, the record's atomics land in later records, and its
+  // scheduler threads can deadlock (WARPRoadmap.md, W6 E6 work graphs). The
+  // stock twins therefore do not dispatch CrossFeed.
+  bool runs(Entry Node) const { return Owned || Node != CrossFeed; }
+
   void fail(const char *Format, ...) {
     va_list Args;
     va_start(Args, Format);
@@ -558,6 +566,8 @@ struct Probe {
   }
 
   void dispatchCPU(const Graph &G, const EntryInput &Input, UINT64 Stride = 0) {
+    if (!runs(Input.Node))
+      return;
     D3D12_DISPATCH_GRAPH_DESC Desc{};
     Desc.Mode = D3D12_DISPATCH_MODE_NODE_CPU_INPUT;
     Desc.NodeCPUInput = {G.Entrypoints[Input.Node], Input.Count, Input.Records,
@@ -577,6 +587,8 @@ struct Probe {
         Want = Expected[I];
       if (I >= 164 && I < 168)
         Want = Expected[I];
+      if (I >= 150 && I < 153 && !runs(CrossFeed))
+        Want = 0;
       if (Values[I] != Want && Mismatches++ < 8)
         fail("%s: Out[%u] = %u, expected %llu", What, I, Values[I], Want);
     }
@@ -736,8 +748,9 @@ void exerciseInputs(Probe &P) {
 
   std::vector<D3D12_NODE_CPU_INPUT> CPUInputs;
   for (const auto &Input : StandardInputs)
-    CPUInputs.push_back(
-        {G.Entrypoints[Input.Node], Input.Count, Input.Records, Input.Size});
+    if (P.runs(Input.Node))
+      CPUInputs.push_back(
+          {G.Entrypoints[Input.Node], Input.Count, Input.Records, Input.Size});
   auto MultiCPU = [&] {
     D3D12_DISPATCH_GRAPH_DESC Desc{};
     Desc.Mode = D3D12_DISPATCH_MODE_MULTI_NODE_CPU_INPUT;
@@ -753,11 +766,14 @@ void exerciseInputs(Probe &P) {
   // their StrideInBytes (workgraph.cpp PushGPUEntrypoint), so the shared
   // twins pass packed records; the owned driver also honours a padded
   // stride, as the API specifies.
+  UINT GPUCount = 0;
   auto GPUDescs = [&](bool Pad, ComPtr<ID3D12Resource> &Singles,
                       ComPtr<ID3D12Resource> &MultiGPU) {
     std::vector<D3D12_NODE_GPU_INPUT> GPUInputs;
     for (UINT I = 0; I < EntryCount; ++I) {
       const auto &Input = StandardInputs[I];
+      if (!P.runs(Input.Node))
+        continue;
       auto Records =
           Pad ? P.upload(Padded[I].data(), Padded[I].size())
               : P.upload(Input.Records,
@@ -769,6 +785,7 @@ void exerciseInputs(Probe &P) {
            Input.Count,
            {Records->GetGPUVirtualAddress(), Pad ? Stride : Input.Size}});
     }
+    GPUCount = UINT(GPUInputs.size());
     Singles = P.upload(GPUInputs.data(),
                        GPUInputs.size() * sizeof(D3D12_NODE_GPU_INPUT));
     if (!Singles)
@@ -784,7 +801,7 @@ void exerciseInputs(Probe &P) {
     if (!GPUDescs(Pad, Singles, MultiGPU))
       return;
     Run(Pad ? "padded node GPU input" : "node GPU input", false, [&] {
-      for (UINT I = 0; I < EntryCount; ++I) {
+      for (UINT I = 0; I < GPUCount; ++I) {
         D3D12_DISPATCH_GRAPH_DESC Desc{};
         Desc.Mode = D3D12_DISPATCH_MODE_NODE_GPU_INPUT;
         Desc.NodeGPUInput =
@@ -840,8 +857,10 @@ void exerciseInputs(Probe &P) {
     Results->Unmap(0, nullptr);
   }
   std::printf("work graph CSInvocations %llu\n", Data.CSInvocations);
-  // Every broadcasting thread at least: 22 + 6 + 5 + 24 + 6 + 8 + 4 + 1.
-  P.expect(Data.CSInvocations >= 76, "CSInvocations misses node launches");
+  // Every broadcasting thread at least: 22 + 6 + 5 + 24 + 6 + 8 + 4 + 1,
+  // less Cross's 16 threads when CrossFeed does not run.
+  P.expect(Data.CSInvocations >= (P.runs(CrossFeed) ? 76u : 60u),
+           "CSInvocations misses node launches");
   P.ok("Device health", P.Device->GetDeviceRemovedReason());
 }
 
