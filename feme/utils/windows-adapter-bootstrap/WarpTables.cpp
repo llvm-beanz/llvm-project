@@ -7180,12 +7180,8 @@ HRESULT recordGraphInputs(const D3D12DDI_DISPATCH_GRAPH_DESC_0108 &Desc,
     if (Bytes > MaxGraphInputBytes - Out.Records.size())
       return E_OUTOFMEMORY;
     size_t Offset = Out.Records.size();
-    try {
-      Out.Records.resize(Offset + size_t(Bytes));
-      Out.Inputs.push_back({Input.EntrypointIndex, Input.NumRecords, Offset});
-    } catch (const std::bad_alloc &) {
-      return E_OUTOFMEMORY;
-    }
+    Out.Records.resize(Offset + size_t(Bytes));
+    Out.Inputs.push_back({Input.EntrypointIndex, Input.NumRecords, Offset});
     const auto *Source = static_cast<const std::uint8_t *>(Input.pRecords);
     for (UINT I = 0; Size && I < Input.NumRecords; ++I)
       std::memcpy(Out.Records.data() + Offset + size_t(I) * Size,
@@ -10674,49 +10670,45 @@ HRESULT executeDispatchGraph(CommandQueue *State,
   const auto &Program = *Graph.Program;
   std::vector<FeMeWarpGraphInput> Inputs;
   HRESULT Result = S_OK;
-  try {
-    switch (Graph.Mode) {
-    case D3D12DDI_DISPATCH_MODE_NODE_CPU_INPUT_0108:
-    case D3D12DDI_DISPATCH_MODE_MULTI_NODE_CPU_INPUT_0108:
-      for (const auto &Input : Graph.Inputs) {
-        auto [Node, Size] = Program.Entrypoints[Input.Entrypoint];
-        Inputs.push_back(
-            {Node, Input.Count, Size, Graph.Records.data() + Input.Offset});
-      }
-      break;
-    case D3D12DDI_DISPATCH_MODE_NODE_GPU_INPUT_0108: {
+  switch (Graph.Mode) {
+  case D3D12DDI_DISPATCH_MODE_NODE_CPU_INPUT_0108:
+  case D3D12DDI_DISPATCH_MODE_MULTI_NODE_CPU_INPUT_0108:
+    for (const auto &Input : Graph.Inputs) {
+      auto [Node, Size] = Program.Entrypoints[Input.Entrypoint];
+      Inputs.push_back(
+          {Node, Input.Count, Size, Graph.Records.data() + Input.Offset});
+    }
+    break;
+  case D3D12DDI_DISPATCH_MODE_NODE_GPU_INPUT_0108: {
+    D3D12DDI_NODE_GPU_INPUT_0108 Input;
+    Result = readGraphMemory(Access, Graph.GPUInput, Input);
+    if (SUCCEEDED(Result))
+      Result = graphGPUInput(Access, Program, Input, Inputs);
+    break;
+  }
+  case D3D12DDI_DISPATCH_MODE_MULTI_NODE_GPU_INPUT_0108: {
+    D3D12DDI_MULTI_NODE_GPU_INPUT_0108 Multi;
+    Result = readGraphMemory(Access, Graph.GPUInput, Multi);
+    UINT Count = std::min(Multi.NumNodeInputs, MaxGraphGPUInputs);
+    for (UINT I = 0; SUCCEEDED(Result) && I < Count; ++I) {
       D3D12DDI_NODE_GPU_INPUT_0108 Input;
-      Result = readGraphMemory(Access, Graph.GPUInput, Input);
+      UINT64 Offset = 0;
+      if (Multi.NodeInputs.StrideInBytes >
+              std::numeric_limits<UINT64>::max() / Count ||
+          (Offset = I * Multi.NodeInputs.StrideInBytes) >
+              std::numeric_limits<UINT64>::max() -
+                  Multi.NodeInputs.StartAddress)
+        Result = E_INVALIDARG;
+      if (SUCCEEDED(Result))
+        Result = readGraphMemory(Access, Multi.NodeInputs.StartAddress + Offset,
+                                 Input);
       if (SUCCEEDED(Result))
         Result = graphGPUInput(Access, Program, Input, Inputs);
-      break;
     }
-    case D3D12DDI_DISPATCH_MODE_MULTI_NODE_GPU_INPUT_0108: {
-      D3D12DDI_MULTI_NODE_GPU_INPUT_0108 Multi;
-      Result = readGraphMemory(Access, Graph.GPUInput, Multi);
-      UINT Count = std::min(Multi.NumNodeInputs, MaxGraphGPUInputs);
-      for (UINT I = 0; SUCCEEDED(Result) && I < Count; ++I) {
-        D3D12DDI_NODE_GPU_INPUT_0108 Input;
-        UINT64 Offset = 0;
-        if (Multi.NodeInputs.StrideInBytes >
-                std::numeric_limits<UINT64>::max() / Count ||
-            (Offset = I * Multi.NodeInputs.StrideInBytes) >
-                std::numeric_limits<UINT64>::max() -
-                    Multi.NodeInputs.StartAddress)
-          Result = E_INVALIDARG;
-        if (SUCCEEDED(Result))
-          Result = readGraphMemory(
-              Access, Multi.NodeInputs.StartAddress + Offset, Input);
-        if (SUCCEEDED(Result))
-          Result = graphGPUInput(Access, Program, Input, Inputs);
-      }
-      break;
-    }
-    default:
-      Result = E_INVALIDARG;
-    }
-  } catch (const std::bad_alloc &) {
-    Result = E_OUTOFMEMORY;
+    break;
+  }
+  default:
+    Result = E_INVALIDARG;
   }
   if (FAILED(Result))
     return Result;
@@ -10746,11 +10738,7 @@ HRESULT executeDispatchGraph(CommandQueue *State,
   RayRecordBindings Records;
   std::vector<const FeMeWarpDispatchDesc *> NodeBindings;
   if (!Program.LocalNodes.empty()) {
-    try {
-      NodeBindings.assign(Program.NodeCount, nullptr);
-    } catch (const std::bad_alloc &) {
-      return E_OUTOFMEMORY;
-    }
+    NodeBindings.assign(Program.NodeCount, nullptr);
     const auto &Table = Graph.LocalTable;
     for (const auto &Node : Program.LocalNodes) {
       if (!Node.Root->Count)
@@ -12466,18 +12454,14 @@ void APIENTRY bundleDispatchGraph(
   Graph.Program = State->Program;
   HRESULT Result = Desc && Graph.Program ? S_OK : E_INVALIDARG;
   std::vector<D3D12DDI_NODE_CPU_INPUT_0108> Inputs;
-  try {
-    if (SUCCEEDED(Result))
-      Result = recordGraphInputs(*Desc, Graph);
-    // Inputs hold offsets into the logged records.
-    for (const auto &Input : Graph.Inputs)
-      Inputs.push_back(
-          {Input.Entrypoint, Input.Count,
-           reinterpret_cast<const void *>(std::uintptr_t(Input.Offset)),
-           Graph.Program->Entrypoints[Input.Entrypoint].second});
-  } catch (const std::bad_alloc &) {
-    Result = E_OUTOFMEMORY;
-  }
+  if (SUCCEEDED(Result))
+    Result = recordGraphInputs(*Desc, Graph);
+  // Inputs hold offsets into the logged records.
+  for (const auto &Input : Graph.Inputs)
+    Inputs.push_back(
+        {Input.Entrypoint, Input.Count,
+         reinterpret_cast<const void *>(std::uintptr_t(Input.Offset)),
+         Graph.Program->Entrypoints[Input.Entrypoint].second});
   if (FAILED(Result)) {
     reportRecordingError(State, Result);
     return;
@@ -12496,14 +12480,8 @@ void APIENTRY bundleDispatchGraph(
           return;
         }
         std::vector<D3D12DDI_NODE_CPU_INPUT_0108> Resolved;
-        try {
-          if (Count)
-            Resolved.assign(Inputs, Inputs + Count);
-        } catch (const std::bad_alloc &) {
-          if (auto *State = recordingList(Target))
-            reportRecordingError(State, E_OUTOFMEMORY);
-          return;
-        }
+        if (Count)
+          Resolved.assign(Inputs, Inputs + Count);
         for (auto &Input : Resolved)
           Input.pRecords =
               Records + reinterpret_cast<std::uintptr_t>(Input.pRecords);
