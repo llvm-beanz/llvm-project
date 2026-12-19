@@ -1156,10 +1156,6 @@ struct FemeShaderResources {
   /// pointer-sized slots once reserved here, so the byte size is unchanged.
   const FemeBoundResourceRange *BoundRanges;
   uint32_t BoundRangeCount;
-  /// The ray-tracing context inline ray queries in a graphics stage use
-  /// (see `FemeRayContext`), or null when the stage has none. Compute
-  /// stages use `FemeDispatchArgs::RayContext` instead.
-  const struct FemeRayContext *RayContext;
 };
 
 /// One vertex-stage invocation record. The compiled wrapper uses these fields
@@ -1301,6 +1297,8 @@ struct FemeFragmentPrimitive {
   float VertexInvW[3];
 };
 
+struct FemeRayContext;
+
 /// The single argument a compiled vertex-stage entry point takes:
 ///
 /// \code
@@ -1328,8 +1326,11 @@ struct FemeVertexArgs {
   void *Outputs;
   /// Per-invocation system-value records.
   const FemeVertexInvocation *Invocations;
+  /// The context inline ray queries call into (see FemeRayContext), or null
+  /// if the draw provides none. Consumes one former reserved slot.
+  const FemeRayContext *RayContext;
   /// ABI headroom for later vertex-batch metadata.
-  void *Reserved[4];
+  void *Reserved[3];
 };
 
 /// Invocation slots per quad in `FemeFragmentArgs::VertexInputs`, and the
@@ -1416,6 +1417,9 @@ struct FemeFragmentArgs {
   /// `(x & 1) + (y & 1) * 2` of a repeating 2x2 grid -- then two more
   /// entries; see `FemeFragmentSampleTableSize`.
   const float *SamplePositions;
+  /// The context inline ray queries call into (see FemeRayContext), or null
+  /// if the draw provides none.
+  const FemeRayContext *RayContext;
 };
 
 /// Entries in `FemeFragmentArgs::SamplePositions`: 4 pixels x 16 samples,
@@ -1498,10 +1502,13 @@ struct FemePatchArgs {
   const FemeStageLayout *OutputLayout;
   /// Structure-of-arrays output storage for this batch's control points.
   void *Outputs;
+  /// The context inline ray queries call into (see FemeRayContext), or null
+  /// if the draw provides none. Consumes one former reserved slot.
+  const FemeRayContext *RayContext;
   /// ABI headroom for later patch-batch metadata. Was `Reserved[4]` before
   /// roadmap L109 donated one slot's worth of space to `ViewIndex`/
   /// `Reserved32` above.
-  void *Reserved[3];
+  void *Reserved[2];
 };
 
 /// The single argument a compiled patch-constant entry point takes:
@@ -1616,6 +1623,9 @@ struct FemePatchConstantArgs {
   /// one slot per output control point. Null under the same condition as
   /// `PerVertexOutputLayout`.
   void *PerVertexOutputs;
+  /// The context inline ray queries call into (see FemeRayContext), or null
+  /// if the draw provides none.
+  const FemeRayContext *RayContext;
 };
 
 /// One domain/evaluation-stage invocation record: the tessellator-generated
@@ -1721,8 +1731,11 @@ struct FemeDomainArgs {
   void *Outputs;
   /// Per-invocation domain-coordinate records.
   const FemeDomainInvocation *Invocations;
+  /// The context inline ray queries call into (see FemeRayContext), or null
+  /// if the draw provides none. Consumes one former reserved slot.
+  const FemeRayContext *RayContext;
   /// ABI headroom for later domain-batch metadata.
-  void *Reserved[2];
+  void *Reserved[1];
 };
 
 /// One geometry-stage invocation's own system value: which assembled input
@@ -1864,8 +1877,11 @@ struct FemeGeometryArgs {
   /// flat representation is equivalent to replaying the invocation's
   /// actual `emit`/`cut` call sequence.
   uint8_t *StripEndsAfter;
+  /// The context inline ray queries call into (see FemeRayContext), or null
+  /// if the draw provides none. Consumes one former reserved slot.
+  const FemeRayContext *RayContext;
   /// ABI headroom for later geometry-batch metadata.
-  void *Reserved[2];
+  void *Reserved[1];
 };
 
 /// Borrowed cooperative compute-execution validation. A failed validation
@@ -2356,8 +2372,11 @@ struct FemeMeshArgs {
   /// ::TaskPayloadBuilder`'s host-side mirror), or null if no task stage is
   /// bound (`vkCmdDrawMeshTasksEXT` with no task shader).
   const void *Payload;
+  /// The context inline ray queries call into (see FemeRayContext), or null
+  /// if the draw provides none. Consumes one former reserved slot.
+  const FemeRayContext *RayContext;
   /// ABI headroom for later mesh-batch metadata.
-  void *Reserved[2];
+  void *Reserved[1];
 };
 
 /// The single argument a compiled task (amplification) entry point takes:
@@ -2419,8 +2438,11 @@ struct FemeTaskArgs {
   /// back after invoking the task stage to build the mesh dispatch queue
   /// it then runs.
   uint32_t *MeshGroupCount;
+  /// The context inline ray queries call into (see FemeRayContext), or null
+  /// if the draw provides none. Consumes one former reserved slot.
+  const FemeRayContext *RayContext;
   /// ABI headroom for later task-batch metadata.
-  void *Reserved[2];
+  void *Reserved[1];
 };
 
 } // namespace feme::cpu

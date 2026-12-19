@@ -2,15 +2,13 @@
 
 ; Inline ray queries in a graphics stage: `feme::cpu::RayLoweringPass` gives
 ; the vertex body a leading `ray_context` parameter, and the vertex wrapper
-; fills it from `FemeShaderResources::RayContext` (field 12, byte offset 96),
-; which the runtime points at the draw's `FemeRayContext`.
+; fills it from `FemeVertexArgs::RayContext` (byte offset 64), which the
+; runtime points at the draw's `FemeRayContext`.
 
 ; CHECK-LABEL: define internal void @vs_main(ptr %ray_context,
 ; CHECK: call void %{{[^(]+}}(ptr %ray_context,
 ; CHECK-LABEL: define void @feme_cpu_entry_vs_main(ptr %args) {
-; CHECK: %[[RESPTR:[0-9]+]] = getelementptr inbounds nuw i8, ptr %args, i64 16
-; CHECK-NEXT: %[[RES:[0-9]+]] = load ptr, ptr %[[RESPTR]]
-; CHECK: %[[CTXPTR:[0-9]+]] = getelementptr inbounds nuw i8, ptr %[[RES]], i64 96
+; CHECK: %[[CTXPTR:[0-9]+]] = getelementptr inbounds nuw i8, ptr %args, i64 64
 ; CHECK-NEXT: %[[CTX:[0-9]+]] = load ptr, ptr %[[CTXPTR]]
 ; CHECK: call void @vs_main(ptr %[[CTX]],
 define void @vs_main() #0 !feme.signature !0 {

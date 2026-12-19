@@ -17,7 +17,6 @@
 #include "feme/Target/CPU/RuntimeABI.h"
 #include "feme/Transforms/CPU/EntryWrapper.h"
 #include "feme/Transforms/CPU/ImageCalls.h"
-#include "feme/Transforms/CPU/RayCalls.h"
 #include "feme/Transforms/CPU/SIMDize.h"
 #include "feme/Transforms/DXIL/SignatureImport.h"
 
@@ -1426,8 +1425,6 @@ struct WrapperEnv {
   Value *ImageHeapCount = nullptr;
   Value *BoundRanges = nullptr;
   Value *BoundRangeCount = nullptr;
-  /// `FemeShaderResources::RayContext`, for inline ray queries.
-  Value *RayContext = nullptr;
   /// (roadmap F8a) See `FemeShaderResources::SubpassInputHeap`'s comment.
   Value *SubpassInputHeap = nullptr;
   Value *SubpassInputHeapCount = nullptr;
@@ -1505,8 +1502,6 @@ WrapperEnv buildWrapperEnv(IRBuilder<> &Builder, StructType *ArgsTy,
   Env.BoundRangeCount =
       loadStructField(Builder, ResourcesTy, Resources,
                       ShaderResourcesFieldBoundRangeCount, I32Ty);
-  Env.RayContext = loadStructField(Builder, ResourcesTy, Resources,
-                                   ShaderResourcesFieldRayContext, PtrTy);
   Env.SubpassInputHeap =
       loadStructField(Builder, ResourcesTy, Resources,
                       ShaderResourcesFieldSubpassInputHeap, PtrTy);
@@ -1627,8 +1622,6 @@ Function *buildWrapper(Function &Body) {
       CallArgs.push_back(Env.BoundRanges);
     else if (Arg.getName() == "wave_bound_range_count")
       CallArgs.push_back(Env.BoundRangeCount);
-    else if (Arg.getName() == RayContextParamName)
-      CallArgs.push_back(Env.RayContext);
     else if (Arg.getName() == "subpass_input_heap")
       CallArgs.push_back(Env.SubpassInputHeap);
     else if (Arg.getName() == "subpass_input_heap_count")
@@ -1678,6 +1671,9 @@ Function *buildWrapper(Function &Body) {
       CallArgs.push_back(Env.SamplePositions);
     else if (Arg.getName() == QuadCountParamName)
       CallArgs.push_back(Env.QuadCount);
+    else if (Arg.getName() == "ray_context")
+      CallArgs.push_back(loadStructField(
+          BodyIR, ArgsTy, Args, FragmentArgsFieldRayContext, Arg.getType()));
     else
       llvm_unreachable("unexpected parameter for FragmentWrapperPass");
   }

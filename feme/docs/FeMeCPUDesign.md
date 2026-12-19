@@ -4429,7 +4429,6 @@ typedef struct {
   uint32_t RootConstantSize;
   const FemeBoundResourceRange *BoundRanges; // graphics unbounded ranges
   uint32_t BoundRangeCount;
-  const FemeRayContext *RayContext;   // graphics inline ray queries
 } FemeShaderResources;
 
 typedef struct {
@@ -4469,13 +4468,13 @@ and are null otherwise. Compute stages read `FemeDispatchArgs::BoundRanges`
 instead.
 
 `RayContext` took the last reserved slot (see "Ray tracing"); ray-tracing
-stages use their own `FemeRayStageArgs` instead of this struct.
-
-Graphics stages with inline ray queries read `FemeShaderResources::RayContext`
-instead; compute stages leave it null. Adding that trailing field grew
-`FemeShaderResources` by one pointer, which shifts every later
-`FemeDispatchArgs` field. This is another deliberate ABI break: artifacts
-built against the old layout must be recompiled.
+stages use their own `FemeRayStageArgs` instead of this struct. The vertex,
+mesh and task argument structs also took a reserved pointer for a
+`RayContext`. `FemeFragmentArgs` had none left, so it appends one. The
+domain and geometry argument structs take one of their reserved words for
+it, the patch argument struct one of its three, and
+`FemePatchConstantArgs` appends one. The graphics executor copies
+`DispatchResources::RayContext` into all of them.
 
 ## JIT Flow
 
@@ -4803,7 +4802,12 @@ Both APIs produce this form:
 
 - **D3D12.** An SRV of kind `RAYTRACING_ACCELERATION_STRUCTURE` or a root SRV
   yields the structure's GPU virtual address. The importer loads it from the
-  descriptor or root argument and passes it through unchanged.
+  descriptor or root argument and passes it through unchanged. Op raising
+  types the SRV handle as `target("dx.RawBuffer",
+  %feme.dx.RTAccelerationStructure, 0, 0)`, a read-only buffer of one
+  `{ i64 }` element, and loads the address with `load.rawbuffer.i64` at
+  offset 0. Root binding planning reports such a binding as `BufferKind` 3,
+  so a WARP-style frontend binds an 8-byte buffer holding the address.
 - **Vulkan.** An `ACCELERATION_STRUCTURE_KHR` descriptor yields the
   structure's device address. `OpConvertUToAccelerationStructureKHR` is the
   identity on the `i64`.
@@ -4869,8 +4873,8 @@ conventions.
 - `ignore_hit` or `accept_hit_and_end_search` outside any-hit;
 - non-constant fields;
 - out-of-range element indices;
-- an inline query in a library-stage module, or in a compute, task or mesh
-  stage with group barriers;
+- an inline query in a stage other than compute, graphics, mesh,
+  amplification or ray tracing;
 - query storage over the limit.
 
 Wave operations in a ray stage act on its width-1 wave and are not
@@ -4897,10 +4901,17 @@ feme.cpu.ray.query.<op>(ptr Ctx, ptr State, i32 Q, <operands>, i1 Active)
 lowered call into `W` calls. Each call goes to lane `l`'s state at
 `State + (slot * W + l) * 4096` through the `FemeRayContext` function-pointer
 table, and the result is inserted into lane `l`. `Ctx` comes from
-`FemeDispatchArgs::RayContext` in a compute stage, or from
-`FemeShaderResources::RayContext` in a graphics stage. Either is required
-whenever the stage uses an inline query; a null context is undefined. The reference (scalar)
-path uses the same calls with `W = 1`.
+`FemeDispatchArgs::RayContext`, or from the stage args' `RayContext` in a
+vertex, hull, patch-constant, domain, geometry, fragment, mesh or task
+stage. The context is required whenever a stage uses an inline query; a
+null context is undefined. The reference (scalar) path uses the same calls
+with `W = 1`.
+
+A query's state lives in an entry alloca (or the host storage described
+above). A function with group barriers takes the barrier-continuation path
+whenever such an alloca's address is used after a barrier. That path keeps
+allocas in per-wave storage, while the linear path would spill only their
+addresses.
 
 The host side is a function-pointer table rather than linked runtime
 symbols. This is a deliberate exception to "Runtime Support Library": the

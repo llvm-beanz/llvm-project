@@ -342,8 +342,19 @@ bool lowerFunction(Function &F, unsigned WaveSize) {
                       "' is only valid in a ray-tracing stage");
       return false;
     }
-    if (*Stage == ShaderStage::Library) {
-      diagnose(F, "inline ray queries are not supported in library stages");
+    switch (*Stage) {
+    case ShaderStage::Compute:
+    case ShaderStage::Vertex:
+    case ShaderStage::Hull:
+    case ShaderStage::Domain:
+    case ShaderStage::Geometry:
+    case ShaderStage::Fragment:
+    case ShaderStage::Mesh:
+    case ShaderStage::Amplification:
+      break;
+    default:
+      diagnose(F, "inline ray queries are only supported in compute, graphics, "
+                  "mesh, amplification and ray-tracing stages");
       return false;
     }
   }

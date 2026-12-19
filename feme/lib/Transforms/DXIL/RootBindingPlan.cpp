@@ -314,7 +314,12 @@ feme::dxil::getShaderBindingRequirements(const Function &Entry) {
         Requirement.RootBufferAlignment = 256;
       if (auto *Raw = dyn_cast<llvm::dxil::RawBufferExtType>(Ty)) {
         Requirement.RootBufferAlignment = 4;
-        if (Raw->isStructured()) {
+        auto *Element = dyn_cast_if_present<StructType>(Raw->getResourceType());
+        if (Element && Element->hasName() &&
+            Element->getName() == "feme.dx.RTAccelerationStructure") {
+          // A RaytracingAccelerationStructure SRV: one 8-byte GPU address.
+          Requirement.BufferKind = 3;
+        } else if (Raw->isStructured()) {
           Requirement.BufferKind = 1;
           Type *Element = Raw->getResourceType();
           if (!Element->isSized())

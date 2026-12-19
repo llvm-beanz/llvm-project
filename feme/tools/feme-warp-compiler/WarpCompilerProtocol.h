@@ -12,6 +12,7 @@
 
 #include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
 #include "WarpCompilerReflection.h"
+#include "feme/Core/ShaderStage.h"
 
 #include <array>
 #include <cstdint>
@@ -134,6 +135,17 @@ bool validCompilerComputeInfo(const FeMeWarpCompiledShaderInfo &Info,
 /// Decode the conventional program kinds accepted by the public frontends.
 std::optional<feme::ShaderStage> compilerProgramStage(std::uint32_t FirstWord,
                                                       bool DXIL);
+
+/// Whether a reply's \p Stage satisfies \p Expected: equal, or for a library
+/// any ray-tracing export stage.
+inline bool compilerStageMatches(std::uint32_t Stage,
+                                 feme::ShaderStage Expected) {
+  if (Expected != feme::ShaderStage::Library)
+    return Stage == unsigned(Expected);
+  return Stage < unsigned(feme::ShaderStage::NumStages) &&
+         Stage != unsigned(feme::ShaderStage::Library) &&
+         feme::isRayTracingStage(feme::ShaderStage(Stage));
+}
 
 /// Validate reply identity and preserve the public zero noncompute groups.
 bool validCompilerStageInfo(const FeMeWarpCompiledShaderInfo &Info,

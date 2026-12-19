@@ -183,15 +183,13 @@ Error validateBindings(ResourceInfoView Info, ArrayRef<BindingT> Bindings,
   return Error::success();
 }
 
-/// Points \p Shader at \p Resources' ray context and at the extents a graphics
-/// stage with runtime-sized ranges resolves its indices through, laid out as
-/// materializeHeapInto lays out the heaps; stages whose ranges are all finite
-/// get none.
+/// Points \p Shader at the extents a graphics stage with runtime-sized ranges
+/// resolves its indices through, laid out as materializeHeapInto lays out the
+/// heaps; stages whose ranges are all finite get none.
 template <typename ResourcesT>
 void attachBoundRanges(ResourceInfoView Info, const ResourcesT &Resources,
                        std::vector<PreparedBoundResourceRange> &Ranges,
                        FemeShaderResources &Shader) {
-  Shader.RayContext = Resources.RayContext;
   if (llvm::none_of(Info.BoundRanges, [](const auto &Range) {
         return Range.RangeSize == UINT32_MAX;
       }))
@@ -506,6 +504,7 @@ PreparedVertexBatch::create(ResourceInfoView Info,
       Resources.RootConstants, Resources.InputLayout, Resources.Inputs,
       Resources.OutputLayout, Resources.Outputs, Resources.Invocations);
   attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+  Batch.RayContext = Resources.RayContext;
   return Batch;
 }
 
@@ -519,6 +518,7 @@ FemeVertexArgs PreparedVertexBatch::args() const {
   Args.OutputLayout = OutputLayout;
   Args.Outputs = Outputs;
   Args.Invocations = Invocations.data();
+  Args.RayContext = RayContext;
   return Args;
 }
 
@@ -573,6 +573,7 @@ PreparedFragmentBatch::create(ResourceInfoView Info,
       Resources.VertexInputs, Resources.VertexInputLayout,
       Resources.SamplePositions);
   attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+  Batch.RayContext = Resources.RayContext;
   return Batch;
 }
 
@@ -592,6 +593,7 @@ FemeFragmentArgs PreparedFragmentBatch::args() const {
   Args.VertexInputLayout = VertexInputLayout;
   Args.SamplePositions =
       reinterpret_cast<const float *>(SamplePositions.data());
+  Args.RayContext = RayContext;
   return Args;
 }
 
@@ -635,6 +637,7 @@ PreparedPatchBatch PreparedPatchBatch::create(ResourceInfoView Info,
       Resources.OutputLayout, Resources.Outputs,
       Resources.OutputControlPointCount, Resources.InputPatchControlPointCount,
       Resources.PrimitiveID, Resources.ViewIndex);
+  Batch.RayContext = Resources.RayContext;
   attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
   return Batch;
 }
@@ -651,6 +654,7 @@ FemePatchArgs PreparedPatchBatch::args() const {
   Args.Inputs = Inputs;
   Args.OutputLayout = OutputLayout;
   Args.Outputs = Outputs;
+  Args.RayContext = RayContext;
   return Args;
 }
 
@@ -703,6 +707,7 @@ PreparedPatchConstantBatch::create(ResourceInfoView Info,
       Resources.PerVertexOutputs, Resources.OutputControlPointCount,
       Resources.InputPatchControlPointCount, Resources.PrimitiveID,
       Resources.ViewIndex);
+  Batch.RayContext = Resources.RayContext;
   attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
   return Batch;
 }
@@ -723,6 +728,7 @@ FemePatchConstantArgs PreparedPatchConstantBatch::args() const {
   Args.Outputs = Outputs;
   Args.PerVertexOutputLayout = PerVertexOutputLayout;
   Args.PerVertexOutputs = PerVertexOutputs;
+  Args.RayContext = RayContext;
   return Args;
 }
 
@@ -768,6 +774,7 @@ PreparedDomainBatch::create(ResourceInfoView Info,
       Resources.PatchConstantLayout, Resources.PatchConstants,
       Resources.OutputLayout, Resources.Outputs, Resources.Invocations,
       Resources.OutputControlPointCount);
+  Batch.RayContext = Resources.RayContext;
   attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
   return Batch;
 }
@@ -785,6 +792,7 @@ FemeDomainArgs PreparedDomainBatch::args() const {
   Args.OutputLayout = OutputLayout;
   Args.Outputs = Outputs;
   Args.Invocations = Invocations.data();
+  Args.RayContext = RayContext;
   return Args;
 }
 
@@ -837,6 +845,7 @@ PreparedGeometryBatch::create(ResourceInfoView Info,
       Resources.OutputScalarsPerVertex, Resources.StreamCount,
       Resources.EmittedVertices, Resources.EmittedVertexCounts,
       Resources.StripEndsAfter);
+  Batch.RayContext = Resources.RayContext;
   attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
   return Batch;
 }
@@ -858,6 +867,7 @@ FemeGeometryArgs PreparedGeometryBatch::args() const {
   Args.EmittedVertices = EmittedVertices.data();
   Args.EmittedVertexCounts = EmittedVertexCounts.data();
   Args.StripEndsAfter = StripEndsAfter.data();
+  Args.RayContext = RayContext;
   return Args;
 }
 
@@ -918,7 +928,7 @@ PreparedMeshBatch PreparedMeshBatch::create(ResourceInfoView Info,
       Resources.PrimitiveIndices, Resources.ActualVertexCount,
       Resources.ActualPrimitiveCount, Resources.PayloadLayout,
       Resources.Payload);
-  Batch.ShaderResources.RayContext = Resources.RayContext;
+  Batch.RayContext = Resources.RayContext;
   return Batch;
 }
 
@@ -945,6 +955,7 @@ FemeMeshArgs PreparedMeshBatch::args() const {
   Args.ActualPrimitiveCount = ActualPrimitiveCount;
   Args.PayloadLayout = PayloadLayout;
   Args.Payload = Payload.data();
+  Args.RayContext = RayContext;
   return Args;
 }
 
@@ -986,7 +997,7 @@ PreparedTaskBatch PreparedTaskBatch::create(ResourceInfoView Info,
       Resources.RootConstants, Resources.GroupID, Resources.GroupCount,
       Resources.DrawID, Resources.GroupShared, Resources.Payload,
       Resources.MeshGroupCount);
-  Batch.ShaderResources.RayContext = Resources.RayContext;
+  Batch.RayContext = Resources.RayContext;
   return Batch;
 }
 
@@ -1004,6 +1015,7 @@ FemeTaskArgs PreparedTaskBatch::args() const {
   Args.MaxPayloadBytes = static_cast<uint32_t>(Payload.size());
   Args.Payload = Payload.data();
   Args.MeshGroupCount = MeshGroupCount;
+  Args.RayContext = RayContext;
   return Args;
 }
 

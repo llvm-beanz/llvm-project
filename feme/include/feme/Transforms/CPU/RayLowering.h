@@ -16,10 +16,9 @@
 //   call becomes a lowered `feme.cpu.ray.query.*` call carrying the
 //   context, the storage, and a trailing `i1` mask `LinearizePass` narrows
 //   and `SIMDizePass` scalarizes per lane; the `ray_context` parameter it
-//   reads is `FemeDispatchArgs::RayContext` for compute and
-//   `FemeShaderResources::RayContext` for graphics (including task and
-//   mesh) stages. Library stages, and compute, task, or mesh stages with
-//   group barriers, are diagnosed.
+//   reads is `FemeDispatchArgs::RayContext` for compute and the stage
+//   args' `RayContext` for graphics (including task and mesh) stages.
+//   Library stages are diagnosed.
 //   At wave size 1 (a ray stage or `--reference`) the calls go straight to
 //   the `FemeRayContext` table.
 //

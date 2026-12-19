@@ -719,7 +719,7 @@ struct WrapperEnv {
   Value *ImageHeapCount = nullptr;
   Value *BoundRanges = nullptr;
   Value *BoundRangeCount = nullptr;
-  /// `FemeShaderResources::RayContext`, for inline ray queries.
+  /// The args' `RayContext`, for inline ray queries.
   Value *RayContext = nullptr;
   Value *InputLayout = nullptr;
   Value *Inputs = nullptr;
@@ -803,8 +803,8 @@ WrapperEnv buildWrapperEnv(IRBuilder<> &Builder, StructType *ArgsTy,
   Env.BoundRangeCount =
       loadStructField(Builder, ResourcesTy, Resources,
                       ShaderResourcesFieldBoundRangeCount, I32Ty);
-  Env.RayContext = loadStructField(Builder, ResourcesTy, Resources,
-                                   ShaderResourcesFieldRayContext, PtrTy);
+  Env.RayContext = loadStructField(Builder, ArgsTy, Args,
+                                   PatchConstantArgsFieldRayContext, PtrTy);
   return Env;
 }
 

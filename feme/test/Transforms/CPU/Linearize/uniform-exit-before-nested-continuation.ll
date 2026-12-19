@@ -179,7 +179,7 @@ typedef struct {
   u32 constant_size;
   void *subpass;
   u32 subpass_count;
-  void *reserved[3];
+  void *reserved[2];
 } Resources;
 typedef struct {
   Resources resources;

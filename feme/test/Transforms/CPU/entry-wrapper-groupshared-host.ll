@@ -8,7 +8,7 @@
 
 ; CHECK-LABEL: define void @feme_cpu_entry_main(ptr %args) {
 ; CHECK-NOT: alloca
-; CHECK: [[SLOT:%.*]] = getelementptr inbounds nuw i8, ptr %args, i64 128
+; CHECK: [[SLOT:%.*]] = getelementptr inbounds nuw i8, ptr %args, i64 120
 ; CHECK: load ptr, ptr [[SLOT]]
 define void @main() #0 {
   %ptr = getelementptr inbounds [8192 x i32], ptr addrspace(3) @shared, i32 0, i32 0

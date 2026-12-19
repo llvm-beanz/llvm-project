@@ -75,7 +75,6 @@ enum ShaderResourcesField : unsigned {
   ShaderResourcesFieldSubpassInputHeapCount = 9,
   ShaderResourcesFieldBoundRanges = 10,
   ShaderResourcesFieldBoundRangeCount = 11,
-  ShaderResourcesFieldRayContext = 12,
 };
 
 enum VertexInvocationField : unsigned {
@@ -129,7 +128,8 @@ enum VertexArgsField : unsigned {
   VertexArgsFieldOutputLayout = 6,
   VertexArgsFieldOutputs = 7,
   VertexArgsFieldInvocations = 8,
-  VertexArgsFieldReserved = 9,
+  VertexArgsFieldRayContext = 9,
+  VertexArgsFieldReserved = 10,
 };
 
 enum FragmentArgsField : unsigned {
@@ -150,6 +150,7 @@ enum FragmentArgsField : unsigned {
   FragmentArgsFieldVertexInputs = 11,
   FragmentArgsFieldVertexInputLayout = 12,
   FragmentArgsFieldSamplePositions = 13,
+  FragmentArgsFieldRayContext = 14,
 };
 
 enum PatchArgsField : unsigned {
@@ -167,7 +168,8 @@ enum PatchArgsField : unsigned {
   PatchArgsFieldInputs = 8,
   PatchArgsFieldOutputLayout = 9,
   PatchArgsFieldOutputs = 10,
-  PatchArgsFieldReserved = 11,
+  PatchArgsFieldRayContext = 11,
+  PatchArgsFieldReserved = 12,
 };
 
 enum PatchConstantArgsField : unsigned {
@@ -190,6 +192,7 @@ enum PatchConstantArgsField : unsigned {
   // see `FemePatchConstantArgs::PerVertexOutputLayout`'s own comment.
   PatchConstantArgsFieldPerVertexOutputLayout = 13,
   PatchConstantArgsFieldPerVertexOutputs = 14,
+  PatchConstantArgsFieldRayContext = 15,
 };
 
 enum DomainInvocationField : unsigned {
@@ -215,7 +218,8 @@ enum DomainArgsField : unsigned {
   DomainArgsFieldOutputLayout = 9,
   DomainArgsFieldOutputs = 10,
   DomainArgsFieldInvocations = 11,
-  DomainArgsFieldReserved = 12,
+  DomainArgsFieldRayContext = 12,
+  DomainArgsFieldReserved = 13,
 };
 
 enum GeometryInvocationField : unsigned {
@@ -248,7 +252,8 @@ enum GeometryArgsField : unsigned {
   GeometryArgsFieldEmittedVertices = 12,
   GeometryArgsFieldEmittedVertexCounts = 13,
   GeometryArgsFieldStripEndsAfter = 14,
-  GeometryArgsFieldReserved = 15,
+  GeometryArgsFieldRayContext = 15,
+  GeometryArgsFieldReserved = 16,
 };
 
 inline llvm::StructType *getStageElementType(llvm::LLVMContext &Ctx) {
@@ -269,9 +274,8 @@ inline llvm::StructType *getStageLayoutType(llvm::LLVMContext &Ctx) {
 inline llvm::StructType *getShaderResourcesType(llvm::LLVMContext &Ctx) {
   llvm::Type *PtrTy = llvm::PointerType::get(Ctx, 0);
   llvm::Type *I32Ty = llvm::Type::getInt32Ty(Ctx);
-  return llvm::StructType::get(Ctx,
-                               {PtrTy, I32Ty, PtrTy, I32Ty, PtrTy, I32Ty, PtrTy,
-                                I32Ty, PtrTy, I32Ty, PtrTy, I32Ty, PtrTy});
+  return llvm::StructType::get(Ctx, {PtrTy, I32Ty, PtrTy, I32Ty, PtrTy, I32Ty,
+                                     PtrTy, I32Ty, PtrTy, I32Ty, PtrTy, I32Ty});
 }
 
 inline llvm::StructType *getVertexInvocationType(llvm::LLVMContext &Ctx) {
@@ -311,7 +315,7 @@ inline llvm::StructType *getVertexArgsType(llvm::LLVMContext &Ctx) {
   llvm::Type *I32Ty = llvm::Type::getInt32Ty(Ctx);
   return llvm::StructType::get(
       Ctx, {I32Ty, I32Ty, llvm::ArrayType::get(I32Ty, 2), PtrTy, PtrTy, PtrTy,
-            PtrTy, PtrTy, PtrTy, llvm::ArrayType::get(PtrTy, 4)});
+            PtrTy, PtrTy, PtrTy, PtrTy, llvm::ArrayType::get(PtrTy, 3)});
 }
 
 inline llvm::StructType *getFragmentArgsType(llvm::LLVMContext &Ctx) {
@@ -319,7 +323,7 @@ inline llvm::StructType *getFragmentArgsType(llvm::LLVMContext &Ctx) {
   llvm::Type *I32Ty = llvm::Type::getInt32Ty(Ctx);
   return llvm::StructType::get(
       Ctx, {I32Ty, I32Ty, llvm::ArrayType::get(I32Ty, 2), PtrTy, PtrTy, PtrTy,
-            PtrTy, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy});
+            PtrTy, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy});
 }
 
 /// (Roadmap L115(b)) Builds the LLVM struct type mirroring
@@ -336,8 +340,8 @@ inline llvm::StructType *getPatchArgsType(llvm::LLVMContext &Ctx) {
   llvm::Type *PtrTy = llvm::PointerType::get(Ctx, 0);
   llvm::Type *I32Ty = llvm::Type::getInt32Ty(Ctx);
   return llvm::StructType::get(Ctx, {I32Ty, I32Ty, I32Ty, I32Ty, I32Ty, I32Ty,
-                                     PtrTy, PtrTy, PtrTy, PtrTy, PtrTy,
-                                     llvm::ArrayType::get(PtrTy, 3)});
+                                     PtrTy, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy,
+                                     llvm::ArrayType::get(PtrTy, 2)});
 }
 
 /// Distinct from `getPatchArgsType` (see `FemePatchConstantArgs`'s own
@@ -350,7 +354,7 @@ inline llvm::StructType *getPatchConstantArgsType(llvm::LLVMContext &Ctx) {
   llvm::Type *I32Ty = llvm::Type::getInt32Ty(Ctx);
   return llvm::StructType::get(Ctx, {I32Ty, I32Ty, I32Ty, I32Ty, I32Ty, I32Ty,
                                      PtrTy, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy,
-                                     PtrTy, PtrTy, PtrTy});
+                                     PtrTy, PtrTy, PtrTy, PtrTy});
 }
 
 /// Mirrors `FemeDomainInvocation`: the tessellator-generated domain
@@ -370,7 +374,7 @@ inline llvm::StructType *getDomainArgsType(llvm::LLVMContext &Ctx) {
   llvm::Type *I32Ty = llvm::Type::getInt32Ty(Ctx);
   return llvm::StructType::get(Ctx, {I32Ty, I32Ty, I32Ty, I32Ty, PtrTy, PtrTy,
                                      PtrTy, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy,
-                                     llvm::ArrayType::get(PtrTy, 2)});
+                                     PtrTy, llvm::ArrayType::get(PtrTy, 1)});
 }
 
 /// Mirrors `FemeGeometryInvocation`: the input primitive one geometry-stage
@@ -392,7 +396,7 @@ inline llvm::StructType *getGeometryArgsType(llvm::LLVMContext &Ctx) {
   return llvm::StructType::get(Ctx,
                                {I32Ty, I32Ty, I32Ty, I32Ty, I32Ty, I32Ty, PtrTy,
                                 PtrTy, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy,
-                                PtrTy, llvm::ArrayType::get(PtrTy, 2)});
+                                PtrTy, PtrTy, llvm::ArrayType::get(PtrTy, 1)});
 }
 
 /// Field indices into the `FemeMeshArgs`-shaped LLVM struct `getMeshArgsType`
@@ -419,7 +423,8 @@ enum MeshArgsField : unsigned {
   MeshArgsFieldActualPrimitiveCount = 14,
   MeshArgsFieldPayloadLayout = 15,
   MeshArgsFieldPayload = 16,
-  MeshArgsFieldReserved = 17,
+  MeshArgsFieldRayContext = 17,
+  MeshArgsFieldReserved = 18,
 };
 
 /// Builds the LLVM struct type mirroring `FemeMeshArgs`: field types/order
@@ -436,7 +441,7 @@ inline llvm::StructType *getMeshArgsType(llvm::LLVMContext &Ctx) {
   return llvm::StructType::get(
       Ctx, {getShaderResourcesType(Ctx), I32x3, I32x3, PtrTy, I32Ty, I32Ty,
             I32Ty, I32Ty, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy, PtrTy,
-            PtrTy, PtrTy, llvm::ArrayType::get(PtrTy, 2)});
+            PtrTy, PtrTy, PtrTy, llvm::ArrayType::get(PtrTy, 1)});
 }
 
 /// Field indices into the `FemeTaskArgs`-shaped LLVM struct
@@ -456,7 +461,8 @@ enum TaskArgsField : unsigned {
   TaskArgsFieldDrawID = 5,
   TaskArgsFieldPayload = 6,
   TaskArgsFieldMeshGroupCount = 7,
-  TaskArgsFieldReserved = 8,
+  TaskArgsFieldRayContext = 8,
+  TaskArgsFieldReserved = 9,
 };
 
 /// Builds the LLVM struct type mirroring `FemeTaskArgs`: field types/order
@@ -468,8 +474,8 @@ inline llvm::StructType *getTaskArgsType(llvm::LLVMContext &Ctx) {
   llvm::Type *I32Ty = llvm::Type::getInt32Ty(Ctx);
   llvm::Type *I32x3 = llvm::ArrayType::get(I32Ty, 3);
   return llvm::StructType::get(Ctx, {getShaderResourcesType(Ctx), I32x3, I32x3,
-                                     PtrTy, I32Ty, I32Ty, PtrTy, PtrTy,
-                                     llvm::ArrayType::get(PtrTy, 2)});
+                                     PtrTy, I32Ty, I32Ty, PtrTy, PtrTy, PtrTy,
+                                     llvm::ArrayType::get(PtrTy, 1)});
 }
 
 inline llvm::Value *loadStructField(llvm::IRBuilder<> &Builder,

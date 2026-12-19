@@ -485,6 +485,9 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsCacheProbe.cpp
   ../windows-adapter-probe/WarpGraphicsShaderModelProbe.cpp
   ../windows-adapter-probe/WarpGraphicsSM66Probe.cpp
+  ../windows-adapter-probe/WarpGraphicsSM67Probe.cpp
+  ../windows-adapter-probe/WarpGraphicsSM68Probe.cpp
+  ../windows-adapter-probe/WarpRaytracingASProbe.cpp
   ../../lib/Graphics/D3DTessellator.cpp)
 target_include_directories(warp-prototype-harness PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
@@ -592,6 +595,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsSM66Probe.cpp
    ../windows-adapter-probe/WarpGraphicsSM67Probe.cpp
     ../windows-adapter-probe/WarpGraphicsSM68Probe.cpp
+    ../windows-adapter-probe/WarpRaytracingASProbe.cpp
     ../../lib/Graphics/D3DTessellator.cpp)
   target_include_directories(warp-compiler-harness PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
@@ -1754,7 +1758,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     # 6.5 and compare each operation family with an analytic model.
     set(graphics_shader_model_modes sm61-view-id sm61-barycentrics
       sm62-native16 sm62-min-precision sm62-denorm sm60-int64-double sm64-dot
-      sm65-wave-match sm65-refusals)
+      sm65-wave-match sm65-refusals sm65-rays-rt)
     set(graphics_pipeline_sm61-view-id_entries ViewVS ViewPS)
     set(graphics_pipeline_sm61-barycentrics_entries BaryVS BaryPS
       BaryLinearPS)
@@ -1765,6 +1769,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_pipeline_sm64-dot_entries HalfDotCS)
     set(graphics_pipeline_sm65-wave-match_entries WaveCS)
     set(graphics_pipeline_sm65-refusals_entries RayQueryCS RayLIB)
+    # Under the W5 gate FeMe accepts what sm65-refusals refuses (row A2).
+    set(graphics_pipeline_sm65-rays-rt_entries RayQueryCS RayLIB)
     foreach(sm_mode IN LISTS graphics_shader_model_modes)
       set(graphics_pipeline_${sm_mode}_source GraphicsShaderModel.hlsl)
       set(graphics_pipeline_${sm_mode}_model 6_5)
@@ -1908,6 +1914,33 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${sm_mode}_source GraphicsSM68.hlsl)
       set(graphics_pipeline_${sm_mode}_model 6_8)
     endforeach()
+    # The acceleration-structure modes check W5 rows A4 and B1 to B14 under
+    # FEME_WARP_EXPERIMENTAL_RAYTRACING=1, which the harness sets for rt-*
+    # and *-rt modes. rt-as-traverse reads FeMe's built bytes back (white
+    # box), and the -rt caps modes check the gated answers against stock.
+    # The rt-query modes run RayTracingQuery.hlsl's inline queries (rows F1
+    # to F6) over the same scenes and every RayQuery getter. The rt-pipeline
+    # modes run RayTracingPipeline.hlsl's libraries (lib_6_5, lib_6_3 and a
+    # PAQ-annotated lib_6_7) through state objects and DispatchRays (rows C,
+    # D, E and G).
+    set(graphics_raytracing_modes rt-as-build rt-as-update rt-as-copy
+      rt-as-views rt-as-traverse rt-query-traverse rt-query-fields
+      rt-pipeline-trace rt-pipeline-objects caps-rt ddi-caps-rt)
+    list(APPEND graphics_owned_only_modes rt-as-traverse)
+    foreach(rt_mode IN ITEMS rt-query-traverse rt-query-fields)
+      set(graphics_pipeline_${rt_mode}_source RayTracingQuery.hlsl)
+      set(graphics_pipeline_${rt_mode}_entries TraceCS TraceCullCS TraceVS
+        FullVS TracePS TraceMS TraceAS EmptyMS)
+      set(graphics_pipeline_${rt_mode}_model 6_5)
+    endforeach()
+    foreach(rt_mode IN ITEMS rt-pipeline-trace rt-pipeline-objects)
+      set(graphics_pipeline_${rt_mode}_source RayTracingPipeline.hlsl)
+      set(graphics_pipeline_${rt_mode}_entries Pipeline65LIB Pipeline63LIB
+        Paq67LIB)
+    endforeach()
+    # ExtCall65LIB calls a function that ExtHelper65LIB defines.
+    list(APPEND graphics_pipeline_rt-pipeline-objects_entries ExtCall65LIB
+      ExtHelper65LIB)
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)
@@ -1939,7 +1972,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         ${graphics_shader_model_modes} ${graphics_sm65_modes}
         ${graphics_sm66_feature_modes} ${graphics_sm66_modes}
         ${graphics_sm67_feature_modes}
-        ${graphics_sm68_feature_modes}
+        ${graphics_sm68_feature_modes} ${graphics_raytracing_modes}
         ${graphics_raster_feature_modes} ${graphics_tiled_modes}
         ${graphics_mesh_modes} ${graphics_feedback_modes}
         ${graphics_barrier_modes} ${graphics_present_modes})
@@ -1970,6 +2003,20 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           set(profile ms_${model})
         elseif(entry MATCHES "AS$")
           set(profile as_${model})
+        elseif(entry MATCHES "([0-9])([0-9])LIB$")
+          # NAME<major><minor>LIB compiles a library at that model; Paq
+          # libraries annotate their payloads with access qualifiers.
+          set(profile lib_${CMAKE_MATCH_1}_${CMAKE_MATCH_2})
+          set(entry_args)
+          if(entry MATCHES "^Paq")
+            list(APPEND entry_args -DPAQ -enable-payload-qualifiers
+              -Wno-payload-access-perf -Wno-payload-access-shader
+              -Wno-payload-access-trace)
+          elseif(entry MATCHES "^ExtCall")
+            list(APPEND entry_args -DEXT_CALL)
+          elseif(entry MATCHES "^ExtHelper")
+            list(APPEND entry_args -DEXT_HELPER)
+          endif()
         elseif(entry MATCHES "LIB$")
           # Ray-tracing libraries start at lib_6_3 and export every shader.
           set(profile lib_6_3)

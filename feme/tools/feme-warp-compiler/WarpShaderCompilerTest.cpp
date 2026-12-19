@@ -7,6 +7,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "..\..\utils\windows-adapter-bootstrap\WarpRayTracingABI.h"
 #include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
 
 #include "llvm/Object/DXContainer.h"
@@ -18,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -1179,7 +1181,244 @@ static bool testMeshDraw(const std::vector<std::uint32_t> &Mesh,
   return Passed;
 }
 
+// Links every ray tracing export of a DXIL library into a pipeline (one
+// group per general shader, one hit group of the closest-hit and any-hit
+// shaders) and dispatches it over 4x4 rays against a one-triangle scene.
+static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
+  std::vector<void *> Exports;
+  std::vector<std::string> Names;
+  std::vector<std::uint32_t> Stages;
+  FeMeWarpCompiledShaderInfo Info;
+  for (std::uint32_t Phase = 0; Phase == 0 || Phase < Info.ExportCount;
+       ++Phase) {
+    Info = {};
+    Info.Phase = Phase;
+    void *Shader = nullptr;
+    if (FeMeWarpCompileDXILProgram(Library.data(),
+                                   static_cast<std::uint32_t>(Library.size()),
+                                   &Shader, &Info)) {
+      std::fprintf(stderr, "library did not compile\n");
+      return false;
+    }
+    std::printf("export %u stage=%u name=%s\n", Phase, Info.Stage,
+                Info.ExportName);
+    Exports.push_back(Shader);
+    Names.push_back(Info.ExportName);
+    Stages.push_back(Info.Stage);
+  }
+  // An out-of-range export is refused.
+  Info = {};
+  Info.Phase = static_cast<std::uint32_t>(Exports.size());
+  void *Shader = nullptr;
+  if (FeMeWarpCompileDXILProgram(Library.data(),
+                                 static_cast<std::uint32_t>(Library.size()),
+                                 &Shader, &Info) >= 0 ||
+      Shader)
+    return false;
+  auto Find = [&](const char *Name) -> void * {
+    for (std::size_t I = 0; I < Names.size(); ++I)
+      if (Names[I] == Name)
+        return Exports[I];
+    return nullptr;
+  };
+  std::array<FeMeWarpRayGroupDesc, 4> Groups{};
+  Groups[0].Identifier = 1;
+  Groups[0].General = Find("RayGen");
+  Groups[1].Identifier = 2;
+  Groups[1].General = Find("Miss");
+  Groups[2].Identifier = 3;
+  Groups[2].ClosestHit = Find("ClosestHit");
+  Groups[2].AnyHit = Find("AnyHit");
+  Groups[3].Identifier = 4;
+  Groups[3].General = Find("Callable");
+  FeMeWarpRayPipelineDesc PipelineDesc;
+  PipelineDesc.GroupCount = static_cast<std::uint32_t>(Groups.size());
+  PipelineDesc.Groups = Groups.data();
+  void *Pipeline = nullptr;
+  bool Passed = true;
+  // A hit shader in a general slot, a duplicate identifier and a zero
+  // identifier are refused.
+  auto Bad = Groups;
+  Bad[1].General = Find("ClosestHit");
+  PipelineDesc.Groups = Bad.data();
+  Passed &= FeMeWarpCreateRayPipeline(&PipelineDesc, &Pipeline) < 0;
+  Bad = Groups;
+  Bad[1].Identifier = 1;
+  Passed &= FeMeWarpCreateRayPipeline(&PipelineDesc, &Pipeline) < 0;
+  Bad = Groups;
+  Bad[3].Identifier = 0;
+  Passed &= FeMeWarpCreateRayPipeline(&PipelineDesc, &Pipeline) < 0;
+  PipelineDesc.Groups = Groups.data();
+  if (!Passed || FeMeWarpCreateRayPipeline(&PipelineDesc, &Pipeline) ||
+      !Pipeline) {
+    std::fprintf(stderr, "ray pipeline validation failure\n");
+    return false;
+  }
+  for (auto *Export : Exports)
+    FeMeWarpDestroyCompiledShader(Export);
+
+  // One triangle over the lower-left half of the unit square at z = 0.
+  const float Vertices[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+  FeMeWarpRTGeometry Triangle;
+  Triangle.Data = reinterpret_cast<const std::uint8_t *>(Vertices);
+  Triangle.DataSize = sizeof(Vertices);
+  Triangle.Stride = 12;
+  Triangle.Count = 3;
+  Triangle.VertexFormat = 1; // R32G32B32Float
+  Triangle.TriangleCount = 1;
+  FeMeWarpRTBuildInputs Bottom;
+  Bottom.GeometryCount = 1;
+  Bottom.Geometries = &Triangle;
+  std::uint64_t Sizes[3] = {};
+  if (FeMeWarpRTGetPrebuildInfo(&Bottom, Sizes))
+    return false;
+  std::vector<std::uint8_t> BLAS(Sizes[0]);
+  std::uint64_t Used = 0;
+  if (FeMeWarpRTBuild(&Bottom, nullptr, 0, BLAS.data(), BLAS.size(), nullptr,
+                      &Used))
+    return false;
+  struct Scene {
+    std::vector<std::uint8_t> *BLAS, *TLAS;
+  };
+  constexpr std::uint64_t BLASAddress = 0x10000, TLASAddress = 0x20000;
+  std::vector<std::uint8_t> TLAS;
+  Scene Memory{&BLAS, &TLAS};
+  FeMeWarpRTResolver Resolver;
+  Resolver.Context = &Memory;
+  Resolver.ResolveAccelerationStructure =
+      [](void *Context, std::uint64_t Address, const std::uint8_t **Data,
+         std::uint64_t *Size) -> std::int32_t {
+    auto &S = *static_cast<Scene *>(Context);
+    auto *Blob = Address == BLASAddress   ? S.BLAS
+                 : Address == TLASAddress ? S.TLAS
+                                          : nullptr;
+    if (!Blob)
+      return 0;
+    *Data = Blob->data();
+    *Size = Blob->size();
+    return 1;
+  };
+  D3D12_RAYTRACING_INSTANCE_DESC Instance{};
+  Instance.Transform[0][0] = Instance.Transform[1][1] =
+      Instance.Transform[2][2] = 1;
+  Instance.InstanceID = 6;
+  Instance.InstanceMask = 0xff;
+  Instance.AccelerationStructure = BLASAddress;
+  FeMeWarpRTBuildInputs Top;
+  Top.Kind = 2;
+  Top.InstanceData = reinterpret_cast<const std::uint8_t *>(&Instance);
+  Top.InstanceDataSize = sizeof(Instance);
+  Top.InstanceCount = 1;
+  if (FeMeWarpRTGetPrebuildInfo(&Top, Sizes))
+    return false;
+  TLAS.resize(Sizes[0]);
+  if (FeMeWarpRTBuild(&Top, nullptr, 0, TLAS.data(), TLAS.size(), &Resolver,
+                      &Used))
+    return false;
+
+  // Shader tables: one 32-byte identifier per record, the first eight bytes
+  // naming a group. The hit group record carries 32 bytes of unused local data.
+  std::array<std::uint64_t, 4> RayGenTable{1}, MissTable{2}, CallableTable{4};
+  std::array<std::uint64_t, 8> HitTable{3};
+  FeMeWarpDispatchRaysDesc Rays;
+  auto Table = [](const auto &Records, std::uint64_t Stride) {
+    return FeMeWarpRayTable{
+        reinterpret_cast<const std::uint8_t *>(Records.data()), Stride,
+        sizeof(Records)};
+  };
+  Rays.RayGeneration = Table(RayGenTable, 32);
+  Rays.Miss = Table(MissTable, 32);
+  Rays.HitGroup = Table(HitTable, 64);
+  Rays.Callable = Table(CallableTable, 32);
+  Rays.Width = Rays.Height = 4;
+  Rays.Depth = 1;
+  std::uint64_t SceneAddress = TLASAddress;
+  std::array<std::array<std::uint32_t, 4>, 16> Output{};
+  std::array<FeMeWarpBufferBinding, 2> Buffers{};
+  Buffers[0].Data = &SceneAddress;
+  Buffers[0].SizeInBytes = sizeof(SceneAddress);
+  Buffers[0].Namespace = 1;
+  Buffers[1].Data = Output.data();
+  Buffers[1].SizeInBytes = sizeof(Output);
+  Buffers[1].Kind = 1;
+  Buffers[1].Stride = 16;
+  FeMeWarpDispatchDesc Desc;
+  Desc.BufferCount = static_cast<std::uint32_t>(Buffers.size());
+  Desc.Buffers = Buffers.data();
+  Desc.RayResolver = &Resolver;
+  // A ray pipeline needs a rays descriptor and no prepared workspace.
+  void *Workspace = nullptr;
+  FeMeWarpDispatchWorkspaceDesc WorkspaceDesc;
+  Passed &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0 &&
+            !FeMeWarpCreateComputeDispatchWorkspace(Pipeline, &WorkspaceDesc,
+                                                    &Workspace) &&
+            !Workspace;
+  Desc.Rays = &Rays;
+  if (!Passed ||
+      FeMeWarpDispatchComputeWithWorkspace(Pipeline, nullptr, &Desc)) {
+    std::fprintf(stderr, "ray dispatch failed\n");
+    FeMeWarpDestroyComputePipeline(Pipeline);
+    return false;
+  }
+  for (unsigned Y = 0; Y < 4; ++Y) {
+    std::printf("row %u:", Y);
+    for (unsigned X = 0; X < 4; ++X) {
+      const auto &V = Output[Y * 4 + X];
+      std::printf(" %x,%x,%x,%x", V[0], V[1], V[2], V[3]);
+    }
+    std::printf("\n");
+  }
+  FeMeWarpDestroyComputePipeline(Pipeline);
+  return Passed;
+}
+
+// A library that calls a function another library defines compiles only
+// when that library follows it in the program buffer.
+static bool testLibraryLink(const std::vector<std::uint32_t> &Caller,
+                            const std::vector<std::uint32_t> &Helper) {
+  auto Compiles = [](const std::vector<std::uint32_t> &Program,
+                     std::uint32_t Phase, std::uint32_t &Count) {
+    FeMeWarpCompiledShaderInfo Info;
+    Info.Phase = Phase;
+    void *Shader = nullptr;
+    if (FeMeWarpCompileDXILProgram(Program.data(),
+                                   static_cast<std::uint32_t>(Program.size()),
+                                   &Shader, &Info))
+      return false;
+    Count = Info.ExportCount;
+    FeMeWarpDestroyCompiledShader(Shader);
+    return true;
+  };
+  std::uint32_t Count = 1;
+  for (std::uint32_t Phase = 0; Phase < Count; ++Phase)
+    if (!Compiles(Caller, Phase, Count))
+      std::printf("unlinked export %u refused\n", Phase);
+  std::vector<std::uint32_t> Truncated(Caller);
+  Truncated.insert(Truncated.end(), Helper.begin(), Helper.begin() + 4);
+  if (!Compiles(Truncated, 0, Count))
+    std::puts("truncated library refused");
+  std::vector<std::uint32_t> Linked(Caller);
+  Linked.insert(Linked.end(), Helper.begin(), Helper.end());
+  return testRayDispatch(Linked);
+}
+
 int main(int Argc, char **Argv) {
+  if (Argc == 4 && std::strcmp(Argv[2], "--dxil-raytracing-linked") == 0) {
+    std::vector<std::uint32_t> Caller, Helper;
+    if (!readDXILProgram(Argv[1], Caller) ||
+        !readDXILProgram(Argv[3], Helper) || Helper.size() < 6 ||
+        !testLibraryLink(Caller, Helper))
+      return 1;
+    std::puts("ray dispatch passed");
+    return 0;
+  }
+  if (Argc == 3 && std::strcmp(Argv[2], "--dxil-raytracing") == 0) {
+    std::vector<std::uint32_t> Library;
+    if (!readDXILProgram(Argv[1], Library) || !testRayDispatch(Library))
+      return 1;
+    std::puts("ray dispatch passed");
+    return 0;
+  }
   if (Argc == 5 && std::strcmp(Argv[2], "--dxil-mesh") == 0) {
     std::vector<std::uint32_t> Mesh, Pixel, Amplification;
     if (!readDXILProgram(Argv[1], Mesh) || !readDXILProgram(Argv[3], Pixel) ||

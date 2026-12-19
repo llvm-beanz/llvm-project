@@ -5703,6 +5703,31 @@ Deferred:
   callable shaders, and continuation scheduling over the shared G7/G8 design.
 - Implement inline ray queries and every `D3D12_RAYTRACING_TIER_1_1`
   requirement.
+- Slice 1 (acceleration-structure DDIs) is done behind
+  `FEME_WARP_EXPERIMENTAL_RAYTRACING=1`: acceleration structures are the
+  shared FeMeRayTracing engine's blobs written at their GPU addresses,
+  built, refit, queried and copied on the queue timeline through a C
+  bridge in the owned compiler DLL ([W5 acceleration
+  structures](WARPRoadmap.md#w5-acceleration-structures)).
+- Slice 2 (inline ray queries) is done behind the same gate for compute
+  shaders: `RayQuery` ops raise to the canonical `feme.ray.query.*` calls,
+  AS SRVs and root SRVs bind as 8-byte address buffers, and each compute
+  dispatch carries the engine's `RayQueryContext` over a UMD address
+  resolver (compiler ABI 42; [W5 inline ray
+  queries](WARPRoadmap.md#w5-inline-ray-queries)). Slice 7 extends inline
+  queries to vertex, pixel, mesh and amplification shaders (each draw's
+  stage arguments carry the same context) and to compute shaders with
+  group barriers.
+- Slices 3 and 4 (state objects, ray dispatch and local root arguments) are
+  done behind the same gate: the UMD compiles each ray export of a DXIL
+  library, links hit groups into the shared engine's `RayPipeline`, binds
+  global and per-record local root arguments, and runs `DispatchRays` through
+  `dispatchRays` (compiler ABI 44; [W5 state objects and ray
+  dispatch](WARPRoadmap.md#w5-state-objects-and-ray-dispatch)). Slice 5 adds
+  indirect ray dispatch and the dispatch limits; slice 6 links library
+  functions across the libraries of a state object, its collections and
+  its parent (the compiler imports the following libraries of the program
+  buffer and links only the needed definitions).
 - Run the feature-level runtime conformance tests and report feature level 12_2
   only when W1-W5 and every generated capability-profile check pass.
 

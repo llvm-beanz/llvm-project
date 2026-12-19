@@ -161,9 +161,17 @@ ResourceMetadata ResourceMetadata::read(const Module &M) {
     if (!List)
       continue;
     for (const MDOperand &Op : List->operands()) {
-      auto Entry = readEntry(dyn_cast_or_null<MDNode>(Op.get()), Classes[I]);
-      if (Entry)
-        Result.Bindings[makeKey(Classes[I], Entry->first)] = Entry->second;
+      const auto *Node = dyn_cast_or_null<MDNode>(Op.get());
+      auto Entry = readEntry(Node, Classes[I]);
+      if (!Entry)
+        continue;
+      Result.Bindings[makeKey(Classes[I], Entry->first)] = Entry->second;
+      // Library resources also name the global their handles load from.
+      if (const auto *GVMD =
+              dyn_cast_or_null<ConstantAsMetadata>(Node->getOperand(1)))
+        if (const auto *GV =
+                dyn_cast<GlobalVariable>(GVMD->getValue()->stripPointerCasts()))
+          Result.Globals[GV] = Entry->second;
     }
   }
   return Result;
@@ -174,6 +182,14 @@ ResourceMetadata::lookup(llvm::dxil::ResourceClass Class,
                          uint32_t RangeID) const {
   auto It = Bindings.find(makeKey(Class, RangeID));
   if (It == Bindings.end())
+    return std::nullopt;
+  return It->second;
+}
+
+std::optional<ResourceBinding>
+ResourceMetadata::lookup(const GlobalVariable *GV) const {
+  auto It = Globals.find(GV);
+  if (It == Globals.end())
     return std::nullopt;
   return It->second;
 }

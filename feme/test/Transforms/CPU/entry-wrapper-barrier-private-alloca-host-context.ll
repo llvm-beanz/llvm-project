@@ -15,8 +15,8 @@
 ; CHECK: %barrier.context = getelementptr [131168 x i8], ptr %barrier_spill, i64 %{{[0-9]+}}
 
 ; CHECK-LABEL: define void @feme_cpu_entry_main(ptr %args) {
-; CHECK: getelementptr inbounds nuw i8, ptr %args, i64 128
-; CHECK: %[[GSPTR:[0-9]+]] = getelementptr inbounds nuw i8, ptr %args, i64 128
+; CHECK: getelementptr inbounds nuw i8, ptr %args, i64 120
+; CHECK: %[[GSPTR:[0-9]+]] = getelementptr inbounds nuw i8, ptr %args, i64 120
 ; CHECK-NEXT: %[[GS:[0-9]+]] = load ptr, ptr %[[GSPTR]]
 ; CHECK-NEXT: %[[UNALIGNED:[0-9]+]] = getelementptr inbounds i8, ptr %[[GS]], i64 31
 ; CHECK-NEXT: %barrier.spill = call ptr @llvm.ptrmask.p0.i64(ptr %[[UNALIGNED]], i64 -32)

@@ -888,6 +888,9 @@ struct ResourceState {
   bool PlacementBacking = false;
   bool HasSplitHistory = false;
   bool HasExecutionHistory = false;
+  // The runtime creates acceleration structure buffers without their flag, so
+  // the first acceleration structure use marks them.
+  bool AccelerationStructure = false;
   WarpCastableFormats Castable{};
   SRWLOCK TransitionLock = SRWLOCK_INIT;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
@@ -1354,7 +1357,11 @@ HRESULT validateResourceState(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
       D3D12DDI_RESOURCE_STATE_DEPTH_WRITE | D3D12DDI_RESOURCE_STATE_DEPTH_READ |
       D3D12DDI_RESOURCE_STATE_RESOLVE_DEST |
       D3D12DDI_RESOURCE_STATE_RESOLVE_SOURCE |
-      D3D12DDI_RESOURCE_STATE_STREAM_OUT;
+      D3D12DDI_RESOURCE_STATE_STREAM_OUT
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+      | D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE
+#endif
+      ;
   constexpr UINT Unsupported =
       D3D12DDI_RESOURCE_STATE_0020_VIDEO_DECODE_READ |
       D3D12DDI_RESOURCE_STATE_0020_VIDEO_DECODE_WRITE |
@@ -1362,24 +1369,33 @@ HRESULT validateResourceState(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
       D3D12DDI_RESOURCE_STATE_0020_VIDEO_PROCESS_WRITE |
       D3D12DDI_RESOURCE_STATE_0060_VIDEO_ENCODE_READ |
       D3D12DDI_RESOURCE_STATE_0060_VIDEO_ENCODE_WRITE |
-      D3D12DDI_RESOURCE_STATE_0062_SHADING_RATE_SOURCE |
-      D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
+      D3D12DDI_RESOURCE_STATE_0062_SHADING_RATE_SOURCE
+#ifndef FEME_BOOTSTRAP_WARP_COMPILER
+      | D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE
+#endif
+      ;
   UINT Bits = static_cast<UINT>(State);
   if (Bits & ~(Supported | Unsupported))
     return E_INVALIDARG;
-  constexpr UINT Writes = D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS |
-                          D3D12DDI_RESOURCE_STATE_COPY_DEST |
-                          D3D12DDI_RESOURCE_STATE_RENDER_TARGET |
-                          D3D12DDI_RESOURCE_STATE_DEPTH_WRITE |
-                          D3D12DDI_RESOURCE_STATE_STREAM_OUT |
-                          D3D12DDI_RESOURCE_STATE_RESOLVE_DEST |
-                          D3D12DDI_RESOURCE_STATE_0020_VIDEO_DECODE_WRITE |
-                          D3D12DDI_RESOURCE_STATE_0020_VIDEO_PROCESS_WRITE |
-                          D3D12DDI_RESOURCE_STATE_0060_VIDEO_ENCODE_WRITE;
+  // An acceleration structure buffer is read and written only by
+  // acceleration-structure work, so its state combines with nothing.
+  constexpr UINT Writes =
+      D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS |
+      D3D12DDI_RESOURCE_STATE_COPY_DEST |
+      D3D12DDI_RESOURCE_STATE_RENDER_TARGET |
+      D3D12DDI_RESOURCE_STATE_DEPTH_WRITE | D3D12DDI_RESOURCE_STATE_STREAM_OUT |
+      D3D12DDI_RESOURCE_STATE_RESOLVE_DEST |
+      D3D12DDI_RESOURCE_STATE_0020_VIDEO_DECODE_WRITE |
+      D3D12DDI_RESOURCE_STATE_0020_VIDEO_PROCESS_WRITE |
+      D3D12DDI_RESOURCE_STATE_0060_VIDEO_ENCODE_WRITE |
+      D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
   if ((Bits & Writes) && (Bits & (Bits - 1)))
     return E_INVALIDARG;
   if (Bits & Unsupported)
     return E_NOTIMPL;
+  if ((Bits & D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE) &&
+      Desc.ResourceType != D3D12DDI_RT_BUFFER)
+    return E_INVALIDARG;
   if ((Bits & D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS) &&
       !(Desc.Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
     return E_INVALIDARG;
@@ -1407,7 +1423,8 @@ bool readOnlyState(D3D12DDI_RESOURCE_STATES State) {
 
 bool promotableState(const ResourceState &Resource,
                      D3D12DDI_RESOURCE_STATES State) {
-  if (FAILED(validateResourceState(Resource.Desc, State)))
+  if (FAILED(validateResourceState(Resource.Desc, State)) ||
+      (State & D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE))
     return false;
   if (Resource.Desc.ResourceType == D3D12DDI_RT_BUFFER ||
       (Resource.Desc.Flags & D3D12DDI_RESOURCE_FLAG_0003_SIMULTANEOUS_ACCESS))
@@ -1560,11 +1577,19 @@ HRESULT validateDataAccess(
     }
     if (SUCCEEDED(Result)) {
       Resource.HasExecutionHistory = true;
+      if (Usage == D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE)
+        Resource.AccelerationStructure = true;
       for (UINT I = 0; I < Count; ++I) {
         if (!overlapsSubresource(Resource, I, Offset, Size))
           continue;
         auto &State = Resource.History.Execution[I];
-        if (State.State == D3D12DDI_RESOURCE_STATE_COMMON) {
+        // A buffer used as an acceleration structure is in that state for
+        // its whole life (it never transitions, promotes or decays).
+        if (Usage ==
+            D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE) {
+          State.State = Usage;
+          State.PromotedRead = false;
+        } else if (State.State == D3D12DDI_RESOURCE_STATE_COMMON) {
           State.State = Usage;
           State.PromotedRead = readOnlyState(Usage);
         } else if (State.PromotedRead && readOnlyState(Usage))
@@ -1592,11 +1617,16 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
       D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
       | D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET |
-      D3D12DDI_RESOURCE_FLAG_0003_DEPTH_STENCIL
+      D3D12DDI_RESOURCE_FLAG_0003_DEPTH_STENCIL |
+      D3D12DDI_RESOURCE_FLAG_0088_RAYTRACING_ACCELERATION_STRUCTURE
 #endif
       ;
   if (static_cast<UINT>(Args->Flags) & ~AllowedFlags)
     return E_NOTIMPL;
+  if ((Args->Flags &
+       D3D12DDI_RESOURCE_FLAG_0088_RAYTRACING_ACCELERATION_STRUCTURE) &&
+      Args->ResourceType != D3D12DDI_RT_BUFFER)
+    return E_INVALIDARG;
   HRESULT StateResult =
       Args->InitialResourceState == UnknownResourceState
           ? S_OK
@@ -3474,6 +3504,11 @@ WarpExecutionBatch::~WarpExecutionBatch() {
     for (UINT I = 0, Count = subresourceCount(Resource->Desc); I < Count; ++I) {
       auto &State = Resource->History.Execution[I];
       if (State.LastBatch != Serial || Resource->History.Pending[I].Active)
+        continue;
+      // Acceleration structures never decay: they stay in their state.
+      if (Resource->AccelerationStructure ||
+          State.State ==
+              D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE)
         continue;
       if (CopyQueue || Resource->Desc.ResourceType == D3D12DDI_RT_BUFFER ||
           (Resource->Desc.Flags &

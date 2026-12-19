@@ -819,11 +819,16 @@ HRESULT exerciseWaveMatch(Context &Ctx) {
 // sm65-refusals
 //===----------------------------------------------------------------------===//
 
-/// Stock WARP accepts the feature; FeMe refuses it with a failure HRESULT and
-/// leaves the device healthy.
+/// Stock WARP accepts the feature. FeMe refuses it with a failure HRESULT and
+/// leaves the device healthy, unless the W5 ray tracing gate is on (the
+/// sm65-rays-rt mode), where it accepts it like stock (W5 row A2).
 HRESULT refusal(Context &Ctx, const char *What, HRESULT Created) {
   std::string Name = std::string("sm65-refusals ") + What;
-  bool Owned = ownedDriver();
+  wchar_t Gate[4] = {};
+  bool Owned = ownedDriver() &&
+               !(GetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_RAYTRACING",
+                                         Gate, 4) == 1 &&
+                 Gate[0] == L'1');
   std::printf("%s: 0x%08lx\n", Name.c_str(),
               static_cast<unsigned long>(Created));
   HRESULT Health = Ctx.Device->GetDeviceRemovedReason();
@@ -903,6 +908,7 @@ const ModeEntry Modes[] = {
     {L"sm64-dot", exerciseDot},
     {L"sm65-wave-match", exerciseWaveMatch},
     {L"sm65-refusals", exerciseRefusals},
+    {L"sm65-rays-rt", exerciseRefusals},
 };
 } // namespace
 
