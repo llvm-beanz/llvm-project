@@ -1673,12 +1673,10 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     return Options(Value);
   }
   case D3D12DDICAPS_TYPE_OPTIONS1_0103: {
-    // Work graphs tier 1.0, as stock reports, only under the experimental
-    // W6 E6 gate while the work-graph slices are incomplete (WG-D4).
+    // Work graphs tier 1.0, as stock reports (W6 E6).
     D3D12DDI_OPTIONS1_DATA_0103 Value{};
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-    if (feme::probe::warpExperimentalWorkGraphs())
-      Value.WorkGraphsTier = D3D12DDI_WORK_GRAPHS_TIER_1_0;
+    Value.WorkGraphsTier = D3D12DDI_WORK_GRAPHS_TIER_1_0;
 #endif
     return Options(Value);
   }

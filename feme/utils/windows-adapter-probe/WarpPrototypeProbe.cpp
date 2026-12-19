@@ -18234,12 +18234,6 @@ int wmain(int Argc, wchar_t **Argv) {
       return 1;
     }
   }
-  // The owned driver exposes work graphs only behind their experimental gate.
-  if (GraphicsPipeline && std::wcsncmp(Argv[2], L"wg-", 3) == 0 &&
-      !SetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_WORK_GRAPHS", L"1")) {
-    report("Configure work graphs", HRESULT_FROM_WIN32(GetLastError()));
-    return 1;
-  }
   bool UAVHistory = false, TextureUAVHistory = false, LegacyUAVHistory = false;
   bool TextureAliasUAVHistory = false;
   auto UAVProducerType = D3D12_COMMAND_LIST_TYPE_DIRECT;

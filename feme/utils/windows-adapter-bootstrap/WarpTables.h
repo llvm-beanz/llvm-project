@@ -25,18 +25,6 @@ namespace probe {
 HRESULT fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type, void *Table,
                                SIZE_T Size, UINT TableIndex);
 
-/// The dev gate exposing D3D12 work graphs tier 1.0 (W6 E6, WG-D4):
-/// FEME_WARP_EXPERIMENTAL_WORK_GRAPHS=1 in the process environment.
-inline bool warpExperimentalWorkGraphs() {
-  static const bool Enabled = [] {
-    wchar_t Value[4] = {};
-    DWORD Length = GetEnvironmentVariableW(
-        L"FEME_WARP_EXPERIMENTAL_WORK_GRAPHS", Value, 4);
-    return Length == 1 && Value[0] == L'1';
-  }();
-  return Enabled;
-}
-
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 /// Lease compiler-owned storage against the same process-wide UMD ledger.
 const FeMeWarpMemoryCallbacks &getWarpCompilerMemoryCallbacks();

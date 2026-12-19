@@ -13,7 +13,7 @@
 //    multisample quality levels for every format) and compares it with the
 //    table captured from stock WARP. The owned driver's deferred answers
 //    are listed with the value the owned driver must see instead and the
-//    milestone that owns the deviation (W7 or E6 after W5).
+//    milestone that owns the deviation (W7).
 //  - ddi-caps checks the public answers derived from the caps the runtime
 //    asks a DDI 0110 driver for against a stock and an owned table, that the
 //    reported sampler-heap limit and root signature 1.2 are honored, and for
@@ -283,10 +283,10 @@ const FormatCaps StockFormats[] = {
 #include "GraphicsCapsFormats.inc"
 };
 
-// The milestones that may still own a deviation from stock after W5 and W6:
-// W7 (feature level 12_x reporting, OPTIONS13 and the OPTIONS_0102 heap
-// sizes) and work graphs, W6 row E6, which follows W5 (decision W6-D2).
-const char *const DeviationOwners[] = {"W7", "E6 (after W5)"};
+// The only milestone that may still own a deviation from stock after W5 and
+// W6: W7 (feature level 12_x reporting, OPTIONS13 and the OPTIONS_0102 heap
+// sizes).
+const char *const DeviationOwners[] = {"W7"};
 
 // Fails for a deviation without an allowed owner and for an owner left on an
 // answer that matches stock.
@@ -420,17 +420,16 @@ const DDICap DDICaps[] = {
     {"OPTIONS11.AtomicInt64OnDescriptorHeapResourceSupported", 1, 1},
     {"ROOT_SIGNATURE.HighestVersion", D3D_ROOT_SIGNATURE_VERSION_1_2,
      D3D_ROOT_SIGNATURE_VERSION_1_2},
-    // Mesh and amplification shaders (W4 E rows), sampler feedback (W4 F rows)
-    // and enhanced barriers (W6 B rows) match stock; work graphs (W6 row E6,
-    // after W5 per decision W6-D2) do not yet. Shader model 6.8 does not
-    // require them: the runtime accepts a 6.8 driver without work graphs.
+    // Mesh and amplification shaders (W4 E rows), sampler feedback (W4 F
+    // rows), enhanced barriers (W6 B rows) and work graphs tier 1.0 (W6 row E6)
+    // match stock.
     {"OPTIONS7.MeshShaderTier", D3D12_MESH_SHADER_TIER_1,
      D3D12_MESH_SHADER_TIER_1},
     {"OPTIONS7.SamplerFeedbackTier", D3D12_SAMPLER_FEEDBACK_TIER_1_0,
      D3D12_SAMPLER_FEEDBACK_TIER_1_0},
     {"OPTIONS12.EnhancedBarriersSupported", 1, 1},
-    {"OPTIONS21.WorkGraphsTier", D3D12_WORK_GRAPHS_TIER_1_0, 0,
-     "E6 (after W5)"},
+    {"OPTIONS21.WorkGraphsTier", D3D12_WORK_GRAPHS_TIER_1_0,
+     D3D12_WORK_GRAPHS_TIER_1_0},
     // OPTIONS_0090: castable formats (W4 row G7). The runtime gates it on
     // enhanced barriers (W6 row B4).
     {"OPTIONS12.RelaxedFormatCastingSupported", 1, 1},
@@ -884,8 +883,8 @@ const GapRow GapRows[] = {
     {"G7", "covered"},
     {"G8", "covered"},
     {"G9", "covered"},
-    {"G10", "deferred after W5 (work graphs) and W7 (0102 heap sizes); "
-            "enhanced barriers covered (W6)"},
+    {"G10", "deferred W7 (0102 heap sizes); enhanced barriers and work "
+            "graphs covered (W6)"},
     {"H1", "deferred W7"},
     {"H2", "covered (W5)"},
     {"H3", "covered"},
@@ -1156,8 +1155,8 @@ const W6Cap W6Caps[] = {
     {"OPTIONS21.ExtendedCommandInfoSupported", 1, 1, "E2", nullptr},
     {"SHADER_MODEL.HighestShaderModel", D3D_SHADER_MODEL_6_8,
      D3D_SHADER_MODEL_6_8, "E5", nullptr},
-    {"OPTIONS21.WorkGraphsTier", D3D12_WORK_GRAPHS_TIER_1_0, 0, "E6",
-     "E6 (after W5)"},
+    {"OPTIONS21.WorkGraphsTier", D3D12_WORK_GRAPHS_TIER_1_0,
+     D3D12_WORK_GRAPHS_TIER_1_0, "E6", nullptr},
     // The deviations outside W6: feature level 12_x (W4 H1), and the
     // OPTIONS13 fields and 0102 heap sizes (W6-D3). DXR (W4 H2) matches stock
     // since W5.
@@ -1193,7 +1192,7 @@ const GapRow W6Rows[] = {
     {"D5", "covered"}, {"D6", "covered"},
     {"E1", "covered"}, {"E2", "covered"},
     {"E3", "covered"}, {"E4", "covered"},
-    {"E5", "covered"}, {"E6", "deferred after W5 (W6-D2)"},
+    {"E5", "covered"}, {"E6", "covered"},
     {"F1", "covered"}, {"F2", "covered"},
     {"F3", "covered"},
 };
@@ -1259,7 +1258,7 @@ std::string w6Report() {
 }
 
 /// Checks each live answer against this driver's column, that each deviation
-/// has an allowed owner and every row but E6 is covered, and the report
+/// has an allowed owner and every row is covered, and the report
 /// against the checked-in JSON at \p Path.
 HRESULT exerciseW6GapReport(ID3D12Device *Device, const wchar_t *Path) {
   bool Owned = ownedDriver();
@@ -1284,8 +1283,7 @@ HRESULT exerciseW6GapReport(ID3D12Device *Device, const wchar_t *Path) {
     Deviations += C.Owned != C.Stock;
   }
   for (const GapRow &R : W6Rows)
-    if (std::strcmp(R.Status, "covered") != 0 &&
-        std::strcmp(R.Row, "E6") != 0) {
+    if (std::strcmp(R.Status, "covered") != 0) {
       std::fprintf(stderr, "W6 gap report: row %s is %s\n", R.Row, R.Status);
       Result = E_FAIL;
     }

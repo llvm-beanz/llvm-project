@@ -4042,8 +4042,7 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
                          const StateObject *Parent, StateObject &Out) {
   if (Type != D3D12DDI_STATE_OBJECT_TYPE_COLLECTION &&
       Type != D3D12DDI_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE &&
-      !(Type == D3D12DDI_STATE_OBJECT_TYPE_EXECUTABLE &&
-        feme::probe::warpExperimentalWorkGraphs()))
+      Type != D3D12DDI_STATE_OBJECT_TYPE_EXECUTABLE)
     return E_NOTIMPL;
   if (NumSubobjects && !Subobjects)
     return E_INVALIDARG;
@@ -12784,10 +12783,8 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnSetPipelineStackSize = setPipelineStackSize;
     Table.pfnCalcPrivateAddToStateObjectSize = addToStateObjectSize;
     Table.pfnAddToStateObject = addToStateObject;
-    if (feme::probe::warpExperimentalWorkGraphs()) {
-      Table.pfnGetProgramIdentifier = getProgramIdentifier;
-      Table.pfnGetWorkGraphMemoryRequirements = getWorkGraphMemoryRequirements;
-    }
+    Table.pfnGetProgramIdentifier = getProgramIdentifier;
+    Table.pfnGetWorkGraphMemoryRequirements = getWorkGraphMemoryRequirements;
 #endif
     return publish(Destination, Size, Table, 0);
   }
@@ -12900,10 +12897,8 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnCopyRaytracingAccelerationStructure = asCopy;
       Table.pfnSetPipelineState1 = setPipelineState1;
       Table.pfnDispatchRays = dispatchRays;
-      if (feme::probe::warpExperimentalWorkGraphs()) {
-        Table.pfnSetProgram = setProgram;
-        Table.pfnDispatchGraph = dispatchGraph;
-      }
+      Table.pfnSetProgram = setProgram;
+      Table.pfnDispatchGraph = dispatchGraph;
     }
     if (TableIndex == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
       // Bundles log their state and work for replay into the calling list;
@@ -12951,10 +12946,8 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnExecuteIndirect = BundleLogged<executeIndirect>::call;
       Table.pfnSetPipelineState1 = BundleLogged<setPipelineState1>::call;
       Table.pfnDispatchRays = bundleDispatchRays;
-      if (feme::probe::warpExperimentalWorkGraphs()) {
-        Table.pfnSetProgram = bundleSetProgram;
-        Table.pfnDispatchGraph = bundleDispatchGraph;
-      }
+      Table.pfnSetProgram = bundleSetProgram;
+      Table.pfnDispatchGraph = bundleDispatchGraph;
       Table.pfnSetDescriptorHeaps = bundleSetDescriptorHeaps;
       Table.pfnSetMarker = BundleLogged<setMarker>::call;
       Table.pfnClearRootArguments = BundleLogged<clearRootArguments>::call;
