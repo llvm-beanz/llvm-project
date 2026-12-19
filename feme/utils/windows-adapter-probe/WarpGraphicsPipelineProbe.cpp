@@ -1546,7 +1546,9 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
     Result = exerciseGraphicsWorkGraph(Device, Ctx.Queue.Get(), Mode, Prefix);
   else
     Result = E_INVALIDARG;
-  if (SUCCEEDED(Result))
+  // The work-graph probe checks device health itself, because some of its
+  // invalid-input modes expect FeMe to remove the device.
+  if (SUCCEEDED(Result) && !isGraphicsWorkGraphMode(Mode))
     Result = check("Device health", Device->GetDeviceRemovedReason());
   if (FAILED(Result))
     return check("Graphics pipeline probe", Result);

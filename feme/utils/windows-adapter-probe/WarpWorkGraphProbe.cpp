@@ -224,6 +224,7 @@ struct Probe {
   bool Owned = false;
   std::wstring Prefix;
   std::string Case;
+  bool DeviceRemovedExpected = false;
   std::deque<ComPtr<ID3D12Resource>> Keep;
   std::deque<Bytes> Blobs;
   D3D12_SHADER_BYTECODE Library{};
@@ -254,7 +255,7 @@ struct Probe {
           std::vector<char> B(L);
           auto *M = reinterpret_cast<D3D12_MESSAGE *>(B.data());
           IQ->GetMessage(I, M, &L);
-          std::fprintf(stderr, "DBG: %s\n", M->pDescription);
+          std::fprintf(stderr, "D3D12 message: %s\n", M->pDescription);
         }
       fail("%s failed: 0x%08lx", What, static_cast<unsigned long>(Hr));
       return false;
@@ -441,11 +442,15 @@ struct Probe {
                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
   }
 
-  // Copy Out into a new readback buffer in the current list.
-  ComPtr<ID3D12Resource> copyOut() {
-    auto Readback =
-        buffer(D3D12_HEAP_TYPE_READBACK, OutWords * 4, D3D12_RESOURCE_FLAG_NONE,
-               D3D12_RESOURCE_STATE_COPY_DEST);
+  ComPtr<ID3D12Resource> readback() {
+    return buffer(D3D12_HEAP_TYPE_READBACK, OutWords * 4,
+                  D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+  }
+
+  // Copy Out into Readback, or a new readback buffer, in the current list.
+  ComPtr<ID3D12Resource> copyOut(ComPtr<ID3D12Resource> Readback = nullptr) {
+    if (!Readback)
+      Readback = readback();
     if (!Readback)
       return nullptr;
     uavBarrier(Out.Get());
@@ -866,6 +871,302 @@ void exerciseBundle(Probe &P) {
     P.checkOut(P.read(Readback.Get()), "bundle");
   P.ok("Device health", P.Device->GetDeviceRemovedReason());
 }
+// A graph of WorkGraphLimits.hlsl's named nodes, linked without
+// INCLUDE_ALL_AVAILABLE_NODES. Nodes lists only the nodes that are not
+// entrypoints: the runtime refuses (E_INVALIDARG) a graph whose explicit
+// node list repeats more than one of its entrypoints.
+struct NamedGraph {
+  ComPtr<ID3D12StateObject> Object;
+  D3D12_PROGRAM_IDENTIFIER Identifier{};
+  UINT Index = 0;
+  std::vector<UINT> Entrypoints;
+  D3D12_WORK_GRAPH_MEMORY_REQUIREMENTS Memory{};
+};
+
+HRESULT createNamedGraph(Probe &P, NamedGraph &G, const wchar_t *Program,
+                         std::initializer_list<const wchar_t *> Entries,
+                         std::initializer_list<const wchar_t *> Nodes = {}) {
+  ComPtr<ID3D12Device7> Device7;
+  if (!P.ok("ID3D12Device7", P.Device.As(&Device7)))
+    return E_FAIL;
+  Subobjects S;
+  S.add(D3D12_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY,
+        D3D12_DXIL_LIBRARY_DESC{P.Library, 0, nullptr});
+  S.add(D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE,
+        D3D12_GLOBAL_ROOT_SIGNATURE{P.Global.Get()});
+  std::vector<D3D12_NODE> NodeList;
+  for (const wchar_t *Name : Nodes) {
+    D3D12_NODE Node{D3D12_NODE_TYPE_SHADER};
+    Node.Shader.Shader = S.name(Name);
+    NodeList.push_back(Node);
+  }
+  std::vector<D3D12_NODE_ID> EntryList;
+  for (const wchar_t *Name : Entries)
+    EntryList.push_back({S.name(Name), 0});
+  D3D12_WORK_GRAPH_DESC Desc{};
+  Desc.ProgramName = S.name(Program);
+  Desc.NumEntrypoints = UINT(EntryList.size());
+  Desc.pEntrypoints = EntryList.empty() ? nullptr : EntryList.data();
+  Desc.NumExplicitlyDefinedNodes = UINT(NodeList.size());
+  Desc.pExplicitlyDefinedNodes = NodeList.empty() ? nullptr : NodeList.data();
+  S.add(D3D12_STATE_SUBOBJECT_TYPE_WORK_GRAPH, Desc);
+  auto ObjectDesc = S.desc(D3D12_STATE_OBJECT_TYPE_EXECUTABLE);
+  HRESULT Hr = Device7->CreateStateObject(&ObjectDesc, IID_PPV_ARGS(&G.Object));
+  if (FAILED(Hr))
+    return Hr;
+  ComPtr<ID3D12StateObjectProperties1> Properties;
+  ComPtr<ID3D12WorkGraphProperties> Graphs;
+  if (!P.ok("ID3D12StateObjectProperties1", G.Object.As(&Properties)) ||
+      !P.ok("ID3D12WorkGraphProperties", G.Object.As(&Graphs)))
+    return E_FAIL;
+  G.Identifier = Properties->GetProgramIdentifier(Program);
+  G.Index = Graphs->GetWorkGraphIndex(Program);
+  for (const wchar_t *Name : Entries)
+    G.Entrypoints.push_back(Graphs->GetEntrypointIndex(G.Index, {Name, 0}));
+  Graphs->GetWorkGraphMemoryRequirements(G.Index, &G.Memory);
+  return S_OK;
+}
+
+void setNamedProgram(Probe &P, const NamedGraph &G, ID3D12Resource *Backing,
+                     UINT64 Size) {
+  D3D12_SET_PROGRAM_DESC Desc{};
+  Desc.Type = D3D12_PROGRAM_TYPE_WORK_GRAPH;
+  Desc.WorkGraph.ProgramIdentifier = G.Identifier;
+  Desc.WorkGraph.Flags = D3D12_SET_WORK_GRAPH_FLAG_INITIALIZE;
+  if (Backing)
+    Desc.WorkGraph.BackingMemory = {Backing->GetGPUVirtualAddress(), Size};
+  P.Current->SetProgram(&Desc);
+}
+
+void dispatchNamed(Probe &P, UINT Entrypoint, UINT Count, const void *Records,
+                   UINT64 Stride) {
+  D3D12_DISPATCH_GRAPH_DESC Desc{};
+  Desc.Mode = D3D12_DISPATCH_MODE_NODE_CPU_INPUT;
+  Desc.NodeCPUInput = {Entrypoint, Count, Records, Stride};
+  P.Current->DispatchGraph(&Desc);
+}
+
+// Run one list that sets the graph and dispatches, and return Out, or an
+// empty vector when the list or device fails.
+Words runNamed(Probe &P, const NamedGraph &G, UINT64 BackingSize,
+               const std::function<void()> &Dispatch,
+               HRESULT *CloseResult = nullptr) {
+  // A size past 4 GiB (G1) names a smaller resource: SetProgram must refuse
+  // it before anything reads the memory.
+  auto Backing = P.uav(std::clamp<UINT64>(BackingSize, 256, UINT64{1} << 20));
+  // Created first: FeMe removes the device when SetProgram refuses.
+  auto Readback = P.readback();
+  if (!Backing || !Readback)
+    return {};
+  P.begin();
+  P.clearOut();
+  P.bindGlobals();
+  setNamedProgram(P, G, Backing.Get(), BackingSize);
+  Dispatch();
+  P.copyOut(Readback);
+  if (CloseResult) {
+    // Measure Close and execution without failing the probe on them.
+    *CloseResult = P.Current->Close();
+    if (FAILED(*CloseResult))
+      return {};
+    ID3D12CommandList *Lists[] = {P.Current};
+    P.Queue->ExecuteCommandLists(1, Lists);
+    P.Queue->Signal(P.Fence.Get(), ++P.FenceValue);
+    HANDLE Event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (Event && SUCCEEDED(P.Fence->SetEventOnCompletion(P.FenceValue, Event)))
+      WaitForSingleObject(Event, 60000);
+    if (Event)
+      CloseHandle(Event);
+    if (FAILED(P.Device->GetDeviceRemovedReason()))
+      return {};
+    return P.read(Readback.Get());
+  }
+  if (!P.submit())
+    return {};
+  return P.read(Readback.Get());
+}
+
+std::uint32_t CountOnes[600];
+
+// G6: the API limits at their spec values: a 32 KiB record and 32 KiB of
+// groupshared memory, 256-record coalescing batches, a 65535-group grid and
+// 32 graph levels; and a graph one level deeper.
+void exerciseLimits(Probe &P) {
+  P.Case = "limits";
+  NamedGraph G;
+  if (!P.ok("CreateStateObject (Limits)",
+            createNamedGraph(P, G, L"Limits",
+                             {L"Big", L"Coal256", L"GridMax", L"Deep"})))
+    return;
+  std::printf("work graph limits memory min=%llu max=%llu\n",
+              G.Memory.MinSizeInBytes, G.Memory.MaxSizeInBytes);
+  std::vector<std::uint32_t> Big(8192, 0);
+  Big[0] = 2;
+  Big[8191] = 1000;
+  std::fill(std::begin(CountOnes), std::end(CountOnes), 1u);
+  const std::uint32_t Grid = 65535, Level = 0;
+  auto Values = runNamed(P, G, G.Memory.MinSizeInBytes, [&] {
+    dispatchNamed(P, G.Entrypoints[0], 1, Big.data(), 32768);
+    dispatchNamed(P, G.Entrypoints[1], 600, CountOnes, 4);
+    dispatchNamed(P, G.Entrypoints[2], 1, &Grid, 4);
+    dispatchNamed(P, G.Entrypoints[3], 1, &Level, 4);
+  });
+  if (Values.empty())
+    return;
+  std::printf("work graph largest 256-record batch %u\n", Values[4]);
+  const std::pair<UINT, std::uint32_t> Expected[] = {
+      {0, 2},     {1, 2 * (1000 + 8191)},
+      {2, 600},   {3, 600},
+      {5, 65535}, {6, 65534},
+      {7, 32},    {8, 31}};
+  for (auto [Word, Want] : Expected)
+    if (Values[Word] != Want)
+      P.fail("Out[%u] = %u, expected %u", Word, Values[Word], Want);
+  P.expect(Values[4] >= 1 && Values[4] <= 256,
+           "a coalescing batch is outside [1, 256]");
+  P.Case = "too deep";
+  NamedGraph Deeper;
+  HRESULT TooDeep = createNamedGraph(P, Deeper, L"TooDeep", {L"Deeper"});
+  std::printf("work graph 33-level CreateStateObject 0x%08lx\n",
+              static_cast<unsigned long>(TooDeep));
+  P.expect(FAILED(TooDeep), "a 33-level graph was created");
+  P.ok("Device health", P.Device->GetDeviceRemovedReason());
+}
+
+// The invalid-input cases (rows G1 to G3 and G5). Each runs in its own mode
+// because the result can remove the device. Stock's measured results are
+// in WARPRoadmap.md.
+enum class Invalid {
+  BackingLarge,
+  BackingSmall,
+  BackingZero,
+  GridAboveMax,
+  BadCPUEntry,
+  BadGPUEntry,
+  OverAlloc,
+  OverIndex,
+  RayProgram,
+};
+
+void exerciseInvalid(Probe &P, Invalid Kind) {
+  P.Case = "invalid";
+  NamedGraph G;
+  if (!P.ok("CreateStateObject (Overrun)",
+            createNamedGraph(P, G, L"Overrun",
+                             {L"Big", L"OverAlloc", L"OverIndex"},
+                             {L"Sink", L"Slot0", L"Slot1"})))
+    return;
+  UINT64 Size = G.Memory.MinSizeInBytes;
+  std::vector<std::uint32_t> Big(8192, 0);
+  Big[0] = 2;
+  Big[8191] = 1000;
+  const std::uint32_t Slot = 3;
+  switch (Kind) {
+  case Invalid::BackingLarge:
+    Size = UINT64{1} << 32;
+    break;
+  case Invalid::BackingSmall:
+    Size = std::max<UINT64>(Size / 2, 8) & ~UINT64{7};
+    break;
+  case Invalid::BackingZero:
+    Size = 0;
+    break;
+  default:
+    break;
+  }
+  ComPtr<ID3D12Resource> GPUInput;
+  if (Kind == Invalid::BadGPUEntry) {
+    auto Records = P.upload(Big.data(), 32768);
+    D3D12_NODE_GPU_INPUT Input{
+        99, 1, {Records ? Records->GetGPUVirtualAddress() : 0, 32768}};
+    GPUInput = P.upload(&Input, sizeof(Input));
+    if (!Records || !GPUInput)
+      return;
+  }
+  HRESULT Closed = S_OK;
+  auto Values = runNamed(
+      P, G, Size,
+      [&] {
+        if (Kind == Invalid::RayProgram) {
+          // G5: a ray tracing SetProgram is ignored.
+          D3D12_SET_PROGRAM_DESC Ray{};
+          Ray.Type = D3D12_PROGRAM_TYPE_RAYTRACING_PIPELINE;
+          P.Current->SetProgram(&Ray);
+        }
+        switch (Kind) {
+        case Invalid::BadCPUEntry:
+          dispatchNamed(P, 99, 1, Big.data(), 32768);
+          break;
+        case Invalid::BadGPUEntry: {
+          D3D12_DISPATCH_GRAPH_DESC Desc{};
+          Desc.Mode = D3D12_DISPATCH_MODE_NODE_GPU_INPUT;
+          Desc.NodeGPUInput = GPUInput->GetGPUVirtualAddress();
+          P.Current->DispatchGraph(&Desc);
+          break;
+        }
+        case Invalid::OverAlloc:
+          dispatchNamed(P, G.Entrypoints[1], 1, nullptr, 0);
+          break;
+        case Invalid::OverIndex:
+          dispatchNamed(P, G.Entrypoints[2], 1, &Slot, 4);
+          break;
+        default:
+          break;
+        }
+        // Every case ends with a valid dispatch of Big.
+        std::vector<std::uint32_t> Valid(8192, 0);
+        Valid[0] = Kind == Invalid::GridAboveMax ? 5 : 2;
+        Valid[8191] = 1000;
+        dispatchNamed(P, G.Entrypoints[0], 1, Valid.data(), 32768);
+      },
+      &Closed);
+  HRESULT Health = P.Device->GetDeviceRemovedReason();
+  std::printf("work graph invalid Close 0x%08lx device 0x%08lx",
+              static_cast<unsigned long>(Closed),
+              static_cast<unsigned long>(Health));
+  if (!Values.empty())
+    for (UINT Word : {0u, 1u, 16u, 17u, 18u, 19u, 20u, 21u, 22u, 23u, 24u, 25u})
+      std::printf(" Out[%u]=%u", Word, Values[Word]);
+  std::printf("\n");
+  P.expect(SUCCEEDED(Closed), "Close failed");
+  bool Backing = Kind == Invalid::BackingLarge ||
+                 Kind == Invalid::BackingSmall || Kind == Invalid::BackingZero;
+  if (Backing && P.Owned) {
+    // G1 and G4: FeMe refuses a backing range past 4 GiB in SetProgram and
+    // one below its requirement when it runs, and removes the device; stock
+    // runs the graph either way.
+    P.DeviceRemovedExpected = true;
+    P.expect(FAILED(Health), "the device survived an invalid backing range");
+    return;
+  }
+  if (!P.ok("Device health", Health) ||
+      !P.expect(!Values.empty(), "no results"))
+    return;
+  // Big's dispatch: two groups, or five past its maximum of two, which
+  // FeMe clamps to the maximum and stock runs (G3).
+  std::uint32_t Groups = Kind == Invalid::GridAboveMax && !P.Owned ? 5 : 2;
+  std::uint32_t Want[OutWords] = {};
+  Want[0] = Groups;
+  Want[1] = Groups * (1000 + 8191);
+  if (Kind == Invalid::OverAlloc) {
+    // G2: four allocations against MaxRecords(2). FeMe keeps the first two.
+    Want[16] = 4;
+    Want[17] = 2;
+    Want[18] = 3;
+  } else if (Kind == Invalid::OverIndex) {
+    // G2: slot 3 of a two-node array is invalid and its record dropped.
+    Want[19] = 1;
+    Want[23] = 2;
+  }
+  for (UINT Word = 0; Word < OutWords; ++Word)
+    if (Values[Word] != Want[Word])
+      P.fail("Out[%u] = %u, expected %u", Word, Values[Word], Want[Word]);
+}
+
+template <Invalid Kind> void exerciseInvalidCase(Probe &P) {
+  exerciseInvalid(P, Kind);
+}
+
 using Exercise = void (*)(Probe &);
 struct ModeEntry {
   const wchar_t *Name;
@@ -876,6 +1177,16 @@ const ModeEntry Modes[] = {
     {L"wg-launch", exerciseLaunch},
     {L"wg-inputs", exerciseInputs},
     {L"wg-bundle", exerciseBundle},
+    {L"wg-limits", exerciseLimits},
+    {L"wg-backing-large", exerciseInvalidCase<Invalid::BackingLarge>},
+    {L"wg-backing-small", exerciseInvalidCase<Invalid::BackingSmall>},
+    {L"wg-backing-zero", exerciseInvalidCase<Invalid::BackingZero>},
+    {L"wg-grid-above-max", exerciseInvalidCase<Invalid::GridAboveMax>},
+    {L"wg-bad-cpu-entry", exerciseInvalidCase<Invalid::BadCPUEntry>},
+    {L"wg-bad-gpu-entry", exerciseInvalidCase<Invalid::BadGPUEntry>},
+    {L"wg-over-alloc", exerciseInvalidCase<Invalid::OverAlloc>},
+    {L"wg-over-index", exerciseInvalidCase<Invalid::OverIndex>},
+    {L"wg-ray-program", exerciseInvalidCase<Invalid::RayProgram>},
 };
 } // namespace
 
@@ -897,5 +1208,7 @@ HRESULT exerciseGraphicsWorkGraph(ID3D12Device *Device,
   for (const auto &M : Modes)
     if (std::wcscmp(Mode, M.Name) == 0)
       M.Run(P);
+  if (!P.DeviceRemovedExpected)
+    P.ok("Device health", P.Device->GetDeviceRemovedReason());
   return check("Work graphs", P.Result);
 }

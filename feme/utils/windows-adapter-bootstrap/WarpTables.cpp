@@ -7090,9 +7090,9 @@ void APIENTRY setProgram(D3D12DDI_HCOMMANDLIST List,
     reportRecordingError(State, E_NOTIMPL);
     return;
   }
-  // Like stock, backing memory above 4 GiB is refused (G1).
+  // Like stock, backing memory of 4 GiB or more is refused (G1).
   if (!Desc || !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE) ||
-      Desc->WorkGraph.BackingMemory.SizeInBytes > (UINT64{1} << 32)) {
+      Desc->WorkGraph.BackingMemory.SizeInBytes > UINT_MAX) {
     reportObjectError(List, E_INVALIDARG);
     return;
   }

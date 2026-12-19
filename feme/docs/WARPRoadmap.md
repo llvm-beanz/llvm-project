@@ -8221,7 +8221,9 @@ through the inbox runtime:
 ### W6 E6 finite work-graph acceptance list (from stock WARP)
 
 **E6 in progress (opened 2026-12-19).** Rows A to F are Covered behind
-WG-D4's gate except B5, B6 and B9. Slice 1 raises lib_6_8 node shaders
+WG-D4's gate except B5, B6 and B9, and slice 6 covers rows G1 to G6
+(`wg-limits` and the invalid-input modes over `WorkGraphLimits.hlsl`).
+Slice 1 raises lib_6_8 node shaders
 (`dxil-raise-node-library.hlsl`), slice 2 adds the CPU scheduler to the
 runtime (`warp-compiler-work-graph.hlsl` and `feme-warp-compiler-test`),
 and slice 3 adds the DDIs, the work-graph state objects and the `wg-caps`,
@@ -8327,12 +8329,12 @@ on the production service package.
 | F2 | `FinishedCrossGroupSharing` (243) on a `globallycoherent RWDispatchNodeInputRecord` of a broadcasting node: an atomic count, exactly one group sees true, and the record is released after it (`JIT\ShaderInstructions.cpp`:17931-17948; `PixelJIT\be\DescribeComputeShader.cpp`:690-716; `HW\workgraph.cpp`:1418-1428) | Covered (slices 2 and 3): `Cross` (fed through `CrossFeed`, because graph entries may not declare `NodeTrackRWInputSharing`) counts its groups and exactly one sees `FinishedCrossGroupSharing` true (`-wg-launch`) |
 | F3 | Cross-group atomics on a shared read-write input record are visible to every group of the launch (`HW\workgraph.cpp`:1418-1440) | Covered (slices 2 and 3): `Cross`'s groups add to its shared record and the last group reads the total (`-wg-launch`) |
 | F4 | Scheduling: no order among records; ready nodes run before new entry records, and a node launches only when its maximum output records are free, so a graph always finishes when the backing memory is at least the minimum (`HW\workgraph.cpp`:878-901, 482-546) | Covered (slices 2 and 3): every probe finishes at `MinSizeInBytes`, and the oracles do not depend on record order |
-| G1 | Backing memory: above 4 GiB or read-only fails `SetProgram` with E_INVALIDARG and a device error (Context.cpp:6734-6795); below the minimum is only asserted (`HW\workgraph.cpp`:46-107) | Gap |
-| G2 | Unchecked shader limits: allocations past `MaxRecords` and an output array index past the array are not checked (`PixelJIT\be\DescribeComputeShader.cpp`:590-674); FeMe bounds them (WG-D3) | Gap |
-| G3 | Unchecked input limits: a record grid above `MaxDispatchGrid` and a GPU `EntrypointIndex` past the entrypoints are only asserted (`HW\workgraph.cpp`:591, 610, 657-702), and `NumRecords` times stride is not overflow-checked (CommandList.cpp:2833-2900); FeMe bounds them (WG-D3) | Gap |
-| G4 | Execution failures (out of memory, JIT failure) set a device error and a removed device stops the scheduler (`HW\workgraph.cpp`:1474-1478; Draw.cpp:5732-5852) | Gap |
-| G5 | `SetProgram` with `D3D12DDI_PROGRAM_TYPE_RAYTRACING_PIPELINE` has no branch and is ignored (CommandList.cpp:2692-2826) | Gap |
-| G6 | API limits at their spec values on owned and stock: 32 graph depth, 256 coalescing records, record and group-shared sizes, dispatch grid limits and node array sizes | Gap |
+| G1 | Backing memory: above 4 GiB or read-only fails `SetProgram` with E_INVALIDARG and a device error (Context.cpp:6734-6795); below the minimum is only asserted (`HW\workgraph.cpp`:46-107) | Covered (slice 6; `-wg-backing-large`, `-wg-backing-small`, `-wg-backing-zero`, owned and stock): FeMe refuses a size above `UINT_MAX` in `SetProgram` with E_INVALIDARG and removes the device, as the source does; a size below its requirement, or zero, fails at execution with out of memory and removes the device (G4). The process survives in every case. Measured: the installed stock never refuses, running the graph with sizes from zero to 2^64-8 and staying healthy, so the stock twins check that it runs |
+| G2 | Unchecked shader limits: allocations past `MaxRecords` and an output array index past the array are not checked (`PixelJIT\be\DescribeComputeShader.cpp`:590-674); FeMe bounds them (WG-D3) | Covered (slice 6; `-wg-over-alloc`, `-wg-over-index`, owned only): four thread allocations against `MaxRecords(2)` deliver the first two records; an output index of 3 into a two-node array reads `IsValid` false and its record is dropped; the device stays healthy. Measured: stock removes the device (0x887a0020) on the over-allocation and crashes the process on the index, so these have no stock twins |
+| G3 | Unchecked input limits: a record grid above `MaxDispatchGrid` and a GPU `EntrypointIndex` past the entrypoints are only asserted (`HW\workgraph.cpp`:591, 610, 657-702), and `NumRecords` times stride is not overflow-checked (CommandList.cpp:2833-2900); FeMe bounds them (WG-D3) | Covered (slice 6; `-wg-grid-above-max` owned and stock, `-wg-bad-cpu-entry` and `-wg-bad-gpu-entry` owned only): FeMe clamps a grid of 5 to `NodeMaxDispatchGrid(2)` and drops CPU and GPU inputs whose `EntrypointIndex` is past the program's, then runs the next valid dispatch; CPU input bytes are checked against 4 GiB when recorded and GPU input counts are capped at 2^20. Measured: stock runs all 5 groups, and crashes the process on either bad entrypoint |
+| G4 | Execution failures (out of memory, JIT failure) set a device error and a removed device stops the scheduler (`HW\workgraph.cpp`:1474-1478; Draw.cpp:5732-5852) | Covered (slice 6; `-wg-backing-small`, `-wg-backing-zero`, and the scheduler's "small backing refused" case): backing memory too small for FeMe's queues fails the dispatch with out of memory, FeMe removes the device and later work does not run, and the process survives. JIT failure is not reachable from the API: a node that does not link fails `CreateStateObject` |
+| G5 | `SetProgram` with `D3D12DDI_PROGRAM_TYPE_RAYTRACING_PIPELINE` has no branch and is ignored (CommandList.cpp:2692-2826) | Covered (slice 6; `-wg-ray-program`, owned and stock): a ray tracing `SetProgram` with a zero identifier after a work graph's is ignored on both, and the work graph still dispatches |
+| G6 | API limits at their spec values on owned and stock: 32 graph depth, 256 coalescing records, record and group-shared sizes, dispatch grid limits and node array sizes | Covered (slice 6; `-wg-limits`, owned and stock, over `WorkGraphLimits.hlsl`): a 32 KiB CPU input record read at its last word with 32 KiB of groupshared memory; 600 records into a `MaxRecords(256)` coalescing node (largest batch 256 on both); a 65535-group grid; and a thread node recursing through all 32 levels (`NodeMaxRecursionDepth(31)`). A 33-level graph is refused by `CreateStateObject` with E_INVALIDARG on both. Node arrays up to the sparse threshold are B3 and E6 |
 | H1 | Caps match stock with no E6-owned deviations: the `WorkGraphsTier` deviation (`WarpGraphicsCorpusProbe.cpp`:432, 587, 1159) is removed | Gap |
 | H2 | Work-graph corpus with owned and stock-reference twins: broadcasting, coalescing and thread launch, recursion, node arrays, shared input, `FinishedCrossGroupSharing`, CPU and GPU input | Gap |
 | H3 | Gap report: the W6 report's `WorkGraphsTier` row reads met and every E6 row is covered (`feme/docs/WARPW6GapReport.json`:26) | Gap |
@@ -8380,7 +8382,7 @@ on the production service package.
 
 ### W6 E6 work graphs
 
-Slices 1 to 3 of the
+Slices 1 to 4 and 6 of the
 [W6 E6 finite work-graph acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp)
 run behind `FEME_WARP_EXPERIMENTAL_WORK_GRAPHS=1` (WG-D4). The harness sets
 the variable for every `wg-*` mode.
@@ -8410,11 +8412,21 @@ the variable for every `wg-*` mode.
 cases (scheduler), and `os-routed-warp-compiler-{owned,reference}-graphics-`
 `wg-caps`, `-wg-launch`, `-wg-inputs` and `-wg-bundle` over
 `WorkGraph.hlsl`, whose nodes add what they see into fixed words of one
-UAV so the oracle does not depend on launch order or batching. Every case
-ends with a device-health check. Deliberate breaks: reading GPU records at
-their size instead of their stride fails the owned padded GPU case, and
-replaying a bundle's records without copying them fails `-wg-bundle`; the
-driver stays healthy in both.
+UAV so the oracle does not depend on launch order or batching. Slice 6
+adds `-wg-limits` and the invalid-input modes `-wg-backing-large`,
+`-wg-backing-small`, `-wg-backing-zero`, `-wg-grid-above-max`,
+`-wg-bad-cpu-entry`, `-wg-bad-gpu-entry`, `-wg-over-alloc`,
+`-wg-over-index` and `-wg-ray-program` over `WorkGraphLimits.hlsl`, one
+case per mode because some remove the device. Modes where stock crashes or
+removes the device have no stock twin; the others check stock's own
+measured result. Every case ends with a device-health check, or, where
+FeMe removes the device by design, checks that it did. Deliberate breaks:
+reading GPU records at their size instead of their stride fails the owned
+padded GPU case; replaying a bundle's records without copying them fails
+`-wg-bundle`; dropping the grid clamp fails `-wg-grid-above-max` (5
+groups run); and dropping `SetProgram`'s 4 GiB refusal fails
+`-wg-backing-large` (the device survives). The driver stays healthy in
+every break.
 
 **Stock measurements** (installed binary, inbox runtime, DDI 0110):
 
@@ -8438,6 +8450,27 @@ driver stays healthy in both.
 - The runtime refuses a graph whose entry declares
   `[NodeTrackRWInputSharing]` (E_INVALIDARG at `CreateStateObject`), so
   the fixture feeds `Cross` through a thread node.
+- Open question 5: stock runs the graph with backing memory of half its
+  minimum, zero, or any size up to 2^64-8 over a 1 MiB buffer, and stays
+  healthy. The source's 4 GiB refusal (Context.cpp:6733-6790) is not in
+  the installed binary. FeMe keeps the refusal and needs its own
+  requirement (G1, G4).
+- Open question 7: stock removes the device (0x887A0020) when four
+  threads allocate against `MaxRecords(2)`, and crashes the process with
+  an access violation on an output array index past the array or on a
+  CPU or GPU `EntrypointIndex` past the program's. It runs a grid past
+  `NodeMaxDispatchGrid` in full (5 groups for a maximum of 2).
+- Open question 9: a ray tracing `SetProgram` with a zero identifier is
+  ignored and leaves the work graph bound, on both drivers.
+- Open question 10: without the debug layer the runtime (or both
+  drivers) refuses a graph one level past the 32-level depth limit with
+  E_INVALIDARG and accepts every G6 limit at its spec value. It also
+  refuses a work-graph subobject whose `pExplicitlyDefinedNodes` repeats
+  two or more of its `pEntrypoints` (one is accepted), so
+  `-wg-limits` lists only the non-entry nodes explicitly.
+- `WorkGraphLimits.hlsl`'s "Limits" graph reports min 512 and max 131072
+  on stock; FeMe reports 1128016 for both, mostly the 32 KiB
+  group-shared and record space per launch.
 
 ### W6 enhanced barriers
 

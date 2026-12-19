@@ -1979,6 +1979,19 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${wg_mode}_entries Graph68LIB)
       set(graphics_pipeline_${wg_mode}_flags -enable-16bit-types)
     endforeach()
+    # The limit and invalid-input modes (rows G1 to G3, G5 and G6) link
+    # WorkGraphLimits.hlsl's nodes into named graphs, one case per mode.
+    set(graphics_workgraph_limit_modes wg-limits wg-backing-large
+      wg-backing-small wg-backing-zero wg-grid-above-max wg-bad-cpu-entry
+      wg-bad-gpu-entry wg-over-alloc wg-over-index wg-ray-program)
+    foreach(wg_mode IN LISTS graphics_workgraph_limit_modes)
+      set(graphics_pipeline_${wg_mode}_source WorkGraphLimits.hlsl)
+      set(graphics_pipeline_${wg_mode}_entries Graph68LIB)
+    endforeach()
+    # Stock crashes the process on a bad entrypoint or array index and
+    # removes the device past MaxRecords, so these run on FeMe only.
+    list(APPEND graphics_owned_only_modes wg-bad-cpu-entry wg-bad-gpu-entry
+      wg-over-alloc wg-over-index)
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)
@@ -2014,7 +2027,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         ${graphics_raster_feature_modes} ${graphics_tiled_modes}
         ${graphics_mesh_modes} ${graphics_feedback_modes}
         ${graphics_barrier_modes} ${graphics_present_modes}
-        ${graphics_workgraph_modes})
+        ${graphics_workgraph_modes} ${graphics_workgraph_limit_modes})
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")
