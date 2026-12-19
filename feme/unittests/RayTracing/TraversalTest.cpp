@@ -413,6 +413,33 @@ TEST(TraversalTest, ProceduralFlags) {
   }
 }
 
+/// The committed T starts at TMax, so a query can compare a candidate's
+/// distance against it before anything is committed, and a committed
+/// procedural hit then culls the farther boxes.
+TEST(TraversalTest, CommittedTStartsAtTMax) {
+  Scene S;
+  for (float Z : {1.0f, 2.0f, 3.0f, 4.0f})
+    S.Boxes.insert(S.Boxes.end(), {0, 0, Z, 1, 1, Z});
+  GeometryDesc G = aabbGeometry(S.Boxes, 0);
+  S.Blas = buildBlas(G);
+  S.finish({makeInstanceDesc(identity3x4(), 0, 0xFF, 0, 0, BlasA)});
+  RayQuery Q;
+  Q.initialize(S.Tlas, &S.Resolver, 0, 0xFF,
+               makeRay({0.5f, 0.5f, 0}, {0, 0, 1}, 0, 10));
+  EXPECT_EQ(Q.getCommittedStatus(), CommittedStatus::Nothing);
+  EXPECT_FLOAT_EQ(Q.getCommitted().T, 10.0f);
+  unsigned Candidates = 0;
+  while (Q.proceed()) {
+    ++Candidates;
+    float T = float(Q.getCandidate().PrimitiveIndex + 1);
+    if (T < Q.getCommitted().T)
+      Q.commitProceduralPrimitiveHit(T);
+  }
+  EXPECT_EQ(Candidates, 1u);
+  EXPECT_EQ(Q.getCommittedStatus(), CommittedStatus::ProceduralPrimitiveHit);
+  EXPECT_FLOAT_EQ(Q.getCommitted().T, 1.0f);
+}
+
 TEST(TraversalTest, InstanceAndCullMasks) {
   Scene S;
   S.Vertices = {0, 0, 0, 1, 0, 0, 0, 1, 0};
