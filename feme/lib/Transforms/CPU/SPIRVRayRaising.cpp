@@ -106,6 +106,36 @@ void relaxIncomingAlignment(Value *Incoming) {
   }
 }
 
+/// The largest alignment any memory access reached through \p Base assumes.
+/// Explicit-layout members keep their natural vector alignment (e.g. 16 for a
+/// `vec4` at offset 16) even when the block's own type is a packed struct.
+Align maxAccessAlignment(Value *Base) {
+  Align Result(1);
+  SmallVector<Value *, 16> Worklist{Base};
+  SmallPtrSet<Value *, 16> Seen{Base};
+  while (!Worklist.empty()) {
+    Value *V = Worklist.pop_back_val();
+    for (User *U : V->users()) {
+      if (auto *LI = dyn_cast<LoadInst>(U)) {
+        Result = std::max(Result, LI->getAlign());
+      } else if (auto *SI = dyn_cast<StoreInst>(U)) {
+        if (SI->getPointerOperand() == V)
+          Result = std::max(Result, SI->getAlign());
+      } else if (auto *MI = dyn_cast<MemIntrinsic>(U)) {
+        if (MI->getRawDest() == V)
+          Result = std::max(Result, MI->getDestAlign().valueOrOne());
+        if (auto *MT = dyn_cast<MemTransferInst>(MI);
+            MT && MT->getRawSource() == V)
+          Result = std::max(Result, MT->getSourceAlign().valueOrOne());
+      } else if (isa<GetElementPtrInst, CastInst, PHINode, SelectInst>(U) &&
+                 U->getType()->isPointerTy() && Seen.insert(U).second) {
+        Worklist.push_back(U);
+      }
+    }
+  }
+  return std::min(Result, Align(64));
+}
+
 /// How an aggregate result's (outer, inner) element maps to a field index.
 enum class ElementLayout {
   /// A scalar or vector: index = inner.
@@ -580,8 +610,9 @@ void RayRaiser::localizeGlobals(Function &Entry) {
       continue;
     AllocaInst *AI = B.CreateAlloca(GV.getValueType(), nullptr, GV.getName());
     AI->setAlignment(
-        std::max(GV.getAlign().valueOrOne(),
-                 M.getDataLayout().getPrefTypeAlign(GV.getValueType())));
+        std::max({GV.getAlign().valueOrOne(),
+                  M.getDataLayout().getPrefTypeAlign(GV.getValueType()),
+                  maxAccessAlignment(&GV)}));
     if (GV.hasInitializer() && !isa<UndefValue>(GV.getInitializer()))
       B.CreateStore(GV.getInitializer(), AI);
     GV.replaceAllUsesWith(AI);
