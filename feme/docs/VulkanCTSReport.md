@@ -1,14 +1,17 @@
 # Vulkan CTS status
 
-## Ray tracing (gated)
+## Ray tracing
 
-With `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1`, FeMe advertises
-`VK_KHR_deferred_host_operations`, `VK_KHR_acceleration_structure`,
-`VK_KHR_ray_query`, `VK_KHR_ray_tracing_position_fetch`,
-`VK_KHR_ray_tracing_pipeline` and `VK_KHR_ray_tracing_maintenance1`
-(FeMeVulkanDesign.md, "Mesh shading and ray tracing exposure"). The gate is
-off by default. Complete runs of both groups with the gate on
-(`feme/utils/run_vulkan_cts.py`, safety-net timeout 30 s):
+FeMe advertises `VK_KHR_deferred_host_operations`,
+`VK_KHR_acceleration_structure`, `VK_KHR_ray_query`,
+`VK_KHR_ray_tracing_position_fetch`, `VK_KHR_ray_tracing_pipeline` and
+`VK_KHR_ray_tracing_maintenance1` by default (FeMeVulkanDesign.md, "Mesh
+shading and ray tracing exposure"); the
+`FEME_VULKAN_EXPERIMENTAL_RAY_TRACING` gate they were developed behind is
+gone. Complete runs of both groups with the default build and no ray
+environment variables (`feme/utils/run_vulkan_cts.py`, safety-net timeout
+30 s), after merging the D3D12 W5 close into the Vulkan branch and making
+incoming ray flags per-API, give the same results as the earlier gated runs:
 
 | Group | Total | Pass | NotSupported | Fail/Crash/Timeout |
 |---|---:|---:|---:|---:|
@@ -48,6 +51,23 @@ supported. `dEQP-VK.ray_tracing_pipeline.*` passes every case of
 `direction_length`, `indirect_acceleration_structure`, `inside_aabbs`,
 `large_shader_set`, `memguarantee`, `pipeline_no_null_shaders_flag`,
 `trace_rays_cmds*`, `trace_rays_indirect2` and `traversal_control`.
+
+Default-exposure checks with the same ICD: `dEQP-VK.info.*`,
+`dEQP-VK.api.info.*` and `dEQP-VK.api.device_init.*` (10,779 cases) give
+6,238 Pass, 4,541 NotSupported and no failure. The 5,000-case random ray
+sample (2,301 Pass, 2,699 NotSupported) and the 38,852 ray cases touching
+flags, traversal, committed hits, watertightness or position fetch (25,319
+Pass, 13,533 NotSupported) are subsets of the complete runs above. A
+4,000-case random sample of the whole case list gives 1,029 Pass, 2,967
+NotSupported and 4 solo-verified Fail, all unrelated to ray tracing and
+failing identically on a build without Vulkan ray tracing:
+`ssbo.phys.layout.instance_array_basic_type.std140.row_major_mat2x4_comp_access`
+(the known `ssbo.phys` class),
+`mesh_shader.ext.in_out.32_bits_only.permutation_5.task_mesh`,
+`glsl.atomic_operations.comp_swap_signed_tess_eval_reference`
+(`feme-cpu-simdize` cannot decompose a divergent aggregate) and
+`pipeline.fast_linked_library.vertex_input.multiple_attributes.binding_one_to_one.attributes.uint.vec2.mat3`
+(`feme-graphics-validate-stage` rejects a stage input row).
 
 ## Verified descriptor indexing
 
@@ -7612,8 +7632,8 @@ complete baseline:
 | ray_tracing_pipeline | 22,707 | 0 | 22,707 |
 
 These measurements satisfy roadmap J9's baseline requirement. They predate
-the gated ray-tracing implementation; see "Ray tracing (gated)" at the top
-of this file for current results with the gate on.
+the ray-tracing implementation; see "Ray tracing" at the top of this file
+for current results.
 
 ## Current failure ownership
 

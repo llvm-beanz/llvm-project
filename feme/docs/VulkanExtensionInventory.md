@@ -566,7 +566,11 @@ Roadmap J3-J8 moves the six ray-tracing extensions (`VK_KHR_deferred_host_operat
 `VK_KHR_ray_tracing_position_fetch`) from planned to advertised: the
 `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING` gate is gone (57 advertised names;
 the device enumerator now reports 54 extensions). These rows were edited by
-hand for the same reason as below.
+hand for the same reason as below. The related extensions that stay "Not
+implemented" (opacity micromaps, linear swept spheres, invocation reorder,
+pipeline-library group handles, device-address commands) and the optional
+features left false account for every ray-tracing `NotSupported` CTS result
+(VulkanCTSReport.md, "Ray tracing").
 
 Roadmap J2/K5 moves `VK_EXT_descriptor_indexing` from planned to advertised
 (51 advertised names; the device enumerator now reports 48 extensions). The

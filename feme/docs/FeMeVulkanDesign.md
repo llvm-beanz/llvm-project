@@ -3272,8 +3272,13 @@ Handles and records are read with unaligned loads, so
 `vkCmdTraceRaysKHR`, `vkCmdTraceRaysIndirectKHR` and
 `vkCmdTraceRaysIndirect2KHR` resolve the shader binding table regions and
 indirect arguments through the device-address registry while holding its
-shared lock for the whole trace. Each stage gets its own bindings from the
-ray tracing bind point's descriptor sets and push constants. A malformed
+shared lock for the whole trace. The pipeline's
+`SKIP_TRIANGLES`/`SKIP_AABBS` flags join every trace's traversal flags but,
+unlike D3D12's `RayFlags()`, are not reported by `IncomingRayFlagsKHR`,
+which holds only the flags passed to the trace
+(`RayPipeline::IncomingRayFlagsIncludePipelineFlags` is false). Each stage
+gets its own bindings from the ray tracing bind point's descriptor sets and
+push constants. A malformed
 table, an unresolvable address, an over-limit launch or too-deep recursion
 is undefined behavior in Vulkan; the trace is skipped or cut short (logged
 under `FEME_VULKAN_DEBUG_RAY_TRACING`), never read out of bounds or
@@ -3350,11 +3355,10 @@ address; a null handle writes a null descriptor. Limits follow the engine:
 2^29-1, and the per-stage and per-set descriptor limits are 16.
 Capture/replay is not supported. Update-after-bind is (the extension makes
 it mandatory): descriptor sets are read when a command executes, so a later
-write is seen like any other update-after-bind descriptor's. One
-conformance gap remains under the gate: with the extension, a Vulkan 1.2
-device must also report `descriptorIndexing`, which stays false until the
-importer handles `NonUniform` (roadmap L12b), so the CTS case
-`dEQP-VK.info.device_mandatory_features` fails while the gate is set.
+write is seen like any other update-after-bind descriptor's. The extension
+also requires a Vulkan 1.2 device to report `descriptorIndexing`, which is
+true (roadmap J2/K5), so `dEQP-VK.info.device_mandatory_features` passes
+with ray tracing advertised.
 
 ## Error Handling and Security
 
