@@ -515,7 +515,7 @@ exceptions.
 | ~~W3 — Conventional graphics~~ | **Complete** | Closed 2026-12-16 against the [finite acceptance list](#w3-finite-acceptance-list-from-stock-warp) derived from stock WARP: PSOs with every stage, input assembly, rasterization, interpolation, depth/stencil, blending, logic ops, MSAA, geometry shaders, stream output, tessellation, graphics queries, predication, indirect draws, bundles, pipeline libraries, graphics caps and an off-screen corpus are Covered with owned and stock-reference controls. Advanced features (conservative rasterization, depth bounds, VRS, ROVs, tiled resources, sampler feedback) move to W4; SM 6.6 items to W6; feature level 11_1, DDI-gated options and formats, and the Vulkan corpus comparison to W7. |
 | ~~W4 — FL 12_2 advanced graphics/resources~~ | **Complete** | Closed 2026-12-17 against the [finite acceptance list](#w4-finite-acceptance-list-from-stock-warp) derived from stock WARP: DDI 0110, SM 6.5, depth bounds, conservative rasterization tier 3, ROVs, view instancing, VRS tier 1, tiled resources tier 3, mesh and amplification shaders, sampler feedback, the OPTIONS14 to 19 features, cross-driver MS sharing, the machine-readable gap report and an off-screen W4 corpus are Covered with owned and stock-reference controls. DXR moves to W5; SM 6.6 and later, enhanced barriers and work graphs to W6; feature level 12_2 reporting, the non-W4 options and bit-exact sloped depth to W7. VRS tier 2, per-primitive shading rate and 40-bit resource addresses are stock limitations that FeMe matches. |
 | ~~W5 — DXR 1.1~~ | **Complete** | Closed 2026-12-18 against the [finite acceptance list](#w5-finite-acceptance-list-from-stock-warp) derived from stock WARP: ray tracing tier 1.1 reported by default like stock, acceleration structures (builds, updates, postbuild info, copies, serialization and visualization), inline `RayQuery` in compute, pixel, vertex, mesh and amplification shaders, state objects with collections, local root arguments and `AddToStateObject`, `DispatchRays` direct, in bundles and through `ExecuteIndirect`, every ray shader stage and DXIL ray op of tier 1.1, the W5 gap report and an off-screen ray tracing corpus are Covered with owned and stock-reference controls ([W5 caps, corpus, gap report and close](#w5-caps-corpus-gap-report-and-close)). The development gate is removed. Opacity micromaps and shader execution reordering are excluded because the installed stock does not expose them (W5-D1); stock bugs and invalid-usage differences are accepted deviations in the gap report. |
-| ~~W6 — Presentation and modern options~~ | **Complete (E6 work graphs deferred to after W5)** | Closed 2026-12-17 against the [finite acceptance list](#w6-finite-acceptance-list-from-stock-warp) derived from stock WARP: enhanced barriers with layouts, queues and relaxed casting, DXGI presentation, shader models 6.6 to 6.8 without DXR, the W6 gap report and an off-screen W6 corpus are Covered with owned and stock-reference controls ([W6 caps, corpus, gap report and close](#w6-caps-corpus-gap-report-and-close)). Work graphs (E6) follow W5 (W6-D2) and DXR operations stay W5; feature level 12_x reporting, the OPTIONS13 fields and the 0102 heap sizes stay W7. |
+| ~~W6 — Presentation and modern options~~ | **Complete except E6 (work graphs in progress)** | Closed 2026-12-17 against the [finite acceptance list](#w6-finite-acceptance-list-from-stock-warp) derived from stock WARP: enhanced barriers with layouts, queues and relaxed casting, DXGI presentation, shader models 6.6 to 6.8 without DXR, the W6 gap report and an off-screen W6 corpus are Covered with owned and stock-reference controls ([W6 caps, corpus, gap report and close](#w6-caps-corpus-gap-report-and-close)). Work graphs (E6) followed W5 (W6-D2) and are in progress against the [E6 finite acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp); DXR operations stay W5; feature level 12_x reporting, the OPTIONS13 fields and the 0102 heap sizes stay W7. |
 | W7 — Product/conformance evidence | **Open** | No complete capability profile, applicable Direct3D conformance result, or release evidence. |
 
 Shared extractions WS0-WS3 (image mechanics, task execution, and regression
@@ -534,7 +534,7 @@ not a device or runtime.
 | **~~W3: Conventional graphics~~** | Completed: map D3D12 graphics state and stages to the shared executor; validate rasterization, depth/stencil, blending, MSAA, tessellation/geometry, indirect drawing, and off-screen output. |
 | **~~W4: FL 12_2 advanced graphics/resources~~** | Completed: migrate the DDI to 0110 and report SM 6.5; implement and test mesh/amplification, VRS, sampler feedback, tiled resources, conservative rasterization, and the remaining FL 12_2 limits and formats at stock WARP's values; and generate the machine-readable gap report. |
 | **W5: DXR 1.1** | Implement shared acceleration structures, traversal, shader/state-object execution, dispatch, updates, compaction, and the complete selected DXR 1.1 contract. |
-| **~~W6: Presentation and independent options~~** | Completed except work graphs (E6, after W5): enhanced barriers, display-capable DXGI presentation and shader models 6.6 to 6.8 without DXR at stock WARP's values, with the W6 gap report and an off-screen W6 corpus that matches stock. |
+| **~~W6: Presentation and independent options~~** | Completed except work graphs (E6, in progress against the [E6 finite acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp)): enhanced barriers, display-capable DXGI presentation and shader models 6.6 to 6.8 without DXR at stock WARP's values, with the W6 gap report and an off-screen W6 corpus that matches stock. |
 | **W7: Product and conformance** | Reconcile every reported capability with focused tests and applicable Microsoft runtime conformance; record runtime identities, skips, failures, performance, and any separate certification scope. |
 
 ## Dependencies
@@ -8141,7 +8141,7 @@ Every W5 row is Covered.
 
 **W6 complete except E6 (2026-12-17).** Every row below except E6 is Covered. Slices 1 to 6 cover enhanced barriers, DXGI presentation, shader models 6.6 to 6.8 without DXR, the W6 gap report (`feme/docs/WARPW6GapReport.json`) and an off-screen W6 corpus that matches stock exactly, with owned and stock-reference controls on the production service package ([W6 caps, corpus, gap report and close](#w6-caps-corpus-gap-report-and-close)). Deferrals and their milestones:
 
-- After W5: work graphs (E6, W6-D2).
+- After W5: work graphs (E6, W6-D2), now in progress against the [W6 E6 finite work-graph acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp).
 - W5: DXR operations, payload access qualifiers, `RayQuery` and `RaytracingTier` (W6-D1). Covered by W5, which reports tier 1.1 like stock.
 - W7: feature level 12_x reporting; the OPTIONS13 fields and the 0102 heap sizes (W6-D3); bit-exact sRGB encoding of values close to a rounding tie, where stock's rounding differs from FeMe's.
 
@@ -8203,7 +8203,7 @@ is the highest DDI the runtime negotiates (W4 DDI findings).
 | E3 | The `WaveSizeRange` entry attribute | Covered (slice 5): `-graphics-sm68-wave-size-range`. Ranges containing 4 run with four-lane waves; the runtime refuses ranges that exclude 4 at pipeline creation and the device stays healthy |
 | E4 | `BarrierByMemoryType` and `BarrierByMemoryHandle` outside work graphs (JIT\ShaderInstructions.cpp:5651-5652) | Covered (slice 5): `-graphics-sm68-barriers` exchanges values between waves through groupshared memory and the UAV across group-synchronizing memory-type and handle barriers, and runs the non-synchronizing forms |
 | E5 | `SHADER_MODELS` lists 6.8, stock's `HighestShaderModel` | Covered (slice 5): FeMe reports 6.8 (W6-D1) with `WorkGraphsTier` NOT_SUPPORTED (W6-D2); `-graphics-caps`, `-graphics-ddi-caps` and `-graphics-gap-report` match the new values |
-| E6 | Work graphs (`WorkGraphsTier` 1.0, OPTIONS21) | Deferred: after W5 (W6-D2) |
+| E6 | Work graphs (`WorkGraphsTier` 1.0, OPTIONS21) | In progress (W6-D2): [W6 E6 finite work-graph acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp) |
 | F1 | Caps: every option matches stock except the W5 and W7 deferrals, with no W6 entries left in the owned-deviation tables | Covered (slice 6, [W6 caps, corpus, gap report and close](#w6-caps-corpus-gap-report-and-close)): every owned deviation in `-graphics-caps` and `-graphics-ddi-caps` names its owner (W5, W7 or E6 after W5), and both twins fail an unowned deviation or an owner on an answer that matches stock. No W6 entries remained |
 | F2 | Off-screen corpus with W6 features | Covered (slice 6): `os-routed-warp-compiler-{owned,reference}-graphics-corpus-w6` render seven W6 scenes and compare 15 outputs exactly with hashes captured from stock |
 | F3 | Gap report updated for W6 | Covered (slice 6): `feme/docs/WARPW6GapReport.json` and `os-routed-warp-compiler-{owned,reference}-graphics-gap-report-w6`; the W4 report's G10 row now records enhanced barriers as covered |
@@ -8217,6 +8217,161 @@ through the inbox runtime:
 4. **Shader model 6.7** (D1-D6).
 5. **Shader model 6.8** (E1-E5).
 6. **Caps, corpus, gap report and close** (F1-F3).
+
+### W6 E6 finite work-graph acceptance list (from stock WARP)
+
+**E6 in progress (opened 2026-12-19).** Every row below is a Gap. W5 is
+complete, so W6-D2's prerequisite (state objects and DXIL library linking)
+is met and work graphs can start.
+
+Opened 2026-12-19 (autopilot). E6 is the work-graph row of the W6 list.
+Citations are file:line in `src\warp\warp10\UMDriver`. Those prefixed
+`JIT\` or `HW\` are relative to `src\warp\warp10`, those prefixed
+`PixelJIT\` are relative to `src\warp\Libraries\PixelJIT10`, and those
+prefixed `Common\` or `D3DCore\` are relative to `src`. DDI struct names
+are from `d3d12umddi.h` and API constants from `d3d12.h` (Windows SDK
+10.0.28000.0). The source is newer than the installed 26100-branch binary,
+so every value below is measured on the installed binary on the inbox
+runtime at DDI 0110 before FeMe relies on it (open questions). Each row is
+tested by an owned and a stock-reference probe twin
+(`os-routed-warp-compiler-owned-*` and `-reference-*`) with an analytic
+oracle, plus a deliberate-break check. E6 closes when every row is Covered
+on the production service package.
+
+**Decisions.**
+
+- **WG-D1: the target is the installed stock binary, which reports tier
+  1.0.** The source reports DDI TIER_1_1 only under
+  `DIRECT3D_PREVIEW_BUILD` and TIER_1_0 otherwise (Adapter.cpp:4131-4147).
+  The runtime clamps anything above 1.0 to 1.0
+  (`Common\D3D12DDIVersioned\D3D12DDIVersionedOptionsData.cpp`:607-621),
+  forces NOT_SUPPORTED below shader model 6.8 and keeps 1.1 only with the
+  state objects experiment
+  (`Common\D3D12DDIVersioned\D3D12DDIVersionedShaderModel.cpp`:555-574).
+  The W6 gap report measured the installed answer: `WorkGraphsTier` 0xa,
+  tier 1.0 (`feme/docs/WARPW6GapReport.json`:26). FeMe reports 6.8, so
+  tier 1.0 is reachable. Tier 1.1 and everything that is preview-only in
+  stock are excluded: mesh nodes and program nodes
+  (`D3D12DDI_NODE_TYPE_PROGRAM_0110`, `HW\workgraph.cpp`:1042-1095),
+  `SetWorkGraphMaximumGPUInputRecords`
+  (`D3DCore\HighFreq\CommandList12_hf.cpp`:5461-5479), the
+  graphics-root-signature and rasterize-in-order flags
+  (`HW\workgraph.cpp`:1209-1214, 631, 1046) and the MLIR graph path
+  (`HW\workgraph.cpp`:1499). They are reconsidered only if the installed
+  stock starts to report tier 1.1.
+- **WG-D2: method.** This finite list, owned and stock probe twins in
+  `feme/utils/windows-adapter-probe` registered in
+  `feme/utils/windows-warp-interposition/CMakeLists.txt`, a regenerated
+  gap report and a work-graph corpus, as W5 did.
+- **WG-D3: FeMe's execution model is its own.** Stock JIT-compiles each
+  node as a compute shader at the first `DispatchGraph` after `SetProgram`
+  (Draw.cpp:5774-5830) and runs a scheduler on every core that keeps
+  per-depth record pools, free lists and LIFO ready lists inside the
+  backing memory (`HW\workgraph.cpp`:46-164, 482-546, 772-1490). FeMe
+  writes its own CPU scheduler with record queues in the application's
+  backing memory and checked arithmetic, and reuses the W5 state-object
+  infrastructure (`WarpRayTracing.cpp`) and DXIL library linking. The rows
+  test observable results, not stock's internals: memory requirement
+  values, launch batching and record order are FeMe's own; only their
+  contracts are tested. Where stock leaves invalid input undefined (rows
+  G2 to G4) FeMe bounds it without corrupting memory outside the backing
+  range, as W5 G3 did.
+- **WG-D4: work graphs are gated during development.** Until the close
+  slice, `WorkGraphsTier` stays NOT_SUPPORTED and the work-graph DDIs keep
+  refusing unless `FEME_WARP_EXPERIMENTAL_WORK_GRAPHS=1` is set. The close
+  slice removes the gate and reports tier 1.0 by default, like W5-D3.
+
+| ID | Stock WARP behavior (citation) | Status |
+|---|---|---|
+| A1 | `OPTIONS21.WorkGraphsTier` 1.0: DDI caps type `D3D12DDICAPS_TYPE_OPTIONS1_0103` (`D3D12DDI_OPTIONS1_DATA_0103`) answers TIER_1_0 and a wrong `DataSize` E_UNEXPECTED (Adapter.cpp:4131-4147); FeMe answers NOT_SUPPORTED (`feme/utils/windows-adapter-bootstrap/BootstrapStub.cpp`:1675-1676) | Gap |
+| A2 | DDI entries: device `GetProgramIdentifier` and `GetWorkGraphMemoryRequirements` (DeviceDDITables12.cpp:4432-4433; Device.cpp:15982, 15990) and command-list `SetProgram` and `DispatchGraph` (DeviceDDITables12.cpp:1348-1349). FeMe's `SetProgram` and `DispatchGraph` record E_NOTIMPL and fail `Close`, and the device entries refuse (`WARPHeadlessCapabilities.json.in`:171; `WarpTableEntries.def`:132) | Gap |
+| A3 | Runtime routing: the runtime refuses work-graph subobjects below tier 1.0 and in non-EXECUTABLE state objects (`Common\StateObject\StateObjectProcessing.cpp`:11384-11393), calls `GetProgramIdentifier` only at tier 1.0 or for generic pipelines and `GetWorkGraphMemoryRequirements` only at tier 1.0 (`D3DCore\LowFreq\DriverStateObject.cpp`:1142-1150, 1346-1350), and passes `SetProgram` and `DispatchGraph` to the driver unvalidated (`D3DCore\HighFreq\CommandList12_hf.cpp`:5317-5346, 5391-5398), so the driver sees raw application input | Gap |
+| B1 | `WORK_GRAPH` subobject (type 13): program name, nodes, entrypoints and flags (`D3D12DDI_WORK_GRAPH_DESC_0108`) parsed at state-object creation (DeviceFunctions.cpp:5788-5796, 5853, 5503-5690; entrypoints 5641-5660). Node type `SHADER` only at 0108 | Gap |
+| B2 | Node properties (`D3D12DDI_*_LAUNCH_NODE_PROPERTIES_0108`): launch type, `bProgramEntry`, `InputRecordSizeInBytes`, `GroupSharedUsageInBytes`, `MaxRecursionDepth`, local root arguments table index, `pShareInputOfNode`, input nodes and the nodes sharing this node's input (DeviceFunctions.cpp:4463-4647) | Gap |
+| B3 | Node outputs (`D3D12DDI_NODE_OUTPUT_0108`): output index, record size, `MaxRecords`, `MaxRecordsSharedWithOutputIndex`, `ArraySize` and `bAllowSparseNodes`; output arrays are sparse when `bAllowSparseNodes` and `ArraySize` above 0x100, and unbound slots are null (DeviceFunctions.cpp:4402-4461, 4649-4701) | Gap |
+| B4 | Depth and recursion: each node reserves `MaxRecursionDepth` + 1 indices (DeviceFunctions.cpp:5585-5586); depth plus recursion stays below 32 (DeviceFunctions.cpp:4703-4741; `D3D12_WORK_GRAPHS_MAX_NODE_DEPTH`, `d3d12.h`:1480) | Gap |
+| B5 | Collections: a collection may hold a work graph whose node shaders resolve only in the executable that imports it (DeviceFunctions.cpp:5511-5534, 4804-4858) | Gap |
+| B6 | `AddToStateObject` with `D3D12DDI_WORK_GRAPH_FLAG_ADD_TO_EXISTING_WORK_GRAPH`: the child copies the parent's graphs (DeviceFunctions.cpp:5703-5723), new nodes get a version (5537-5557, 5641-5650), output arrays grow and old ones stay alive for in-flight work (Device.hpp:4655-4667), and `NodeOutputIsValid` compares a node's version with the graph's (`PixelJIT\be\DescribeComputeShader.cpp`:718-756). The runtime sets the flag on additions (`Common\StateObject\StateObjectProcessing.cpp`:14324) | Gap |
+| B7 | `GetProgramIdentifier` (DeviceFunctions.cpp:5897-5919): work graphs and generic programs get a non-zero identifier (stock stores the object pointer in the first 8 bytes); an unknown name returns all zeros | Gap |
+| B8 | `GetWorkGraphMemoryRequirements` (DeviceFunctions.cpp:5921-5941): `MinSizeInBytes` covers the header and every depth's maximum output records, `MaxSizeInBytes` the records for every core (times wave size for thread launch), `SizeInBytesGranularity` the smallest depth stride; an unknown name returns zeros. FeMe's values are its own (WG-D3) but must satisfy min at most max, 8-byte alignment (`d3d12.h`:1478) and run every graph at the minimum | Gap |
+| B9 | Generic programs: `GENERIC_PROGRAM` subobject (type 29, DeviceFunctions.cpp:5797-5801) and `SetProgram` with `D3D12DDI_PROGRAM_TYPE_GENERIC_PIPELINE` binding the program's PSO (CommandList.cpp:2696-2707) | Gap |
+| C1 | `SetProgram` with `D3D12DDI_PROGRAM_TYPE_WORK_GRAPH` and `D3D12DDI_SET_WORK_GRAPH_DESC_0108`: backing memory range, local root arguments table and stride, tracked per list; a program change drops compiled nodes (CommandList.cpp:2708-2714; Context.cpp:6734-6795) | Gap |
+| C2 | `D3D12DDI_SET_WORK_GRAPH_FLAG_INITIALIZE` initializes the backing memory before the next `DispatchGraph`; without it the memory is assumed initialized and state carries over between dispatches (Context.cpp:6734-6795; `HW\workgraph.cpp`:46-164) | Gap |
+| C3 | `D3D12DDI_DISPATCH_MODE_NODE_CPU_INPUT_0108`: records are copied when recorded, with the stride compacted to the entry's record size (CommandList.cpp:2833-2851) | Gap |
+| C4 | `MULTI_NODE_CPU_INPUT`: every node input copied into one command and launched as one graph sharing the backing memory (CommandList.cpp:2852-2893; `HW\workgraph.cpp`:727) | Gap |
+| C5 | `NODE_GPU_INPUT` and `MULTI_NODE_GPU_INPUT`: inputs read from GPU memory at execution time, including tiled memory (CommandList.cpp:2894-2900; `HW\workgraph.cpp`:657-702) | Gap |
+| C6 | Input sharing at entrypoints: a node sharing an entrypoint's input gets the same entry records (Draw.cpp:5492-5496; `HW\workgraph.cpp`:636-645) | Gap |
+| C7 | Root arguments: global root arguments from the compute root signature state, and each node's local root arguments at table + index times stride (`HW\workgraph.cpp`:166-198, 1207-1245) | Gap |
+| C8 | Predication suppresses `DispatchGraph` (Draw.cpp:5766; `HW\workgraph.cpp`:119-125, 834), and node launches add to `CSInvocations` (`HW\workgraph.cpp`:1325-1334) | Gap |
+| C9 | `DispatchGraph` on direct and compute lists: nodes compile at the first dispatch after `SetProgram` (Draw.cpp:5774-5830), the graph runs to completion on every core (Draw.cpp:5762-5767) and later commands see its writes; bundles share the list table (DeviceDDITables12.cpp:1273-1350) | Gap |
+| D1 | Broadcasting launch: a fixed `DispatchGrid`, or `SV_DispatchGrid` read from the record (16 or 32 bits, 1 to 3 components, byte offset); one record per launch; group IDs from the flat group index; a zero-size grid drops the record (`HW\workgraph.cpp`:548-626, 277-279, 1135-1168, 1374-1389) | Gap |
+| D2 | Coalescing launch: up to min(256, `InputMaxRecordArraySize`) records per group, partial groups when no fuller batch exists; `GetInputRecordCount` (242) returns the count (`HW\workgraph.cpp`:283-301, 1170-1184; `PixelJIT\be\DescribeComputeShader.cpp`:684-688) | Gap |
+| D3 | Thread launch: one record per thread, up to the wave size per launch, with output `MaxRecords` per thread (`HW\workgraph.cpp`:309-330, 1012-1022, 1186-1205) | Gap |
+| D4 | Empty records: nodes with no input record (`InputRecordSizeInBytes` 0) and empty outputs (`EmptyNodeOutput`, `IncrementOutputCount`) launch without record data (`HW\workgraph.cpp`:1392-1400; `JIT\ShaderInstructions.cpp`:17864-17895) | Gap |
+| D5 | Recursion: `GetRemainingRecursionLevels` (253) is `MaxRecursionDepth` minus the level, and at the last level a node's output to itself is invalid (`HW\workgraph.cpp`:1101-1122; `JIT\ShaderInstructions.cpp`:18053-18060) | Gap |
+| D6 | Node arrays: output to `NodeID` with an array index, `IndexNodeHandle` selecting the node (`HW\workgraph.cpp`:1109-1125; `JIT\ShaderInstructions.cpp`:17993-18004) | Gap |
+| E1 | DXIL ops 238 to 253 implemented for node shaders (`JIT\ShaderInstructions.cpp`:5645-5660) | Gap |
+| E2 | `AllocateNodeOutputRecords` (238): group-uniform allocation returns one result to the group, per-thread allocation one per lane, lanes asking for 0 records allocate nothing, and thread launch treats group calls as per-thread (`JIT\ShaderInstructions.cpp`:17767-17808; `PixelJIT\be\DescribeComputeShader.cpp`:590-674) | Gap |
+| E3 | `GetNodeRecordPtr` (239): input records by index (thread launch by lane, out-of-range lanes masked to a valid record) and output records after their header (`JIT\ShaderInstructions.cpp`:17810-17862) | Gap |
+| E4 | `IncrementOutputCount` (240) and `OutputComplete` (241): stock's `OutputComplete` does nothing and outputs become visible when the producing group finishes (`JIT\ShaderInstructions.cpp`:17864-17919; `PixelJIT\be\DescribeComputeShader.cpp`:676-682; `HW\workgraph.cpp`:1364-1402) | Gap |
+| E5 | Handle ops `CreateNodeOutputHandle` (247), `IndexNodeHandle` (248), `AnnotateNodeHandle` (249), `CreateNodeInputRecordHandle` (250) and `AnnotateNodeRecordHandle` (251) (`JIT\ShaderInstructions.cpp`:17981-18040) | Gap |
+| E6 | `NodeOutputIsValid` (252): false for an index past the array, a null sparse slot or a node newer than the graph version (`JIT\ShaderInstructions.cpp`:18042-18051; `PixelJIT\be\DescribeComputeShader.cpp`:718-756) | Gap |
+| E7 | Output records for a node whose input is shared are copied to every sharing node (`HW\workgraph.cpp`:1392-1400; DeviceFunctions.cpp:4577-4647) | Gap |
+| E8 | Record lifetime: an input record is released after the last group that reads it, entry CPU records live in the command and linearized GPU inputs are reference-counted (`HW\workgraph.cpp`:1411-1456) | Gap |
+| F1 | `BarrierByMemoryType` (244), `BarrierByMemoryHandle` (245) and `BarrierByNodeRecordHandle` (246): `GROUP_SYNC` synchronizes the group and the memory flags, including node input and output, are otherwise satisfied by coherent CPU memory (`JIT\ShaderInstructions.cpp`:17950-17979) | Gap |
+| F2 | `FinishedCrossGroupSharing` (243) on a `globallycoherent RWDispatchNodeInputRecord` of a broadcasting node: an atomic count, exactly one group sees true, and the record is released after it (`JIT\ShaderInstructions.cpp`:17931-17948; `PixelJIT\be\DescribeComputeShader.cpp`:690-716; `HW\workgraph.cpp`:1418-1428) | Gap |
+| F3 | Cross-group atomics on a shared read-write input record are visible to every group of the launch (`HW\workgraph.cpp`:1418-1440) | Gap |
+| F4 | Scheduling: no order among records; ready nodes run before new entry records, and a node launches only when its maximum output records are free, so a graph always finishes when the backing memory is at least the minimum (`HW\workgraph.cpp`:878-901, 482-546) | Gap |
+| G1 | Backing memory: above 4 GiB or read-only fails `SetProgram` with E_INVALIDARG and a device error (Context.cpp:6734-6795); below the minimum is only asserted (`HW\workgraph.cpp`:46-107) | Gap |
+| G2 | Unchecked shader limits: allocations past `MaxRecords` and an output array index past the array are not checked (`PixelJIT\be\DescribeComputeShader.cpp`:590-674); FeMe bounds them (WG-D3) | Gap |
+| G3 | Unchecked input limits: a record grid above `MaxDispatchGrid` and a GPU `EntrypointIndex` past the entrypoints are only asserted (`HW\workgraph.cpp`:591, 610, 657-702), and `NumRecords` times stride is not overflow-checked (CommandList.cpp:2833-2900); FeMe bounds them (WG-D3) | Gap |
+| G4 | Execution failures (out of memory, JIT failure) set a device error and a removed device stops the scheduler (`HW\workgraph.cpp`:1474-1478; Draw.cpp:5732-5852) | Gap |
+| G5 | `SetProgram` with `D3D12DDI_PROGRAM_TYPE_RAYTRACING_PIPELINE` has no branch and is ignored (CommandList.cpp:2692-2826) | Gap |
+| G6 | API limits at their spec values on owned and stock: 32 graph depth, 256 coalescing records, record and group-shared sizes, dispatch grid limits and node array sizes | Gap |
+| H1 | Caps match stock with no E6-owned deviations: the `WorkGraphsTier` deviation (`WarpGraphicsCorpusProbe.cpp`:432, 587, 1159) is removed | Gap |
+| H2 | Work-graph corpus with owned and stock-reference twins: broadcasting, coalescing and thread launch, recursion, node arrays, shared input, `FinishedCrossGroupSharing`, CPU and GPU input | Gap |
+| H3 | Gap report: the W6 report's `WorkGraphsTier` row reads met and every E6 row is covered (`feme/docs/WARPW6GapReport.json`:26) | Gap |
+| H4 | Close: WG-D4's gate is removed, W6 E6 reads Covered and the milestone rows mark W6 complete | Gap |
+
+**Open questions** (measure on stock with a probe before relying on them):
+
+1. The installed binary's DDI `WorkGraphsTier` (the gap report measured
+   the app-level answer only).
+2. Stock's `GetWorkGraphMemoryRequirements` values for reference graphs,
+   and whether a graph with no outputs reports granularity 0 or
+   UINT_MAX.
+3. Whether the inbox 26100 runtime exposes generic programs,
+   `GetProgramIdentifier` for them, and `AddToStateObject` with
+   `ADD_TO_EXISTING_WORK_GRAPH`, and whether it accepts work graphs in
+   collections.
+4. Bundle behavior: whether the runtime or stock accepts `SetProgram` and
+   `DispatchGraph` in a bundle.
+5. Backing memory below the minimum, or zero: does stock hang, remove the
+   device or run?
+6. `DispatchGraph` without `INITIALIZE` on fresh memory and after a
+   program change.
+7. Invalid input (G2 and G3): stock's observable result for allocations
+   past `MaxRecords`, an out-of-range node index, a grid above the
+   maximum and a bad GPU `EntrypointIndex`.
+8. Stock's wave size for thread launch and coalescing nodes
+   (`WaveGetLaneCount`), and its `CSInvocations` count for node launches.
+9. `SetProgram` with a ray tracing pipeline followed by `DispatchRays` on
+   the installed stock (G5).
+10. Which API limits (G6) the inbox runtime validates without the debug
+    layer.
+
+**Slice plan.**
+
+1. **Exposure and state objects behind the gate** (A2, A3, B1 to B4, B7,
+   B8, C1).
+2. **Scheduler, broadcasting and CPU input** (C2, C3, C7, D1, E1 to E5,
+   E8, F1, F4).
+3. **Coalescing, thread launch, empty records, recursion, node arrays and
+   sharing** (C6, D2 to D6, E6, E7, F2, F3).
+4. **Remaining dispatch modes and list behavior** (C4, C5, C8, C9).
+5. **Collections, additions and generic programs** (B5, B6, B9).
+6. **Limits and invalid input** (G1 to G6).
+7. **Caps, corpus, gap report and close** (A1, H1 to H4).
 
 ### W6 enhanced barriers
 
