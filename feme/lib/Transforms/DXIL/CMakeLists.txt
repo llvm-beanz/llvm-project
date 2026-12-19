@@ -12,6 +12,7 @@ add_feme_library(FeMeTransformsDXIL
   PARTIAL_SOURCES_INTENDED
   IntrinsicExpansion.cpp
   MetadataRaising.cpp
+  NodeRaising.cpp
   OpRaising.cpp
   ResourceMetadata.cpp
   RootBindingPlan.cpp

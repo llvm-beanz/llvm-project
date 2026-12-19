@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "feme/Transforms/DXIL/OpRaising.h"
+#include "feme/Transforms/DXIL/NodeRaising.h"
 
 #include "ResourceMetadata.h"
 #include "feme/Target/CPU/RuntimeABI.h"
@@ -4049,7 +4050,9 @@ Intrinsic::ID feme::dxil::getCBufferRowIntrinsic(const StructType &RetTy) {
 }
 
 PreservedAnalyses OpRaisingPass::run(Module &M, ModuleAnalysisManager &AM) {
-  bool Changed = raiseResourceOps(M, ResidencyStatus);
+  // Node operations raise onto raw-buffer accesses the loop below keeps.
+  bool Changed = node::raiseNodeOps(M);
+  Changed |= raiseResourceOps(M, ResidencyStatus);
 
   // Snapshot the function list: raising erases `dx.op.*` declarations once
   // they have no more callers, and inserts new intrinsic declarations, both

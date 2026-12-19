@@ -9,6 +9,7 @@
 #include "feme/Transforms/DXIL/MetadataRaising.h"
 
 #include "feme/Core/ShaderStage.h"
+#include "feme/Transforms/DXIL/NodeRaising.h"
 #include "feme/Transforms/DXIL/SignatureImport.h"
 
 #include "llvm/ADT/SmallString.h"
@@ -54,6 +55,9 @@ enum EntryPropTag : unsigned {
   // than by reference to a separate named metadata node. FeMe does not
   // interpret the blob here; the separate checked binding-plan reader does.
   EntryRootSigTag = 12,
+  // SM 6.8 node shaders: their launch type (1 broadcasting, 2 coalescing,
+  // 3 thread).
+  NodeLaunchTypeTag = 13,
   // `DxilMDHelper::kDxilRangedWaveSizeTag`: SM 6.8's (min, max, preferred)
   // `[WaveSize]` range; SM 6.6's single size stays under `WaveSizeTag`.
   RangedWaveSizeTag = 23,
@@ -113,6 +117,8 @@ std::optional<Triple::EnvironmentType> getEnvForShaderKind(uint64_t Kind) {
     return Triple::Mesh;
   case 14:
     return Triple::Amplification;
+  case 15: // Node shaders run as compute entries; see NodeRaising.h.
+    return Triple::Compute;
   default:
     return std::nullopt;
   }
@@ -331,6 +337,16 @@ std::optional<Triple::EnvironmentType> applyEntryProps(Function &F,
 
     if (*Tag == GSStateTag) {
       applyGeometryState(F, dyn_cast_or_null<MDNode>(Value));
+      continue;
+    }
+
+    if (*Tag == NodeLaunchTypeTag) {
+      std::optional<uint64_t> Launch = getMDInt(Value);
+      if (Launch && *Launch >= 1 && *Launch <= 3)
+        F.addFnAttr(feme::dxil::node::getLaunchAttrName(),
+                    *Launch == 1   ? "broadcasting"
+                    : *Launch == 2 ? "coalescing"
+                                   : "thread");
       continue;
     }
 

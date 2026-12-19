@@ -84,8 +84,8 @@ bool feme::warp::transport::validCompilerStageInfo(
     std::uint32_t WaveSize, feme::ShaderStage Expected) {
   if (Expected == feme::ShaderStage::Compute)
     return validCompilerComputeInfo(Info, ArtifactVersion, WaveSize);
-  // A library export runs one ray per invocation and keeps the ordinal that
-  // selected it.
+  // A library ray-tracing export runs one ray per invocation and keeps the
+  // ordinal that selected it.
   std::uint32_t Phase = 0;
   if (Expected == feme::ShaderStage::Library) {
     if (!compilerStageMatches(Info.Stage, Expected) || !Info.ExportCount ||
@@ -93,6 +93,12 @@ bool feme::warp::transport::validCompilerStageInfo(
         !std::memchr(Info.ExportName, 0, sizeof(Info.ExportName)) ||
         !Info.ExportName[0])
       return false;
+    // A node export is a compute entry with its group size.
+    if (Info.Stage == unsigned(feme::ShaderStage::Compute)) {
+      FeMeWarpCompiledShaderInfo Compute = Info;
+      Compute.Phase = 0;
+      return validCompilerComputeInfo(Compute, ArtifactVersion, WaveSize);
+    }
     Expected = feme::ShaderStage(Info.Stage);
     Phase = Info.Phase;
     WaveSize = 1;

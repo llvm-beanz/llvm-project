@@ -22,6 +22,7 @@
 #include "feme/Target/CPU/CompiledStage.h"
 #include "feme/Target/DXSA/BinaryParser.h"
 #include "feme/Transforms/DXIL/MetadataRaising.h"
+#include "feme/Transforms/DXIL/NodeRaising.h"
 #include "feme/Transforms/DXIL/OpRaising.h"
 #include "feme/Transforms/DXIL/RootBindingPlan.h"
 #include "feme/Transforms/DXIL/SignatureImport.h"
@@ -212,12 +213,15 @@ compileStage(feme::Context &Context, feme::Module Module,
   feme::dxil::OpRaisingPass(/*ResidencyStatus=*/true)
       .run(Module.getLLVMModule(), Analyses);
   feme::dxil::MetadataRaisingPass().run(Module.getLLVMModule(), Analyses);
-  // A DXIL library compiles one ray-tracing export, selected by ordinal.
+  // A DXIL library compiles one ray-tracing or node export, selected by
+  // ordinal. Node exports compile as compute entries.
   std::string LibraryExport;
   if (Stage == feme::ShaderStage::Library) {
     llvm::SmallVector<const llvm::Function *, 8> Exports;
     for (const auto &F : Module.getLLVMModule())
-      if (auto S = feme::getShaderStage(F); S && feme::isRayTracingStage(*S))
+      if (auto S = feme::getShaderStage(F);
+          S && (feme::isRayTracingStage(*S) ||
+                F.hasFnAttribute(feme::dxil::node::getLaunchAttrName())))
         Exports.push_back(&F);
     if (Info->Phase >= Exports.size()) {
       llvm::errs() << "FeMe WARP shader compiler: invalid library export\n";

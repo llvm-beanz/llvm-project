@@ -137,14 +137,15 @@ std::optional<feme::ShaderStage> compilerProgramStage(std::uint32_t FirstWord,
                                                       bool DXIL);
 
 /// Whether a reply's \p Stage satisfies \p Expected: equal, or for a library
-/// any ray-tracing export stage.
+/// any ray-tracing export stage or a compute (work-graph node) export.
 inline bool compilerStageMatches(std::uint32_t Stage,
                                  feme::ShaderStage Expected) {
   if (Expected != feme::ShaderStage::Library)
     return Stage == unsigned(Expected);
   return Stage < unsigned(feme::ShaderStage::NumStages) &&
          Stage != unsigned(feme::ShaderStage::Library) &&
-         feme::isRayTracingStage(feme::ShaderStage(Stage));
+         (Stage == unsigned(feme::ShaderStage::Compute) ||
+          feme::isRayTracingStage(feme::ShaderStage(Stage)));
 }
 
 /// Validate reply identity and preserve the public zero noncompute groups.
