@@ -8220,9 +8220,11 @@ through the inbox runtime:
 
 ### W6 E6 finite work-graph acceptance list (from stock WARP)
 
-**E6 in progress (opened 2026-12-19).** Rows A to F are Covered behind
-WG-D4's gate except B5, B6 and B9, and slice 6 covers rows G1 to G6
-(`wg-limits` and the invalid-input modes over `WorkGraphLimits.hlsl`).
+**E6 in progress (opened 2026-12-19).** Rows A to G are Covered behind
+WG-D4's gate except B9, which the runtime does not expose (generic
+programs). Slice 5 covers B5 and B6 (`wg-state-objects`), and slice 6
+covers rows G1 to G6 (`wg-limits` and the invalid-input modes over
+`WorkGraphLimits.hlsl`).
 Slice 1 raises lib_6_8 node shaders
 (`dxil-raise-node-library.hlsl`), slice 2 adds the CPU scheduler to the
 runtime (`warp-compiler-work-graph.hlsl` and `feme-warp-compiler-test`),
@@ -8297,11 +8299,11 @@ on the production service package.
 | B2 | Node properties (`D3D12DDI_*_LAUNCH_NODE_PROPERTIES_0108`): launch type, `bProgramEntry`, `InputRecordSizeInBytes`, `GroupSharedUsageInBytes`, `MaxRecursionDepth`, local root arguments table index, `pShareInputOfNode`, input nodes and the nodes sharing this node's input (DeviceFunctions.cpp:4463-4647) | Covered (slices 1 and 3): node metadata is raised from the lib_6_8 library (`dxil-raise-node-library.hlsl`) and linked into the state object; `-wg-caps` checks each entrypoint's record size (stock: Grid32 16, Grid16 8, Grid1 12, Fixed 8, NoInput 0, CrossFeed 4, Rec 4, Local 0) and `-wg-launch` exercises every launch type, local root index and `NodeShareInputOf` |
 | B3 | Node outputs (`D3D12DDI_NODE_OUTPUT_0108`): output index, record size, `MaxRecords`, `MaxRecordsSharedWithOutputIndex`, `ArraySize` and `bAllowSparseNodes`; output arrays are sparse when `bAllowSparseNodes` and `ArraySize` above 0x100, and unbound slots are null (DeviceFunctions.cpp:4402-4461, 4649-4701) | Covered (slices 1 to 3): output indices, record sizes, `MaxRecords`, `MaxRecordsSharedWith` and node arrays are raised and linked; `-wg-launch` writes through every output kind, including a node array and an empty output |
 | B4 | Depth and recursion: each node reserves `MaxRecursionDepth` + 1 indices (DeviceFunctions.cpp:5585-5586); depth plus recursion stays below 32 (DeviceFunctions.cpp:4703-4741; `D3D12_WORK_GRAPHS_MAX_NODE_DEPTH`, `d3d12.h`:1480) | Covered (slices 2 and 3): `Rec` recurses to its `MaxRecursionDepth` on both drivers (`-wg-launch`), and the scheduler test (`warp-compiler-work-graph.hlsl`, `feme-warp-compiler-test --dxil-work-graph`) runs every level of a recursive node and refuses a cycle through two nodes |
-| B5 | Collections: a collection may hold a work graph whose node shaders resolve only in the executable that imports it (DeviceFunctions.cpp:5511-5534, 4804-4858) | Gap |
-| B6 | `AddToStateObject` with `D3D12DDI_WORK_GRAPH_FLAG_ADD_TO_EXISTING_WORK_GRAPH`: the child copies the parent's graphs (DeviceFunctions.cpp:5703-5723), new nodes get a version (5537-5557, 5641-5650), output arrays grow and old ones stay alive for in-flight work (Device.hpp:4655-4667), and `NodeOutputIsValid` compares a node's version with the graph's (`PixelJIT\be\DescribeComputeShader.cpp`:718-756). The runtime sets the flag on additions (`Common\StateObject\StateObjectProcessing.cpp`:14324) | Gap |
+| B5 | Collections: a collection may hold a work graph whose node shaders resolve only in the executable that imports it (DeviceFunctions.cpp:5511-5534, 4804-4858) | Covered (slice 5): the runtime allows work graphs only in EXECUTABLE state objects, so a collection supplies node libraries instead. `-wg-state-objects` builds a collection holding the `Leaf[1]` library and an executable whose graph "Collected" uses it from the main library and the collection; both drivers run the analytic result |
+| B6 | `AddToStateObject` with `D3D12DDI_WORK_GRAPH_FLAG_ADD_TO_EXISTING_WORK_GRAPH`: the child copies the parent's graphs (DeviceFunctions.cpp:5703-5723), new nodes get a version (5537-5557, 5641-5650), output arrays grow and old ones stay alive for in-flight work (Device.hpp:4655-4667), and `NodeOutputIsValid` compares a node's version with the graph's (`PixelJIT\be\DescribeComputeShader.cpp`:718-756). The runtime sets the flag on additions (`Common\StateObject\StateObjectProcessing.cpp`:14324) | Covered (slice 5): `-wg-state-objects` adds `Leaf[1]` to the sparse array of a parent graph through `AddToStateObject`. The child has a new identifier, the same program index and a valid `Leaf[1]`; the parent is unchanged and still sees the slot as invalid. The owned run also adds a new entrypoint and checks that old entrypoint indices stay and the new one is appended (stock crashes on that, see below). FeMe links the child as a new program rather than versioning nodes, so old and new graphs are independent |
 | B7 | `GetProgramIdentifier` (DeviceFunctions.cpp:5897-5919): work graphs and generic programs get a non-zero identifier (stock stores the object pointer in the first 8 bytes); an unknown name returns all zeros | Covered (slice 3): `-wg-caps` checks a non-zero identifier for "Main" and all zeros for an unknown name. FeMe's identifier is its own (a per-object key and a tag) |
 | B8 | `GetWorkGraphMemoryRequirements` (DeviceFunctions.cpp:5921-5941): `MinSizeInBytes` covers the header and every depth's maximum output records, `MaxSizeInBytes` the records for every core (times wave size for thread launch), `SizeInBytesGranularity` the smallest depth stride; an unknown name returns zeros. FeMe's values are its own (WG-D3) but must satisfy min at most max, 8-byte alignment (`d3d12.h`:1478) and run every graph at the minimum | Covered (slice 3): `-wg-caps` checks min at most max and 8-byte alignment, and every probe runs the graph at `MinSizeInBytes`. Stock reports min 176, max 14336, granularity 0 for "Main"; FeMe reports min = max = 102464, granularity 8. An unknown index returns zeros on both |
-| B9 | Generic programs: `GENERIC_PROGRAM` subobject (type 29, DeviceFunctions.cpp:5797-5801) and `SetProgram` with `D3D12DDI_PROGRAM_TYPE_GENERIC_PIPELINE` binding the program's PSO (CommandList.cpp:2696-2707) | Gap |
+| B9 | Generic programs: `GENERIC_PROGRAM` subobject (type 29, DeviceFunctions.cpp:5797-5801) and `SetProgram` with `D3D12DDI_PROGRAM_TYPE_GENERIC_PIPELINE` binding the program's PSO (CommandList.cpp:2696-2707) | Not reachable (slice 5): the inbox runtime (D3D12Core 10.0.26100.9549) and Agility SDK 1.619.0 refuse a lib_6_8 `[shader("compute")]` export in a state object ("Export name ... is of an unrecognized shader type", E_INVALIDARG) before the driver is called, and the preview SDK needs developer mode. Deferred until a released runtime exposes generic programs; FeMe does not implement the subobject |
 | C1 | `SetProgram` with `D3D12DDI_PROGRAM_TYPE_WORK_GRAPH` and `D3D12DDI_SET_WORK_GRAPH_DESC_0108`: backing memory range, local root arguments table and stride, tracked per list; a program change drops compiled nodes (CommandList.cpp:2708-2714; Context.cpp:6734-6795) | Covered (slice 3): every probe binds the backing range and the local root table with `SetProgram`; `-wg-launch` sets it twice in one list |
 | C2 | `D3D12DDI_SET_WORK_GRAPH_FLAG_INITIALIZE` initializes the backing memory before the next `DispatchGraph`; without it the memory is assumed initialized and state carries over between dispatches (Context.cpp:6734-6795; `HW\workgraph.cpp`:46-164) | Covered (slice 3): `-wg-launch` dispatches every entry after `INITIALIZE`, then again without it on the same memory; on both drivers the second dispatch's writes add to the first (open question 6) |
 | C3 | `D3D12DDI_DISPATCH_MODE_NODE_CPU_INPUT_0108`: records are copied when recorded, with the stride compacted to the entry's record size (CommandList.cpp:2833-2851) | Covered (slice 3): `-wg-launch` dispatches each entry with packed CPU records and `-wg-inputs` with a 64-byte stride; `-wg-bundle` overwrites the records after recording and still sees the originals |
@@ -8376,13 +8378,14 @@ on the production service package.
 3. **Coalescing, thread launch, empty records, recursion, node arrays and
    sharing** (C6, D2 to D6, E6, E7, F2, F3).
 4. **Remaining dispatch modes and list behavior** (C4, C5, C8, C9).
-5. **Collections, additions and generic programs** (B5, B6, B9).
+5. **Collections, additions and generic programs** (B5, B6, B9). Done
+   except B9, which the runtime does not expose.
 6. **Limits and invalid input** (G1 to G6).
 7. **Caps, corpus, gap report and close** (A1, H1 to H4).
 
 ### W6 E6 work graphs
 
-Slices 1 to 4 and 6 of the
+Slices 1 to 6 of the
 [W6 E6 finite work-graph acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp)
 run behind `FEME_WARP_EXPERIMENTAL_WORK_GRAPHS=1` (WG-D4). The harness sets
 the variable for every `wg-*` mode.
@@ -8417,7 +8420,9 @@ adds `-wg-limits` and the invalid-input modes `-wg-backing-large`,
 `-wg-backing-small`, `-wg-backing-zero`, `-wg-grid-above-max`,
 `-wg-bad-cpu-entry`, `-wg-bad-gpu-entry`, `-wg-over-alloc`,
 `-wg-over-index` and `-wg-ray-program` over `WorkGraphLimits.hlsl`, one
-case per mode because some remove the device. Modes where stock crashes or
+case per mode because some remove the device. Slice 5 adds
+`-wg-state-objects` (collections and additions) over the same file, with
+the added nodes in a second library compiled with `-DADDITION`. Modes where stock crashes or
 removes the device have no stock twin; the others check stock's own
 measured result. Every case ends with a device-health check, or, where
 FeMe removes the device by design, checks that it did. Deliberate breaks:
@@ -8425,8 +8430,10 @@ reading GPU records at their size instead of their stride fails the owned
 padded GPU case; replaying a bundle's records without copying them fails
 `-wg-bundle`; dropping the grid clamp fails `-wg-grid-above-max` (5
 groups run); and dropping `SetProgram`'s 4 GiB refusal fails
-`-wg-backing-large` (the device survives). The driver stays healthy in
-every break.
+`-wg-backing-large` (the device survives); and linking an addition without
+keeping the parent's entrypoint order fails `-wg-state-objects` (the old
+entrypoint index dispatches the wrong node and the device is removed). The
+driver stays healthy in every other break.
 
 **Stock measurements** (installed binary, inbox runtime, DDI 0110):
 
@@ -8468,6 +8475,19 @@ every break.
   refuses a work-graph subobject whose `pExplicitlyDefinedNodes` repeats
   two or more of its `pEntrypoints` (one is accepted), so
   `-wg-limits` lists only the non-entry nodes explicitly.
+- Open question 3: the inbox runtime exposes `GetProgramIdentifier` and
+  `AddToStateObject` for work graphs but not generic programs (B9). It
+  allows work graphs only in EXECUTABLE state objects; collections can
+  still supply node libraries. The API has no add-to-existing flag: the
+  runtime sets the DDI flag when an addition's work-graph subobject names
+  an existing program, and passes the whole graph with new nodes and
+  entrypoints first. Nodes in the parent's libraries are included
+  automatically, so added nodes must come from a new library (repeating
+  one fails with "Name conflict while adding node"). Stock handles a
+  node-only addition (new identifier, same index, parent unchanged; min 16,
+  max 1024 for the child) but crashes the process with an access violation
+  inside `AddToStateObject` when the addition adds an entrypoint, with or
+  without the debug layer.
 - `WorkGraphLimits.hlsl`'s "Limits" graph reports min 512 and max 131072
   on stock; FeMe reports 1128016 for both, mostly the 32 KiB
   group-shared and record space per launch.

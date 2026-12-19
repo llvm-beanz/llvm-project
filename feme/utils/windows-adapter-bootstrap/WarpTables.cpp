@@ -3541,8 +3541,8 @@ struct StateObjectHitGroup {
 };
 
 // A WORK_GRAPH program of an EXECUTABLE state object: its linked runtime
-// graph, the node and record size of each entrypoint and the nodes that take
-// local root arguments.
+// graph, the node, record size and node ID of each entrypoint and the nodes
+// that take local root arguments.
 struct WorkGraphProgram {
   std::wstring Name;
   UINT64 Key = 0;
@@ -3550,6 +3550,7 @@ struct WorkGraphProgram {
   FeMeWarpWorkGraphMemory Memory{};
   UINT NodeCount = 0;
   std::vector<std::pair<UINT, UINT>> Entrypoints;
+  std::vector<std::pair<std::wstring, UINT>> EntrypointIDs;
   struct LocalNode {
     UINT Node = 0;
     UINT TableIndex = 0;
@@ -3850,9 +3851,12 @@ bool workGraphNodeCommon(const D3D12DDI_NODE_0108 &Node,
 }
 
 // Links a WORK_GRAPH subobject's nodes, which name node exports of the
-// object, into a runtime work graph.
+// object, into a runtime work graph. An addition to Base, the parent's graph
+// of the same name, lists the whole extended graph; Base's entrypoints keep
+// their indices and new ones follow (B6).
 HRESULT linkWorkGraph(const StateObject &Object,
                       const D3D12DDI_WORK_GRAPH_DESC_0108 &Desc,
+                      const WorkGraphProgram *Base,
                       std::shared_ptr<const WorkGraphProgram> &Out) {
   if (!Desc.ProgramName || !Desc.NumNodes)
     return E_INVALIDARG;
@@ -3965,12 +3969,35 @@ HRESULT linkWorkGraph(const StateObject &Object,
       Program->LocalNodes.push_back(
           {UINT(I), *Properties.LocalRootIndex, Export->LocalRoot});
   }
+  std::vector<std::uint32_t> Entries;
   Link = Desc.pEntrypoints;
   for (UINT I = 0; I < Desc.NumEntrypoints; ++I, Link = Link->pNext) {
     std::uint32_t Node = Link ? IndexOf(Link->pNode) : UINT32_MAX;
-    if (Node == UINT32_MAX)
+    if (Node == UINT32_MAX || !Common[Node].FinalName->Name)
       return E_INVALIDARG;
+    Entries.push_back(Node);
+  }
+  auto IDOf = [&](std::uint32_t Node) {
+    const auto &ID = *Common[Node].FinalName;
+    return std::pair<std::wstring, UINT>(ID.Name, ID.ArrayIndex);
+  };
+  if (Base) {
+    std::vector<std::uint32_t> Ordered;
+    for (const auto &ID : Base->EntrypointIDs) {
+      auto It =
+          std::find_if(Entries.begin(), Entries.end(),
+                       [&](std::uint32_t Node) { return IDOf(Node) == ID; });
+      if (It == Entries.end())
+        return E_INVALIDARG;
+      Ordered.push_back(*It);
+      Entries.erase(It);
+    }
+    Ordered.insert(Ordered.end(), Entries.begin(), Entries.end());
+    Entries = std::move(Ordered);
+  }
+  for (std::uint32_t Node : Entries) {
     Program->Entrypoints.emplace_back(Node, Common[Node].InputRecordSize);
+    Program->EntrypointIDs.push_back(IDOf(Node));
   }
   FeMeWarpWorkGraphDesc Graph;
   Graph.NodeCount = Desc.NumNodes;
@@ -4240,16 +4267,27 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
         Group.LocalRoot = Shader->LocalRoot;
   }
   for (const auto *Desc : WorkGraphs) {
-    // Additions to an existing graph are not supported yet (B6).
-    if (Desc->Flags & D3D12DDI_WORK_GRAPH_FLAG_ADD_TO_EXISTING_WORK_GRAPH)
-      return E_NOTIMPL;
+    if (!Desc->ProgramName)
+      return E_INVALIDARG;
+    // An addition replaces the parent's graph of its name in the child; the
+    // parent's program stays unchanged (B6).
+    auto Existing = std::find_if(Out.Programs.begin(), Out.Programs.end(),
+                                 [&](const auto &Program) {
+                                   return Program->Name == Desc->ProgramName;
+                                 });
+    bool Adding =
+        Desc->Flags & D3D12DDI_WORK_GRAPH_FLAG_ADD_TO_EXISTING_WORK_GRAPH;
+    if (Adding != (Existing != Out.Programs.end()))
+      return E_INVALIDARG;
     std::shared_ptr<const WorkGraphProgram> Program;
-    if (HRESULT Result = linkWorkGraph(Out, *Desc, Program); FAILED(Result))
+    if (HRESULT Result = linkWorkGraph(
+            Out, *Desc, Adding ? Existing->get() : nullptr, Program);
+        FAILED(Result))
       return Result;
-    for (const auto &Existing : Out.Programs)
-      if (Existing->Name == Program->Name)
-        return E_INVALIDARG;
-    Out.Programs.push_back(std::move(Program));
+    if (Adding)
+      *Existing = std::move(Program);
+    else
+      Out.Programs.push_back(std::move(Program));
   }
   return Pipeline ? linkRayPipeline(Out) : S_OK;
 }

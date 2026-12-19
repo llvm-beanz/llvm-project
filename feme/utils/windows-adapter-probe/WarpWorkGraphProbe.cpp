@@ -172,6 +172,8 @@ class Subobjects {
   std::deque<Bytes> Storage;
   std::deque<std::wstring> Names;
   std::deque<std::vector<LPCWSTR>> NameLists;
+  std::deque<std::vector<D3D12_NODE>> GraphNodes;
+  std::deque<std::vector<D3D12_NODE_ID>> GraphEntries;
 
 public:
   Subobjects() { List.reserve(32); }
@@ -200,6 +202,27 @@ public:
   }
   D3D12_STATE_OBJECT_DESC desc(D3D12_STATE_OBJECT_TYPE Type) const {
     return {Type, UINT(List.size()), List.data()};
+  }
+  // A WORK_GRAPH of named entrypoints and explicitly listed nodes.
+  void workGraph(const wchar_t *Program,
+                 std::initializer_list<const wchar_t *> Entries,
+                 std::initializer_list<const wchar_t *> Nodes) {
+    auto &NodeList = GraphNodes.emplace_back();
+    for (const wchar_t *Name : Nodes) {
+      D3D12_NODE Node{D3D12_NODE_TYPE_SHADER};
+      Node.Shader.Shader = name(Name);
+      NodeList.push_back(Node);
+    }
+    auto &EntryList = GraphEntries.emplace_back();
+    for (const wchar_t *Name : Entries)
+      EntryList.push_back({name(Name), 0});
+    D3D12_WORK_GRAPH_DESC Desc{};
+    Desc.ProgramName = name(Program);
+    Desc.NumEntrypoints = UINT(EntryList.size());
+    Desc.pEntrypoints = EntryList.empty() ? nullptr : EntryList.data();
+    Desc.NumExplicitlyDefinedNodes = UINT(NodeList.size());
+    Desc.pExplicitlyDefinedNodes = NodeList.empty() ? nullptr : NodeList.data();
+    add(D3D12_STATE_SUBOBJECT_TYPE_WORK_GRAPH, Desc);
   }
 };
 
@@ -883,6 +906,9 @@ struct NamedGraph {
   D3D12_WORK_GRAPH_MEMORY_REQUIREMENTS Memory{};
 };
 
+HRESULT describeNamedGraph(Probe &P, NamedGraph &G, const wchar_t *Program,
+                           std::initializer_list<const wchar_t *> Entries);
+
 HRESULT createNamedGraph(Probe &P, NamedGraph &G, const wchar_t *Program,
                          std::initializer_list<const wchar_t *> Entries,
                          std::initializer_list<const wchar_t *> Nodes = {}) {
@@ -894,26 +920,16 @@ HRESULT createNamedGraph(Probe &P, NamedGraph &G, const wchar_t *Program,
         D3D12_DXIL_LIBRARY_DESC{P.Library, 0, nullptr});
   S.add(D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE,
         D3D12_GLOBAL_ROOT_SIGNATURE{P.Global.Get()});
-  std::vector<D3D12_NODE> NodeList;
-  for (const wchar_t *Name : Nodes) {
-    D3D12_NODE Node{D3D12_NODE_TYPE_SHADER};
-    Node.Shader.Shader = S.name(Name);
-    NodeList.push_back(Node);
-  }
-  std::vector<D3D12_NODE_ID> EntryList;
-  for (const wchar_t *Name : Entries)
-    EntryList.push_back({S.name(Name), 0});
-  D3D12_WORK_GRAPH_DESC Desc{};
-  Desc.ProgramName = S.name(Program);
-  Desc.NumEntrypoints = UINT(EntryList.size());
-  Desc.pEntrypoints = EntryList.empty() ? nullptr : EntryList.data();
-  Desc.NumExplicitlyDefinedNodes = UINT(NodeList.size());
-  Desc.pExplicitlyDefinedNodes = NodeList.empty() ? nullptr : NodeList.data();
-  S.add(D3D12_STATE_SUBOBJECT_TYPE_WORK_GRAPH, Desc);
+  S.workGraph(Program, Entries, Nodes);
   auto ObjectDesc = S.desc(D3D12_STATE_OBJECT_TYPE_EXECUTABLE);
   HRESULT Hr = Device7->CreateStateObject(&ObjectDesc, IID_PPV_ARGS(&G.Object));
   if (FAILED(Hr))
     return Hr;
+  return describeNamedGraph(P, G, Program, Entries);
+}
+
+HRESULT describeNamedGraph(Probe &P, NamedGraph &G, const wchar_t *Program,
+                           std::initializer_list<const wchar_t *> Entries) {
   ComPtr<ID3D12StateObjectProperties1> Properties;
   ComPtr<ID3D12WorkGraphProperties> Graphs;
   if (!P.ok("ID3D12StateObjectProperties1", G.Object.As(&Properties)) ||
@@ -921,6 +937,7 @@ HRESULT createNamedGraph(Probe &P, NamedGraph &G, const wchar_t *Program,
     return E_FAIL;
   G.Identifier = Properties->GetProgramIdentifier(Program);
   G.Index = Graphs->GetWorkGraphIndex(Program);
+  G.Entrypoints.clear();
   for (const wchar_t *Name : Entries)
     G.Entrypoints.push_back(Graphs->GetEntrypointIndex(G.Index, {Name, 0}));
   Graphs->GetWorkGraphMemoryRequirements(G.Index, &G.Memory);
@@ -1167,6 +1184,128 @@ template <Invalid Kind> void exerciseInvalidCase(Probe &P) {
   exerciseInvalid(P, Kind);
 }
 
+// Run Grow with slots 0 and 1, and Late when the graph has a second
+// entrypoint, and compare Out 26-30 with the graph's leaves.
+void checkGrow(Probe &P, const NamedGraph &G, bool HasLeaf1, const char *What) {
+  P.Case = What;
+  const std::uint32_t Slots[] = {0, 1};
+  auto Values = runNamed(P, G, G.Memory.MinSizeInBytes, [&] {
+    dispatchNamed(P, G.Entrypoints[0], 2, Slots, 4);
+    if (G.Entrypoints.size() > 1)
+      dispatchNamed(P, G.Entrypoints[1], 1, nullptr, 0);
+  });
+  if (!P.expect(!Values.empty(), "no results"))
+    return;
+  std::printf("work graph %s: entrypoints", What);
+  for (UINT Entry : G.Entrypoints)
+    std::printf(" %u", Entry);
+  std::printf(" memory %llu/%llu Out[26..30] = %u %u %u %u %u\n",
+              static_cast<unsigned long long>(G.Memory.MinSizeInBytes),
+              static_cast<unsigned long long>(G.Memory.MaxSizeInBytes),
+              Values[26], Values[27], Values[28], Values[29], Values[30]);
+  std::fflush(stdout);
+  // Grow's slot 1 is valid only when the graph links Leaf1; Leaf0 adds 1
+  // and Leaf1 its slot, 1; Late runs three groups.
+  std::uint32_t Want[OutWords] = {};
+  Want[26] = 1;
+  Want[27] = HasLeaf1 ? 1 : 2;
+  Want[28] = 1;
+  Want[29] = HasLeaf1 ? 1 : 0;
+  Want[30] = G.Entrypoints.size() > 1 ? 3 : 0;
+  for (UINT Word = 0; Word < OutWords; ++Word)
+    if (Values[Word] != Want[Word])
+      P.fail("Out[%u] = %u, expected %u", Word, Values[Word], Want[Word]);
+}
+
+// B5 and B6: graphs that link Leaf1 and Late from the second library,
+// Addition68LIB, through a collection and through an AddToStateObject
+// addition.
+void exerciseStateObjects(Probe &P) {
+  P.Case = "state objects";
+  ComPtr<ID3D12Device7> Device7;
+  D3D12_SHADER_BYTECODE Addition{};
+  if (!P.ok("ID3D12Device7", P.Device.As(&Device7)) ||
+      !P.shader(L"Addition68LIB", Addition))
+    return;
+  auto AddLibrary = [&](Subobjects &S, const D3D12_SHADER_BYTECODE &Code) {
+    S.add(D3D12_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY,
+          D3D12_DXIL_LIBRARY_DESC{Code, 0, nullptr});
+    S.add(D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE,
+          D3D12_GLOBAL_ROOT_SIGNATURE{P.Global.Get()});
+  };
+
+  // B5: a collection holds the second library; the executable's graph links
+  // Grow and Leaf0 from its own library and Leaf1 from the collection.
+  P.Case = "collection";
+  Subobjects C;
+  AddLibrary(C, Addition);
+  ComPtr<ID3D12StateObject> Collection;
+  auto CollectionDesc = C.desc(D3D12_STATE_OBJECT_TYPE_COLLECTION);
+  if (P.ok("CreateStateObject (collection)",
+           Device7->CreateStateObject(&CollectionDesc,
+                                      IID_PPV_ARGS(&Collection)))) {
+    Subobjects E;
+    AddLibrary(E, P.Library);
+    E.add(D3D12_STATE_SUBOBJECT_TYPE_EXISTING_COLLECTION,
+          D3D12_EXISTING_COLLECTION_DESC{Collection.Get(), 0, nullptr});
+    E.workGraph(L"Collected", {L"Grow"}, {L"Leaf0", L"Leaf1"});
+    NamedGraph G;
+    auto ExecutableDesc = E.desc(D3D12_STATE_OBJECT_TYPE_EXECUTABLE);
+    if (P.ok("CreateStateObject (executable)",
+             Device7->CreateStateObject(&ExecutableDesc,
+                                        IID_PPV_ARGS(&G.Object))) &&
+        SUCCEEDED(describeNamedGraph(P, G, L"Collected", {L"Grow"})))
+      checkGrow(P, G, true, "collection");
+  }
+
+  // B6: an addition's WORK_GRAPH names the parent's program, so the runtime
+  // passes it with the DDI's ADD_TO_EXISTING_WORK_GRAPH flag. Leaf1 fills
+  // Grow's second slot and Late appends an entrypoint; the parent's
+  // program is unchanged.
+  P.Case = "addition";
+  const D3D12_STATE_OBJECT_CONFIG Config{
+      D3D12_STATE_OBJECT_FLAG_ALLOW_STATE_OBJECT_ADDITIONS};
+  Subobjects A;
+  A.add(D3D12_STATE_SUBOBJECT_TYPE_STATE_OBJECT_CONFIG, Config);
+  AddLibrary(A, P.Library);
+  A.workGraph(L"Grown", {L"Grow"}, {L"Leaf0"});
+  NamedGraph Parent, Child;
+  auto ParentDesc = A.desc(D3D12_STATE_OBJECT_TYPE_EXECUTABLE);
+  if (!P.ok("CreateStateObject (parent)",
+            Device7->CreateStateObject(&ParentDesc,
+                                       IID_PPV_ARGS(&Parent.Object))) ||
+      FAILED(describeNamedGraph(P, Parent, L"Grown", {L"Grow"})))
+    return;
+  Subobjects B;
+  B.add(D3D12_STATE_SUBOBJECT_TYPE_STATE_OBJECT_CONFIG, Config);
+  AddLibrary(B, Addition);
+  // Stock crashes (access violation) in AddToStateObject when an addition
+  // adds an entrypoint, so only FeMe's addition adds Late.
+  if (P.Owned)
+    B.workGraph(L"Grown", {L"Late"}, {L"Leaf1"});
+  else
+    B.workGraph(L"Grown", {}, {L"Leaf1"});
+  auto AdditionDesc = B.desc(D3D12_STATE_OBJECT_TYPE_EXECUTABLE);
+  if (!P.ok("AddToStateObject",
+            Device7->AddToStateObject(&AdditionDesc, Parent.Object.Get(),
+                                      IID_PPV_ARGS(&Child.Object))) ||
+      FAILED(P.Owned
+                 ? describeNamedGraph(P, Child, L"Grown", {L"Grow", L"Late"})
+                 : describeNamedGraph(P, Child, L"Grown", {L"Grow"})))
+    return;
+  P.Case = "addition";
+  P.expect(std::memcmp(&Parent.Identifier, &Child.Identifier,
+                       sizeof(Child.Identifier)) != 0,
+           "the addition's program has the parent's identifier");
+  P.expect(Child.Index == Parent.Index, "the graph index changed");
+  P.expect(Child.Entrypoints[0] == Parent.Entrypoints[0] &&
+               (Child.Entrypoints.size() < 2 || Child.Entrypoints[1] == 1),
+           "entrypoint indices are not stable and appended");
+  checkGrow(P, Parent, false, "parent");
+  checkGrow(P, Child, true, "addition");
+  checkGrow(P, Parent, false, "parent after addition");
+}
+
 using Exercise = void (*)(Probe &);
 struct ModeEntry {
   const wchar_t *Name;
@@ -1187,6 +1326,7 @@ const ModeEntry Modes[] = {
     {L"wg-over-alloc", exerciseInvalidCase<Invalid::OverAlloc>},
     {L"wg-over-index", exerciseInvalidCase<Invalid::OverIndex>},
     {L"wg-ray-program", exerciseInvalidCase<Invalid::RayProgram>},
+    {L"wg-state-objects", exerciseStateObjects},
 };
 } // namespace
 

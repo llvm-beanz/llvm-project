@@ -10,10 +10,20 @@
 //             spec values (Out 0-15)
 //   "Overrun" Big, OverAlloc, OverIndex, Sink and Slot0/Slot1: invalid
 //             backing memory and input (Out 0-1), allocations past
-//             MaxRecords and an output index past the array (Out 16-31)
+//             MaxRecords and an output index past the array (Out 16-25)
 //   "TooDeep" Deeper: recursion one level past the 32-level depth limit
+//
+// The wg-state-objects mode (rows B5 and B6, Out 26-30) links Grow and
+// Leaf0 with Leaf1 and Late, which the library compiled with ADDITION holds
+// alone, through a collection and through an AddToStateObject addition.
 
 RWStructuredBuffer<uint> Out : register(u0);
+
+struct CountRecord {
+  uint value;
+};
+
+#ifndef ADDITION
 
 // A 32 KiB record, the largest input record, and 32 KiB of groupshared
 // memory, the most a node may use.
@@ -39,9 +49,6 @@ void Big(DispatchNodeInputRecord<BigRecord> input, uint gi : SV_GroupIndex,
 }
 
 // The largest coalescing batch, 256 records.
-struct CountRecord {
-  uint value;
-};
 
 [Shader("node")]
 [NodeLaunch("coalescing")]
@@ -166,3 +173,46 @@ void Slot0(ThreadNodeInputRecord<CountRecord> input) {
 void Slot1(ThreadNodeInputRecord<CountRecord> input) {
   InterlockedAdd(Out[25], 1);
 }
+
+// B5 and B6: a two-leaf sparse array, whose Leaf1 a graph links from the
+// ADDITION library or not at all; Late is the entrypoint an addition
+// appends.
+[Shader("node")]
+[NodeLaunch("broadcasting")]
+[NodeDispatchGrid(1, 1, 1)]
+[NumThreads(1, 1, 1)]
+void Grow(DispatchNodeInputRecord<SlotRecord> input,
+          [MaxRecords(1)] [AllowSparseNodes] [NodeArraySize(2)]
+          [NodeID("Leaf")] NodeOutputArray<CountRecord> Leaves) {
+  uint slot = min(input.Get().slot, 1);
+  bool valid = Leaves[slot].IsValid();
+  Out[26 + slot] = valid ? 1 : 2;
+  GroupNodeOutputRecords<CountRecord> rec =
+      Leaves[slot].GetGroupNodeOutputRecords(valid ? 1 : 0);
+  if (valid)
+    rec.Get().value = slot;
+  rec.OutputComplete();
+}
+
+[Shader("node")]
+[NodeLaunch("thread")]
+[NodeID("Leaf", 0)]
+void Leaf0(ThreadNodeInputRecord<CountRecord> input) {
+  InterlockedAdd(Out[28], 1 + input.Get().value);
+}
+
+#else
+
+[Shader("node")]
+[NodeLaunch("thread")]
+[NodeID("Leaf", 1)]
+void Leaf1(ThreadNodeInputRecord<CountRecord> input) {
+  InterlockedAdd(Out[29], input.Get().value);
+}
+
+[Shader("node")]
+[NodeLaunch("broadcasting")]
+[NodeDispatchGrid(3, 1, 1)]
+[NumThreads(1, 1, 1)]
+void Late() { InterlockedAdd(Out[30], 1); }
+#endif
