@@ -331,6 +331,30 @@ getUniformBlockElement(mlir::spirv::PointerType Type) {
   return BlockElement{Struct, /*HasWrapper=*/false};
 }
 
+/// Returns \p Type's block content if it is a `Private` pointer to a
+/// `Block`-decorated struct -- the shape a ray-tracing
+/// `ShaderRecordBufferKHR` block takes once `feme::spirv`'s ray lowering
+/// has rewritten its storage class to `Private` (see SPIRVRayLowering.cpp).
+/// Such a block keeps its explicit `Offset`/`ArrayStride`/`MatrixStride`
+/// layout, so whole-matrix accesses into it need the same physical-layout
+/// handling as a storage buffer's (see getMatrixWholeAccess). The shapes
+/// recognized match getBufferBlockElement's.
+std::optional<BlockElement>
+getPrivateBlockElement(mlir::spirv::PointerType Type) {
+  if (Type.getStorageClass() != mlir::spirv::StorageClass::Private)
+    return std::nullopt;
+  auto Struct = mlir::dyn_cast<mlir::spirv::StructType>(Type.getPointeeType());
+  if (!Struct || Struct.getNumElements() == 0 ||
+      !Struct.hasDecoration(mlir::spirv::Decoration::Block))
+    return std::nullopt;
+  if (Struct.getNumElements() == 1) {
+    mlir::Type Sole = Struct.getElementType(0);
+    if (mlir::isa<mlir::spirv::RuntimeArrayType, mlir::spirv::ArrayType>(Sole))
+      return BlockElement{Sole, /*HasWrapper=*/true};
+  }
+  return BlockElement{Struct, /*HasWrapper=*/false};
+}
+
 /// Returns true if \p Type is a pointer to a uniform buffer block -- see
 /// getUniformBlockElement.
 bool isUniformBlockPointer(mlir::spirv::PointerType Type) {
@@ -13813,6 +13837,8 @@ std::optional<MatrixWholeAccess> getMatrixWholeAccess(SPIRVOp Op) {
       getBufferBlockElement(StructPointerType);
   if (!Element)
     Element = getUniformBlockElement(StructPointerType);
+  if (!Element)
+    Element = getPrivateBlockElement(StructPointerType);
   if (!Element)
     return std::nullopt;
 

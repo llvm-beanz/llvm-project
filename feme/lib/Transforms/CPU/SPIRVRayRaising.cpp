@@ -14,6 +14,7 @@
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/Constants.h"
@@ -21,6 +22,7 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/ReplaceConstant.h"
 
@@ -69,6 +71,40 @@ enum SPIRVRayOpcode : unsigned {
   OpRayQueryGetIntersectionObjectToWorldKHR = 6031,
   OpRayQueryGetIntersectionWorldToObjectKHR = 6032,
 };
+
+/// Relaxes every memory access reached through \p Incoming -- a pointer to
+/// incoming storage another party owns -- to byte alignment. A shader record
+/// follows a group handle inside an application-built SBT, and a
+/// `scalar`-layout block only guarantees scalar alignment for its members;
+/// an incoming payload, callable data or hit attribute is the caller's own
+/// storage, whose alignment (e.g. 8 for a packed struct) the callee cannot
+/// see. Keeping the natural vector alignment the SPIR-V import assigned
+/// (e.g. 16 for a `vec4`) would turn either into a misaligned aligned access.
+void relaxIncomingAlignment(Value *Incoming) {
+  SmallVector<Value *, 16> Worklist{Incoming};
+  SmallPtrSet<Value *, 16> Seen{Incoming};
+  while (!Worklist.empty()) {
+    Value *V = Worklist.pop_back_val();
+    for (User *U : V->users()) {
+      if (auto *LI = dyn_cast<LoadInst>(U)) {
+        LI->setAlignment(Align(1));
+      } else if (auto *SI = dyn_cast<StoreInst>(U)) {
+        if (SI->getPointerOperand() == V)
+          SI->setAlignment(Align(1));
+      } else if (auto *MI = dyn_cast<MemTransferInst>(U)) {
+        if (MI->getRawDest() == V)
+          MI->setDestAlignment(Align(1));
+        if (MI->getRawSource() == V)
+          MI->setSourceAlignment(Align(1));
+      } else if (auto *MS = dyn_cast<MemSetInst>(U)) {
+        MS->setDestAlignment(Align(1));
+      } else if (isa<GetElementPtrInst, CastInst, PHINode, SelectInst>(U) &&
+                 U->getType()->isPointerTy() && Seen.insert(U).second) {
+        Worklist.push_back(U);
+      }
+    }
+  }
+}
 
 /// How an aggregate result's (outer, inner) element maps to a field index.
 enum class ElementLayout {
@@ -718,6 +754,7 @@ bool RayRaiser::run() {
     convertUsersOfConstantsToInstructions({GV});
     GV->replaceAllUsesWith(P);
     GV->eraseFromParent();
+    relaxIncomingAlignment(P);
   };
   if (IsRayStage) {
     bindIncoming(IncomingPayloadName, RayIncoming::Payload);

@@ -1432,9 +1432,13 @@ void fillProperties2Chain(const PhysicalDeviceInfo &Info, void *pNext) {
       Props->maxInstanceCount = feme::raytracing::MaxInstanceCount;
       Props->maxPrimitiveCount = feme::raytracing::MaxPrimitiveCount;
       Props->maxPerStageDescriptorAccelerationStructures = 16;
-      Props->maxPerStageDescriptorUpdateAfterBindAccelerationStructures = 16;
+      // Update-after-bind AS descriptors share the descriptor-indexing
+      // limit (the spec's 500000 minimum).
+      Props->maxPerStageDescriptorUpdateAfterBindAccelerationStructures =
+          MaxUpdateAfterBindDescriptors;
       Props->maxDescriptorSetAccelerationStructures = 16;
-      Props->maxDescriptorSetUpdateAfterBindAccelerationStructures = 16;
+      Props->maxDescriptorSetUpdateAfterBindAccelerationStructures =
+          MaxUpdateAfterBindDescriptors;
       Props->minAccelerationStructureScratchOffsetAlignment = 128;
       break;
     }
