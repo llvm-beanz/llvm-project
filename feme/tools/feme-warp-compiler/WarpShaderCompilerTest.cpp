@@ -1372,6 +1372,166 @@ static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
   return Passed;
 }
 
+// Links the node exports of feme/test/Tools/warp-compiler-work-graph.hlsl into
+// a work graph by name and dispatches it with two Entry records and one Rec
+// record, printing the shared output buffer.
+static bool testWorkGraph(const std::vector<std::uint32_t> &Library) {
+  std::vector<void *> Exports;
+  std::vector<std::string> Names;
+  FeMeWarpCompiledShaderInfo Info;
+  for (std::uint32_t Phase = 0; Phase == 0 || Phase < Info.ExportCount;
+       ++Phase) {
+    Info = {};
+    Info.Phase = Phase;
+    void *Shader = nullptr;
+    if (FeMeWarpCompileDXILProgram(Library.data(),
+                                   static_cast<std::uint32_t>(Library.size()),
+                                   &Shader, &Info)) {
+      std::fprintf(stderr, "library did not compile\n");
+      return false;
+    }
+    std::printf("export %u stage=%u name=%s\n", Phase, Info.Stage,
+                Info.ExportName);
+    Exports.push_back(Shader);
+    Names.push_back(Info.ExportName);
+  }
+  auto Find = [&](const char *Name) -> void * {
+    for (std::size_t I = 0; I < Names.size(); ++I)
+      if (Names[I] == Name)
+        return Exports[I];
+    return nullptr;
+  };
+  enum : std::uint32_t { Entry, Child, Mirror, Leaf, Sink, Rec, NodeCount };
+  const std::uint32_t ChildTarget[] = {Child},
+                      LeafTargets[] = {Leaf, UINT32_MAX}, SinkTarget[] = {Sink},
+                      RecTarget[] = {Rec};
+  FeMeWarpWorkGraphOutputDesc EntryOutputs[2], LeafOutput, RecOutput;
+  EntryOutputs[0] = {8, 2, UINT32_MAX, 1, ChildTarget};
+  EntryOutputs[1] = {8, 1, UINT32_MAX, 2, LeafTargets};
+  LeafOutput = {0, 2, UINT32_MAX, 1, SinkTarget};
+  RecOutput = {4, 1, UINT32_MAX, 1, RecTarget};
+  std::array<FeMeWarpWorkGraphNodeDesc, NodeCount> Nodes{};
+  Nodes[Entry].Shader = Find("Entry");
+  Nodes[Entry].InputRecordSize = 16;
+  Nodes[Entry].MaxDispatchGrid[0] = 4;
+  Nodes[Entry].MaxDispatchGrid[1] = Nodes[Entry].MaxDispatchGrid[2] = 1;
+  Nodes[Entry].GridComponents = 3;
+  Nodes[Entry].OutputCount = 2;
+  Nodes[Entry].Outputs = EntryOutputs;
+  for (auto Index : {Child, Mirror}) {
+    Nodes[Index].Shader = Find(Index == Child ? "Child" : "Mirror");
+    Nodes[Index].Launch = FeMeWarpNodeLaunch::Coalescing;
+    Nodes[Index].InputRecordSize = 8;
+    Nodes[Index].InputMaxRecords = 4;
+  }
+  Nodes[Mirror].ShareInputOf = Child;
+  Nodes[Leaf].Shader = Find("Leaf");
+  Nodes[Leaf].Launch = FeMeWarpNodeLaunch::Thread;
+  Nodes[Leaf].InputRecordSize = 8;
+  Nodes[Leaf].OutputCount = 1;
+  Nodes[Leaf].Outputs = &LeafOutput;
+  Nodes[Sink].Shader = Find("Sink");
+  Nodes[Sink].Launch = FeMeWarpNodeLaunch::Coalescing;
+  Nodes[Sink].InputMaxRecords = 8;
+  Nodes[Rec].Shader = Find("Rec");
+  Nodes[Rec].InputRecordSize = 4;
+  Nodes[Rec].DispatchGrid[0] = 2;
+  Nodes[Rec].DispatchGrid[1] = Nodes[Rec].DispatchGrid[2] = 1;
+  Nodes[Rec].MaxRecursionDepth = 3;
+  Nodes[Rec].OutputCount = 1;
+  Nodes[Rec].Outputs = &RecOutput;
+  FeMeWarpWorkGraphDesc GraphDesc;
+  GraphDesc.NodeCount = NodeCount;
+  GraphDesc.Nodes = Nodes.data();
+  void *Graph = nullptr;
+  bool Passed = true;
+  // A record size mismatch, a cycle through two nodes and a bad sharer are
+  // refused.
+  auto Bad = Nodes;
+  Bad[Child].InputRecordSize = 12;
+  Bad[Mirror].InputRecordSize = 12;
+  GraphDesc.Nodes = Bad.data();
+  Passed &= FeMeWarpCreateWorkGraph(&GraphDesc, &Graph) < 0 && !Graph;
+  Bad = Nodes;
+  const std::uint32_t EntryTarget[] = {Entry};
+  FeMeWarpWorkGraphOutputDesc Back = {16, 1, UINT32_MAX, 1, EntryTarget};
+  Bad[Rec].InputRecordSize = 16;
+  Bad[Rec].Outputs = &Back;
+  Bad[Entry].Outputs = nullptr;
+  Bad[Entry].OutputCount = 0;
+  FeMeWarpWorkGraphOutputDesc Forward = {16, 1, UINT32_MAX, 1, RecTarget};
+  Bad[Entry].Outputs = &Forward;
+  Bad[Entry].OutputCount = 1;
+  Passed &= FeMeWarpCreateWorkGraph(&GraphDesc, &Graph) < 0 && !Graph;
+  Bad = Nodes;
+  Bad[Child].ShareInputOf = Mirror;
+  Passed &= FeMeWarpCreateWorkGraph(&GraphDesc, &Graph) < 0 && !Graph;
+  GraphDesc.Nodes = Nodes.data();
+  if (!Passed || FeMeWarpCreateWorkGraph(&GraphDesc, &Graph) || !Graph) {
+    std::fprintf(stderr, "work graph validation failure\n");
+    return false;
+  }
+  for (auto *Export : Exports)
+    FeMeWarpDestroyCompiledShader(Export);
+  FeMeWarpWorkGraphMemory Memory;
+  if (FeMeWarpGetWorkGraphMemory(Graph, &Memory) ||
+      Memory.MaxSizeInBytes < Memory.MinSizeInBytes)
+    return false;
+  std::printf("memory min=%llu granularity=%llu\n",
+              static_cast<unsigned long long>(Memory.MinSizeInBytes),
+              static_cast<unsigned long long>(Memory.SizeInBytesGranularity));
+
+  std::array<std::uint32_t, 64> Output{};
+  FeMeWarpBufferBinding Buffer;
+  Buffer.Data = Output.data();
+  Buffer.SizeInBytes = sizeof(Output);
+  Buffer.Kind = 1;
+  Buffer.Stride = 4;
+  const std::uint32_t EntryRecords[2][4] = {{3, 1, 1, 5}, {9, 1, 1, 7}};
+  const std::uint32_t RecRecord = 0;
+  FeMeWarpGraphInput Inputs[2];
+  Inputs[0] = {Entry, 2, sizeof(EntryRecords[0]), EntryRecords};
+  Inputs[1] = {Rec, 1, sizeof(RecRecord), &RecRecord};
+  std::vector<std::uint64_t> Backing(Memory.MinSizeInBytes / 8);
+  FeMeWarpDispatchGraphDesc Dispatch;
+  Dispatch.Backing = Backing.data();
+  Dispatch.BackingSize = 16;
+  Dispatch.InputCount = 2;
+  Dispatch.Inputs = Inputs;
+  std::uint64_t Invocations = 0;
+  Dispatch.Invocations = &Invocations;
+  FeMeWarpDispatchDesc Desc;
+  Desc.BufferCount = 1;
+  Desc.Buffers = &Buffer;
+  // A work graph needs a graph descriptor and backing memory.
+  Passed &= FeMeWarpDispatchCompute(Graph, &Desc) < 0;
+  Desc.Graph = &Dispatch;
+  if (FeMeWarpDispatchCompute(Graph, &Desc) < 0)
+    std::puts("small backing refused");
+  Dispatch.BackingSize = Memory.MinSizeInBytes;
+  if (!Passed || FeMeWarpDispatchCompute(Graph, &Desc)) {
+    std::fprintf(stderr, "work graph dispatch failed\n");
+    FeMeWarpDestroyComputePipeline(Graph);
+    return false;
+  }
+  std::printf("invocations=%llu\n",
+              static_cast<unsigned long long>(Invocations));
+  auto Print = [&](const char *Label, unsigned First, unsigned Count) {
+    std::printf("%s", Label);
+    for (unsigned I = First; I < First + Count; ++I)
+      std::printf(" %u", Output[I]);
+  };
+  Print("child", 0, 16);
+  Print("\nmirror", 16, 16);
+  Print("\nleaf", 32, 10);
+  Print(" valid", 46, 2);
+  std::printf("\nchild records=%u launches=%u\n", Output[48], Output[49]);
+  Print("sink", 50, 1);
+  Print("\nrec", 52, 4);
+  std::printf("\n");
+  FeMeWarpDestroyComputePipeline(Graph);
+  return Passed;
+}
 // A library that calls a function another library defines compiles only
 // when that library follows it in the program buffer.
 static bool testLibraryLink(const std::vector<std::uint32_t> &Caller,
@@ -1403,6 +1563,13 @@ static bool testLibraryLink(const std::vector<std::uint32_t> &Caller,
 }
 
 int main(int Argc, char **Argv) {
+  if (Argc == 3 && std::strcmp(Argv[2], "--dxil-work-graph") == 0) {
+    std::vector<std::uint32_t> Library;
+    if (!readDXILProgram(Argv[1], Library) || !testWorkGraph(Library))
+      return 1;
+    std::puts("work graph passed");
+    return 0;
+  }
   if (Argc == 4 && std::strcmp(Argv[2], "--dxil-raytracing-linked") == 0) {
     std::vector<std::uint32_t> Caller, Helper;
     if (!readDXILProgram(Argv[1], Caller) ||

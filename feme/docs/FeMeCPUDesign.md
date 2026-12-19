@@ -5123,6 +5123,70 @@ The executor invokes the hit group's any-hit and intersection stages from
 Raygen runs at depth 0. A `TraceRay` at `depth >= MaxRecursionDepth` is an
 error, and callables inherit their caller's depth.
 
+## Work graphs
+
+Shader Model 6.8 work-graph node shaders are DXIL library exports
+(`[Shader("node")]`). `feme-dxil-raise-metadata` treats a node entry
+(shader kind 15) as a compute entry and tags it `feme.node.launch`
+(`broadcasting`, `coalescing` or `thread`); the WARP compiler exports node
+entries from a library like ray tracing stages. `feme-dxil-raise-ops`
+first runs `feme::dxil::node::raiseNodeOps`
+(`feme/include/feme/Transforms/DXIL/NodeRaising.h`), which rewrites every
+node operation onto synthetic byte-address UAVs in the driver-reserved
+register space 0xFFFFFFF8, so the CPU backend compiles node shaders as
+plain compute shaders:
+
+- Register 0 is the launch state: the input record count, the remaining
+  recursion levels, the `FinishedCrossGroupSharing` answer, the claim and
+  log tables below and an overflow flag, followed by a 16-byte entry per
+  output (record counter, array size, offset of one validity word per
+  array index).
+- Register 1 holds the launch's input records packed at the record size;
+  `GetNodeRecordPtr` and the loads, stores and atomics through it become
+  raw-buffer accesses at `(index * size) + field offset`.
+- Register 2 + o holds output o's records for the group.
+- `AllocateNodeOutputRecords` and `IncrementOutputCount` add to the output
+  counter and append a log entry {output, array index, first record,
+  count}. A group-uniform call takes the claim slot of its per-thread call
+  sequence number: the first thread to claim it performs the call and
+  publishes the first record, which every thread then reads. This relies on
+  the executor running a group's threads in order between barriers
+  (Phase 6), so the winner always runs first.
+- `NodeOutputIsValid` reads the validity word, `GetInputRecordCount`,
+  `GetRemainingRecursionLevels` and `FinishedCrossGroupSharing` read the
+  launch state, `OutputComplete` does nothing and
+  `BarrierByNodeRecordHandle` becomes a device memory barrier (with a group
+  barrier for `GROUP_SYNC`).
+
+Every index-derived offset is selected out of bounds when the index is out
+of range, so bad indices read zero and drop writes.
+
+The WARP runtime's scheduler (`FeMeWarpCreateWorkGraph`, dispatched through
+`FeMeWarpDispatchDesc::Graph`, in
+`feme/tools/feme-warp-compiler/WarpShaderRuntime.cpp`) runs one group at a
+time from a LIFO stack of record batches kept in the application's backing
+memory:
+
+- Each node has fixed scratch in the backing memory: its launch state, an
+  input staging buffer and one staging buffer per output, sized by
+  `MaxRecords`.
+- A batch is a run of records for one node at one recursion level. A
+  launch takes one record (broadcasting, over its fixed or
+  `SV_DispatchGrid` grid clamped to the maximum grid; thread launch) or up
+  to the node's maximum records (coalescing) into a frame above its batch.
+- Before each group the frame is copied into the input staging buffer and
+  the launch state is reset; afterwards the staging buffer is copied back,
+  so read-write records stay shared across the launch's groups.
+  `FinishedCrossGroupSharing` is true for the launch's last group.
+- After each group the scheduler reads the log, clamps every allocation to
+  the output's `MaxRecords` budget, the array size and the recursion limit,
+  and pushes one batch per target node (and a copy per node sharing that
+  node's input) above the launch, so the graph drains depth first.
+- Memory is bounded: the minimum backing size is the scratch plus, for
+  every level of the longest node chain (recursion counted), the largest
+  frame and the largest group output. Exhausting the backing memory, the
+  claim table or the log fails the dispatch instead of overrunning it.
+
 ## Accounting for Graphics
 
 Compute was this document's own v1 scope, and graphics stages were designed

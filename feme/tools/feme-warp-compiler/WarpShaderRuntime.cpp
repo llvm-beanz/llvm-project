@@ -21,6 +21,7 @@
 #include "feme/Image/BlockGeometry.h"
 #include "feme/Image/ViewMaterialization.h"
 #include "feme/RayTracing/Executor.h"
+#include "feme/Transforms/DXIL/NodeRaising.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/raw_ostream.h"
@@ -3459,7 +3460,8 @@ std::int32_t FeMeWarpRetainComputePipeline(void *Pipeline, void **Retained) {
   if (!Pipeline || !Retained ||
       (static_cast<CompiledShader *>(Pipeline)->Storage->Stage->getStage() !=
            feme::ShaderStage::Compute &&
-       !static_cast<CompiledShader *>(Pipeline)->Storage->Ray)) {
+       !static_cast<CompiledShader *>(Pipeline)->Storage->Ray &&
+       !static_cast<CompiledShader *>(Pipeline)->Storage->Graph)) {
     llvm::errs() << "FeMe WARP compiler: invalid compute retain input\n";
     return InvalidArgument;
   }
@@ -3517,8 +3519,9 @@ std::int32_t FeMeWarpCreateComputeDispatchWorkspace(
     llvm::errs() << "FeMe WARP compiler: invalid workspace descriptor or ABI\n";
     return InvalidArgument;
   }
-  // Ray pipelines prepare each export's bindings at dispatch.
-  if (static_cast<CompiledShader *>(Pipeline)->Storage->Ray)
+  // Ray pipelines and work graphs prepare each export's bindings at dispatch.
+  if (static_cast<CompiledShader *>(Pipeline)->Storage->Ray ||
+      static_cast<CompiledShader *>(Pipeline)->Storage->Graph)
     return 0;
   CompilerDispatchWorkspaceOwner Pending;
   if (auto Result = createCompilerDispatchWorkspace(
@@ -3913,6 +3916,7 @@ std::int32_t FeMeWarpCreateRayPipeline(const FeMeWarpRayPipelineDesc *Desc,
       return -1;
     auto *Compiled = static_cast<CompiledShader *>(Shader);
     if (!Compiled->Storage || Compiled->Storage->Ray ||
+        Compiled->Storage->Graph ||
         llvm::find(Stages, Compiled->Storage->Stage->getStage()) ==
             Stages.end() ||
         Compiled->Storage->Stage->getResourceInfo().RootConstantSize)
@@ -4141,6 +4145,734 @@ static std::int32_t dispatchRays(const RayPipelineState &State,
   return ExecutionStatus();
 }
 
+namespace node = feme::dxil::node;
+
+struct feme::warp::WorkGraphState {
+  struct Output {
+    std::uint32_t RecordSize = 0;
+    /// Records the group's staging buffer holds (the MaxRecords budget).
+    std::uint32_t Capacity = 0;
+    /// The output whose budget this output's records count against.
+    std::uint32_t Budget = 0;
+    std::vector<std::uint32_t> Targets;
+    std::uint64_t Staging = 0;
+  };
+  struct Node {
+    llvm::IntrusiveRefCntPtr<CompiledShader> Shader;
+    FeMeWarpNodeLaunch Launch = FeMeWarpNodeLaunch::Broadcasting;
+    std::uint32_t RecordSize = 0;
+    /// Records per launch: the coalescing maximum, otherwise one.
+    std::uint32_t LaunchRecords = 1;
+    std::array<std::uint32_t, 3> Grid{}, MaxGrid{};
+    std::uint32_t GridOffset = 0, GridComponents = 0, GridBits = 32;
+    std::uint32_t MaxRecursionDepth = 0;
+    std::uint32_t Threads = 1;
+    /// Nodes that receive a copy of every record sent to this node.
+    std::vector<std::uint32_t> Sharers;
+    std::vector<Output> Outputs;
+    /// Backing-memory offsets of the launch state and input staging.
+    std::uint64_t State = 0, StateSize = 0, Input = 0;
+    std::uint32_t ClaimOffset = 0, ClaimCapacity = 0;
+    std::uint32_t LogOffset = 0, LogCapacity = 0;
+    /// Bytes one group's outputs occupy as batches, copies included.
+    std::uint64_t GroupOutputBytes = 0;
+  };
+  std::vector<Node> Nodes;
+  std::vector<ComputeBindingRequirement> Bindings;
+  std::uint64_t ScratchSize = 0;
+  FeMeWarpWorkGraphMemory Memory;
+};
+
+namespace {
+constexpr std::uint32_t WorkGraphClaimCapacity = 256;
+constexpr std::uint32_t WorkGraphMaxLevels = 32;
+/// Bounds the validity table every array output keeps per node.
+constexpr std::uint64_t WorkGraphMaxArrayEntries = 1u << 20;
+
+std::uint64_t alignTo16(std::uint64_t Value) { return (Value + 15) & ~15ull; }
+
+/// The longest chain of node launches from \p Index, counting each node's
+/// recursion levels; nullopt on a cycle through other nodes.
+std::optional<std::uint32_t> longestChain(const WorkGraphState &State,
+                                          std::uint32_t Index,
+                                          std::vector<std::uint8_t> &Mark,
+                                          std::vector<std::uint32_t> &Chain) {
+  if (Mark[Index] == 2)
+    return Chain[Index];
+  if (Mark[Index] == 1)
+    return std::nullopt;
+  Mark[Index] = 1;
+  const auto &Node = State.Nodes[Index];
+  std::uint32_t Longest = 0;
+  auto Visit = [&](std::uint32_t Target) -> bool {
+    if (Target == Index)
+      return true;
+    auto Length = longestChain(State, Target, Mark, Chain);
+    if (!Length)
+      return false;
+    Longest = std::max(Longest, *Length);
+    return true;
+  };
+  for (const auto &Output : Node.Outputs)
+    for (auto Target : Output.Targets)
+      if (Target != UINT32_MAX)
+        if (!Visit(Target) ||
+            llvm::any_of(State.Nodes[Target].Sharers,
+                         [&](std::uint32_t Sharer) { return !Visit(Sharer); }))
+          return std::nullopt;
+  Mark[Index] = 2;
+  Chain[Index] = std::min<std::uint32_t>(WorkGraphMaxLevels,
+                                         Longest + 1 + Node.MaxRecursionDepth);
+  return Chain[Index];
+}
+} // namespace
+
+std::int32_t FeMeWarpCreateWorkGraph(const FeMeWarpWorkGraphDesc *Desc,
+                                     void **Pipeline) {
+  if (Pipeline)
+    *Pipeline = nullptr;
+  if (!Desc || !Pipeline || Desc->Size != sizeof(*Desc) ||
+      Desc->Version != FeMeWarpCompilerBridgeVersion || !Desc->NodeCount ||
+      !Desc->Nodes) {
+    llvm::errs() << "FeMe WARP work graph: invalid descriptor or ABI\n";
+    return InvalidArgument;
+  }
+  auto Invalid = [](const char *Why) {
+    llvm::errs() << "FeMe WARP work graph: " << Why << '\n';
+    return InvalidArgument;
+  };
+  auto State = std::make_shared<WorkGraphState>();
+  bool UsesNativeHeap = false;
+  llvm::ArrayRef<FeMeWarpWorkGraphNodeDesc> Nodes(Desc->Nodes, Desc->NodeCount);
+  std::uint64_t ArrayEntries = 0;
+  for (const auto &In : Nodes) {
+    auto *Compiled = static_cast<CompiledShader *>(In.Shader);
+    if (!Compiled || !Compiled->Storage || Compiled->Storage->Ray ||
+        Compiled->Storage->Graph ||
+        Compiled->Storage->Stage->getStage() != feme::ShaderStage::Compute ||
+        Compiled->Storage->Stage->getResourceInfo().RootConstantSize)
+      return Invalid("node shader is not a compiled node export");
+    auto &Node = State->Nodes.emplace_back();
+    Node.Shader = Compiled;
+    Node.Launch = In.Launch;
+    Node.RecordSize = In.InputRecordSize;
+    auto GroupSize = Compiled->Storage->Stage->getGroupSize();
+    Node.Threads = GroupSize[0] * GroupSize[1] * GroupSize[2];
+    switch (In.Launch) {
+    case FeMeWarpNodeLaunch::Broadcasting:
+      if (In.GridComponents > 3 ||
+          (In.GridComponents && In.GridBits != 16 && In.GridBits != 32) ||
+          (In.GridComponents &&
+           std::uint64_t{In.GridOffset} + In.GridComponents * In.GridBits / 8 >
+               In.InputRecordSize))
+        return Invalid("invalid dispatch grid");
+      for (unsigned I = 0; I < 3; ++I) {
+        Node.Grid[I] = In.DispatchGrid[I];
+        Node.MaxGrid[I] = In.MaxDispatchGrid[I];
+      }
+      Node.GridOffset = In.GridOffset;
+      Node.GridComponents = In.GridComponents;
+      Node.GridBits = In.GridBits;
+      break;
+    case FeMeWarpNodeLaunch::Coalescing:
+      if (!In.InputMaxRecords || In.InputMaxRecords > 256)
+        return Invalid("invalid coalescing record count");
+      Node.LaunchRecords = In.InputMaxRecords;
+      break;
+    case FeMeWarpNodeLaunch::Thread:
+      if (Node.Threads != 1)
+        return Invalid("thread launch node with more than one thread");
+      break;
+    default:
+      return Invalid("invalid launch type");
+    }
+    if (In.MaxRecursionDepth >= WorkGraphMaxLevels ||
+        (In.OutputCount && !In.Outputs))
+      return Invalid("invalid recursion depth or outputs");
+    UsesNativeHeap |= Compiled->Storage->UsesNativeImageOrSamplerHeap;
+    Node.MaxRecursionDepth = In.MaxRecursionDepth;
+    for (const auto &Out : llvm::ArrayRef(In.Outputs, In.OutputCount)) {
+      if (!Out.ArraySize || !Out.Targets ||
+          (ArrayEntries += Out.ArraySize) > WorkGraphMaxArrayEntries ||
+          (Out.SharedWith != UINT32_MAX && Out.SharedWith >= In.OutputCount))
+        return Invalid("invalid node output");
+      auto &Output = Node.Outputs.emplace_back();
+      Output.RecordSize = Out.RecordSize;
+      Output.Budget = Out.SharedWith == UINT32_MAX
+                          ? static_cast<std::uint32_t>(Node.Outputs.size() - 1)
+                          : Out.SharedWith;
+      Output.Capacity = Out.SharedWith == UINT32_MAX
+                            ? Out.MaxRecords
+                            : In.Outputs[Out.SharedWith].MaxRecords;
+      Output.Targets.assign(Out.Targets, Out.Targets + Out.ArraySize);
+    }
+    // Union the nodes' bindings, leaving out the scheduler's own.
+    auto Bindings = Compiled->Storage->getBindings();
+    for (std::size_t I = 0; I < Bindings.Count; ++I) {
+      auto Binding = Bindings.Get(Bindings.Context, I);
+      if (Binding.Root.Space == node::BindingSpace)
+        continue;
+      auto Found = llvm::find_if(State->Bindings, [&](const auto &Other) {
+        return Other.Root.Class == Binding.Root.Class &&
+               Other.Root.Space == Binding.Root.Space &&
+               Other.Root.Register == Binding.Root.Register;
+      });
+      if (Found == State->Bindings.end())
+        State->Bindings.push_back(Binding);
+      else if (!sameRequirement(*Found, Binding))
+        return Invalid("conflicting node bindings");
+    }
+  }
+  const auto NodeCount = static_cast<std::uint32_t>(State->Nodes.size());
+  for (auto [Index, In] : llvm::enumerate(Nodes)) {
+    if (In.ShareInputOf == UINT32_MAX || In.ShareInputOf == Index)
+      continue;
+    if (In.ShareInputOf >= NodeCount ||
+        Nodes[In.ShareInputOf].ShareInputOf != UINT32_MAX ||
+        State->Nodes[In.ShareInputOf].RecordSize != In.InputRecordSize)
+      return Invalid("invalid input sharing");
+    State->Nodes[In.ShareInputOf].Sharers.push_back(
+        static_cast<std::uint32_t>(Index));
+  }
+  // Lay out each node's scratch: launch state, input staging, outputs.
+  std::uint64_t Offset = 0, MaxFrame = 0, MaxGroupOutput = 0;
+  for (auto &Node : State->Nodes) {
+    std::uint64_t Header =
+        node::OutputTableOffset + node::OutputEntrySize * Node.Outputs.size();
+    for (const auto &Output : Node.Outputs) {
+      for (auto Target : Output.Targets)
+        if (Target != UINT32_MAX &&
+            (Target >= NodeCount ||
+             State->Nodes[Target].RecordSize != Output.RecordSize))
+          return Invalid("output record size or target mismatch");
+      Header += 4 * Output.Targets.size();
+    }
+    Node.ClaimCapacity = WorkGraphClaimCapacity;
+    Node.ClaimOffset = static_cast<std::uint32_t>(alignTo16(Header));
+    Node.LogCapacity = 256 + 4 * Node.Threads;
+    Node.LogOffset = Node.ClaimOffset + Node.ClaimCapacity * node::ClaimSize;
+    Node.StateSize = alignTo16(
+        Node.LogOffset + std::uint64_t{Node.LogCapacity} * node::LogEntrySize);
+    Node.State = Offset;
+    Node.Input = Offset += Node.StateSize;
+    std::uint64_t Frame = std::uint64_t{Node.LaunchRecords} * Node.RecordSize;
+    Offset += alignTo16(std::max<std::uint64_t>(Frame, 16));
+    MaxFrame = std::max(MaxFrame, Frame);
+    for (auto &Output : Node.Outputs) {
+      std::uint64_t Bytes = std::uint64_t{Output.Capacity} * Output.RecordSize;
+      Output.Staging = Offset;
+      Offset += alignTo16(std::max<std::uint64_t>(Bytes, 16));
+      std::uint64_t Copies = 1;
+      for (auto Target : Output.Targets)
+        if (Target != UINT32_MAX)
+          Copies = std::max<std::uint64_t>(
+              Copies, 1 + State->Nodes[Target].Sharers.size());
+      Node.GroupOutputBytes += Bytes * Copies;
+    }
+    MaxGroupOutput = std::max(MaxGroupOutput, Node.GroupOutputBytes);
+    if (Offset > (1ull << 40))
+      return Invalid("node scratch too large");
+  }
+  State->ScratchSize = Offset;
+  std::vector<std::uint8_t> Mark(NodeCount);
+  std::vector<std::uint32_t> Chain(NodeCount);
+  std::uint32_t Levels = 0;
+  for (std::uint32_t I = 0; I < NodeCount; ++I) {
+    auto Length = longestChain(*State, I, Mark, Chain);
+    if (!Length)
+      return Invalid("node cycle");
+    Levels = std::max(Levels, *Length);
+  }
+  // Every level of the longest chain holds a launch frame and one group's
+  // outputs; record copies need no alignment.
+  auto Level = MaxFrame + MaxGroupOutput;
+  State->Memory.MinSizeInBytes =
+      (State->ScratchSize + Levels * Level + 7) & ~7ull;
+  State->Memory.MaxSizeInBytes = State->Memory.MinSizeInBytes;
+  State->Memory.SizeInBytesGranularity = 8;
+
+  auto &First = *State->Nodes.front().Shader->Storage;
+  CompilerMemoryLease StorageCharge, ObjectCharge;
+  if (auto Admitted =
+          StorageCharge.reserve(First.Charge.callbacks(), sizeof(SharedShader)))
+    return Admitted;
+  if (auto Admitted = ObjectCharge.reserve(First.Charge.callbacks(),
+                                           sizeof(CompiledShader)))
+    return Admitted;
+  ComputeBindingRequirementsView View{
+      State->Bindings.size(), State.get(), [](const void *Context, size_t I) {
+        return static_cast<const WorkGraphState *>(Context)->Bindings[I];
+      }};
+  llvm::IntrusiveRefCntPtr<SharedShader> Shared(new (std::nothrow) SharedShader(
+      std::move(StorageCharge), View, UsesNativeHeap, First.Stage->getStage()));
+  if (!Shared)
+    return OutOfMemory;
+  Shared->Stage = First.Stage;
+  Shared->Graph = std::move(State);
+  auto Object = std::unique_ptr<CompiledShader>(
+      new (std::nothrow) CompiledShader(std::move(ObjectCharge), Shared.get()));
+  if (!Object)
+    return OutOfMemory;
+  Object->Retain();
+  *Pipeline = Object.release();
+  return 0;
+}
+
+std::int32_t FeMeWarpGetWorkGraphMemory(void *Pipeline,
+                                        FeMeWarpWorkGraphMemory *Memory) {
+  if (!Pipeline || !Memory ||
+      !static_cast<CompiledShader *>(Pipeline)->Storage->Graph) {
+    llvm::errs() << "FeMe WARP work graph: invalid memory query\n";
+    return InvalidArgument;
+  }
+  *Memory = static_cast<CompiledShader *>(Pipeline)->Storage->Graph->Memory;
+  return 0;
+}
+
+namespace {
+/// Forwards buffer validation for the caller's bindings; the scheduler's
+/// synthetic buffers, appended after them, live in the backing memory.
+struct NodeBufferAccess {
+  const FeMeWarpDispatchDesc *Outer;
+  std::uint32_t Count;
+  static std::int32_t validate(void *Context, std::uint32_t Index,
+                               std::uint64_t Offset, std::uint64_t Size,
+                               std::uint32_t Flags) {
+    auto &Self = *static_cast<NodeBufferAccess *>(Context);
+    if (Index >= Self.Count)
+      return 0;
+    return Self.Outer->ValidateBufferAccess(Self.Outer->BufferAccessContext,
+                                            Index, Offset, Size, Flags);
+  }
+};
+
+/// One node's bindings for a dispatch, prepared at its first launch.
+struct NodeLaunchBindings {
+  CompilerDispatchWorkspace Storage;
+  std::vector<FeMeWarpBufferBinding> Buffers;
+  std::vector<FeMeWarpRuntimeBindingExtent> Extents;
+  NodeBufferAccess Access{};
+  FeMeWarpDispatchDesc Desc;
+  std::optional<feme::cpu::PreparedDispatch> Prepared;
+  std::unique_ptr<std::uint8_t[]> SharedAllocation;
+  void *Shared = nullptr;
+  std::size_t SharedBytes = 0;
+};
+
+/// A run of records for one node (Launch false) or one launch of a node
+/// over a frame of records (Launch true). Base is the stack top below it.
+struct GraphWork {
+  bool Launch = false;
+  std::uint32_t Node = 0, Level = 0;
+  std::uint64_t Base = 0;
+  /// Batch records: borrowed (entry inputs) or at Offset in the backing.
+  const std::uint8_t *Borrowed = nullptr;
+  std::uint64_t Offset = 0, Stride = 0;
+  std::uint32_t Count = 0, Cursor = 0;
+  /// Launches: the grid and the next group.
+  std::array<std::uint32_t, 3> Grid{1, 1, 1};
+  std::uint64_t NextGroup = 0;
+};
+} // namespace
+
+static std::int32_t dispatchGraph(const WorkGraphState &State,
+                                  const FeMeWarpDispatchDesc *Desc) {
+  const auto *Graph = Desc->Graph;
+  const auto NodeCount = static_cast<std::uint32_t>(State.Nodes.size());
+  if (!Graph || Desc->Rays || Graph->Size != sizeof(*Graph) ||
+      Graph->Version != FeMeWarpCompilerBridgeVersion ||
+      (Graph->InputCount && !Graph->Inputs) ||
+      (Graph->NodeBindingCount &&
+       (Graph->NodeBindingCount != NodeCount || !Graph->NodeBindings)) ||
+      (!Graph->Backing && Graph->BackingSize)) {
+    llvm::errs() << "FeMe WARP dispatch graph: invalid descriptor or ABI\n";
+    return InvalidArgument;
+  }
+  for (const auto &Input : llvm::ArrayRef(Graph->Inputs, Graph->InputCount)) {
+    const auto Size =
+        Input.Node < NodeCount ? State.Nodes[Input.Node].RecordSize : 0;
+    if (Input.Node >= NodeCount ||
+        (Input.RecordCount && Size &&
+         (!Input.Records || Input.Stride < Size ||
+          Input.Stride > (1ull << 32) ||
+          (Input.RecordCount - 1) * Input.Stride > (1ull << 40)))) {
+      llvm::errs() << "FeMe WARP dispatch graph: invalid node input\n";
+      return InvalidArgument;
+    }
+  }
+  for (std::uint32_t I = 0; I < Graph->NodeBindingCount; ++I)
+    if (Graph->NodeBindings[I] &&
+        !validDispatchInputs(Graph->NodeBindings[I])) {
+      llvm::errs() << "FeMe WARP dispatch graph: invalid node bindings\n";
+      return InvalidArgument;
+    }
+  if (Graph->BackingSize < State.ScratchSize) {
+    llvm::errs() << "FeMe WARP dispatch graph: backing memory too small\n";
+    return OutOfMemory;
+  }
+  auto ExecutionStatus = [&] {
+    auto Result =
+        Desc->ValidateExecutionState
+            ? Desc->ValidateExecutionState(Desc->ExecutionStateContext)
+            : 0;
+    return Result > 0 ? Unexpected : Result;
+  };
+  if (auto Result = ExecutionStatus())
+    return Result;
+  auto *Backing = static_cast<std::uint8_t *>(Graph->Backing);
+  auto Word = [&](std::uint64_t Offset) -> std::uint32_t & {
+    return *reinterpret_cast<std::uint32_t *>(Backing + Offset);
+  };
+  std::atomic<std::int32_t> AccessFailure{0};
+  feme::warp::BridgeResolver Resolver(Desc->RayResolver);
+  feme::raytracing::RayQueryContext RayQueries(&Resolver);
+  std::vector<std::unique_ptr<NodeLaunchBindings>> Launches(NodeCount);
+  auto Prepare = [&](std::uint32_t Index) -> std::int32_t {
+    const auto &Node = State.Nodes[Index];
+    const auto &Stage = *Node.Shader->Storage->Stage;
+    const auto Info = Stage.getResourceInfo();
+    auto Bindings = std::make_unique<NodeLaunchBindings>();
+    const auto *Source = Graph->NodeBindingCount && Graph->NodeBindings[Index]
+                             ? Graph->NodeBindings[Index]
+                             : Desc;
+    Bindings->Desc = *Source;
+    Bindings->Desc.Graph = nullptr;
+    Bindings->Buffers.assign(Source->Buffers,
+                             Source->Buffers + Source->BufferCount);
+    auto Synthetic = [&](std::uint32_t Register, std::uint64_t Offset,
+                         std::uint64_t Size) {
+      FeMeWarpBufferBinding Buffer;
+      Buffer.Data = Backing + Offset;
+      Buffer.SizeInBytes = Size;
+      Buffer.Space = node::BindingSpace;
+      Buffer.Register = Register;
+      Bindings->Buffers.push_back(Buffer);
+    };
+    Synthetic(node::LaunchStateRegister, Node.State, Node.StateSize);
+    Synthetic(node::InputRecordsRegister, Node.Input,
+              (std::max<std::uint64_t>(
+                   std::uint64_t{Node.LaunchRecords} * Node.RecordSize, 4) +
+               3) &
+                  ~3ull);
+    for (auto [Output, Out] : llvm::enumerate(Node.Outputs))
+      Synthetic(node::FirstOutputRegister + static_cast<std::uint32_t>(Output),
+                Out.Staging,
+                (std::max<std::uint64_t>(
+                     std::uint64_t{Out.Capacity} * Out.RecordSize, 4) +
+                 3) &
+                    ~3ull);
+    Bindings->Desc.Buffers = Bindings->Buffers.data();
+    Bindings->Desc.BufferCount =
+        static_cast<std::uint32_t>(Bindings->Buffers.size());
+    if (Source->ValidateBufferAccess) {
+      Bindings->Access = {Source, Source->BufferCount};
+      Bindings->Desc.ValidateBufferAccess = NodeBufferAccess::validate;
+      Bindings->Desc.BufferAccessContext = &Bindings->Access;
+    }
+    for (const auto &Extent :
+         llvm::ArrayRef(Source->RuntimeExtents, Source->RuntimeExtentCount))
+      if (llvm::any_of(Info.BoundRanges, [&](const auto &Range) {
+            auto Namespace =
+                Range.Class == feme::cpu::BoundResourceClass::Sampler
+                    ? 4u
+                    : static_cast<unsigned>(Range.Namespace);
+            return Range.RangeSize == UINT32_MAX &&
+                   std::tuple{static_cast<unsigned>(Range.Class), Namespace,
+                              Range.Space, Range.BaseRegister} ==
+                       std::tuple{Extent.Class, Extent.Namespace, Extent.Space,
+                                  Extent.Register};
+          }))
+        Bindings->Extents.push_back(Extent);
+    Bindings->Desc.RuntimeExtents = Bindings->Extents.data();
+    Bindings->Desc.RuntimeExtentCount =
+        static_cast<std::uint32_t>(Bindings->Extents.size());
+    // Like ray tracing, node launches poll execution between groups only.
+    Bindings->Desc.ExecutionFlags = 0;
+    Bindings->Desc.ValidateDescriptorBinding = nullptr;
+    Bindings->Desc.DescriptorBindingContext = nullptr;
+    feme::cpu::DispatchResources Bound;
+    if (auto Result =
+            prepareStageBindings(Info, &Bindings->Desc, nullptr,
+                                 Bindings->Storage, AccessFailure, Bound))
+      return Result;
+    Bound.RayContext = RayQueries.get();
+    std::array<std::uint32_t, 3> Count{1, 1, 1};
+    for (unsigned I = 0; I < 3; ++I)
+      Count[I] = std::max({1u, Node.Grid[I], Node.MaxGrid[I]});
+    auto Dispatch =
+        feme::cpu::PreparedDispatch::createChecked(Info, Bound, Count);
+    if (!Dispatch)
+      return report(Dispatch.takeError());
+    Bindings->Prepared.emplace(std::move(*Dispatch));
+    std::size_t Space = 0;
+    if (auto Result = sharedMemoryExtent(Stage.GroupSharedReqs,
+                                         Bindings->SharedBytes, Space))
+      return Result;
+    if (Space) {
+      Bindings->SharedAllocation.reset(new (std::nothrow) std::uint8_t[Space]);
+      Bindings->Shared = Bindings->SharedAllocation.get();
+      if (!Bindings->Shared ||
+          !std::align(static_cast<std::size_t>(Stage.GroupSharedReqs.Alignment),
+                      Bindings->SharedBytes, Bindings->Shared, Space))
+        return OutOfMemory;
+    }
+    // Output validity: a slot is valid when it names a node; recursion
+    // limits are applied per group.
+    std::uint64_t Valid =
+        node::OutputTableOffset + node::OutputEntrySize * Node.Outputs.size();
+    for (auto [Output, Out] : llvm::enumerate(Node.Outputs)) {
+      auto Entry =
+          Node.State + node::OutputTableOffset + node::OutputEntrySize * Output;
+      Word(Entry + node::OutputArrayCount) =
+          static_cast<std::uint32_t>(Out.Targets.size());
+      Word(Entry + node::OutputValidOffset) = static_cast<std::uint32_t>(Valid);
+      for (auto Target : Out.Targets) {
+        Word(Node.State + Valid) = Target != UINT32_MAX;
+        Valid += 4;
+      }
+    }
+    Launches[Index] = std::move(Bindings);
+    return 0;
+  };
+
+  std::vector<GraphWork> Work;
+  std::uint64_t Top = State.ScratchSize;
+  auto Allocate = [&](std::uint64_t Bytes, std::uint64_t &Offset) {
+    if (Bytes > Graph->BackingSize - Top) {
+      llvm::errs() << "FeMe WARP dispatch graph: backing memory exhausted\n";
+      return false;
+    }
+    Offset = Top;
+    Top += Bytes;
+    return true;
+  };
+  // Entry inputs, last first so the first input runs first.
+  for (const auto &Input :
+       llvm::reverse(llvm::ArrayRef(Graph->Inputs, Graph->InputCount))) {
+    auto Push = [&](std::uint32_t Node) {
+      if (!Input.RecordCount)
+        return;
+      GraphWork Batch;
+      Batch.Node = Node;
+      Batch.Base = Top;
+      Batch.Borrowed = static_cast<const std::uint8_t *>(Input.Records);
+      Batch.Stride = Input.Stride;
+      Batch.Count = Input.RecordCount;
+      Work.push_back(Batch);
+    };
+    for (auto Sharer : State.Nodes[Input.Node].Sharers)
+      Push(Sharer);
+    Push(Input.Node);
+  }
+
+  struct Pending {
+    std::uint32_t Output, First, Count;
+  };
+  std::vector<Pending> Records;
+  std::vector<std::uint32_t> Used;
+  while (!Work.empty()) {
+    if (!Work.back().Launch) {
+      auto &Batch = Work.back();
+      if (Batch.Cursor == Batch.Count) {
+        Top = Batch.Base;
+        Work.pop_back();
+        continue;
+      }
+      const auto &Node = State.Nodes[Batch.Node];
+      auto Count = std::min(Node.LaunchRecords, Batch.Count - Batch.Cursor);
+      GraphWork Launch;
+      Launch.Launch = true;
+      Launch.Node = Batch.Node;
+      Launch.Level = Batch.Level;
+      Launch.Base = Top;
+      Launch.Count = Count;
+      std::uint64_t Bytes = std::uint64_t{Count} * Node.RecordSize;
+      if (!Allocate(Bytes, Launch.Offset))
+        return OutOfMemory;
+      for (std::uint32_t I = 0; I < Count; ++I) {
+        const auto *Record =
+            Batch.Borrowed
+                ? Batch.Borrowed + (Batch.Cursor + I) * Batch.Stride
+                : Backing + Batch.Offset +
+                      std::uint64_t{Batch.Cursor + I} * Node.RecordSize;
+        std::memcpy(Backing + Launch.Offset +
+                        std::uint64_t{I} * Node.RecordSize,
+                    Record, Node.RecordSize);
+      }
+      Batch.Cursor += Count;
+      if (Node.Launch == FeMeWarpNodeLaunch::Broadcasting) {
+        for (unsigned I = 0; I < 3; ++I) {
+          std::uint32_t Size = Node.Grid[I];
+          if (I < Node.GridComponents) {
+            const auto *Field = Backing + Launch.Offset + Node.GridOffset +
+                                I * (Node.GridBits / 8);
+            if (Node.GridBits == 16) {
+              std::uint16_t Half;
+              std::memcpy(&Half, Field, sizeof(Half));
+              Size = Half;
+            } else {
+              std::memcpy(&Size, Field, sizeof(Size));
+            }
+          } else if (Node.GridComponents) {
+            Size = 1;
+          }
+          // A grid past the node's maximum is clamped (WG-D3).
+          if (Node.MaxGrid[I])
+            Size = std::min(Size, Node.MaxGrid[I]);
+          Launch.Grid[I] = std::min(Size, 65535u);
+        }
+        // A zero-size grid drops the record.
+        if (!Launch.Grid[0] || !Launch.Grid[1] || !Launch.Grid[2]) {
+          Top = Launch.Base;
+          continue;
+        }
+      }
+      Work.push_back(Launch);
+      continue;
+    }
+    auto &Launch = Work.back();
+    const std::uint64_t Groups =
+        std::uint64_t{Launch.Grid[0]} * Launch.Grid[1] * Launch.Grid[2];
+    if (Launch.NextGroup == Groups) {
+      Top = Launch.Base;
+      Work.pop_back();
+      continue;
+    }
+    const auto NodeIndex = Launch.Node;
+    const auto Level = Launch.Level;
+    const auto &Node = State.Nodes[NodeIndex];
+    if (!Launches[NodeIndex])
+      if (auto Result = Prepare(NodeIndex))
+        return Result;
+    auto &Bindings = *Launches[NodeIndex];
+    const auto Group = Launch.NextGroup++;
+    const std::array<std::uint32_t, 3> GroupID{
+        static_cast<std::uint32_t>(Group % Launch.Grid[0]),
+        static_cast<std::uint32_t>(Group / Launch.Grid[0] % Launch.Grid[1]),
+        static_cast<std::uint32_t>(Group / Launch.Grid[0] / Launch.Grid[1])};
+    // Reset the launch state and stage the launch's records.
+    const auto S = Node.State;
+    Word(S + node::InputRecordCount) = Launch.Count;
+    Word(S + node::RemainingRecursionLevels) = Node.MaxRecursionDepth - Level;
+    Word(S + node::FinishedCrossGroupSharing) = Launch.NextGroup == Groups;
+    Word(S + node::ClaimCapacity) = Node.ClaimCapacity;
+    Word(S + node::ClaimOffset) = Node.ClaimOffset;
+    Word(S + node::LogCapacity) = Node.LogCapacity;
+    Word(S + node::LogCount) = 0;
+    Word(S + node::LogOffset) = Node.LogOffset;
+    Word(S + node::Overflow) = 0;
+    std::memset(Backing + S + Node.ClaimOffset, 0,
+                std::size_t{Node.ClaimCapacity} * node::ClaimSize);
+    for (auto [Output, Out] : llvm::enumerate(Node.Outputs)) {
+      auto Entry = S + node::OutputTableOffset + node::OutputEntrySize * Output;
+      Word(Entry + node::OutputCounter) = 0;
+      // At the last recursion level a node's output to itself is invalid.
+      auto Valid = Word(Entry + node::OutputValidOffset);
+      for (auto [Slot, Target] : llvm::enumerate(Out.Targets))
+        if (Target == NodeIndex)
+          Word(S + Valid + 4 * Slot) = Level < Node.MaxRecursionDepth;
+    }
+    const std::uint64_t FrameBytes =
+        std::uint64_t{Launch.Count} * Node.RecordSize;
+    const auto Frame = Launch.Offset;
+    std::memcpy(Backing + Node.Input, Backing + Frame, FrameBytes);
+    {
+      const auto &Stage = *Node.Shader->Storage->Stage;
+      if (Bindings.SharedBytes)
+        std::memset(Bindings.Shared, 0, Bindings.SharedBytes);
+      if (auto Error =
+              Stage.invokeGroup(*Bindings.Prepared, GroupID,
+                                {static_cast<std::uint8_t *>(Bindings.Shared),
+                                 Bindings.SharedBytes}))
+        return report(std::move(Error));
+    }
+    // Read-write records stay shared by the launch's groups.
+    std::memcpy(Backing + Frame, Backing + Node.Input, FrameBytes);
+    if (Graph->Invocations)
+      *Graph->Invocations += Node.Threads;
+    if (auto Result = AccessFailure.load()) {
+      llvm::errs() << "FeMe WARP dispatch graph: executed shader validation "
+                      "failed: "
+                   << Result << '\n';
+      return Result;
+    }
+    if (auto Result = ExecutionStatus())
+      return Result;
+    auto LogCount = Word(S + node::LogCount);
+    if (Word(S + node::Overflow) || LogCount > Node.LogCapacity) {
+      llvm::errs() << "FeMe WARP dispatch graph: node output log overflow\n";
+      return OutOfMemory;
+    }
+    // Gather the group's records per target, bounded by each output's
+    // budget, array and recursion limits (WG-D3).
+    Used.assign(Node.Outputs.size(), 0);
+    std::vector<std::pair<std::uint32_t, std::vector<Pending>>> Targets;
+    for (std::uint32_t I = 0; I < LogCount; ++I) {
+      node::LogEntry Entry;
+      std::memcpy(&Entry, Backing + S + Node.LogOffset + I * node::LogEntrySize,
+                  sizeof(Entry));
+      if (Entry.Output >= Node.Outputs.size())
+        continue;
+      const auto &Out = Node.Outputs[Entry.Output];
+      if (Entry.ArrayIndex >= Out.Targets.size())
+        continue;
+      auto Target = Out.Targets[Entry.ArrayIndex];
+      if (Target == UINT32_MAX ||
+          (Target == NodeIndex && Level >= Node.MaxRecursionDepth) ||
+          Entry.FirstRecord >= Out.Capacity)
+        continue;
+      auto Count =
+          std::min(Entry.RecordCount, Out.Capacity - Entry.FirstRecord);
+      Count = std::min(Count, Node.Outputs[Out.Budget].Capacity -
+                                  std::min(Node.Outputs[Out.Budget].Capacity,
+                                           Used[Out.Budget]));
+      if (!Count)
+        continue;
+      Used[Out.Budget] += Count;
+      auto Found = llvm::find_if(
+          Targets, [&](const auto &Other) { return Other.first == Target; });
+      if (Found == Targets.end()) {
+        Targets.emplace_back(Target, std::vector<Pending>{});
+        Found = std::prev(Targets.end());
+      }
+      Found->second.push_back({Entry.Output, Entry.FirstRecord, Count});
+    }
+    // Push one batch per target and sharing node, deepest work on top.
+    for (const auto &[Target, Runs] : llvm::reverse(Targets)) {
+      std::uint32_t Total = 0;
+      for (const auto &Run : Runs)
+        Total += Run.Count;
+      const auto Size = State.Nodes[Target].RecordSize;
+      auto Push = [&](std::uint32_t Receiver) {
+        GraphWork Batch;
+        Batch.Node = Receiver;
+        Batch.Level = Receiver == NodeIndex ? Level + 1 : 0;
+        Batch.Base = Top;
+        Batch.Count = Total;
+        if (!Allocate(std::uint64_t{Total} * Size, Batch.Offset))
+          return false;
+        auto *To = Backing + Batch.Offset;
+        for (const auto &Run : Runs) {
+          const auto &Out = Node.Outputs[Run.Output];
+          std::memcpy(To,
+                      Backing + Out.Staging +
+                          std::uint64_t{Run.First} * Out.RecordSize,
+                      std::uint64_t{Run.Count} * Size);
+          To += std::uint64_t{Run.Count} * Size;
+        }
+        Work.push_back(Batch);
+        return true;
+      };
+      for (auto Sharer : State.Nodes[Target].Sharers)
+        if (!Push(Sharer))
+          return OutOfMemory;
+      if (!Push(Target))
+        return OutOfMemory;
+    }
+  }
+  return ExecutionStatus();
+}
+
 static std::int32_t dispatchCompute(void *Pipeline,
                                     const FeMeWarpDispatchDesc *Desc,
                                     CompilerDispatchWorkspace *Workspace,
@@ -4153,6 +4885,8 @@ static std::int32_t dispatchCompute(void *Pipeline,
   auto *Object = PipelineObject->Storage.get();
   if (Object->Ray)
     return dispatchRays(*Object->Ray, Desc);
+  if (Object->Graph)
+    return dispatchGraph(*Object->Graph, Desc);
   auto &Stage = *Object->Stage;
   const auto &Info = Stage.getResourceInfo();
   if (Stage.getStage() != feme::ShaderStage::Compute || Info.RootConstantSize) {

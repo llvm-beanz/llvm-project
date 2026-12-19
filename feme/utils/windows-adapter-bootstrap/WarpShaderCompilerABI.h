@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 44;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 45;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -652,6 +652,9 @@ struct FeMeWarpDispatchDesc {
   /// Ray tracing pipelines only (FeMeWarpCreateRayPipeline): the
   /// DispatchRays shader tables and launch size. GroupCount is ignored.
   const struct FeMeWarpDispatchRaysDesc *Rays = nullptr;
+  /// Work graphs only (FeMeWarpCreateWorkGraph): the DispatchGraph inputs and
+  /// backing memory. GroupCount is ignored.
+  const struct FeMeWarpDispatchGraphDesc *Graph = nullptr;
 };
 
 /// The first FeMeWarpRayIdentifierSize bytes of every shader record are a
@@ -708,6 +711,86 @@ struct FeMeWarpDispatchRaysDesc {
   std::uint32_t Width = 0, Height = 0, Depth = 0;
   std::uint32_t RecordBindingCount = 0;
   const FeMeWarpRayRecordBindings *RecordBindings = nullptr;
+};
+
+/// Work-graph node launch types (D3D12DDI_NODE_PROPERTIES_TYPE_0108).
+enum class FeMeWarpNodeLaunch : std::uint32_t {
+  Broadcasting = 1,
+  Coalescing = 2,
+  Thread = 3,
+};
+
+/// One output of a work-graph node, in the node shader's output order.
+/// Targets names the node index of each array slot (UINT32_MAX for an unbound
+/// sparse slot). RecordSize 0 is an empty output. SharedWith is the output
+/// whose MaxRecords budget this output shares, or UINT32_MAX.
+struct FeMeWarpWorkGraphOutputDesc {
+  std::uint32_t RecordSize = 0;
+  std::uint32_t MaxRecords = 0;
+  std::uint32_t SharedWith = UINT32_MAX;
+  std::uint32_t ArraySize = 1;
+  const std::uint32_t *Targets = nullptr;
+};
+
+/// One node of a work graph. Shader is a compiled node export of a DXIL
+/// library (retained by the graph). A broadcasting node launches the fixed
+/// DispatchGrid, or reads GridComponents components of GridBits bits at
+/// GridOffset in its record (SV_DispatchGrid), each clamped to
+/// MaxDispatchGrid. InputMaxRecords bounds a coalescing launch's records.
+/// ShareInputOf is the node whose input records this node also receives.
+struct FeMeWarpWorkGraphNodeDesc {
+  void *Shader = nullptr;
+  FeMeWarpNodeLaunch Launch = FeMeWarpNodeLaunch::Broadcasting;
+  std::uint32_t InputRecordSize = 0;
+  std::uint32_t InputMaxRecords = 1;
+  std::uint32_t DispatchGrid[3] = {};
+  std::uint32_t MaxDispatchGrid[3] = {};
+  std::uint32_t GridOffset = 0;
+  std::uint32_t GridComponents = 0;
+  std::uint32_t GridBits = 32;
+  std::uint32_t MaxRecursionDepth = 0;
+  std::uint32_t ShareInputOf = UINT32_MAX;
+  std::uint32_t OutputCount = 0;
+  const FeMeWarpWorkGraphOutputDesc *Outputs = nullptr;
+};
+
+struct FeMeWarpWorkGraphDesc {
+  std::uint32_t Size = sizeof(FeMeWarpWorkGraphDesc);
+  std::uint32_t Version = FeMeWarpCompilerBridgeVersion;
+  std::uint32_t NodeCount = 0;
+  const FeMeWarpWorkGraphNodeDesc *Nodes = nullptr;
+};
+
+/// Backing memory a work graph needs (D3D12_WORK_GRAPH_MEMORY_REQUIREMENTS).
+struct FeMeWarpWorkGraphMemory {
+  std::uint64_t MinSizeInBytes = 0;
+  std::uint64_t MaxSizeInBytes = 0;
+  std::uint64_t SizeInBytesGranularity = 0;
+};
+
+/// RecordCount records of Stride bytes for one node (a CPU or resolved GPU
+/// node input); the records are borrowed through the dispatch.
+struct FeMeWarpGraphInput {
+  std::uint32_t Node = 0;
+  std::uint32_t RecordCount = 0;
+  std::uint64_t Stride = 0;
+  const void *Records = nullptr;
+};
+
+struct FeMeWarpDispatchGraphDesc {
+  std::uint32_t Size = sizeof(FeMeWarpDispatchGraphDesc);
+  std::uint32_t Version = FeMeWarpCompilerBridgeVersion;
+  /// The application's backing memory: record queues and launch state.
+  void *Backing = nullptr;
+  std::uint64_t BackingSize = 0;
+  std::uint32_t InputCount = 0;
+  const FeMeWarpGraphInput *Inputs = nullptr;
+  /// One entry per node or none: a node's non-null bindings (the global and
+  /// its local root arguments together) replace the dispatch's.
+  std::uint32_t NodeBindingCount = 0;
+  const FeMeWarpDispatchDesc *const *NodeBindings = nullptr;
+  /// Incremented by the threads every node launch runs (CSInvocations).
+  std::uint64_t *Invocations = nullptr;
 };
 
 /// Immutable input capacities and range extents for prepared native dispatch.
@@ -841,6 +924,14 @@ FeMeWarpDispatchComputeWithWorkspace(void *Pipeline, void *Workspace,
 /// supply FeMeWarpDispatchDesc::Rays and may pass a null workspace.
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpCreateRayPipeline(const FeMeWarpRayPipelineDesc *Desc, void **Pipeline);
+/// Link compiled node exports into a work graph (the experimental work-graph
+/// gate). Like a ray pipeline, the result acts as a compute pipeline whose
+/// bindings are the union of its nodes'; a dispatch must supply
+/// FeMeWarpDispatchDesc::Graph. See "Work graphs" in FeMeCPUDesign.md.
+FEME_WARP_COMPILER_API std::int32_t
+FeMeWarpCreateWorkGraph(const FeMeWarpWorkGraphDesc *Desc, void **Pipeline);
+FEME_WARP_COMPILER_API std::int32_t
+FeMeWarpGetWorkGraphMemory(void *Pipeline, FeMeWarpWorkGraphMemory *Memory);
 }
 
 #undef FEME_WARP_COMPILER_API
