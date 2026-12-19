@@ -1914,9 +1914,15 @@ defaults ON (routing decision A); set it OFF for the legacy in-process
 compiler package. With it ON, supply the real feme_warp_runtime.dll and its
 import library through FEME_WARP_COMPILER_DLL and FEME_WARP_COMPILER_LIBRARY,
 and use a separate build directory. The worker must already exist beside the
-input DLL. Do not rename the compatibility DLL or mix it into a runtime-only
-package. The service package reports compiler_backend admitted-worker and
-compiler_policy_final true; the legacy package reports false.
+input DLL. Packaging also copies the non-System32 import closure of the shim and
+worker (for example LLVM's zlib when it is a DLL) from the input DLL's
+directory, so the package does not depend on whether LLVM's optional
+dependencies are static or shared; a package lit test verifies that closure
+resolves within the package directory and System32, matching the runtime's
+restricted LoadLibraryExW search. Do not rename the compatibility DLL or mix it
+into a runtime-only package. The service package reports compiler_backend
+admitted-worker and compiler_policy_final true; the legacy package reports
+false.
 
 Both the shim and public harness select the service mode consistently. The
 shim imports only the runtime DLL; its actual link has no compiler/IR/ORC/

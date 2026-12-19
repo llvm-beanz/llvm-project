@@ -94,6 +94,10 @@ FeMe build. Configure the existing standalone interposition build with
 `FEME_WARP_COMPILER_DLL` pointing to its `bin\feme_warp_compiler.dll` and
 `FEME_WARP_COMPILER_LIBRARY` pointing to `lib\feme_warp_compiler.lib`.
 The opt-in variant copies the DLL beside its UMD, including after DLL rebuilds.
+It also copies any non-System32 DLL the packaged images import (for example a
+shared zlib, zstd or libxml2 that LLVM was configured against) from the input
+DLL's directory, because the driver loads its runtime with a restricted DLL
+search; `os-routed-warp-compiler-package-runtime-closure` verifies the result.
 Run this PowerShell block in an ARM64 developer environment for SDK 26100.
 For automation, launch that shell from the same `cmd.exe` invocation that
 calls `vcvarsall.bat arm64 10.0.26100.0`; a separate invocation loses its

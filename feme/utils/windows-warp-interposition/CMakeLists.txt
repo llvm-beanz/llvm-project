@@ -565,11 +565,18 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}"
     ARCHIVE_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}"
     LINK_DEPENDS "${FEME_WARP_COMPILER_DLL};${FEME_WARP_COMPILER_WORKER}")
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_custom_command(TARGET warp-compiler-shim POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FEME_WARP_COMPILER_DLL}"
       "${WARP_COMPILER_OUTPUT_DIR}/${FEME_WARP_COMPILER_MODULE_NAME}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FEME_WARP_COMPILER_WORKER}"
-      "${WARP_COMPILER_OUTPUT_DIR}/feme-warp-compiler-worker.exe")
+      "${WARP_COMPILER_OUTPUT_DIR}/feme-warp-compiler-worker.exe"
+    # LLVM may link zlib/zstd/libxml2 as DLLs; package their closure.
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/PackageRuntimeDependencies.py"
+      --package "${WARP_COMPILER_OUTPUT_DIR}"
+      --source "${FEME_WARP_COMPILER_DIRECTORY}"
+      "$<TARGET_FILE_NAME:warp-compiler-shim>" feme-warp-compiler-worker.exe)
   add_executable(warp-compiler-harness
     ../windows-adapter-probe/WarpPrototypeProbe.cpp
     ../windows-adapter-probe/WarpGraphicsProbe.cpp
@@ -660,6 +667,13 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   target_compile_options(warp-compiler-harness PRIVATE /W4 /WX /wd4201 /UNDEBUG)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-buffer
     COMMAND warp-compiler-harness)
+  # Verify-only: every packaged import resolves in the package or System32.
+  feme_add_probe_test(NAME os-routed-warp-compiler-package-runtime-closure
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/PackageRuntimeDependencies.py"
+      --package "${WARP_COMPILER_OUTPUT_DIR}"
+      "$<TARGET_FILE_NAME:warp-compiler-shim>" feme-warp-compiler-worker.exe
+      "$<TARGET_FILE_NAME:warp-compiler-harness>")
   foreach(version IN ITEMS 1.0 1.1)
     set(gate "os-routed-warp-compiler-owned-static-sampler-budget-${version}")
     feme_add_probe_test(NAME "${gate}"
