@@ -739,8 +739,8 @@ bool testQueueWorkerFailure(D3D12DDI_HDEVICE SourceDevice,
   Core.pfnDestroyCommandPool(Device, Pool);
   return Good;
 }
-// DDI 0108 work entries FeMe does not implement yet refuse the list: the
-// error is reported, later recording is dropped, and execution rejects it.
+// DDI 0108 list work: work-graph programs and enhanced barriers validate
+// their arguments, and generic programs are refused.
 bool testRefusedListWork(D3D12DDI_HDEVICE Device,
                          const D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core) {
   auto &Owner =
@@ -789,19 +789,23 @@ bool testRefusedListWork(D3D12DDI_HDEVICE Device,
   }
   D3D12DDIARG_RESETCOMMANDLIST_0040 Reset{};
   Reset.hDrvCommandRecorder = Recorder;
-  auto Refused = [&](auto Record) {
+  if (Good) {
+    // Work graphs record (W6 E6); invalid programs report errors and generic
+    // programs, which released runtimes never pass, are refused.
     Lists.pfnResetCommandList(List, &Reset);
     LastError = S_OK;
-    Record();
-    bool Reported = LastError == E_NOTIMPL;
-    Lists.pfnCloseCommandList(List);
+    Lists.pfnSetProgram(List, nullptr);
+    Good &= LastError == E_INVALIDARG;
     LastError = S_OK;
-    Queues.pfnExecuteCommandLists(Queue, 1, &List);
-    return Reported && LastError == E_INVALIDARG;
-  };
-  if (Good) {
-    Good &= Refused([&] { Lists.pfnSetProgram(List, nullptr); });
-    Good &= Refused([&] { Lists.pfnDispatchGraph(List, nullptr); });
+    D3D12DDI_SET_PROGRAM_DESC_0108 Generic{};
+    Generic.Type = D3D12DDI_PROGRAM_TYPE_GENERIC_PIPELINE_0108;
+    Lists.pfnSetProgram(List, &Generic);
+    Good &= LastError == E_NOTIMPL;
+    LastError = S_OK;
+    Lists.pfnDispatchGraph(List, nullptr);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    Lists.pfnCloseCommandList(List);
     // Enhanced barriers record; a missing barrier array is invalid.
     Lists.pfnResetCommandList(List, &Reset);
     LastError = S_OK;
