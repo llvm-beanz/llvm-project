@@ -203,8 +203,8 @@ void denormBody() {
 }
 
 //===----------------------------------------------------------------------===//
-// sm65-refusals: DXR and inline ray tracing, which stock WARP accepts and
-// FeMe refuses until W5. Sampler feedback is accepted since W4 slice 6
+// sm65-rays: DXR and inline ray tracing, which stock WARP and FeMe (since W5)
+// accept. Sampler feedback is accepted since W4 slice 6
 // (graphics-pipeline-feedback-write).
 //===----------------------------------------------------------------------===//
 

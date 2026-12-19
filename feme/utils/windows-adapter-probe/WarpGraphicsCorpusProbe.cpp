@@ -13,7 +13,7 @@
 //    multisample quality levels for every format) and compares it with the
 //    table captured from stock WARP. The owned driver's deferred answers
 //    are listed with the value the owned driver must see instead and the
-//    milestone that owns the deviation (W5, W7 or E6 after W5).
+//    milestone that owns the deviation (W7 or E6 after W5).
 //  - ddi-caps checks the public answers derived from the caps the runtime
 //    asks a DDI 0110 driver for against a stock and an owned table, that the
 //    reported sampler-heap limit and root signature 1.2 are honored, and for
@@ -72,21 +72,6 @@ HRESULT check(const char *What, HRESULT Result) {
 bool ownedDriver() {
   return GetModuleHandleW(L"feme_warp_runtime.dll") ||
          GetModuleHandleW(L"feme_warp_compiler.dll");
-}
-
-// FEME_WARP_EXPERIMENTAL_RAYTRACING=1 makes the owned driver report ray
-// tracing tier 1.1 like stock while W5 is in progress; the caps-rt and
-// ddi-caps-rt modes set it.
-bool rayTracingGate() {
-  wchar_t Value[4] = {};
-  return GetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_RAYTRACING", Value,
-                                 4) == 1 &&
-         Value[0] == L'1';
-}
-
-// The answers the gate brings to stock.
-bool gatedRayTracingCap(const std::string &Name) {
-  return rayTracingGate() && Name == "OPTIONS5.RaytracingTier";
 }
 
 //===----------------------------------------------------------------------===//
@@ -298,10 +283,10 @@ const FormatCaps StockFormats[] = {
 #include "GraphicsCapsFormats.inc"
 };
 
-// The milestones that may still own a deviation from stock after W6: W5 (DXR),
+// The milestones that may still own a deviation from stock after W5 and W6:
 // W7 (feature level 12_x reporting, OPTIONS13 and the OPTIONS_0102 heap
 // sizes) and work graphs, W6 row E6, which follows W5 (decision W6-D2).
-const char *const DeviationOwners[] = {"W5", "W7", "E6 (after W5)"};
+const char *const DeviationOwners[] = {"W7", "E6 (after W5)"};
 
 // Fails for a deviation without an allowed owner and for an owner left on an
 // answer that matches stock.
@@ -328,8 +313,6 @@ const OwnedOption OwnedOptions[] = {
     // DDI 0110 options FeMe answers as unsupported (OPTIONS_0091).
     {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 0, "W7"},
     {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 0, "W7"},
-    // DXR tier 1.1 is behind the experimental gate until W5 completes.
-    {"OPTIONS5.RaytracingTier", D3D12_RAYTRACING_TIER_NOT_SUPPORTED, "W5"},
 };
 // Empty while every format answer matches stock.
 const std::vector<FormatCaps> OwnedFormats = {
@@ -352,7 +335,7 @@ HRESULT exerciseCaps(ID3D12Device *Device) {
         if (FAILED(
                 checkOwner(O.Name, !Stock || Stock->Value != O.Value, O.Owner)))
           Result = E_FAIL;
-        if (Owned && !gatedRayTracingCap(Got.Name)) {
+        if (Owned) {
           Want = O.Value;
           ++Deferred;
         }
@@ -420,16 +403,15 @@ struct DDICap {
 };
 const DDICap DDICaps[] = {
     // FeMe stays at feature level 11_1, which rasterizer ordered views need,
-    // until W7. It reports shader model 6.8 (W6 row E5) like stock; the DXR
-    // library targets follow in W5.
+    // until W7. It reports shader model 6.8 (W6 row E5) like stock, with the
+    // DXR library targets (W5 row A2).
     {"FEATURE_LEVELS.MaxSupportedFeatureLevel", D3D_FEATURE_LEVEL_12_1,
      D3D_FEATURE_LEVEL_11_1, "W7"},
     {"SHADER_MODEL.HighestShaderModel", D3D_SHADER_MODEL_6_8,
      D3D_SHADER_MODEL_6_8},
-    // OPTIONS_0054: DXR tier 1.1 (W5) is behind the experimental gate, which
-    // brings the owned answer to stock's.
+    // OPTIONS_0054: DXR tier 1.1 (W5 row A1).
     {"OPTIONS5.RaytracingTier", D3D12_RAYTRACING_TIER_1_1,
-     D3D12_RAYTRACING_TIER_NOT_SUPPORTED, "W5"},
+     D3D12_RAYTRACING_TIER_1_1},
     // Shader model 6.6 64-bit atomics (W6 row C3) and mesh and amplification
     // derivatives (W6 row C7).
     {"OPTIONS9.AtomicInt64OnTypedResourceSupported", 1, 1},
@@ -722,10 +704,7 @@ HRESULT exerciseDDICaps(ID3D12Device *Device) {
   for (const DDICap &C : DDICaps) {
     if (FAILED(checkOwner(C.Name, C.Stock != C.Owned, C.Owner)))
       Result = E_FAIL;
-    if (C.Stock != C.Owned && Owned && gatedRayTracingCap(C.Name)) {
-      std::printf("DDI caps: %s answers stock's 0x%llx under the W5 gate\n",
-                  C.Name, static_cast<unsigned long long>(C.Stock));
-    } else if (C.Stock != C.Owned) {
+    if (C.Stock != C.Owned) {
       std::printf("DDI caps: deviation %s stock 0x%llx owned 0x%llx (%s)\n",
                   C.Name, static_cast<unsigned long long>(C.Stock),
                   static_cast<unsigned long long>(C.Owned), C.Owner);
@@ -740,9 +719,7 @@ HRESULT exerciseDDICaps(ID3D12Device *Device) {
       if (Got.Name == C.Name)
         Want = &C;
     std::uint64_t Expected =
-        Want ? (Owned && !gatedRayTracingCap(Got.Name) ? Want->Owned
-                                                       : Want->Stock)
-             : NoQuery - 1;
+        Want ? (Owned ? Want->Owned : Want->Stock) : NoQuery - 1;
     if (Got.Name == "OPTIONS19.MaxSamplerDescriptorHeapSize")
       MaxSamplers = UINT(Got.Value);
     if (Got.Value != Expected) {
@@ -790,8 +767,7 @@ const GapRequirement GapRequirements[] = {
     {"SHADER_MODEL.HighestShaderModel", "6.5", D3D_SHADER_MODEL_6_5, false,
      D3D_SHADER_MODEL_6_8, D3D_SHADER_MODEL_6_8, "B1", nullptr},
     {"OPTIONS5.RaytracingTier", "1.1", D3D12_RAYTRACING_TIER_1_1, false,
-     D3D12_RAYTRACING_TIER_1_1, D3D12_RAYTRACING_TIER_NOT_SUPPORTED, "H2",
-     "W5"},
+     D3D12_RAYTRACING_TIER_1_1, D3D12_RAYTRACING_TIER_1_1, "H2", nullptr},
     {"OPTIONS6.VariableShadingRateTier", "Tier 2",
      D3D12_VARIABLE_SHADING_RATE_TIER_2, false,
      D3D12_VARIABLE_SHADING_RATE_TIER_1, D3D12_VARIABLE_SHADING_RATE_TIER_1,
@@ -866,7 +842,7 @@ const GapRow GapRows[] = {
     {"B1", "covered"},
     {"B2", "covered"},
     {"B3", "covered"},
-    {"B4", "deferred W5"},
+    {"B4", "covered (W5)"},
     {"B5", "covered"},
     {"B6", "covered"},
     {"B7", "covered"},
@@ -911,7 +887,7 @@ const GapRow GapRows[] = {
     {"G10", "deferred after W5 (work graphs) and W7 (0102 heap sizes); "
             "enhanced barriers covered (W6)"},
     {"H1", "deferred W7"},
-    {"H2", "deferred W5"},
+    {"H2", "covered (W5)"},
     {"H3", "covered"},
     {"H4", "covered"},
 };
@@ -1182,12 +1158,13 @@ const W6Cap W6Caps[] = {
      D3D_SHADER_MODEL_6_8, "E5", nullptr},
     {"OPTIONS21.WorkGraphsTier", D3D12_WORK_GRAPHS_TIER_1_0, 0, "E6",
      "E6 (after W5)"},
-    // The deviations outside W6: feature level 12_x (W4 H1), DXR (W4 H2),
-    // and the OPTIONS13 fields and 0102 heap sizes (W6-D3).
+    // The deviations outside W6: feature level 12_x (W4 H1), and the
+    // OPTIONS13 fields and 0102 heap sizes (W6-D3). DXR (W4 H2) matches stock
+    // since W5.
     {"FEATURE_LEVELS.MaxSupportedFeatureLevel", D3D_FEATURE_LEVEL_12_1,
      D3D_FEATURE_LEVEL_11_1, "W4 H1", "W7"},
     {"OPTIONS5.RaytracingTier", D3D12_RAYTRACING_TIER_1_1,
-     D3D12_RAYTRACING_TIER_NOT_SUPPORTED, "W4 H2", "W5"},
+     D3D12_RAYTRACING_TIER_1_1, "W4 H2", nullptr},
     {"OPTIONS13.UnrestrictedBufferTextureCopyPitchSupported", 1, 0, "W6-D3",
      "W7"},
     {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 1, 0, "W6-D3",
@@ -1319,6 +1296,171 @@ HRESULT exerciseW6GapReport(ID3D12Device *Device, const wchar_t *Path) {
   std::printf("W6 gap report: %zu capabilities, %zu owned deviations; %s "
               "answers match %ls\n",
               std::size(W6Caps), Deviations, Owned ? "FeMe" : "stock", Path);
+  return S_OK;
+}
+
+//===----------------------------------------------------------------------===//
+// gap-report-w5
+//===----------------------------------------------------------------------===//
+
+// The capabilities W5 delivers. Each must match stock: W5 leaves no owned
+// deviation.
+const W6Cap W5Caps[] = {
+    {"OPTIONS5.RaytracingTier", D3D12_RAYTRACING_TIER_1_1,
+     D3D12_RAYTRACING_TIER_1_1, "A1", nullptr},
+    {"OPTIONS5.RenderPassesTier", D3D12_RENDER_PASS_TIER_0,
+     D3D12_RENDER_PASS_TIER_0, "A1", nullptr},
+    {"SHADER_MODEL.HighestShaderModel", D3D_SHADER_MODEL_6_8,
+     D3D_SHADER_MODEL_6_8, "A2", nullptr},
+};
+
+// Every W5 acceptance-list row and its closing status.
+const GapRow W5Rows[] = {
+    {"A1", "covered"},  {"A2", "covered"},  {"A3", "covered"},
+    {"A4", "covered"},  {"B1", "covered"},  {"B2", "covered"},
+    {"B3", "covered"},  {"B4", "covered"},  {"B5", "covered"},
+    {"B6", "covered"},  {"B7", "covered"},  {"B8", "covered"},
+    {"B9", "covered"},  {"B10", "covered"}, {"B11", "covered"},
+    {"B12", "covered"}, {"B13", "covered"}, {"B14", "covered"},
+    {"C1", "covered"},  {"C2", "covered"},  {"C3", "covered"},
+    {"C4", "covered"},  {"C5", "covered"},  {"C6", "covered"},
+    {"C7", "covered"},  {"C8", "covered"},  {"C9", "covered"},
+    {"C10", "covered"}, {"D1", "covered"},  {"D2", "covered"},
+    {"D3", "covered"},  {"D4", "covered"},  {"E1", "covered"},
+    {"E2", "covered"},  {"E3", "covered"},  {"E4", "covered"},
+    {"E5", "covered"},  {"E6", "covered"},  {"E7", "covered"},
+    {"E8", "covered"},  {"F1", "covered"},  {"F2", "covered"},
+    {"F3", "covered"},  {"F4", "covered"},  {"F5", "covered"},
+    {"F6", "covered"},  {"F7", "covered"},  {"G1", "covered"},
+    {"G2", "covered"},  {"G3", "covered"},  {"H1", "covered"},
+    {"H2", "covered"},  {"H3", "covered"},  {"H4", "covered"},
+};
+
+// Observable differences from stock that the W5 rows accept, with the row
+// that records each. None is a capability answer.
+const GapRow W5AcceptedDeviations[] = {
+    {"B1", "prebuild sizes: FeMe aligns to 256 bytes and asks 256 bytes of "
+           "update scratch; stock sizes are unaligned and its update scratch "
+           "is 0 (W5-D2: sizes are the driver's own)"},
+    {"B5", "stock bug: a BLAS updated into a different destination traces as "
+           "empty on stock; FeMe traces the refitted geometry"},
+    {"B7", "stock bug: an empty TLAS reports current and compacted sizes "
+           "0xFFFFFFF0 (a 32-bit wrap) and serialized size 4294967336 (B9); "
+           "FeMe reports its real size"},
+    {"B8", "tools visualization size of the quad BLAS: FeMe 136, stock 192 "
+           "(W5-D2)"},
+    {"B13", "a null acceleration-structure SRV in a descriptor table removes "
+            "the stock device when traced; FeMe traces nothing and keeps the "
+            "device"},
+    {"B13", "CopyDescriptors of an acceleration-structure SRV: FeMe requires "
+            "the source in a CPU-only heap, as the API does; stock does not "
+            "enforce it"},
+    {"C7", "a collection that calls a function defined only in the importing "
+           "pipeline: stock creates it, the runtime refuses the import with "
+           "E_INVALIDARG; FeMe matches each answer"},
+    {"F2", "candidate order is unspecified: with FORCE_NON_OPAQUE on two "
+           "stacked quads stock proposes both, FeMe proposes the nearer and "
+           "culls the farther behind the committed t"},
+    {"G3", "a DispatchRays launch above 2^30 rays is invalid: stock's release "
+           "runtime accepts a 2^31-ray launch, FeMe fails it and removes the "
+           "device"},
+    {"W5-D1", "opacity micromaps (tier 1.2) and shader execution reordering "
+              "(SM 6.9) are excluded; the installed stock does not expose "
+              "them"},
+    {"W5-D2", "FeMe's own execution model, BVH layout, scratch use and "
+              "serialized bytes; only sizes, round trips and observable "
+              "results are compared"},
+    {"W5-D4", "stock bug: a ray that starts on a non-planar triangle grid "
+              "commits a hit at t near 0, below its TMin; FeMe reports no "
+              "hit, and the corpus keeps its mirror flat"},
+};
+
+std::vector<CapValue> w5Caps(ID3D12Device *Device) {
+  std::vector<CapValue> Caps;
+  D3D12_FEATURE_DATA_D3D12_OPTIONS5 Options;
+  bool Q = query(Device, D3D12_FEATURE_D3D12_OPTIONS5, Options);
+  Caps.push_back({"OPTIONS5.RaytracingTier",
+                  Q ? std::uint64_t(Options.RaytracingTier) : NoQuery});
+  Caps.push_back({"OPTIONS5.RenderPassesTier",
+                  Q ? std::uint64_t(Options.RenderPassesTier) : NoQuery});
+  D3D12_FEATURE_DATA_SHADER_MODEL Model{D3D_HIGHEST_SHADER_MODEL};
+  Q = SUCCEEDED(Device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &Model,
+                                            sizeof(Model)));
+  Caps.push_back({"SHADER_MODEL.HighestShaderModel",
+                  Q ? std::uint64_t(Model.HighestShaderModel) : NoQuery});
+  return Caps;
+}
+
+std::string w5Report() {
+  std::string Out =
+      "{\n"
+      "  \"schema\": \"feme-warp-w5-gap-report/1\",\n"
+      "  \"generator\": \"warp-compiler-harness --graphics-pipeline "
+      "gap-report-w5; set FEME_GAP_REPORT_WRITE to a path to regenerate\",\n"
+      "  \"stock\": \"installed d3d10warp.dll at DDI 0110\",\n"
+      "  \"capabilities\": [\n";
+  for (size_t I = 0; I < std::size(W5Caps); ++I) {
+    const W6Cap &C = W5Caps[I];
+    Out += "    {\"name\": \"" + std::string(C.Name) +
+           "\", \"feme\": " + hex(C.Owned) + ", \"stock\": " + hex(C.Stock) +
+           ", \"status\": \"" + w6Status(C) + "\", \"row\": \"" + C.Row + "\"}";
+    Out += I + 1 < std::size(W5Caps) ? ",\n" : "\n";
+  }
+  Out += "  ],\n  \"rows\": [\n";
+  for (size_t I = 0; I < std::size(W5Rows); ++I) {
+    Out += "    {\"row\": \"" + std::string(W5Rows[I].Row) +
+           "\", \"status\": \"" + W5Rows[I].Status + "\"}";
+    Out += I + 1 < std::size(W5Rows) ? ",\n" : "\n";
+  }
+  Out += "  ],\n  \"acceptedDeviations\": [\n";
+  for (size_t I = 0; I < std::size(W5AcceptedDeviations); ++I) {
+    Out += "    {\"row\": \"" + std::string(W5AcceptedDeviations[I].Row) +
+           "\", \"deviation\": \"" + W5AcceptedDeviations[I].Status + "\"}";
+    Out += I + 1 < std::size(W5AcceptedDeviations) ? ",\n" : "\n";
+  }
+  Out += "  ]\n}\n";
+  return Out;
+}
+
+/// Checks each live answer against this driver's column, that every W5
+/// capability matches stock and every row is covered, and the report
+/// against the checked-in JSON at \p Path.
+HRESULT exerciseW5GapReport(ID3D12Device *Device, const wchar_t *Path) {
+  bool Owned = ownedDriver();
+  HRESULT Result = S_OK;
+  std::vector<CapValue> Caps = w5Caps(Device);
+  for (const W6Cap &C : W5Caps) {
+    const CapValue *Got = nullptr;
+    for (const CapValue &V : Caps)
+      if (!Got && V.Name == C.Name)
+        Got = &V;
+    std::uint64_t Want = Owned ? C.Owned : C.Stock;
+    std::uint64_t Live = Got ? Got->Value : NoQuery;
+    if (Live != Want) {
+      std::fprintf(stderr, "W5 gap report %s: got 0x%llx, expected 0x%llx\n",
+                   C.Name, static_cast<unsigned long long>(Live),
+                   static_cast<unsigned long long>(Want));
+      Result = E_FAIL;
+    }
+    if (C.Owned != C.Stock || C.Owner) {
+      std::fprintf(stderr, "W5 gap report %s: %s\n", C.Name,
+                   w6Status(C).c_str());
+      Result = E_FAIL;
+    }
+  }
+  for (const GapRow &R : W5Rows)
+    if (std::strcmp(R.Status, "covered") != 0) {
+      std::fprintf(stderr, "W5 gap report: row %s is %s\n", R.Row, R.Status);
+      Result = E_FAIL;
+    }
+  if (FAILED(checkReport("W5 gap report", w5Report(), Path)))
+    Result = E_FAIL;
+  if (FAILED(Result))
+    return check("W5 gap report", Result);
+  std::printf("W5 gap report: %zu capabilities match stock, %zu rows "
+              "covered, %zu accepted deviations; %s answers match %ls\n",
+              std::size(W5Caps), std::size(W5Rows),
+              std::size(W5AcceptedDeviations), Owned ? "FeMe" : "stock", Path);
   return S_OK;
 }
 
@@ -4077,27 +4219,22 @@ HRESULT exerciseCorpus(Context &Ctx) {
 bool isGraphicsCorpusMode(const wchar_t *Mode) {
   return std::wcscmp(Mode, L"caps") == 0 ||
          std::wcscmp(Mode, L"ddi-caps") == 0 ||
-         std::wcscmp(Mode, L"caps-rt") == 0 ||
-         std::wcscmp(Mode, L"ddi-caps-rt") == 0 ||
          std::wcscmp(Mode, L"gap-report") == 0 ||
+         std::wcscmp(Mode, L"gap-report-w5") == 0 ||
          std::wcscmp(Mode, L"gap-report-w6") == 0 ||
          std::wcscmp(Mode, L"corpus") == 0;
 }
 
 HRESULT exerciseGraphicsCorpus(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                                const wchar_t *Mode, const wchar_t *Prefix) {
-  // The -rt modes run with FEME_WARP_EXPERIMENTAL_RAYTRACING=1 (set by the
-  // harness before device creation).
-  bool Gated = std::wcsstr(Mode, L"-rt") != nullptr;
-  if (Gated != rayTracingGate())
-    return check("Ray tracing gate environment", E_FAIL);
-  if (std::wcscmp(Mode, L"caps") == 0 || std::wcscmp(Mode, L"caps-rt") == 0)
+  if (std::wcscmp(Mode, L"caps") == 0)
     return exerciseCaps(Device);
-  if (std::wcscmp(Mode, L"ddi-caps") == 0 ||
-      std::wcscmp(Mode, L"ddi-caps-rt") == 0)
+  if (std::wcscmp(Mode, L"ddi-caps") == 0)
     return exerciseDDICaps(Device);
   if (std::wcscmp(Mode, L"gap-report") == 0)
     return exerciseGapReport(Device, Prefix);
+  if (std::wcscmp(Mode, L"gap-report-w5") == 0)
+    return exerciseW5GapReport(Device, Prefix);
   if (std::wcscmp(Mode, L"gap-report-w6") == 0)
     return exerciseW6GapReport(Device, Prefix);
   Context Ctx;

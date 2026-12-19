@@ -573,6 +573,8 @@ TEST(TraversalTest, ProceduralCandidatesAndCommit) {
 
   RayQuery Q;
   Q.initialize(S.Tlas, &S.Resolver, 0, 0xFF, R);
+  // Before any commit, the committed T (CommittedRayT()) is TMax.
+  EXPECT_FLOAT_EQ(Q.getCommitted().T, 100.0f);
   std::set<uint32_t> Seen;
   while (Q.proceed()) {
     ASSERT_EQ(Q.getCandidateType(), CandidateType::ProceduralPrimitive);

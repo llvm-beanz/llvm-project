@@ -29,18 +29,6 @@
 #define FEME_WARP_RAYTRACING_API __declspec(dllimport)
 #endif
 
-/// The dev gate exposing D3D12 raytracing tier 1.1:
-/// FEME_WARP_EXPERIMENTAL_RAYTRACING=1 in the process environment.
-inline bool FeMeWarpExperimentalRayTracing() {
-  static const bool Enabled = [] {
-    wchar_t Value[4] = {};
-    DWORD Length =
-        GetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_RAYTRACING", Value, 4);
-    return Length == 1 && Value[0] == L'1';
-  }();
-  return Enabled;
-}
-
 /// The D3D driver-matching identifier of FeMe acceleration structures:
 /// DriverOpaqueGUID followed by 16 versioning bytes. The first versioning
 /// bytes carry the engine blob version.

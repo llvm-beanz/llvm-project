@@ -5679,7 +5679,7 @@ the Vulkan path is unchanged. Examples are coarse depth and stencil
 under VRS and inner coverage from the unclipped triangle. FeMe does not
 copy stock's view-instancing replay leak, which is a stock bug.
 Deferred:
-- W5: DXR and `RayQuery` (B4, H2).
+- W5: DXR and `RayQuery` (B4, H2; closed in W5).
 - W6: SM 6.6 64-bit atomics and mesh derivatives (B9, B10; closed in W6
   slice 3); executing A12 sampler flags at SM 6.7 (closed in W6 slice 4);
   relaxed casting with enhanced barriers
@@ -5703,14 +5703,12 @@ Deferred:
   callable shaders, and continuation scheduling over the shared G7/G8 design.
 - Implement inline ray queries and every `D3D12_RAYTRACING_TIER_1_1`
   requirement.
-- Slice 1 (acceleration-structure DDIs) is done behind
-  `FEME_WARP_EXPERIMENTAL_RAYTRACING=1`: acceleration structures are the
-  shared FeMeRayTracing engine's blobs written at their GPU addresses,
+- Slice 1 (acceleration-structure DDIs) is done: acceleration structures
+  are the shared FeMeRayTracing engine's blobs written at their GPU addresses,
   built, refit, queried and copied on the queue timeline through a C
   bridge in the owned compiler DLL ([W5 acceleration
   structures](WARPRoadmap.md#w5-acceleration-structures)).
-- Slice 2 (inline ray queries) is done behind the same gate for compute
-  shaders: `RayQuery` ops raise to the canonical `feme.ray.query.*` calls,
+- Slice 2 (inline ray queries) is done for compute shaders: `RayQuery` ops raise to the canonical `feme.ray.query.*` calls,
   AS SRVs and root SRVs bind as 8-byte address buffers, and each compute
   dispatch carries the engine's `RayQueryContext` over a UMD address
   resolver (compiler ABI 42; [W5 inline ray
@@ -5719,7 +5717,7 @@ Deferred:
   stage arguments carry the same context) and to compute shaders with
   group barriers.
 - Slices 3 and 4 (state objects, ray dispatch and local root arguments) are
-  done behind the same gate: the UMD compiles each ray export of a DXIL
+  done: the UMD compiles each ray export of a DXIL
   library, links hit groups into the shared engine's `RayPipeline`, binds
   global and per-record local root arguments, and runs `DispatchRays` through
   `dispatchRays` (compiler ABI 44; [W5 state objects and ray
@@ -5730,6 +5728,20 @@ Deferred:
   buffer and links only the needed definitions).
 - Run the feature-level runtime conformance tests and report feature level 12_2
   only when W1-W5 and every generated capability-profile check pass.
+
+Result: W5 is complete. Slices 1 to 7 ran behind a development gate (W5-D3),
+which slice 8 removed: FeMe reports ray tracing tier 1.1 by default and
+matches stock WARP's caps with no W5 deviation.
+`feme/docs/WARPW5GapReport.json` records the W5 capabilities, every row as
+covered and the accepted deviations: stock bugs (cross-buffer BLAS updates,
+the empty-TLAS size wrap, hits below `TMin` on non-planar geometry, W5-D4),
+invalid usage where FeMe stays stricter (null AS descriptors, launches above
+2^30 rays), unspecified candidate order, and FeMe's own sizes and layouts
+(W5-D2). An off-screen ray tracing corpus renders one scene through a
+pipeline, compute and pixel `RayQuery`, and compacted, deserialized and
+refit structures, and matches stock exactly
+([W5 caps, corpus, gap report and close](WARPRoadmap.md#w5-caps-corpus-gap-report-and-close)).
+Feature level 12_2 reporting remains W7.
 
 ### W6: Modern options, presentation, and compatibility
 
@@ -5755,7 +5767,8 @@ stock exactly
 ([W6 caps, corpus, gap report and close](WARPRoadmap.md#w6-caps-corpus-gap-report-and-close)).
 Every remaining caps deviation names its owner:
 - After W5: `WorkGraphsTier` (E6).
-- W5: `RaytracingTier` and the DXR operations.
+- W5: `RaytracingTier` and the DXR operations (closed in W5, which reports
+  tier 1.1 like stock).
 - W7: feature level 12_x reporting, the three OPTIONS13 fields and the
   0102 descriptor heap sizes (W6-D3).
 

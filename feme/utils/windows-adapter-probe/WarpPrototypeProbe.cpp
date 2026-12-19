@@ -41,6 +41,8 @@
 
 using Microsoft::WRL::ComPtr;
 
+HRESULT measureQuerySlotBytes(ID3D12Device *Device, UINT &SlotBytes);
+
 namespace {
 struct TypedFormatInfo {
   const wchar_t *Name;
@@ -1023,6 +1025,74 @@ HRESULT exerciseServiceCompilerAdmission(ID3D12Device *Device) {
         Attempt("Recover service compiler after one metadata owner retires") !=
             S_OK)
       return report("Service compiler quota lacked metadata recovery", E_FAIL);
+    Pipeline.Reset();
+    // A whole metadata owner is coarser than the final adoption reservations,
+    // so the boundary above lands on whichever one spans it as object layouts
+    // change. Replace one owner with a variable-count query heap to find the
+    // boundary to one query slot, then walk it down through the adoption tail
+    // (shared-ownership control block, shader wrapper and owner) one slot at a
+    // time; every step must deny cleanly. The admitted compile's headroom
+    // bounds the slot ruler.
+    UINT SlotBytes = 0;
+    Status = measureQuerySlotBytes(Device, SlotBytes);
+    if (FAILED(Status))
+      return Status;
+    if (Queries.empty())
+      return report("Service compiler quota lacked a trim metadata owner",
+                    E_FAIL);
+    Queries.pop_back();
+    ComPtr<ID3D12QueryHeap> Trim;
+    auto TrimAttempt = [&](UINT Count, const char *Label) -> HRESULT {
+      Trim.Reset();
+      D3D12_QUERY_HEAP_DESC QueryDesc{};
+      QueryDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+      QueryDesc.Count = Count;
+      QueryDesc.NodeMask = 1;
+      HRESULT Created =
+          report("Create service quota trim owner",
+                 Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Trim)));
+      if (FAILED(Created))
+        return Created == E_OUTOFMEMORY ? E_FAIL : Created;
+      return Attempt(Label);
+    };
+    UINT TrimAdmitted = 1, TrimDenied = 2;
+    if (TrimAttempt(TrimAdmitted, "Probe service compiler trim quota") != S_OK)
+      return report("Service compiler trim owner lacked admission", E_FAIL);
+    for (;;) {
+      Status = TrimAttempt(TrimDenied, "Probe service compiler trim quota");
+      if (Status == E_OUTOFMEMORY)
+        break;
+      if (Status != S_OK || TrimDenied >= (1u << 16))
+        return report("Service compiler trim quota lacked denial",
+                      FAILED(Status) ? Status : E_FAIL);
+      TrimAdmitted = TrimDenied;
+      TrimDenied *= 2;
+    }
+    while (TrimDenied - TrimAdmitted > 1) {
+      UINT Middle = TrimAdmitted + (TrimDenied - TrimAdmitted) / 2;
+      Status = TrimAttempt(Middle, "Probe service compiler trim boundary");
+      if (Status == S_OK)
+        TrimAdmitted = Middle;
+      else if (Status == E_OUTOFMEMORY)
+        TrimDenied = Middle;
+      else
+        return Status;
+    }
+    constexpr UINT AdoptionTailBytes = 512;
+    UINT TailSteps = (AdoptionTailBytes + SlotBytes - 1) / SlotBytes;
+    for (UINT Step = 0; Step < TailSteps; ++Step)
+      if (TrimAttempt(TrimDenied + Step,
+                      "Probe service compiler adoption tail") != E_OUTOFMEMORY)
+        return report("Service compiler adoption tail lacked clean denial",
+                      E_FAIL);
+    if (TrimAttempt(TrimAdmitted,
+                    "Recover service compiler after adoption tail") != S_OK)
+      return report("Service compiler quota lacked adoption tail recovery",
+                    E_FAIL);
+    Trim.Reset();
+    std::printf("Service compiler adoption tail slot-bytes=%u admitted=%u "
+                "denied-steps=%u: PASS\n",
+                SlotBytes, TrimAdmitted, TailSteps);
     SharedOwner.reset();
     if (!Closed)
       return E_FAIL;
@@ -18160,22 +18230,6 @@ int wmain(int Argc, wchar_t **Argv) {
       report("Configure bounded admission fixture",
              HRESULT_FROM_WIN32(GetLastError()));
       return 1;
-    }
-  }
-  // Graphics modes named rt-* or *-rt run under the experimental ray tracing
-  // gate (W5); stock ignores it.
-  if (Argc == 4 &&
-      (std::wcscmp(Argv[1], L"--graphics-pipeline") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-graphics-pipeline") == 0)) {
-    std::wstring_view Mode = Argv[2];
-    if ((Mode.size() > 3 && Mode.substr(0, 3) == L"rt-") ||
-        (Mode.size() > 3 && Mode.substr(Mode.size() - 3) == L"-rt")) {
-      if (!SetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_RAYTRACING",
-                                   L"1")) {
-        report("Configure ray tracing gate",
-               HRESULT_FROM_WIN32(GetLastError()));
-        return 1;
-      }
     }
   }
   bool UAVHistory = false, TextureUAVHistory = false, LegacyUAVHistory = false;

@@ -263,8 +263,8 @@ void RayQuery::initialize(ArrayRef<uint8_t> TopLevel, const AddressResolver *R,
   CandType = CandidateType::NonOpaqueTriangle;
   Candidate = HitState();
   CommittedHit = HitState();
-  // The committed T starts at TMax (DXR CommittedRayT; Vulkan CTS relies on
-  // it to generate the first procedural hit).
+  // With nothing committed, CommittedRayT() is the ray's TMax (DXR and Vulkan
+  // agree; Vulkan CTS relies on it for the first procedural hit).
   CommittedHit.T = WorldRay.TMax;
   Top.StackDepth = Bottom.StackDepth = 0;
   Top.LeafCursor = Top.LeafEnd = Bottom.LeafCursor = Bottom.LeafEnd = 0;

@@ -25,7 +25,7 @@
     {"name": "SHADER_MODEL.HighestShaderModel", "feme": "0x68", "stock": "0x68", "status": "matches-stock", "row": "E5"},
     {"name": "OPTIONS21.WorkGraphsTier", "feme": "0x0", "stock": "0xa", "status": "deferred E6 (after W5)", "row": "E6"},
     {"name": "FEATURE_LEVELS.MaxSupportedFeatureLevel", "feme": "0xb100", "stock": "0xc100", "status": "deferred W7", "row": "W4 H1"},
-    {"name": "OPTIONS5.RaytracingTier", "feme": "0x0", "stock": "0xb", "status": "deferred W5", "row": "W4 H2"},
+    {"name": "OPTIONS5.RaytracingTier", "feme": "0xb", "stock": "0xb", "status": "matches-stock", "row": "W4 H2"},
     {"name": "OPTIONS13.UnrestrictedBufferTextureCopyPitchSupported", "feme": "0x0", "stock": "0x1", "status": "deferred W7", "row": "W6-D3"},
     {"name": "OPTIONS13.UnrestrictedVertexElementAlignmentSupported", "feme": "0x0", "stock": "0x1", "status": "deferred W7", "row": "W6-D3"},
     {"name": "OPTIONS13.InvertedViewportHeightFlipsYSupported", "feme": "0x0", "stock": "0x1", "status": "deferred W7", "row": "W6-D3"},

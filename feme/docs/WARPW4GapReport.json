@@ -6,7 +6,7 @@
   "requirements": [
     {"name": "FEATURE_LEVELS.MaxSupportedFeatureLevel", "requirement": "12_2", "minimum": "0xc200", "comparison": "at-least", "feme": "0xb100", "stock": "0xc100", "status": "deferred W7", "row": "H1"},
     {"name": "SHADER_MODEL.HighestShaderModel", "requirement": "6.5", "minimum": "0x65", "comparison": "at-least", "feme": "0x68", "stock": "0x68", "status": "meets", "row": "B1"},
-    {"name": "OPTIONS5.RaytracingTier", "requirement": "1.1", "minimum": "0xb", "comparison": "at-least", "feme": "0x0", "stock": "0xb", "status": "deferred W5", "row": "H2"},
+    {"name": "OPTIONS5.RaytracingTier", "requirement": "1.1", "minimum": "0xb", "comparison": "at-least", "feme": "0xb", "stock": "0xb", "status": "meets", "row": "H2"},
     {"name": "OPTIONS6.VariableShadingRateTier", "requirement": "Tier 2", "minimum": "0x2", "comparison": "at-least", "feme": "0x1", "stock": "0x1", "status": "matches-stock-below-12_2", "row": "C5"},
     {"name": "OPTIONS7.MeshShaderTier", "requirement": "Tier 1", "minimum": "0xa", "comparison": "at-least", "feme": "0xa", "stock": "0xa", "status": "meets", "row": "E1"},
     {"name": "OPTIONS7.SamplerFeedbackTier", "requirement": "Tier 0.9", "minimum": "0x5a", "comparison": "at-least", "feme": "0x64", "stock": "0x64", "status": "meets", "row": "F5"},
@@ -45,7 +45,7 @@
     {"row": "B1", "status": "covered"},
     {"row": "B2", "status": "covered"},
     {"row": "B3", "status": "covered"},
-    {"row": "B4", "status": "deferred W5"},
+    {"row": "B4", "status": "covered (W5)"},
     {"row": "B5", "status": "covered"},
     {"row": "B6", "status": "covered"},
     {"row": "B7", "status": "covered"},
@@ -89,7 +89,7 @@
     {"row": "G9", "status": "covered"},
     {"row": "G10", "status": "deferred after W5 (work graphs) and W7 (0102 heap sizes); enhanced barriers covered (W6)"},
     {"row": "H1", "status": "deferred W7"},
-    {"row": "H2", "status": "deferred W5"},
+    {"row": "H2", "status": "covered (W5)"},
     {"row": "H3", "status": "covered"},
     {"row": "H4", "status": "covered"}
   ]

@@ -11,14 +11,13 @@
 
 // REQUIRES: feme-warp-compiler, system-dxc-dxil
 // RUN: %dxil_dxc -T lib_6_3 -Fo %t.lib.dxil %s
-// RUN: env FEME_WARP_EXPERIMENTAL_RAYTRACING=1 feme-warp-compiler-test %t.lib.dxil --dxil-raytracing | FileCheck %s
-// RUN: not feme-warp-compiler-test %t.lib.dxil --dxil-raytracing 2>&1 | FileCheck %s --check-prefix=GATED
+// RUN: feme-warp-compiler-test %t.lib.dxil --dxil-raytracing | FileCheck %s
 
 // With EXTERNAL_BASE the closest-hit shader calls Base, which only the
 // default library defines: the caller links with the library that follows
 // it in the program buffer (DXR library linking).
 // RUN: %dxil_dxc -T lib_6_3 -DEXTERNAL_BASE -Fo %t.caller.dxil %s
-// RUN: env FEME_WARP_EXPERIMENTAL_RAYTRACING=1 feme-warp-compiler-test %t.caller.dxil --dxil-raytracing-linked %t.lib.dxil | FileCheck %s --check-prefixes=LINKED,CHECK
+// RUN: feme-warp-compiler-test %t.caller.dxil --dxil-raytracing-linked %t.lib.dxil | FileCheck %s --check-prefixes=LINKED,CHECK
 
 // LINKED: unlinked export 3 refused
 // LINKED-NEXT: truncated library refused
@@ -32,7 +31,6 @@
 // CHECK: row 2: 1,3f800000,ff,1066 dead,0,0,0 dead,0,0,0 dead,0,0,0
 // CHECK: row 3: dead,0,0,0 dead,0,0,0 dead,0,0,0 dead,0,0,0
 // CHECK: ray dispatch passed
-// GATED: library did not compile
 
 RaytracingAccelerationStructure Scene : register(t0);
 RWStructuredBuffer<uint4> Output : register(u0);

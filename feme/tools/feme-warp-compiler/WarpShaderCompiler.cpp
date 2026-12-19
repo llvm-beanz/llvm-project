@@ -7,7 +7,6 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "..\..\utils\windows-adapter-bootstrap\WarpRayTracingABI.h"
 #include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
 #include "WarpCompilerInternal.h"
 #include "WarpRootValidation.h"
@@ -644,8 +643,7 @@ std::int32_t feme::warp::compileDXILProgram(
       offsetof(llvm::dxbc::ProgramHeader, Bitcode);
   std::size_t Bytes =
       static_cast<std::size_t>(std::min(Header.Size, Count)) * sizeof(*Program);
-  // Libraries (kind 6) carry ray-tracing exports, behind the experimental
-  // ray-tracing gate.
+  // Libraries (kind 6) carry ray-tracing exports.
   bool Library = Header.ShaderKind == 6;
   // A library may be followed by the other DXIL libraries of its state
   // object, which define the external functions that it calls.
@@ -654,8 +652,7 @@ std::int32_t feme::warp::compileDXILProgram(
       Header.getMajorVersion() != 6 ||
       (Header.ShaderKind > 6 && Header.ShaderKind != 13 &&
        Header.ShaderKind != 14) ||
-      (Library && !FeMeWarpExperimentalRayTracing()) || Header.Unused ||
-      std::memcmp(Header.Bitcode.Magic, "DXIL", 4) ||
+      Header.Unused || std::memcmp(Header.Bitcode.Magic, "DXIL", 4) ||
       Header.Bitcode.MajorVersion != 1 || Header.Bitcode.Unused ||
       Header.Bitcode.Offset < sizeof(Header.Bitcode) ||
       Header.Bitcode.Offset > Bytes - BitcodeBase || !Header.Bitcode.Size ||
@@ -712,7 +709,6 @@ std::int32_t feme::warp::compileDXILProgram(
         << "FeMe WARP DXIL compiler: program/metadata stage mismatch\n";
     return InvalidArgument;
   }
-  // Inline ray queries compile under the experimental ray-tracing gate.
   // Pipeline ray-tracing operations only reach this path from non-library
   // stages, where they are invalid; refuse them before they reach the CPU
   // target so that pipeline creation fails cleanly.
@@ -723,13 +719,6 @@ std::int32_t feme::warp::compileDXILProgram(
     constexpr llvm::StringLiteral Refused[] = {
         "traceRay", "reportHit", "callShader", "acceptHitAndEndSearch",
         "ignoreHit"};
-    if (!FeMeWarpExperimentalRayTracing() &&
-        (Name.starts_with("allocateRayQuery") ||
-         Name.starts_with("rayQuery_"))) {
-      llvm::errs() << "FeMe WARP DXIL compiler: unsupported operation '"
-                   << F.getName() << "'\n";
-      return Unsupported;
-    }
     if (!Library && llvm::any_of(Refused, [&](llvm::StringRef Prefix) {
           return Name.starts_with(Prefix);
         })) {
