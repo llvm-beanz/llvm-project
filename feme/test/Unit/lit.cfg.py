@@ -5,6 +5,7 @@
 # tests in feme/test, mirroring llvm/test/Unit and clang/test/Unit.
 
 import os
+import sys
 
 import lit.formats
 
@@ -21,6 +22,13 @@ config.test_source_root = config.test_exec_root
 
 # testFormat: The test format to use to interpret tests.
 config.test_format = lit.formats.GoogleTest(config.llvm_build_mode, "Tests")
+
+# Win32 seeks DLLs along %PATH%; shared libraries (e.g. zlib.dll) are placed in
+# the LLVM tools directory.
+if sys.platform in ["win32", "cygwin"] and os.path.isdir(config.llvm_tools_dir):
+    config.environment["PATH"] = os.path.pathsep.join(
+        (config.llvm_tools_dir, config.environment["PATH"])
+    )
 
 # Propagate the temp directory. Windows requires this because it uses \Windows\
 # if none of these are present.
