@@ -8220,9 +8220,14 @@ through the inbox runtime:
 
 ### W6 E6 finite work-graph acceptance list (from stock WARP)
 
-**E6 in progress (opened 2026-12-19).** Every row below is a Gap. W5 is
-complete, so W6-D2's prerequisite (state objects and DXIL library linking)
-is met and work graphs can start.
+**E6 in progress (opened 2026-12-19).** Rows A to F are Covered behind
+WG-D4's gate except B5, B6 and B9. Slice 1 raises lib_6_8 node shaders
+(`dxil-raise-node-library.hlsl`), slice 2 adds the CPU scheduler to the
+runtime (`warp-compiler-work-graph.hlsl` and `feme-warp-compiler-test`),
+and slice 3 adds the DDIs, the work-graph state objects and the `wg-caps`,
+`wg-launch`, `wg-inputs` and `wg-bundle` probe twins over
+`feme/utils/windows-warp-interposition/WorkGraph.hlsl`
+([W6 E6 work graphs](#w6-e6-work-graphs)).
 
 Opened 2026-12-19 (autopilot). E6 is the work-graph row of the W6 list.
 Citations are file:line in `src\warp\warp10\UMDriver`. Those prefixed
@@ -8283,45 +8288,45 @@ on the production service package.
 
 | ID | Stock WARP behavior (citation) | Status |
 |---|---|---|
-| A1 | `OPTIONS21.WorkGraphsTier` 1.0: DDI caps type `D3D12DDICAPS_TYPE_OPTIONS1_0103` (`D3D12DDI_OPTIONS1_DATA_0103`) answers TIER_1_0 and a wrong `DataSize` E_UNEXPECTED (Adapter.cpp:4131-4147); FeMe answers NOT_SUPPORTED (`feme/utils/windows-adapter-bootstrap/BootstrapStub.cpp`:1675-1676) | Gap |
-| A2 | DDI entries: device `GetProgramIdentifier` and `GetWorkGraphMemoryRequirements` (DeviceDDITables12.cpp:4432-4433; Device.cpp:15982, 15990) and command-list `SetProgram` and `DispatchGraph` (DeviceDDITables12.cpp:1348-1349). FeMe's `SetProgram` and `DispatchGraph` record E_NOTIMPL and fail `Close`, and the device entries refuse (`WARPHeadlessCapabilities.json.in`:171; `WarpTableEntries.def`:132) | Gap |
-| A3 | Runtime routing: the runtime refuses work-graph subobjects below tier 1.0 and in non-EXECUTABLE state objects (`Common\StateObject\StateObjectProcessing.cpp`:11384-11393), calls `GetProgramIdentifier` only at tier 1.0 or for generic pipelines and `GetWorkGraphMemoryRequirements` only at tier 1.0 (`D3DCore\LowFreq\DriverStateObject.cpp`:1142-1150, 1346-1350), and passes `SetProgram` and `DispatchGraph` to the driver unvalidated (`D3DCore\HighFreq\CommandList12_hf.cpp`:5317-5346, 5391-5398), so the driver sees raw application input | Gap |
-| B1 | `WORK_GRAPH` subobject (type 13): program name, nodes, entrypoints and flags (`D3D12DDI_WORK_GRAPH_DESC_0108`) parsed at state-object creation (DeviceFunctions.cpp:5788-5796, 5853, 5503-5690; entrypoints 5641-5660). Node type `SHADER` only at 0108 | Gap |
-| B2 | Node properties (`D3D12DDI_*_LAUNCH_NODE_PROPERTIES_0108`): launch type, `bProgramEntry`, `InputRecordSizeInBytes`, `GroupSharedUsageInBytes`, `MaxRecursionDepth`, local root arguments table index, `pShareInputOfNode`, input nodes and the nodes sharing this node's input (DeviceFunctions.cpp:4463-4647) | Gap |
-| B3 | Node outputs (`D3D12DDI_NODE_OUTPUT_0108`): output index, record size, `MaxRecords`, `MaxRecordsSharedWithOutputIndex`, `ArraySize` and `bAllowSparseNodes`; output arrays are sparse when `bAllowSparseNodes` and `ArraySize` above 0x100, and unbound slots are null (DeviceFunctions.cpp:4402-4461, 4649-4701) | Gap |
-| B4 | Depth and recursion: each node reserves `MaxRecursionDepth` + 1 indices (DeviceFunctions.cpp:5585-5586); depth plus recursion stays below 32 (DeviceFunctions.cpp:4703-4741; `D3D12_WORK_GRAPHS_MAX_NODE_DEPTH`, `d3d12.h`:1480) | Gap |
+| A1 | `OPTIONS21.WorkGraphsTier` 1.0: DDI caps type `D3D12DDICAPS_TYPE_OPTIONS1_0103` (`D3D12DDI_OPTIONS1_DATA_0103`) answers TIER_1_0 and a wrong `DataSize` E_UNEXPECTED (Adapter.cpp:4131-4147); FeMe answers NOT_SUPPORTED (`feme/utils/windows-adapter-bootstrap/BootstrapStub.cpp`:1675-1676) | Covered under the gate (slice 3): with `FEME_WARP_EXPERIMENTAL_WORK_GRAPHS=1` FeMe answers TIER_1_0 like stock, and `os-routed-warp-compiler-{owned,reference}-graphics-wg-caps` checks `OPTIONS21`. The default answer stays NOT_SUPPORTED until H4 removes the gate (WG-D4) |
+| A2 | DDI entries: device `GetProgramIdentifier` and `GetWorkGraphMemoryRequirements` (DeviceDDITables12.cpp:4432-4433; Device.cpp:15982, 15990) and command-list `SetProgram` and `DispatchGraph` (DeviceDDITables12.cpp:1348-1349). FeMe's `SetProgram` and `DispatchGraph` record E_NOTIMPL and fail `Close`, and the device entries refuse (`WARPHeadlessCapabilities.json.in`:171; `WarpTableEntries.def`:132) | Covered (slice 3): the four entries are filled under the gate on direct, compute and bundle lists; `os-routed-warp-compiler-{owned,reference}-graphics-wg-caps`, `-wg-launch`, `-wg-inputs` and `-wg-bundle` reach every one |
+| A3 | Runtime routing: the runtime refuses work-graph subobjects below tier 1.0 and in non-EXECUTABLE state objects (`Common\StateObject\StateObjectProcessing.cpp`:11384-11393), calls `GetProgramIdentifier` only at tier 1.0 or for generic pipelines and `GetWorkGraphMemoryRequirements` only at tier 1.0 (`D3DCore\LowFreq\DriverStateObject.cpp`:1142-1150, 1346-1350), and passes `SetProgram` and `DispatchGraph` to the driver unvalidated (`D3DCore\HighFreq\CommandList12_hf.cpp`:5317-5346, 5391-5398), so the driver sees raw application input | Covered (slice 3): every probe creates an EXECUTABLE state object with a `WORK_GRAPH` subobject through the inbox runtime, which calls both device entries at tier 1.0 and passes `SetProgram` and `DispatchGraph` through; FeMe validates the raw input itself (G1 to G3) |
+| B1 | `WORK_GRAPH` subobject (type 13): program name, nodes, entrypoints and flags (`D3D12DDI_WORK_GRAPH_DESC_0108`) parsed at state-object creation (DeviceFunctions.cpp:5788-5796, 5853, 5503-5690; entrypoints 5641-5660). Node type `SHADER` only at 0108 | Covered (slice 3): `WorkGraph.hlsl`'s "Main" graph (`INCLUDE_ALL_AVAILABLE_NODES`, 16 nodes, 8 entrypoints) links on both drivers; `-wg-caps` checks the graph, node and entrypoint counts and that the entrypoint indices are a permutation |
+| B2 | Node properties (`D3D12DDI_*_LAUNCH_NODE_PROPERTIES_0108`): launch type, `bProgramEntry`, `InputRecordSizeInBytes`, `GroupSharedUsageInBytes`, `MaxRecursionDepth`, local root arguments table index, `pShareInputOfNode`, input nodes and the nodes sharing this node's input (DeviceFunctions.cpp:4463-4647) | Covered (slices 1 and 3): node metadata is raised from the lib_6_8 library (`dxil-raise-node-library.hlsl`) and linked into the state object; `-wg-caps` checks each entrypoint's record size (stock: Grid32 16, Grid16 8, Grid1 12, Fixed 8, NoInput 0, CrossFeed 4, Rec 4, Local 0) and `-wg-launch` exercises every launch type, local root index and `NodeShareInputOf` |
+| B3 | Node outputs (`D3D12DDI_NODE_OUTPUT_0108`): output index, record size, `MaxRecords`, `MaxRecordsSharedWithOutputIndex`, `ArraySize` and `bAllowSparseNodes`; output arrays are sparse when `bAllowSparseNodes` and `ArraySize` above 0x100, and unbound slots are null (DeviceFunctions.cpp:4402-4461, 4649-4701) | Covered (slices 1 to 3): output indices, record sizes, `MaxRecords`, `MaxRecordsSharedWith` and node arrays are raised and linked; `-wg-launch` writes through every output kind, including a node array and an empty output |
+| B4 | Depth and recursion: each node reserves `MaxRecursionDepth` + 1 indices (DeviceFunctions.cpp:5585-5586); depth plus recursion stays below 32 (DeviceFunctions.cpp:4703-4741; `D3D12_WORK_GRAPHS_MAX_NODE_DEPTH`, `d3d12.h`:1480) | Covered (slices 2 and 3): `Rec` recurses to its `MaxRecursionDepth` on both drivers (`-wg-launch`), and the scheduler test (`warp-compiler-work-graph.hlsl`, `feme-warp-compiler-test --dxil-work-graph`) runs every level of a recursive node and refuses a cycle through two nodes |
 | B5 | Collections: a collection may hold a work graph whose node shaders resolve only in the executable that imports it (DeviceFunctions.cpp:5511-5534, 4804-4858) | Gap |
 | B6 | `AddToStateObject` with `D3D12DDI_WORK_GRAPH_FLAG_ADD_TO_EXISTING_WORK_GRAPH`: the child copies the parent's graphs (DeviceFunctions.cpp:5703-5723), new nodes get a version (5537-5557, 5641-5650), output arrays grow and old ones stay alive for in-flight work (Device.hpp:4655-4667), and `NodeOutputIsValid` compares a node's version with the graph's (`PixelJIT\be\DescribeComputeShader.cpp`:718-756). The runtime sets the flag on additions (`Common\StateObject\StateObjectProcessing.cpp`:14324) | Gap |
-| B7 | `GetProgramIdentifier` (DeviceFunctions.cpp:5897-5919): work graphs and generic programs get a non-zero identifier (stock stores the object pointer in the first 8 bytes); an unknown name returns all zeros | Gap |
-| B8 | `GetWorkGraphMemoryRequirements` (DeviceFunctions.cpp:5921-5941): `MinSizeInBytes` covers the header and every depth's maximum output records, `MaxSizeInBytes` the records for every core (times wave size for thread launch), `SizeInBytesGranularity` the smallest depth stride; an unknown name returns zeros. FeMe's values are its own (WG-D3) but must satisfy min at most max, 8-byte alignment (`d3d12.h`:1478) and run every graph at the minimum | Gap |
+| B7 | `GetProgramIdentifier` (DeviceFunctions.cpp:5897-5919): work graphs and generic programs get a non-zero identifier (stock stores the object pointer in the first 8 bytes); an unknown name returns all zeros | Covered (slice 3): `-wg-caps` checks a non-zero identifier for "Main" and all zeros for an unknown name. FeMe's identifier is its own (a per-object key and a tag) |
+| B8 | `GetWorkGraphMemoryRequirements` (DeviceFunctions.cpp:5921-5941): `MinSizeInBytes` covers the header and every depth's maximum output records, `MaxSizeInBytes` the records for every core (times wave size for thread launch), `SizeInBytesGranularity` the smallest depth stride; an unknown name returns zeros. FeMe's values are its own (WG-D3) but must satisfy min at most max, 8-byte alignment (`d3d12.h`:1478) and run every graph at the minimum | Covered (slice 3): `-wg-caps` checks min at most max and 8-byte alignment, and every probe runs the graph at `MinSizeInBytes`. Stock reports min 176, max 14336, granularity 0 for "Main"; FeMe reports min = max = 102464, granularity 8. An unknown index returns zeros on both |
 | B9 | Generic programs: `GENERIC_PROGRAM` subobject (type 29, DeviceFunctions.cpp:5797-5801) and `SetProgram` with `D3D12DDI_PROGRAM_TYPE_GENERIC_PIPELINE` binding the program's PSO (CommandList.cpp:2696-2707) | Gap |
-| C1 | `SetProgram` with `D3D12DDI_PROGRAM_TYPE_WORK_GRAPH` and `D3D12DDI_SET_WORK_GRAPH_DESC_0108`: backing memory range, local root arguments table and stride, tracked per list; a program change drops compiled nodes (CommandList.cpp:2708-2714; Context.cpp:6734-6795) | Gap |
-| C2 | `D3D12DDI_SET_WORK_GRAPH_FLAG_INITIALIZE` initializes the backing memory before the next `DispatchGraph`; without it the memory is assumed initialized and state carries over between dispatches (Context.cpp:6734-6795; `HW\workgraph.cpp`:46-164) | Gap |
-| C3 | `D3D12DDI_DISPATCH_MODE_NODE_CPU_INPUT_0108`: records are copied when recorded, with the stride compacted to the entry's record size (CommandList.cpp:2833-2851) | Gap |
-| C4 | `MULTI_NODE_CPU_INPUT`: every node input copied into one command and launched as one graph sharing the backing memory (CommandList.cpp:2852-2893; `HW\workgraph.cpp`:727) | Gap |
-| C5 | `NODE_GPU_INPUT` and `MULTI_NODE_GPU_INPUT`: inputs read from GPU memory at execution time, including tiled memory (CommandList.cpp:2894-2900; `HW\workgraph.cpp`:657-702) | Gap |
-| C6 | Input sharing at entrypoints: a node sharing an entrypoint's input gets the same entry records (Draw.cpp:5492-5496; `HW\workgraph.cpp`:636-645) | Gap |
-| C7 | Root arguments: global root arguments from the compute root signature state, and each node's local root arguments at table + index times stride (`HW\workgraph.cpp`:166-198, 1207-1245) | Gap |
-| C8 | Predication suppresses `DispatchGraph` (Draw.cpp:5766; `HW\workgraph.cpp`:119-125, 834), and node launches add to `CSInvocations` (`HW\workgraph.cpp`:1325-1334) | Gap |
-| C9 | `DispatchGraph` on direct and compute lists: nodes compile at the first dispatch after `SetProgram` (Draw.cpp:5774-5830), the graph runs to completion on every core (Draw.cpp:5762-5767) and later commands see its writes; bundles share the list table (DeviceDDITables12.cpp:1273-1350) | Gap |
-| D1 | Broadcasting launch: a fixed `DispatchGrid`, or `SV_DispatchGrid` read from the record (16 or 32 bits, 1 to 3 components, byte offset); one record per launch; group IDs from the flat group index; a zero-size grid drops the record (`HW\workgraph.cpp`:548-626, 277-279, 1135-1168, 1374-1389) | Gap |
-| D2 | Coalescing launch: up to min(256, `InputMaxRecordArraySize`) records per group, partial groups when no fuller batch exists; `GetInputRecordCount` (242) returns the count (`HW\workgraph.cpp`:283-301, 1170-1184; `PixelJIT\be\DescribeComputeShader.cpp`:684-688) | Gap |
-| D3 | Thread launch: one record per thread, up to the wave size per launch, with output `MaxRecords` per thread (`HW\workgraph.cpp`:309-330, 1012-1022, 1186-1205) | Gap |
-| D4 | Empty records: nodes with no input record (`InputRecordSizeInBytes` 0) and empty outputs (`EmptyNodeOutput`, `IncrementOutputCount`) launch without record data (`HW\workgraph.cpp`:1392-1400; `JIT\ShaderInstructions.cpp`:17864-17895) | Gap |
-| D5 | Recursion: `GetRemainingRecursionLevels` (253) is `MaxRecursionDepth` minus the level, and at the last level a node's output to itself is invalid (`HW\workgraph.cpp`:1101-1122; `JIT\ShaderInstructions.cpp`:18053-18060) | Gap |
-| D6 | Node arrays: output to `NodeID` with an array index, `IndexNodeHandle` selecting the node (`HW\workgraph.cpp`:1109-1125; `JIT\ShaderInstructions.cpp`:17993-18004) | Gap |
-| E1 | DXIL ops 238 to 253 implemented for node shaders (`JIT\ShaderInstructions.cpp`:5645-5660) | Gap |
-| E2 | `AllocateNodeOutputRecords` (238): group-uniform allocation returns one result to the group, per-thread allocation one per lane, lanes asking for 0 records allocate nothing, and thread launch treats group calls as per-thread (`JIT\ShaderInstructions.cpp`:17767-17808; `PixelJIT\be\DescribeComputeShader.cpp`:590-674) | Gap |
-| E3 | `GetNodeRecordPtr` (239): input records by index (thread launch by lane, out-of-range lanes masked to a valid record) and output records after their header (`JIT\ShaderInstructions.cpp`:17810-17862) | Gap |
-| E4 | `IncrementOutputCount` (240) and `OutputComplete` (241): stock's `OutputComplete` does nothing and outputs become visible when the producing group finishes (`JIT\ShaderInstructions.cpp`:17864-17919; `PixelJIT\be\DescribeComputeShader.cpp`:676-682; `HW\workgraph.cpp`:1364-1402) | Gap |
-| E5 | Handle ops `CreateNodeOutputHandle` (247), `IndexNodeHandle` (248), `AnnotateNodeHandle` (249), `CreateNodeInputRecordHandle` (250) and `AnnotateNodeRecordHandle` (251) (`JIT\ShaderInstructions.cpp`:17981-18040) | Gap |
-| E6 | `NodeOutputIsValid` (252): false for an index past the array, a null sparse slot or a node newer than the graph version (`JIT\ShaderInstructions.cpp`:18042-18051; `PixelJIT\be\DescribeComputeShader.cpp`:718-756) | Gap |
-| E7 | Output records for a node whose input is shared are copied to every sharing node (`HW\workgraph.cpp`:1392-1400; DeviceFunctions.cpp:4577-4647) | Gap |
-| E8 | Record lifetime: an input record is released after the last group that reads it, entry CPU records live in the command and linearized GPU inputs are reference-counted (`HW\workgraph.cpp`:1411-1456) | Gap |
-| F1 | `BarrierByMemoryType` (244), `BarrierByMemoryHandle` (245) and `BarrierByNodeRecordHandle` (246): `GROUP_SYNC` synchronizes the group and the memory flags, including node input and output, are otherwise satisfied by coherent CPU memory (`JIT\ShaderInstructions.cpp`:17950-17979) | Gap |
-| F2 | `FinishedCrossGroupSharing` (243) on a `globallycoherent RWDispatchNodeInputRecord` of a broadcasting node: an atomic count, exactly one group sees true, and the record is released after it (`JIT\ShaderInstructions.cpp`:17931-17948; `PixelJIT\be\DescribeComputeShader.cpp`:690-716; `HW\workgraph.cpp`:1418-1428) | Gap |
-| F3 | Cross-group atomics on a shared read-write input record are visible to every group of the launch (`HW\workgraph.cpp`:1418-1440) | Gap |
-| F4 | Scheduling: no order among records; ready nodes run before new entry records, and a node launches only when its maximum output records are free, so a graph always finishes when the backing memory is at least the minimum (`HW\workgraph.cpp`:878-901, 482-546) | Gap |
+| C1 | `SetProgram` with `D3D12DDI_PROGRAM_TYPE_WORK_GRAPH` and `D3D12DDI_SET_WORK_GRAPH_DESC_0108`: backing memory range, local root arguments table and stride, tracked per list; a program change drops compiled nodes (CommandList.cpp:2708-2714; Context.cpp:6734-6795) | Covered (slice 3): every probe binds the backing range and the local root table with `SetProgram`; `-wg-launch` sets it twice in one list |
+| C2 | `D3D12DDI_SET_WORK_GRAPH_FLAG_INITIALIZE` initializes the backing memory before the next `DispatchGraph`; without it the memory is assumed initialized and state carries over between dispatches (Context.cpp:6734-6795; `HW\workgraph.cpp`:46-164) | Covered (slice 3): `-wg-launch` dispatches every entry after `INITIALIZE`, then again without it on the same memory; on both drivers the second dispatch's writes add to the first (open question 6) |
+| C3 | `D3D12DDI_DISPATCH_MODE_NODE_CPU_INPUT_0108`: records are copied when recorded, with the stride compacted to the entry's record size (CommandList.cpp:2833-2851) | Covered (slice 3): `-wg-launch` dispatches each entry with packed CPU records and `-wg-inputs` with a 64-byte stride; `-wg-bundle` overwrites the records after recording and still sees the originals |
+| C4 | `MULTI_NODE_CPU_INPUT`: every node input copied into one command and launched as one graph sharing the backing memory (CommandList.cpp:2852-2893; `HW\workgraph.cpp`:727) | Covered (slice 3): `-wg-inputs` "multi-node CPU input" launches all eight entries in one command |
+| C5 | `NODE_GPU_INPUT` and `MULTI_NODE_GPU_INPUT`: inputs read from GPU memory at execution time, including tiled memory (CommandList.cpp:2894-2900; `HW\workgraph.cpp`:657-702) | Covered (slice 3): `-wg-inputs` runs `NODE_GPU_INPUT` per entry and one `MULTI_NODE_GPU_INPUT`. Stock ignores `Records.StrideInBytes` and reads GPU records at the record size (`HW\\workgraph.cpp` `PushGPUEntrypoint`), so the twins use packed records; FeMe honours the stride as the API specifies, and an owned-only case checks a 64-byte stride. Tiled GPU input memory is untested |
+| C6 | Input sharing at entrypoints: a node sharing an entrypoint's input gets the same entry records (Draw.cpp:5492-5496; `HW\workgraph.cpp`:636-645) | Covered (slice 3): `Grid1Mirror` (`[NodeShareInputOf("Grid1")]`) receives Grid1's entry records in `-wg-launch` (Out[176..180]) |
+| C7 | Root arguments: global root arguments from the compute root signature state, and each node's local root arguments at table + index times stride (`HW\workgraph.cpp`:166-198, 1207-1245) | Covered (slice 3): every node reads the global root constant, and `Local` reads its local root constant from the table at its index times the stride (`-wg-launch`) |
+| C8 | Predication suppresses `DispatchGraph` (Draw.cpp:5766; `HW\workgraph.cpp`:119-125, 834), and node launches add to `CSInvocations` (`HW\workgraph.cpp`:1325-1334) | Covered (slice 3): `-wg-inputs` "predication" skips a predicated dispatch and counts the next one's launches in `CSInvocations` (206 on both drivers, open question 8) |
+| C9 | `DispatchGraph` on direct and compute lists: nodes compile at the first dispatch after `SetProgram` (Draw.cpp:5774-5830), the graph runs to completion on every core (Draw.cpp:5762-5767) and later commands see its writes; bundles share the list table (DeviceDDITables12.cpp:1273-1350) | Covered (slice 3): `-wg-inputs` runs graphs on direct and compute lists and later copies see their writes; `-wg-bundle` records `SetProgram` and `DispatchGraph` in a bundle and executes it, on both drivers (open question 4) |
+| D1 | Broadcasting launch: a fixed `DispatchGrid`, or `SV_DispatchGrid` read from the record (16 or 32 bits, 1 to 3 components, byte offset); one record per launch; group IDs from the flat group index; a zero-size grid drops the record (`HW\workgraph.cpp`:548-626, 277-279, 1135-1168, 1374-1389) | Covered (slices 2 and 3): `Grid32`, `Grid16` and `Grid1` read 32- and 16-bit `SV_DispatchGrid` at an offset with 1 to 3 components, `Fixed` uses a fixed grid, and a zero grid drops its record (`-wg-launch`); the scheduler test broadcasts over a record grid |
+| D2 | Coalescing launch: up to min(256, `InputMaxRecordArraySize`) records per group, partial groups when no fuller batch exists; `GetInputRecordCount` (242) returns the count (`HW\workgraph.cpp`:283-301, 1170-1184; `PixelJIT\be\DescribeComputeShader.cpp`:684-688) | Covered (slices 2 and 3): `Coal` counts its records with `GetInputRecordCount`; on both drivers the largest batch is in [1, 8] (3 on both) and the total matches the oracle (`-wg-launch`) |
+| D3 | Thread launch: one record per thread, up to the wave size per launch, with output `MaxRecords` per thread (`HW\workgraph.cpp`:309-330, 1012-1022, 1186-1205) | Covered (slices 2 and 3): thread-launch nodes run one record per lane and record `WaveGetLaneCount` (4 on both, open question 8) (`-wg-launch`) |
+| D4 | Empty records: nodes with no input record (`InputRecordSizeInBytes` 0) and empty outputs (`EmptyNodeOutput`, `IncrementOutputCount`) launch without record data (`HW\workgraph.cpp`:1392-1400; `JIT\ShaderInstructions.cpp`:17864-17895) | Covered (slices 2 and 3): `NoInput` launches without a record and an `EmptyNodeOutput` is incremented (`-wg-launch`) |
+| D5 | Recursion: `GetRemainingRecursionLevels` (253) is `MaxRecursionDepth` minus the level, and at the last level a node's output to itself is invalid (`HW\workgraph.cpp`:1101-1122; `JIT\ShaderInstructions.cpp`:18053-18060) | Covered (slices 2 and 3): `Rec` records `GetRemainingRecursionLevels` per level and `IsValid` of its self output, false at the last level on both drivers (`-wg-launch`, Out[164..167]) |
+| D6 | Node arrays: output to `NodeID` with an array index, `IndexNodeHandle` selecting the node (`HW\workgraph.cpp`:1109-1125; `JIT\ShaderInstructions.cpp`:17993-18004) | Covered (slices 2 and 3): outputs to a node array by index reach each array node (`-wg-launch`) |
+| E1 | DXIL ops 238 to 253 implemented for node shaders (`JIT\ShaderInstructions.cpp`:5645-5660) | Covered (slices 1 to 3): the raising lit test covers ops 238 to 253 and `-wg-launch` executes each of them |
+| E2 | `AllocateNodeOutputRecords` (238): group-uniform allocation returns one result to the group, per-thread allocation one per lane, lanes asking for 0 records allocate nothing, and thread launch treats group calls as per-thread (`JIT\ShaderInstructions.cpp`:17767-17808; `PixelJIT\be\DescribeComputeShader.cpp`:590-674) | Covered (slices 2 and 3): group-uniform and per-thread allocations, including lanes asking for zero records, in `-wg-launch` |
+| E3 | `GetNodeRecordPtr` (239): input records by index (thread launch by lane, out-of-range lanes masked to a valid record) and output records after their header (`JIT\ShaderInstructions.cpp`:17810-17862) | Covered (slices 2 and 3): input records by index (coalescing and thread launch) and output records (`-wg-launch`) |
+| E4 | `IncrementOutputCount` (240) and `OutputComplete` (241): stock's `OutputComplete` does nothing and outputs become visible when the producing group finishes (`JIT\ShaderInstructions.cpp`:17864-17919; `PixelJIT\be\DescribeComputeShader.cpp`:676-682; `HW\workgraph.cpp`:1364-1402) | Covered (slices 2 and 3): `IncrementOutputCount` and `OutputComplete` (`-wg-launch`); outputs become visible when the producing group finishes |
+| E5 | Handle ops `CreateNodeOutputHandle` (247), `IndexNodeHandle` (248), `AnnotateNodeHandle` (249), `CreateNodeInputRecordHandle` (250) and `AnnotateNodeRecordHandle` (251) (`JIT\ShaderInstructions.cpp`:17981-18040) | Covered (slices 1 to 3): the raising lit test and `-wg-launch` exercise every handle op |
+| E6 | `NodeOutputIsValid` (252): false for an index past the array, a null sparse slot or a node newer than the graph version (`JIT\ShaderInstructions.cpp`:18042-18051; `PixelJIT\be\DescribeComputeShader.cpp`:718-756) | Covered (slices 2 and 3) for null sparse slots (`Arr` binds slots 0 and 2 of four, Out[144..147]) and the last recursion level (`-wg-launch`); an index past the array is G2. The graph-version clause depends on B6 |
+| E7 | Output records for a node whose input is shared are copied to every sharing node (`HW\workgraph.cpp`:1392-1400; DeviceFunctions.cpp:4577-4647) | Covered (slices 2 and 3): `Fixed`'s output records to `Coal`, whose input `Mirror` shares, reach both nodes (`-wg-launch`, Out[64..119]) |
+| E8 | Record lifetime: an input record is released after the last group that reads it, entry CPU records live in the command and linearized GPU inputs are reference-counted (`HW\workgraph.cpp`:1411-1456) | Covered (slices 2 and 3): records are released after their last group; `-wg-launch` runs at the minimum backing size, and running the graph twice without `INITIALIZE` shows no leaked records |
+| F1 | `BarrierByMemoryType` (244), `BarrierByMemoryHandle` (245) and `BarrierByNodeRecordHandle` (246): `GROUP_SYNC` synchronizes the group and the memory flags, including node input and output, are otherwise satisfied by coherent CPU memory (`JIT\ShaderInstructions.cpp`:17950-17979) | Covered (slices 2 and 3): memory-type, handle and node-record barriers with `GROUP_SYNC` order groupshared exchanges in `-wg-launch` |
+| F2 | `FinishedCrossGroupSharing` (243) on a `globallycoherent RWDispatchNodeInputRecord` of a broadcasting node: an atomic count, exactly one group sees true, and the record is released after it (`JIT\ShaderInstructions.cpp`:17931-17948; `PixelJIT\be\DescribeComputeShader.cpp`:690-716; `HW\workgraph.cpp`:1418-1428) | Covered (slices 2 and 3): `Cross` (fed through `CrossFeed`, because graph entries may not declare `NodeTrackRWInputSharing`) counts its groups and exactly one sees `FinishedCrossGroupSharing` true (`-wg-launch`) |
+| F3 | Cross-group atomics on a shared read-write input record are visible to every group of the launch (`HW\workgraph.cpp`:1418-1440) | Covered (slices 2 and 3): `Cross`'s groups add to its shared record and the last group reads the total (`-wg-launch`) |
+| F4 | Scheduling: no order among records; ready nodes run before new entry records, and a node launches only when its maximum output records are free, so a graph always finishes when the backing memory is at least the minimum (`HW\workgraph.cpp`:878-901, 482-546) | Covered (slices 2 and 3): every probe finishes at `MinSizeInBytes`, and the oracles do not depend on record order |
 | G1 | Backing memory: above 4 GiB or read-only fails `SetProgram` with E_INVALIDARG and a device error (Context.cpp:6734-6795); below the minimum is only asserted (`HW\workgraph.cpp`:46-107) | Gap |
 | G2 | Unchecked shader limits: allocations past `MaxRecords` and an output array index past the array are not checked (`PixelJIT\be\DescribeComputeShader.cpp`:590-674); FeMe bounds them (WG-D3) | Gap |
 | G3 | Unchecked input limits: a record grid above `MaxDispatchGrid` and a GPU `EntrypointIndex` past the entrypoints are only asserted (`HW\workgraph.cpp`:591, 610, 657-702), and `NumRecords` times stride is not overflow-checked (CommandList.cpp:2833-2900); FeMe bounds them (WG-D3) | Gap |
@@ -8372,6 +8377,67 @@ on the production service package.
 5. **Collections, additions and generic programs** (B5, B6, B9).
 6. **Limits and invalid input** (G1 to G6).
 7. **Caps, corpus, gap report and close** (A1, H1 to H4).
+
+### W6 E6 work graphs
+
+Slices 1 to 3 of the
+[W6 E6 finite work-graph acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp)
+run behind `FEME_WARP_EXPERIMENTAL_WORK_GRAPHS=1` (WG-D4). The harness sets
+the variable for every `wg-*` mode.
+
+**Design.**
+
+- **Raising (slice 1).** `NodeRaising` turns lib_6_8 node entries, their
+  metadata (launch type, grids, `SV_DispatchGrid`, inputs, outputs, arrays,
+  sharing, recursion and local root index) and DXIL ops 238 to 253 into
+  calls on the runtime's node ABI with typed record handles.
+- **Scheduler (slice 2).** The runtime DLL schedules the graph on the CPU
+  (`WarpShaderRuntime.cpp`). Record queues live in the application's
+  backing memory with checked arithmetic; broadcasting, coalescing and
+  thread launch, empty records, recursion limits, node arrays,
+  `NodeShareInputOf`, `FinishedCrossGroupSharing` and node barriers follow
+  the rows. Its memory requirement is its own (WG-D3).
+- **Driver (slice 3).** `WarpTables.cpp` links the work-graph subobject
+  against the raised library, as W5 links ray tracing pipelines, and
+  implements `GetProgramIdentifier`, `GetWorkGraphMemoryRequirements`,
+  `SetProgram` and `DispatchGraph`. CPU inputs are copied at their entry
+  record size when recorded; GPU inputs are read at execution. Bundles log
+  `SetProgram` and `DispatchGraph` with their copied CPU records and replay
+  them into the calling list.
+
+**Tests.** `dxil-raise-node-library.hlsl` (raising),
+`warp-compiler-work-graph.hlsl` and the `feme-warp-compiler-test` work-graph
+cases (scheduler), and `os-routed-warp-compiler-{owned,reference}-graphics-`
+`wg-caps`, `-wg-launch`, `-wg-inputs` and `-wg-bundle` over
+`WorkGraph.hlsl`, whose nodes add what they see into fixed words of one
+UAV so the oracle does not depend on launch order or batching. Every case
+ends with a device-health check. Deliberate breaks: reading GPU records at
+their size instead of their stride fails the owned padded GPU case, and
+replaying a bundle's records without copying them fails `-wg-bundle`; the
+driver stays healthy in both.
+
+**Stock measurements** (installed binary, inbox runtime, DDI 0110):
+
+- Open question 1: the DDI answers tier 1.0 and the inbox runtime routes
+  work graphs to it.
+- Open question 2: "Main" reports min 176, max 14336 and granularity 0;
+  an unknown index reports zeros. FeMe reports min = max = 102464 and
+  granularity 8.
+- Open question 4: stock and the runtime accept `SetProgram` and
+  `DispatchGraph` in a bundle, and the bundle replays correctly.
+- Open question 6: a dispatch without `INITIALIZE` after an initialized
+  one carries the backing state over on both drivers.
+- Open question 8: thread and coalescing launches see four-lane waves,
+  coalescing batches reach 3 records, and `CSInvocations` counts 206 for
+  the standard inputs on both drivers.
+- Stock reads `NODE_GPU_INPUT` and `MULTI_NODE_GPU_INPUT` records at the
+  entry's record size and ignores `Records.StrideInBytes`
+  (`HW\workgraph.cpp` `PushGPUEntrypoint`); with padded records it reads
+  garbage grids and removes the device (0x887A0020). FeMe honours the
+  stride, as the API specifies.
+- The runtime refuses a graph whose entry declares
+  `[NodeTrackRWInputSharing]` (E_INVALIDARG at `CreateStateObject`), so
+  the fixture feeds `Cross` through a thread node.
 
 ### W6 enhanced barriers
 
