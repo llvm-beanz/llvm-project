@@ -588,7 +588,11 @@ where it's discussed, and summarized here:
   checked continuation is a validated, closed structured region ending at
   the latch, lower that region with the real post-check masks rather than
   an all-active seed. Empty arms and existing store predicates retain their
-  normal structured-region handling. Child/control boundaries, optional
+  normal structured-region handling. An already-masked child loop with one
+  exit inside the region whose exits do not change masks is walked through,
+  with its entry masks narrowed to the arm reaching it (a ray query's
+  candidate branch copying fetched positions in a `for` loop takes this
+  shape). Other child/control boundaries, optional
   check bypasses and invocation-mask operations remain excluded from this
   extension. This new checked-body path also preserves constant exit-reason
   tags across a later uniform header exit without manufacturing a

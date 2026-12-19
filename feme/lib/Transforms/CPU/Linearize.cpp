@@ -9815,17 +9815,61 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       }
     }
     // Output diamonds are deferred until the check's real masks are known.
-    // Admit only a closed region without child/control boundaries or
+    // Admit only a closed region without control boundaries or
     // invocation-mask changes, leaving optional-check bypasses unchanged.
+    // An already-masked child loop whose exits never change the masks (e.g.
+    // a constant-trip `for` inside a divergent `if` after a ray query's
+    // `proceed` check) is walked through like a block; its entry-mask phis
+    // are narrowed to the arm reaching it. Children without entry-mask phis
+    // would keep running unmasked, so they stay rejected.
+    SmallPtrSet<BasicBlock *, 4> CheckedChildren;
+    auto GetCheckedChildExit = [&](BasicBlock *ChildHeader,
+                                   bool) -> BasicBlock * {
+      CycleRef Child = CI.getCycle(ChildHeader);
+      auto It = HeaderActiveMasks.find(ChildHeader);
+      if (MaskChangingCycleHeaders.contains(ChildHeader) || !Child.isValid() ||
+          CI.getParentCycle(Child) != C || CI.getHeader(Child) != ChildHeader ||
+          It == HeaderActiveMasks.end())
+        return nullptr;
+      MaskPair Entry = It->second.get();
+      auto *Live = dyn_cast_if_present<PHINode>(Entry.Live);
+      auto *SideEffect = dyn_cast_if_present<PHINode>(Entry.SideEffect);
+      if (!Live || !SideEffect || Live->getParent() != ChildHeader ||
+          SideEffect->getParent() != ChildHeader ||
+          llvm::count_if(predecessors(ChildHeader), [&](BasicBlock *Pred) {
+            return !CI.contains(Child, Pred);
+          }) != 1)
+        return nullptr;
+      ArrayRef<BasicBlock *> Exits = getExitBlocks(Child);
+      SmallPtrSet<BasicBlock *, 2> UniqueExits(Exits.begin(), Exits.end());
+      if (UniqueExits.size() != 1)
+        return nullptr;
+      BasicBlock *Exit = *UniqueExits.begin();
+      if (!CI.contains(C, Exit) || Exit == Header || Exit == Latch)
+        return nullptr;
+      CheckedChildren.insert(ChildHeader);
+      return Exit;
+    };
+    auto NarrowCheckedChild = [&](BasicBlock *ChildHeader,
+                                  const MaskPair &Entry) {
+      return rethreadChildMasks(ChildHeader, Entry);
+    };
     if (PreRegion && !PostRegion && !ChainGateMergeBlock) {
       SmallPtrSet<BasicBlock *, 16> ProbeVisited, ProbeResolved;
       SmallPtrSet<BasicBlock *, 8> CheckedBlocks;
-      DiamondFlattener Probe(F, DT, PDT, CI, UI, ProbeVisited, ProbeResolved);
+      DiamondFlattener Probe(F, DT, PDT, CI, UI, ProbeVisited, ProbeResolved,
+                             GetCheckedChildExit);
       if (Probe.probeValidate(CheckExit->StayInLoop, Latch,
-                              /*AllowCycleBoundaries=*/false, &CheckedBlocks) &&
-          llvm::none_of(CheckedBlocks, hasInvocationMaskOps)) {
-        PostRegion = std::move(CheckedBlocks);
-        FlattenCheckedBody = true;
+                              /*AllowCycleBoundaries=*/false, &CheckedBlocks)) {
+        for (BasicBlock &BB : F)
+          if (llvm::any_of(CheckedChildren, [&](BasicBlock *ChildHeader) {
+                return CI.contains(CI.getCycle(ChildHeader), &BB);
+              }))
+            CheckedBlocks.insert(&BB);
+        if (llvm::none_of(CheckedBlocks, hasInvocationMaskOps)) {
+          PostRegion = std::move(CheckedBlocks);
+          FlattenCheckedBody = true;
+        }
       }
     }
     // Roadmap ENV6(c)(2)(g): before falling back to the generic "internal
@@ -10276,7 +10320,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     if (FlattenCheckedBody) {
       // Keep the checked region's pre-rewrite post-dominators: closeLatch
       // has not yet restored the loop's temporarily removed exit.
-      DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks);
+      DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks,
+                          GetCheckedChildExit, NarrowCheckedChild);
       std::optional<MaskPair> CheckedMasks = DF.flattenLoopBodyRegion(
           CheckExit->StayInLoop, Latch, MasksAfterCheck);
       if (!CheckedMasks) {
