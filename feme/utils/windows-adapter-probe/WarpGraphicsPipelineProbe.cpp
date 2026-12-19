@@ -108,6 +108,10 @@ HRESULT exerciseGraphicsRaytracingAS(ID3D12Device *Device,
                                      const wchar_t *Mode,
                                      const wchar_t *Prefix);
 bool isGraphicsSM68Mode(const wchar_t *Mode);
+bool isGraphicsWorkGraphMode(const wchar_t *Mode);
+HRESULT exerciseGraphicsWorkGraph(ID3D12Device *Device,
+                                  ID3D12CommandQueue *Queue,
+                                  const wchar_t *Mode, const wchar_t *Prefix);
 HRESULT exerciseGraphicsSM68(ID3D12Device *Device, ID3D12CommandQueue *Queue,
                              const wchar_t *Mode, const wchar_t *Prefix);
 
@@ -1538,6 +1542,8 @@ HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
   else if (isGraphicsRaytracingASMode(Mode))
     Result =
         exerciseGraphicsRaytracingAS(Device, Ctx.Queue.Get(), Mode, Prefix);
+  else if (isGraphicsWorkGraphMode(Mode))
+    Result = exerciseGraphicsWorkGraph(Device, Ctx.Queue.Get(), Mode, Prefix);
   else
     Result = E_INVALIDARG;
   if (SUCCEEDED(Result))

@@ -1672,10 +1672,16 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     Value.ExecuteIndirectTier = D3D12DDI_EXECUTE_INDIRECT_TIER_1_1;
     return Options(Value);
   }
-  case D3D12DDICAPS_TYPE_OPTIONS1_0103:
-    // WorkGraphsTier stays NOT_SUPPORTED until work graphs land (W6-D2);
-    // stock reports 1_0.
-    return Options(D3D12DDI_OPTIONS1_DATA_0103{});
+  case D3D12DDICAPS_TYPE_OPTIONS1_0103: {
+    // Work graphs tier 1.0, as stock reports, only under the experimental
+    // W6 E6 gate while the work-graph slices are incomplete (WG-D4).
+    D3D12DDI_OPTIONS1_DATA_0103 Value{};
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    if (feme::probe::warpExperimentalWorkGraphs())
+      Value.WorkGraphsTier = D3D12DDI_WORK_GRAPHS_TIER_1_0;
+#endif
+    return Options(Value);
+  }
   case D3D12DDICAPS_TYPE_SHADER_MODEL_6_8_OPTIONS_0110: {
     // Shader Model 6.8's SampleCmpBias/SampleCmpGrad and
     // SV_StartVertexLocation/SV_StartInstanceLocation, as stock reports.

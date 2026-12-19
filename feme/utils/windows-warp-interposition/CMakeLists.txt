@@ -488,6 +488,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsSM67Probe.cpp
   ../windows-adapter-probe/WarpGraphicsSM68Probe.cpp
   ../windows-adapter-probe/WarpRaytracingASProbe.cpp
+  ../windows-adapter-probe/WarpWorkGraphProbe.cpp
   ../../lib/Graphics/D3DTessellator.cpp)
 target_include_directories(warp-prototype-harness PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
@@ -603,6 +604,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
    ../windows-adapter-probe/WarpGraphicsSM67Probe.cpp
     ../windows-adapter-probe/WarpGraphicsSM68Probe.cpp
     ../windows-adapter-probe/WarpRaytracingASProbe.cpp
+    ../windows-adapter-probe/WarpWorkGraphProbe.cpp
+  ../windows-adapter-probe/WarpWorkGraphProbe.cpp
     ../../lib/Graphics/D3DTessellator.cpp)
   target_include_directories(warp-compiler-harness PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}" ../../include)
@@ -1968,6 +1971,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     # ExtCall65LIB calls a function that ExtHelper65LIB defines.
     list(APPEND graphics_pipeline_rt-pipeline-objects_entries ExtCall65LIB
       ExtHelper65LIB)
+    # The work-graph modes check W6 row E6 (WorkGraph.hlsl's lib_6_8 node
+    # shaders, WarpWorkGraphProbe.cpp).
+    set(graphics_workgraph_modes wg-caps wg-launch wg-inputs wg-bundle)
+    foreach(wg_mode IN LISTS graphics_workgraph_modes)
+      set(graphics_pipeline_${wg_mode}_source WorkGraph.hlsl)
+      set(graphics_pipeline_${wg_mode}_entries Graph68LIB)
+      set(graphics_pipeline_${wg_mode}_flags -enable-16bit-types)
+    endforeach()
     # MODE-sm65 reruns MODE with its fixtures compiled at shader model 6.5.
     set(graphics_sm65_modes)
     foreach(base_mode IN ITEMS corpus bindings topologies cached-pso)
@@ -2002,7 +2013,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         ${graphics_sm68_feature_modes} ${graphics_raytracing_modes}
         ${graphics_raster_feature_modes} ${graphics_tiled_modes}
         ${graphics_mesh_modes} ${graphics_feedback_modes}
-        ${graphics_barrier_modes} ${graphics_present_modes})
+        ${graphics_barrier_modes} ${graphics_present_modes}
+        ${graphics_workgraph_modes})
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")

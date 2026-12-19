@@ -1,0 +1,901 @@
+//===- WarpWorkGraphProbe.cpp - D3D12 work graph probe --------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Public-API checks of tier 1.0 work graphs (the W6 E6 acceptance list),
+// shared by the owned and stock WARP probes. WorkGraph.hlsl's nodes add what
+// they see into fixed words of one UAV, so every oracle is analytic and
+// independent of launch order and batching, which are each driver's own
+// (WG-D3). Values that are not part of the contract (memory sizes, wave
+// sizes, batch sizes, CSInvocations) are printed as measurements.
+//
+// The owned driver exposes work graphs only with
+// FEME_WARP_EXPERIMENTAL_WORK_GRAPHS=1 (WG-D4), which the harness sets for
+// the wg-* modes.
+//
+//===----------------------------------------------------------------------===//
+
+#include <windows.h>
+
+#include <d3d12.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <string>
+#include <vector>
+
+using Microsoft::WRL::ComPtr;
+
+bool isGraphicsWorkGraphMode(const wchar_t *Mode);
+HRESULT exerciseGraphicsWorkGraph(ID3D12Device *Device,
+                                  ID3D12CommandQueue *Queue,
+                                  const wchar_t *Mode, const wchar_t *Prefix);
+
+namespace {
+using Bytes = std::vector<std::uint8_t>;
+using Words = std::vector<std::uint32_t>;
+
+constexpr UINT OutWords = 256;
+constexpr UINT GlobalValue = 7;
+constexpr UINT LocalValue = 5;
+constexpr UINT LocalStride = 32;
+
+HRESULT check(const char *What, HRESULT Result) {
+  if (FAILED(Result))
+    std::fprintf(stderr, "%s failed: 0x%08lx\n", What,
+                 static_cast<unsigned long>(Result));
+  return Result;
+}
+
+bool ownedDriver() {
+  return GetModuleHandleW(L"feme_warp_runtime.dll") ||
+         GetModuleHandleW(L"feme_warp_compiler.dll");
+}
+
+// WorkGraph.hlsl's entry records.
+struct Grid32Record {
+  std::uint32_t Grid[3];
+  std::uint32_t Base;
+};
+struct Grid16Record {
+  std::uint32_t Base;
+  std::uint16_t Grid[2];
+};
+struct Grid1Record {
+  std::uint32_t Base, Pad, Grid;
+};
+struct FixedRecord {
+  std::uint32_t Base, Children;
+};
+static_assert(sizeof(Grid16Record) == 8);
+
+// The entry inputs every dispatch mode replays, and the words they produce.
+const Grid32Record Grid32Inputs[] = {
+    {{3, 1, 1}, 0}, {{2, 2, 2}, 4}, {{0, 5, 1}, 12}};
+const Grid16Record Grid16Input = {16, {3, 2}};
+const Grid1Record Grid1Input = {24, 0, 5};
+const FixedRecord FixedInput = {32, 3};
+const std::uint32_t CrossInputs[] = {0, 0};
+const std::uint32_t RecInput = 0;
+
+// The words that are measurements, not oracles: Coal's largest batch and
+// the largest wave size.
+bool measured(UINT Word) { return Word == 122 || Word == 127; }
+
+Words expectedOut() {
+  Words E(OutWords, 0);
+  for (UINT I = 0; I < 3; ++I)
+    E[I] = 2;
+  for (UINT I = 4; I < 12; ++I)
+    E[I] = 2;
+  for (UINT I = 16; I < 22; ++I)
+    E[I] = 1;
+  for (UINT I = 24; I < 29; ++I)
+    E[I] = 1;
+  for (UINT Flat = 0; Flat < 6; ++Flat) {
+    E[32 + Flat] = 1;
+    for (UINT Lane = 0; Lane < FixedInput.Children; ++Lane) {
+      E[64 + Flat * 4 + Lane] = 1;
+      E[96 + Flat * 4 + Lane] = 1;
+    }
+    E[128 + Flat] = Flat * 10 + 1;
+  }
+  E[120] = 0;
+  E[121] = 6 * FixedInput.Children;
+  E[136] = 6 * 2 + 6;
+  E[140] = 3;
+  E[142] = 1 + 3 + 5;
+  E[144] = 1, E[145] = 0, E[146] = 1, E[147] = 0;
+  E[148] = 2 * 3;
+  E[150] = 2 * 4;
+  E[151] = 2;
+  E[152] = 3 * 8;
+  for (UINT I = 0; I < 4; ++I) {
+    E[156 + I] = 1;
+    E[160 + I] = 1;
+    E[164 + I] = I < 3;
+  }
+  E[168] = LocalValue + GlobalValue;
+  for (UINT Lane = 0; Lane < 4; ++Lane)
+    E[172 + Lane] = 60 + 6 * Lane;
+  for (UINT X = 0; X < Grid1Input.Grid; ++X)
+    E[176 + X] = Grid1Input.Base;
+  return E;
+}
+
+// The entrypoints of the "Main" graph in WorkGraph.hlsl.
+enum Entry : UINT {
+  Grid32,
+  Grid16,
+  Grid1,
+  Fixed,
+  NoInput,
+  CrossFeed,
+  Rec,
+  Local,
+  EntryCount
+};
+const wchar_t *const EntryNames[EntryCount] = {
+    L"Grid32",  L"Grid16",    L"Grid1", L"Fixed",
+    L"NoInput", L"CrossFeed", L"Rec",   L"Local"};
+
+struct EntryInput {
+  Entry Node;
+  UINT Count;
+  const void *Records;
+  UINT Size;
+};
+const EntryInput StandardInputs[] = {
+    {Grid32, 3, Grid32Inputs, sizeof(Grid32Record)},
+    {Grid16, 1, &Grid16Input, sizeof(Grid16Record)},
+    {Grid1, 1, &Grid1Input, sizeof(Grid1Record)},
+    {Fixed, 1, &FixedInput, sizeof(FixedRecord)},
+    {NoInput, 2, nullptr, 0},
+    {CrossFeed, 2, CrossInputs, 4},
+    {Rec, 1, &RecInput, 4},
+    {Local, 1, nullptr, 0},
+};
+
+class Subobjects {
+  std::vector<D3D12_STATE_SUBOBJECT> List;
+  std::deque<Bytes> Storage;
+  std::deque<std::wstring> Names;
+  std::deque<std::vector<LPCWSTR>> NameLists;
+
+public:
+  Subobjects() { List.reserve(32); }
+  template <typename T>
+  const D3D12_STATE_SUBOBJECT *add(D3D12_STATE_SUBOBJECT_TYPE Type,
+                                   const T &Value) {
+    if (List.size() == List.capacity())
+      return nullptr;
+    Storage.emplace_back(sizeof(T));
+    std::memcpy(Storage.back().data(), &Value, sizeof(T));
+    List.push_back({Type, Storage.back().data()});
+    return &List.back();
+  }
+  LPCWSTR name(const wchar_t *Name) {
+    Names.emplace_back(Name);
+    return Names.back().c_str();
+  }
+  void associate(const D3D12_STATE_SUBOBJECT *Subobject,
+                 std::initializer_list<const wchar_t *> Exports) {
+    NameLists.emplace_back();
+    for (const wchar_t *Name : Exports)
+      NameLists.back().push_back(name(Name));
+    add(D3D12_STATE_SUBOBJECT_TYPE_SUBOBJECT_TO_EXPORTS_ASSOCIATION,
+        D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION{
+            Subobject, UINT(NameLists.back().size()), NameLists.back().data()});
+  }
+  D3D12_STATE_OBJECT_DESC desc(D3D12_STATE_OBJECT_TYPE Type) const {
+    return {Type, UINT(List.size()), List.data()};
+  }
+};
+
+struct Graph {
+  ComPtr<ID3D12StateObject> Object;
+  D3D12_PROGRAM_IDENTIFIER Identifier{};
+  UINT Index = 0;
+  std::array<UINT, EntryCount> Entrypoints{};
+  D3D12_WORK_GRAPH_MEMORY_REQUIREMENTS Memory{};
+};
+
+struct Probe {
+  ComPtr<ID3D12Device5> Device;
+  ID3D12CommandQueue *Queue = nullptr;
+  ComPtr<ID3D12CommandQueue> ComputeQueue;
+  ComPtr<ID3D12CommandAllocator> Allocator, ComputeAllocator;
+  ComPtr<ID3D12GraphicsCommandList10> List, ComputeList;
+  ID3D12GraphicsCommandList10 *Current = nullptr;
+  ComPtr<ID3D12Fence> Fence;
+  UINT64 FenceValue = 0;
+  HRESULT Result = S_OK;
+  bool Owned = false;
+  std::wstring Prefix;
+  std::string Case;
+  std::deque<ComPtr<ID3D12Resource>> Keep;
+  std::deque<Bytes> Blobs;
+  D3D12_SHADER_BYTECODE Library{};
+  ComPtr<ID3D12RootSignature> Global, LocalRoot;
+  ComPtr<ID3D12Resource> Out, Zero, LocalTable;
+
+  void fail(const char *Format, ...) {
+    va_list Args;
+    va_start(Args, Format);
+    std::fprintf(stderr, "%s: ", Case.c_str());
+    std::vfprintf(stderr, Format, Args);
+    std::fprintf(stderr, "\n");
+    va_end(Args);
+    Result = E_FAIL;
+  }
+  bool expect(bool Condition, const char *What) {
+    if (!Condition)
+      fail("%s", What);
+    return Condition;
+  }
+  bool ok(const char *What, HRESULT Hr) {
+    if (FAILED(Hr)) {
+      ComPtr<ID3D12InfoQueue> IQ;
+      if (Device && SUCCEEDED(Device.As(&IQ)))
+        for (UINT64 I = 0; I < IQ->GetNumStoredMessages(); ++I) {
+          SIZE_T L = 0;
+          IQ->GetMessage(I, nullptr, &L);
+          std::vector<char> B(L);
+          auto *M = reinterpret_cast<D3D12_MESSAGE *>(B.data());
+          IQ->GetMessage(I, M, &L);
+          std::fprintf(stderr, "DBG: %s\n", M->pDescription);
+        }
+      fail("%s failed: 0x%08lx", What, static_cast<unsigned long>(Hr));
+      return false;
+    }
+    return true;
+  }
+
+  bool shader(const wchar_t *Name, D3D12_SHADER_BYTECODE &Code) {
+    std::wstring Path = Prefix + L"-" + Name + L".dxil";
+    FILE *Input = nullptr;
+    if (_wfopen_s(&Input, Path.c_str(), L"rb") || !Input) {
+      fail("open %ls failed", Path.c_str());
+      return false;
+    }
+    Bytes Data;
+    unsigned char Chunk[4096];
+    size_t Read;
+    while ((Read = std::fread(Chunk, 1, sizeof(Chunk), Input)) != 0)
+      Data.insert(Data.end(), Chunk, Chunk + Read);
+    std::fclose(Input);
+    Blobs.push_back(std::move(Data));
+    Code = {Blobs.back().data(), Blobs.back().size()};
+    return !Blobs.back().empty();
+  }
+
+  bool rootSignature(const D3D12_ROOT_SIGNATURE_DESC &Desc,
+                     ComPtr<ID3D12RootSignature> &Signature) {
+    ComPtr<ID3DBlob> Blob, Error;
+    return ok("D3D12SerializeRootSignature",
+              D3D12SerializeRootSignature(&Desc, D3D_ROOT_SIGNATURE_VERSION_1,
+                                          &Blob, &Error)) &&
+           ok("CreateRootSignature",
+              Device->CreateRootSignature(0, Blob->GetBufferPointer(),
+                                          Blob->GetBufferSize(),
+                                          IID_PPV_ARGS(&Signature)));
+  }
+
+  ComPtr<ID3D12Resource> buffer(D3D12_HEAP_TYPE Heap, UINT64 Size,
+                                D3D12_RESOURCE_FLAGS Flags,
+                                D3D12_RESOURCE_STATES State) {
+    D3D12_HEAP_PROPERTIES Properties{Heap};
+    D3D12_RESOURCE_DESC Desc{};
+    Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    Desc.Width = std::max<UINT64>(Size, 256);
+    Desc.Height = 1;
+    Desc.DepthOrArraySize = 1;
+    Desc.MipLevels = 1;
+    Desc.SampleDesc.Count = 1;
+    Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    Desc.Flags = Flags;
+    ComPtr<ID3D12Resource> Resource;
+    if (!ok("CreateCommittedResource",
+            Device->CreateCommittedResource(&Properties, D3D12_HEAP_FLAG_NONE,
+                                            &Desc, State, nullptr,
+                                            IID_PPV_ARGS(&Resource))))
+      return nullptr;
+    Keep.push_back(Resource);
+    return Resource;
+  }
+
+  ComPtr<ID3D12Resource> upload(const void *Data, UINT64 Size) {
+    auto Resource =
+        buffer(D3D12_HEAP_TYPE_UPLOAD, Size, D3D12_RESOURCE_FLAG_NONE,
+               D3D12_RESOURCE_STATE_GENERIC_READ);
+    void *Mapped = nullptr;
+    if (!Resource || !ok("Map upload", Resource->Map(0, nullptr, &Mapped)))
+      return nullptr;
+    std::memset(Mapped, 0, std::max<UINT64>(Size, 256));
+    if (Data)
+      std::memcpy(Mapped, Data, Size);
+    Resource->Unmap(0, nullptr);
+    return Resource;
+  }
+
+  ComPtr<ID3D12Resource> uav(UINT64 Size) {
+    return buffer(D3D12_HEAP_TYPE_DEFAULT, Size,
+                  D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                  D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  }
+
+  HRESULT init(ID3D12Device *Base, ID3D12CommandQueue *Direct) {
+    Owned = ownedDriver();
+    Queue = Direct;
+    D3D12_FEATURE_DATA_D3D12_OPTIONS21 Options{};
+    HRESULT Hr = Base->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS21,
+                                           &Options, sizeof(Options));
+    if (FAILED(Hr) || Options.WorkGraphsTier < D3D12_WORK_GRAPHS_TIER_1_0)
+      return check("Work graphs tier 1.0", E_FAIL);
+    Hr = check("ID3D12Device5", Base->QueryInterface(IID_PPV_ARGS(&Device)));
+    D3D12_COMMAND_QUEUE_DESC ComputeDesc{D3D12_COMMAND_LIST_TYPE_COMPUTE};
+    if (SUCCEEDED(Hr))
+      Hr = check("Compute queue",
+                 Device->CreateCommandQueue(&ComputeDesc,
+                                            IID_PPV_ARGS(&ComputeQueue)));
+    auto MakeList = [&](D3D12_COMMAND_LIST_TYPE Type,
+                        ComPtr<ID3D12CommandAllocator> &Alloc,
+                        ComPtr<ID3D12GraphicsCommandList10> &Target) {
+      if (SUCCEEDED(Hr))
+        Hr = check("Allocator",
+                   Device->CreateCommandAllocator(Type, IID_PPV_ARGS(&Alloc)));
+      if (SUCCEEDED(Hr))
+        Hr = check("ID3D12GraphicsCommandList10",
+                   Device->CreateCommandList(0, Type, Alloc.Get(), nullptr,
+                                             IID_PPV_ARGS(&Target)));
+      if (SUCCEEDED(Hr))
+        Hr = check("List close", Target->Close());
+    };
+    MakeList(D3D12_COMMAND_LIST_TYPE_DIRECT, Allocator, List);
+    MakeList(D3D12_COMMAND_LIST_TYPE_COMPUTE, ComputeAllocator, ComputeList);
+    if (SUCCEEDED(Hr))
+      Hr = check("Fence", Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                              IID_PPV_ARGS(&Fence)));
+    if (FAILED(Hr))
+      return Hr;
+
+    Case = "setup";
+    D3D12_ROOT_PARAMETER Params[2]{};
+    Params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    Params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    Params[1].Constants.Num32BitValues = 1;
+    D3D12_ROOT_PARAMETER LocalParam{};
+    LocalParam.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    LocalParam.Constants.ShaderRegister = 1;
+    LocalParam.Constants.Num32BitValues = 1;
+    if (!rootSignature({2, Params}, Global) ||
+        !rootSignature({1, &LocalParam, 0, nullptr,
+                        D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE},
+                       LocalRoot) ||
+        !shader(L"Graph68LIB", Library))
+      return E_FAIL;
+    Out = uav(OutWords * 4);
+    Zero = upload(nullptr, OutWords * 4);
+    std::uint32_t Table[LocalStride / 4] = {LocalValue};
+    LocalTable = upload(Table, sizeof(Table));
+    return Out && Zero && LocalTable ? S_OK : E_FAIL;
+  }
+
+  void begin(bool Compute = false) {
+    auto *Alloc = Compute ? ComputeAllocator.Get() : Allocator.Get();
+    Current = Compute ? ComputeList.Get() : List.Get();
+    ok("Allocator reset", Alloc->Reset());
+    ok("List reset", Current->Reset(Alloc, nullptr));
+  }
+
+  bool submit() {
+    bool Compute = Current == ComputeList.Get();
+    if (!ok("List close", Current->Close()))
+      return false;
+    ID3D12CommandList *Lists[] = {Current};
+    auto *Target = Compute ? ComputeQueue.Get() : Queue;
+    Target->ExecuteCommandLists(1, Lists);
+    ok("Signal", Target->Signal(Fence.Get(), ++FenceValue));
+    HANDLE Event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!Event)
+      return ok("CreateEvent", HRESULT_FROM_WIN32(GetLastError()));
+    if (SUCCEEDED(Fence->SetEventOnCompletion(FenceValue, Event)))
+      WaitForSingleObject(Event, INFINITE);
+    CloseHandle(Event);
+    return ok("Device health", Device->GetDeviceRemovedReason());
+  }
+
+  void uavBarrier(ID3D12Resource *Resource = nullptr) {
+    D3D12_RESOURCE_BARRIER Barrier{D3D12_RESOURCE_BARRIER_TYPE_UAV};
+    Barrier.UAV.pResource = Resource;
+    Current->ResourceBarrier(1, &Barrier);
+  }
+
+  void transition(ID3D12Resource *Resource, D3D12_RESOURCE_STATES Before,
+                  D3D12_RESOURCE_STATES After) {
+    D3D12_RESOURCE_BARRIER Barrier{D3D12_RESOURCE_BARRIER_TYPE_TRANSITION};
+    Barrier.Transition.pResource = Resource;
+    Barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    Barrier.Transition.StateBefore = Before;
+    Barrier.Transition.StateAfter = After;
+    Current->ResourceBarrier(1, &Barrier);
+  }
+
+  // Zero Out in the current list.
+  void clearOut() {
+    transition(Out.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+               D3D12_RESOURCE_STATE_COPY_DEST);
+    Current->CopyBufferRegion(Out.Get(), 0, Zero.Get(), 0, OutWords * 4);
+    transition(Out.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  }
+
+  // Copy Out into a new readback buffer in the current list.
+  ComPtr<ID3D12Resource> copyOut() {
+    auto Readback =
+        buffer(D3D12_HEAP_TYPE_READBACK, OutWords * 4, D3D12_RESOURCE_FLAG_NONE,
+               D3D12_RESOURCE_STATE_COPY_DEST);
+    if (!Readback)
+      return nullptr;
+    uavBarrier(Out.Get());
+    transition(Out.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Current->CopyBufferRegion(Readback.Get(), 0, Out.Get(), 0, OutWords * 4);
+    transition(Out.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    return Readback;
+  }
+
+  Words read(ID3D12Resource *Readback) {
+    Words Values(OutWords);
+    void *Mapped = nullptr;
+    D3D12_RANGE Range{0, OutWords * 4};
+    if (Readback && ok("Map readback", Readback->Map(0, &Range, &Mapped))) {
+      std::memcpy(Values.data(), Mapped, OutWords * 4);
+      Readback->Unmap(0, nullptr);
+    }
+    return Values;
+  }
+
+  // The "Main" graph of every WorkGraph.hlsl node.
+  bool createGraph(Graph &G, const wchar_t *Program = L"Main") {
+    auto Device7 = ComPtr<ID3D12Device7>();
+    if (!ok("ID3D12Device7", Device.As(&Device7)))
+      return false;
+    Subobjects S;
+    S.add(D3D12_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY,
+          D3D12_DXIL_LIBRARY_DESC{Library, 0, nullptr});
+    S.add(D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE,
+          D3D12_GLOBAL_ROOT_SIGNATURE{Global.Get()});
+    const auto *Local = S.add(D3D12_STATE_SUBOBJECT_TYPE_LOCAL_ROOT_SIGNATURE,
+                              D3D12_LOCAL_ROOT_SIGNATURE{LocalRoot.Get()});
+    S.associate(Local, {L"Local"});
+    D3D12_WORK_GRAPH_DESC Desc{};
+    Desc.ProgramName = S.name(Program);
+    Desc.Flags = D3D12_WORK_GRAPH_FLAG_INCLUDE_ALL_AVAILABLE_NODES;
+    S.add(D3D12_STATE_SUBOBJECT_TYPE_WORK_GRAPH, Desc);
+    auto ObjectDesc = S.desc(D3D12_STATE_OBJECT_TYPE_EXECUTABLE);
+    if (!ok("CreateStateObject (work graph)",
+            Device7->CreateStateObject(&ObjectDesc, IID_PPV_ARGS(&G.Object))))
+      return false;
+    ComPtr<ID3D12StateObjectProperties1> Properties;
+    ComPtr<ID3D12WorkGraphProperties> Graphs;
+    if (!ok("ID3D12StateObjectProperties1", G.Object.As(&Properties)) ||
+        !ok("ID3D12WorkGraphProperties", G.Object.As(&Graphs)))
+      return false;
+    G.Identifier = Properties->GetProgramIdentifier(Program);
+    G.Index = Graphs->GetWorkGraphIndex(Program);
+    for (UINT I = 0; I < EntryCount; ++I)
+      G.Entrypoints[I] =
+          Graphs->GetEntrypointIndex(G.Index, {EntryNames[I], 0});
+    Graphs->GetWorkGraphMemoryRequirements(G.Index, &G.Memory);
+    return true;
+  }
+
+  ComPtr<ID3D12Resource> backing(const Graph &G, UINT64 Size = 0) {
+    return uav(Size ? Size : std::max<UINT64>(G.Memory.MinSizeInBytes, 8));
+  }
+
+  void bindGlobals() {
+    Current->SetComputeRootSignature(Global.Get());
+    Current->SetComputeRootUnorderedAccessView(0, Out->GetGPUVirtualAddress());
+    Current->SetComputeRoot32BitConstant(1, GlobalValue, 0);
+  }
+
+  void setProgram(const Graph &G, ID3D12Resource *Backing, bool Initialize,
+                  UINT64 BackingSize = 0) {
+    D3D12_SET_PROGRAM_DESC Desc{};
+    Desc.Type = D3D12_PROGRAM_TYPE_WORK_GRAPH;
+    Desc.WorkGraph.ProgramIdentifier = G.Identifier;
+    Desc.WorkGraph.Flags = Initialize ? D3D12_SET_WORK_GRAPH_FLAG_INITIALIZE
+                                      : D3D12_SET_WORK_GRAPH_FLAG_NONE;
+    if (Backing)
+      Desc.WorkGraph.BackingMemory = {Backing->GetGPUVirtualAddress(),
+                                      BackingSize ? BackingSize
+                                                  : Backing->GetDesc().Width};
+    Desc.WorkGraph.NodeLocalRootArgumentsTable = {
+        LocalTable->GetGPUVirtualAddress(), LocalStride, LocalStride};
+    Current->SetProgram(&Desc);
+  }
+
+  void dispatchCPU(const Graph &G, const EntryInput &Input, UINT64 Stride = 0) {
+    D3D12_DISPATCH_GRAPH_DESC Desc{};
+    Desc.Mode = D3D12_DISPATCH_MODE_NODE_CPU_INPUT;
+    Desc.NodeCPUInput = {G.Entrypoints[Input.Node], Input.Count, Input.Records,
+                         Stride ? Stride : Input.Size};
+    Current->DispatchGraph(&Desc);
+  }
+
+  // Compare Out with the oracle; Scale multiplies every expected word.
+  void checkOut(const Words &Values, const char *What, UINT Scale = 1) {
+    Words Expected = expectedOut();
+    UINT Mismatches = 0;
+    for (UINT I = 0; I < OutWords; ++I) {
+      if (measured(I))
+        continue;
+      UINT64 Want = UINT64(Expected[I]) * Scale;
+      if (I >= 144 && I < 148)
+        Want = Expected[I];
+      if (I >= 164 && I < 168)
+        Want = Expected[I];
+      if (Values[I] != Want && Mismatches++ < 8)
+        fail("%s: Out[%u] = %u, expected %llu", What, I, Values[I], Want);
+    }
+    if (!Values[122] || Values[122] > 8)
+      fail("%s: Coal's largest batch %u is outside [1, 8]", What, Values[122]);
+    if (!Values[127])
+      fail("%s: no wave size recorded", What);
+  }
+};
+
+// A1, A2, B1 to B4, B7 and B8: the cap, linking the graph, its identifier,
+// entrypoints and memory requirements.
+void exerciseCaps(Probe &P) {
+  P.Case = "caps";
+  D3D12_FEATURE_DATA_D3D12_OPTIONS21 Options{};
+  if (P.ok("OPTIONS21",
+           P.Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS21,
+                                         &Options, sizeof(Options))))
+    P.expect(Options.WorkGraphsTier == D3D12_WORK_GRAPHS_TIER_1_0,
+             "WorkGraphsTier is not 1.0");
+  Graph G;
+  if (!P.createGraph(G))
+    return;
+  P.Case = "identifier";
+  std::uint64_t Words[4];
+  std::memcpy(Words, &G.Identifier, sizeof(Words));
+  P.expect(Words[0] || Words[1] || Words[2] || Words[3],
+           "the program identifier is zero");
+  ComPtr<ID3D12StateObjectProperties1> Properties;
+  if (P.ok("ID3D12StateObjectProperties1", G.Object.As(&Properties))) {
+    auto Unknown = Properties->GetProgramIdentifier(L"Missing");
+    std::memcpy(Words, &Unknown, sizeof(Words));
+    P.expect(!Words[0] && !Words[1] && !Words[2] && !Words[3],
+             "an unknown program has a non-zero identifier");
+  }
+  P.Case = "entrypoints";
+  ComPtr<ID3D12WorkGraphProperties> Graphs;
+  if (P.ok("ID3D12WorkGraphProperties", G.Object.As(&Graphs))) {
+    P.expect(Graphs->GetNumWorkGraphs() == 1, "graph count is not 1");
+    P.expect(Graphs->GetNumEntrypoints(G.Index) == EntryCount,
+             "entrypoint count is not 8");
+    P.expect(Graphs->GetNumNodes(G.Index) == 16, "node count is not 16");
+    std::array<bool, EntryCount> Seen{};
+    for (UINT I = 0; I < EntryCount; ++I) {
+      UINT Index = G.Entrypoints[I];
+      if (!P.expect(Index < EntryCount && !Seen[Index],
+                    "entrypoint indices are not a permutation"))
+        break;
+      Seen[Index] = true;
+    }
+    std::printf("work graph entrypoint record sizes:");
+    for (UINT I = 0; I < EntryCount; ++I)
+      std::printf(
+          " %ls=%u", EntryNames[I],
+          Graphs->GetEntrypointRecordSizeInBytes(G.Index, G.Entrypoints[I]));
+    std::printf("\n");
+    P.expect(Graphs->GetEntrypointRecordSizeInBytes(
+                 G.Index, G.Entrypoints[Grid16]) == sizeof(Grid16Record),
+             "Grid16's record size is wrong");
+  }
+  P.Case = "memory";
+  std::printf("work graph memory min=%llu max=%llu granularity=%u\n",
+              G.Memory.MinSizeInBytes, G.Memory.MaxSizeInBytes,
+              G.Memory.SizeGranularityInBytes);
+  P.expect(G.Memory.MinSizeInBytes <= G.Memory.MaxSizeInBytes,
+           "minimum backing size exceeds the maximum");
+  P.expect(G.Memory.MinSizeInBytes % 8 == 0 && G.Memory.MaxSizeInBytes % 8 == 0,
+           "backing sizes are not 8-byte aligned");
+  if (Graphs) {
+    D3D12_WORK_GRAPH_MEMORY_REQUIREMENTS Unknown{1, 1, 1};
+    Graphs->GetWorkGraphMemoryRequirements(5, &Unknown);
+    std::printf("work graph memory for an unknown index min=%llu max=%llu "
+                "granularity=%u\n",
+                Unknown.MinSizeInBytes, Unknown.MaxSizeInBytes,
+                Unknown.SizeGranularityInBytes);
+  }
+  P.ok("Device health", P.Device->GetDeviceRemovedReason());
+}
+
+// C1 to C3, C7, D1 to D6, E1 to E8 and F1 to F4: one CPU-input dispatch per
+// entrypoint at the minimum backing size, then the same again without
+// INITIALIZE on the same memory, whose words add to the first.
+void exerciseLaunch(Probe &P) {
+  Graph G;
+  if (!P.createGraph(G))
+    return;
+  auto Backing = P.backing(G);
+  if (!Backing)
+    return;
+  P.Case = "launch";
+  P.begin();
+  P.clearOut();
+  P.bindGlobals();
+  P.setProgram(G, Backing.Get(), true);
+  for (const auto &Input : StandardInputs)
+    P.dispatchCPU(G, Input);
+  auto First = P.copyOut();
+  P.bindGlobals();
+  P.setProgram(G, Backing.Get(), false);
+  for (const auto &Input : StandardInputs)
+    P.dispatchCPU(G, Input);
+  auto Second = P.copyOut();
+  if (!P.submit())
+    return;
+  auto Values = P.read(First.Get());
+  std::printf("work graph largest coalescing batch %u, wave size %u\n",
+              Values[122], Values[127]);
+  P.checkOut(Values, "first dispatch");
+  P.Case = "carry over";
+  P.checkOut(P.read(Second.Get()), "second dispatch", 2);
+  P.ok("Device health", P.Device->GetDeviceRemovedReason());
+}
+
+// C3 to C5, C8 and C9: the other input modes, padded CPU strides, compute
+// lists, predication and pipeline statistics.
+void exerciseInputs(Probe &P) {
+  Graph G;
+  if (!P.createGraph(G))
+    return;
+  auto Backing = P.backing(G);
+  if (!Backing)
+    return;
+
+  // Each input's records padded to a 64-byte stride.
+  constexpr UINT Stride = 64;
+  std::vector<Bytes> Padded;
+  for (const auto &Input : StandardInputs) {
+    Bytes Data(std::max<UINT>(Input.Count, 1) * Stride, 0xCD);
+    for (UINT I = 0; Input.Records && I < Input.Count; ++I)
+      std::memcpy(Data.data() + I * Stride,
+                  static_cast<const std::uint8_t *>(Input.Records) +
+                      I * Input.Size,
+                  Input.Size);
+    Padded.push_back(std::move(Data));
+  }
+
+  auto Run = [&](const char *What, bool Compute,
+                 const std::function<void()> &Dispatch, UINT Scale = 1) {
+    P.Case = What;
+    P.begin(Compute);
+    P.clearOut();
+    P.bindGlobals();
+    P.setProgram(G, Backing.Get(), true);
+    Dispatch();
+    auto Readback = P.copyOut();
+    if (P.submit())
+      P.checkOut(P.read(Readback.Get()), "result", Scale);
+  };
+
+  Run("padded CPU stride", false, [&] {
+    for (UINT I = 0; I < EntryCount; ++I) {
+      EntryInput Input = StandardInputs[I];
+      Input.Records = Input.Records ? Padded[I].data() : nullptr;
+      P.dispatchCPU(G, Input, Stride);
+    }
+  });
+
+  std::vector<D3D12_NODE_CPU_INPUT> CPUInputs;
+  for (const auto &Input : StandardInputs)
+    CPUInputs.push_back(
+        {G.Entrypoints[Input.Node], Input.Count, Input.Records, Input.Size});
+  auto MultiCPU = [&] {
+    D3D12_DISPATCH_GRAPH_DESC Desc{};
+    Desc.Mode = D3D12_DISPATCH_MODE_MULTI_NODE_CPU_INPUT;
+    Desc.MultiNodeCPUInput = {UINT(CPUInputs.size()), CPUInputs.data(),
+                              sizeof(D3D12_NODE_CPU_INPUT)};
+    P.Current->DispatchGraph(&Desc);
+  };
+  Run("multi-node CPU input", false, MultiCPU);
+  Run("compute list", true, MultiCPU);
+
+  // GPU inputs: one NODE_GPU_INPUT per entry and a MULTI_NODE_GPU_INPUT
+  // array of them. Stock reads GPU records at the record size whatever
+  // their StrideInBytes (workgraph.cpp PushGPUEntrypoint), so the shared
+  // twins pass packed records; the owned driver also honours a padded
+  // stride, as the API specifies.
+  auto GPUDescs = [&](bool Pad, ComPtr<ID3D12Resource> &Singles,
+                      ComPtr<ID3D12Resource> &MultiGPU) {
+    std::vector<D3D12_NODE_GPU_INPUT> GPUInputs;
+    for (UINT I = 0; I < EntryCount; ++I) {
+      const auto &Input = StandardInputs[I];
+      auto Records =
+          Pad ? P.upload(Padded[I].data(), Padded[I].size())
+              : P.upload(Input.Records,
+                         std::max<UINT>(Input.Count * Input.Size, 4));
+      if (!Records)
+        return false;
+      GPUInputs.push_back(
+          {G.Entrypoints[Input.Node],
+           Input.Count,
+           {Records->GetGPUVirtualAddress(), Pad ? Stride : Input.Size}});
+    }
+    Singles = P.upload(GPUInputs.data(),
+                       GPUInputs.size() * sizeof(D3D12_NODE_GPU_INPUT));
+    if (!Singles)
+      return false;
+    D3D12_MULTI_NODE_GPU_INPUT Multi{
+        UINT(GPUInputs.size()),
+        {Singles->GetGPUVirtualAddress(), sizeof(D3D12_NODE_GPU_INPUT)}};
+    MultiGPU = P.upload(&Multi, sizeof(Multi));
+    return MultiGPU != nullptr;
+  };
+  auto RunGPU = [&](bool Pad) {
+    ComPtr<ID3D12Resource> Singles, MultiGPU;
+    if (!GPUDescs(Pad, Singles, MultiGPU))
+      return;
+    Run(Pad ? "padded node GPU input" : "node GPU input", false, [&] {
+      for (UINT I = 0; I < EntryCount; ++I) {
+        D3D12_DISPATCH_GRAPH_DESC Desc{};
+        Desc.Mode = D3D12_DISPATCH_MODE_NODE_GPU_INPUT;
+        Desc.NodeGPUInput =
+            Singles->GetGPUVirtualAddress() + I * sizeof(D3D12_NODE_GPU_INPUT);
+        P.Current->DispatchGraph(&Desc);
+      }
+    });
+    Run(Pad ? "padded multi-node GPU input" : "multi-node GPU input", true,
+        [&] {
+          D3D12_DISPATCH_GRAPH_DESC Desc{};
+          Desc.Mode = D3D12_DISPATCH_MODE_MULTI_NODE_GPU_INPUT;
+          Desc.MultiNodeGPUInput = MultiGPU->GetGPUVirtualAddress();
+          P.Current->DispatchGraph(&Desc);
+        });
+  };
+  RunGPU(false);
+  if (P.Owned)
+    RunGPU(true);
+  // C8: a predicated dispatch is skipped, and launches count CSInvocations.
+  P.Case = "predication";
+  std::uint64_t PredicateZero = 0;
+  auto Predicate = P.upload(&PredicateZero, sizeof(PredicateZero));
+  ComPtr<ID3D12QueryHeap> Stats;
+  D3D12_QUERY_HEAP_DESC HeapDesc{D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS, 1};
+  auto Results = P.buffer(
+      D3D12_HEAP_TYPE_READBACK, sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS),
+      D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+  if (!Predicate || !Results ||
+      !P.ok("CreateQueryHeap",
+            P.Device->CreateQueryHeap(&HeapDesc, IID_PPV_ARGS(&Stats))))
+    return;
+  P.begin();
+  P.clearOut();
+  P.bindGlobals();
+  P.setProgram(G, Backing.Get(), true);
+  P.Current->SetPredication(Predicate.Get(), 0,
+                            D3D12_PREDICATION_OP_EQUAL_ZERO);
+  MultiCPU();
+  P.Current->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  P.Current->BeginQuery(Stats.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, 0);
+  MultiCPU();
+  P.Current->EndQuery(Stats.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, 0);
+  P.Current->ResolveQueryData(Stats.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS,
+                              0, 1, Results.Get(), 0);
+  auto Readback = P.copyOut();
+  if (!P.submit())
+    return;
+  P.checkOut(P.read(Readback.Get()), "predicated then unpredicated");
+  D3D12_QUERY_DATA_PIPELINE_STATISTICS Data{};
+  void *Mapped = nullptr;
+  if (P.ok("Map statistics", Results->Map(0, nullptr, &Mapped))) {
+    std::memcpy(&Data, Mapped, sizeof(Data));
+    Results->Unmap(0, nullptr);
+  }
+  std::printf("work graph CSInvocations %llu\n", Data.CSInvocations);
+  // Every broadcasting thread at least: 22 + 6 + 5 + 24 + 6 + 8 + 4 + 1.
+  P.expect(Data.CSInvocations >= 76, "CSInvocations misses node launches");
+  P.ok("Device health", P.Device->GetDeviceRemovedReason());
+}
+
+// C9 and open question 4: a bundle records SetProgram and DispatchGraph and
+// replays them into the calling list.
+void exerciseBundle(Probe &P) {
+  Graph G;
+  if (!P.createGraph(G))
+    return;
+  auto Backing = P.backing(G);
+  if (!Backing)
+    return;
+  P.Case = "bundle";
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList10> Bundle;
+  if (!P.ok("Bundle allocator",
+            P.Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_BUNDLE,
+                                             IID_PPV_ARGS(&Allocator))) ||
+      !P.ok("Bundle", P.Device->CreateCommandList(
+                          0, D3D12_COMMAND_LIST_TYPE_BUNDLE, Allocator.Get(),
+                          nullptr, IID_PPV_ARGS(&Bundle))))
+    return;
+  P.Current = Bundle.Get();
+  P.bindGlobals();
+  P.setProgram(G, Backing.Get(), true);
+  // The CPU records are copied when recorded: scribble on a copy after.
+  std::vector<Bytes> Copies;
+  for (const auto &Input : StandardInputs) {
+    const auto *Source = static_cast<const std::uint8_t *>(Input.Records);
+    Copies.emplace_back(Source,
+                        Source + (Source ? Input.Count * Input.Size : 0));
+    EntryInput Copy = Input;
+    Copy.Records = Source ? Copies.back().data() : nullptr;
+    P.dispatchCPU(G, Copy);
+  }
+  for (auto &Copy : Copies)
+    std::fill(Copy.begin(), Copy.end(), std::uint8_t(0xEE));
+  HRESULT Closed = Bundle->Close();
+  std::printf("work graph bundle Close 0x%08lx\n",
+              static_cast<unsigned long>(Closed));
+  if (!P.ok("Bundle close", Closed))
+    return;
+  P.Case = "bundle execution";
+  P.begin();
+  P.clearOut();
+  P.bindGlobals();
+  P.Current->ExecuteBundle(Bundle.Get());
+  auto Readback = P.copyOut();
+  if (P.submit())
+    P.checkOut(P.read(Readback.Get()), "bundle");
+  P.ok("Device health", P.Device->GetDeviceRemovedReason());
+}
+using Exercise = void (*)(Probe &);
+struct ModeEntry {
+  const wchar_t *Name;
+  Exercise Run;
+};
+const ModeEntry Modes[] = {
+    {L"wg-caps", exerciseCaps},
+    {L"wg-launch", exerciseLaunch},
+    {L"wg-inputs", exerciseInputs},
+    {L"wg-bundle", exerciseBundle},
+};
+} // namespace
+
+bool isGraphicsWorkGraphMode(const wchar_t *Mode) {
+  for (const auto &M : Modes)
+    if (std::wcscmp(Mode, M.Name) == 0)
+      return true;
+  return false;
+}
+
+HRESULT exerciseGraphicsWorkGraph(ID3D12Device *Device,
+                                  ID3D12CommandQueue *Queue,
+                                  const wchar_t *Mode, const wchar_t *Prefix) {
+  Probe P;
+  P.Prefix = Prefix ? Prefix : L"";
+  HRESULT Result = P.init(Device, Queue);
+  if (FAILED(Result))
+    return Result;
+  for (const auto &M : Modes)
+    if (std::wcscmp(Mode, M.Name) == 0)
+      M.Run(P);
+  return check("Work graphs", P.Result);
+}

@@ -3540,6 +3540,44 @@ struct StateObjectHitGroup {
   std::shared_ptr<const RayLocalRoot> LocalRoot;
 };
 
+// A WORK_GRAPH program of an EXECUTABLE state object: its linked runtime
+// graph, the node and record size of each entrypoint and the nodes that take
+// local root arguments.
+struct WorkGraphProgram {
+  std::wstring Name;
+  UINT64 Key = 0;
+  void *Pipeline = nullptr;
+  FeMeWarpWorkGraphMemory Memory{};
+  UINT NodeCount = 0;
+  std::vector<std::pair<UINT, UINT>> Entrypoints;
+  struct LocalNode {
+    UINT Node = 0;
+    UINT TableIndex = 0;
+    std::shared_ptr<const RayLocalRoot> Root;
+  };
+  std::vector<LocalNode> LocalNodes;
+
+  WorkGraphProgram() = default;
+  WorkGraphProgram(const WorkGraphProgram &) = delete;
+  WorkGraphProgram &operator=(const WorkGraphProgram &) = delete;
+  ~WorkGraphProgram() {
+    if (Pipeline)
+      FeMeWarpDestroyComputePipeline(Pipeline);
+  }
+};
+
+// Program identifiers carry the program's key and FeMe's tag; zeros name no
+// program.
+constexpr UINT64 WorkGraphIdentifierTag = 0x4645'4d45'5747'0001;
+
+D3D12DDI_PROGRAM_IDENTIFIER_0108
+programIdentifier(const WorkGraphProgram &Program) {
+  D3D12DDI_PROGRAM_IDENTIFIER_0108 Identifier{};
+  Identifier.OpaqueData[0] = Program.Key;
+  Identifier.OpaqueData[1] = WorkGraphIdentifierTag;
+  return Identifier;
+}
+
 struct StateObject {
   StateObject *Next = nullptr;
   feme::probe::WarpDeviceState *Owner = nullptr;
@@ -3553,6 +3591,8 @@ struct StateObject {
   // The linked runtime ray pipeline of a RAYTRACING_PIPELINE.
   void *Pipeline = nullptr;
   std::shared_ptr<const RayLocalRoots> LocalRoots;
+  // The work graphs of an EXECUTABLE.
+  std::vector<std::shared_ptr<const WorkGraphProgram>> Programs;
   // Every DXIL library of the object, its collections and its parent; a
   // library links the functions it calls from them.
   std::vector<std::shared_ptr<const std::vector<UINT>>> Libraries;
@@ -3770,6 +3810,187 @@ HRESULT linkRayPipeline(StateObject &Object) {
   return HRESULT(FeMeWarpCreateRayPipeline(&Desc, &Object.Pipeline));
 }
 
+// The properties every node launch type shares.
+struct WorkGraphNodeCommon {
+  const D3D12DDI_NODE_ID_0108 *FinalName = nullptr;
+  UINT InputRecordSize = 0;
+  UINT MaxRecursionDepth = 0;
+  const UINT *LocalRootIndex = nullptr;
+  const D3D12DDI_NODE_0108 *ShareInputOf = nullptr;
+  UINT NumOutputs = 0;
+  const D3D12DDI_NODE_OUTPUT_0108 *Outputs = nullptr;
+};
+
+bool workGraphNodeCommon(const D3D12DDI_NODE_0108 &Node,
+                         WorkGraphNodeCommon &Out) {
+  if (Node.NodeType != D3D12DDI_NODE_TYPE_SHADER_0108)
+    return false;
+  auto Copy = [&](const auto *Properties) {
+    if (!Properties || (Properties->NumOutputs && !Properties->pOutputs))
+      return false;
+    Out.FinalName = &Properties->FinalName;
+    Out.InputRecordSize = Properties->InputRecordSizeInBytes;
+    Out.MaxRecursionDepth = Properties->MaxRecursionDepth;
+    Out.LocalRootIndex = Properties->pLocalRootArgumentsTableIndex;
+    Out.ShareInputOf = Properties->pShareInputOfNode;
+    Out.NumOutputs = Properties->NumOutputs;
+    Out.Outputs = Properties->pOutputs;
+    return true;
+  };
+  switch (Node.Shader.PropertiesType) {
+  case D3D12DDI_NODE_PROPERTIES_TYPE_BROADCASTING_LAUNCH_0108:
+    return Copy(Node.Shader.pBroadcastingLaunchNodeProperties);
+  case D3D12DDI_NODE_PROPERTIES_TYPE_COALESCING_LAUNCH_0108:
+    return Copy(Node.Shader.pCoalescingLaunchNodeProperties);
+  case D3D12DDI_NODE_PROPERTIES_TYPE_THREAD_LAUNCH_0108:
+    return Copy(Node.Shader.pThreadLaunchNodeProperties);
+  default:
+    return false;
+  }
+}
+
+// Links a WORK_GRAPH subobject's nodes, which name node exports of the
+// object, into a runtime work graph.
+HRESULT linkWorkGraph(const StateObject &Object,
+                      const D3D12DDI_WORK_GRAPH_DESC_0108 &Desc,
+                      std::shared_ptr<const WorkGraphProgram> &Out) {
+  if (!Desc.ProgramName || !Desc.NumNodes)
+    return E_INVALIDARG;
+  std::vector<const D3D12DDI_NODE_0108 *> Nodes;
+  const auto *Link = Desc.pNodes;
+  for (UINT I = 0; I < Desc.NumNodes; ++I, Link = Link->pNext) {
+    if (!Link || !Link->pNode)
+      return E_INVALIDARG;
+    Nodes.push_back(Link->pNode);
+  }
+  auto IndexOf = [&](const D3D12DDI_NODE_0108 *Node) {
+    auto It = std::find(Nodes.begin(), Nodes.end(), Node);
+    return It == Nodes.end() ? UINT32_MAX : UINT32(It - Nodes.begin());
+  };
+  std::vector<WorkGraphNodeCommon> Common(Nodes.size());
+  for (size_t I = 0; I < Nodes.size(); ++I)
+    if (!workGraphNodeCommon(*Nodes[I], Common[I]))
+      return E_INVALIDARG;
+  auto Program = std::make_shared<WorkGraphProgram>();
+  Program->Name = Desc.ProgramName;
+  Program->NodeCount = Desc.NumNodes;
+  std::vector<FeMeWarpWorkGraphNodeDesc> Descs(Nodes.size());
+  std::vector<std::vector<FeMeWarpWorkGraphOutputDesc>> Outputs(Nodes.size());
+  std::vector<std::vector<std::vector<std::uint32_t>>> Targets(Nodes.size());
+  for (size_t I = 0; I < Nodes.size(); ++I) {
+    const auto &Node = Nodes[I]->Shader;
+    const auto &Properties = Common[I];
+    auto &Graph = Descs[I];
+    const auto *Export =
+        findRayShader(Object, unmangledExportName(Node.Shader));
+    if (!Export || !Export->Code || !Export->Code->Compiled) {
+      std::fprintf(stderr,
+                   "FeMe WARP work graph %ls: node shader %ls is missing\n",
+                   Desc.ProgramName, Node.Shader ? Node.Shader : L"");
+      return E_INVALIDARG;
+    }
+    Graph.Shader = Export->Code->Compiled;
+    Graph.Launch = static_cast<FeMeWarpNodeLaunch>(Node.PropertiesType);
+    Graph.InputRecordSize = Properties.InputRecordSize;
+    Graph.MaxRecursionDepth = Properties.MaxRecursionDepth;
+    if (Properties.ShareInputOf) {
+      Graph.ShareInputOf = IndexOf(Properties.ShareInputOf);
+      if (Graph.ShareInputOf == UINT32_MAX)
+        return E_INVALIDARG;
+    }
+    if (Node.PropertiesType ==
+        D3D12DDI_NODE_PROPERTIES_TYPE_BROADCASTING_LAUNCH_0108) {
+      const auto &Broadcasting = *Node.pBroadcastingLaunchNodeProperties;
+      if (Broadcasting.pDispatchGrid)
+        std::copy_n(Broadcasting.pDispatchGrid, 3, Graph.DispatchGrid);
+      if (Broadcasting.pMaxDispatchGrid)
+        std::copy_n(Broadcasting.pMaxDispatchGrid, 3, Graph.MaxDispatchGrid);
+      if (const auto *Grid = Broadcasting.pRecordDispatchGrid) {
+        Graph.GridOffset = Grid->ByteOffset;
+        Graph.GridComponents = Grid->NumComponents;
+        Graph.GridBits = Grid->b16BitsPerComponent ? 16 : 32;
+      }
+    } else if (Node.PropertiesType ==
+               D3D12DDI_NODE_PROPERTIES_TYPE_COALESCING_LAUNCH_0108) {
+      Graph.InputMaxRecords =
+          Node.pCoalescingLaunchNodeProperties->InputMaxRecordArraySize;
+    }
+    // Outputs in the shader's order.
+    Outputs[I].resize(Properties.NumOutputs);
+    Targets[I].resize(Properties.NumOutputs);
+    std::vector<bool> Seen(Properties.NumOutputs);
+    for (UINT O = 0; O < Properties.NumOutputs; ++O) {
+      const auto &Output = Properties.Outputs[O];
+      UINT Index = Output.OutputIndex;
+      if (Index >= Properties.NumOutputs || Seen[Index])
+        return E_INVALIDARG;
+      Seen[Index] = true;
+      auto &Result = Outputs[I][Index];
+      Result.RecordSize =
+          (Output.NodeIOKind & D3D12DDI_NODE_IO_FLAG_EMPTY_RECORD)
+              ? 0
+              : Output.RecordSizeInBytes;
+      Result.MaxRecords = Output.pMaxRecords ? *Output.pMaxRecords : 0;
+      if (Output.pMaxRecordsSharedWithOutputIndex)
+        Result.SharedWith = *Output.pMaxRecordsSharedWithOutputIndex;
+      // Each target fills the slot of its array index past the output's
+      // own; like stock, a large sparse array holds only its bound slots.
+      UINT ArraySize = std::max(Output.ArraySize, 1u);
+      std::vector<std::pair<UINT, std::uint32_t>> Bound;
+      UINT Used = 0;
+      for (const auto *Target = Output.pOutputs; Target;
+           Target = Target->pNext) {
+        std::uint32_t TargetIndex = IndexOf(Target->pNode);
+        if (TargetIndex == UINT32_MAX)
+          return E_INVALIDARG;
+        UINT TargetName = Common[TargetIndex].FinalName->ArrayIndex;
+        if (TargetName < Output.FinalName.ArrayIndex ||
+            TargetName - Output.FinalName.ArrayIndex >= ArraySize)
+          return E_INVALIDARG;
+        UINT Slot = TargetName - Output.FinalName.ArrayIndex;
+        Bound.emplace_back(Slot, TargetIndex);
+        Used = std::max(Used, Slot + 1);
+      }
+      UINT Allocated = ArraySize <= 0x100 ? ArraySize : std::max(Used, 1u);
+      auto &Slots = Targets[I][Index];
+      Slots.assign(Allocated, UINT32_MAX);
+      for (auto [Slot, TargetIndex] : Bound)
+        Slots[Slot] = TargetIndex;
+      Result.ArraySize = Allocated;
+      Result.Targets = Slots.data();
+    }
+    Graph.OutputCount = Properties.NumOutputs;
+    Graph.Outputs = Outputs[I].data();
+    if (Properties.LocalRootIndex && Export->LocalRoot)
+      Program->LocalNodes.push_back(
+          {UINT(I), *Properties.LocalRootIndex, Export->LocalRoot});
+  }
+  Link = Desc.pEntrypoints;
+  for (UINT I = 0; I < Desc.NumEntrypoints; ++I, Link = Link->pNext) {
+    std::uint32_t Node = Link ? IndexOf(Link->pNode) : UINT32_MAX;
+    if (Node == UINT32_MAX)
+      return E_INVALIDARG;
+    Program->Entrypoints.emplace_back(Node, Common[Node].InputRecordSize);
+  }
+  FeMeWarpWorkGraphDesc Graph;
+  Graph.NodeCount = Desc.NumNodes;
+  Graph.Nodes = Descs.data();
+  void *Pipeline = nullptr;
+  HRESULT Result = HRESULT(FeMeWarpCreateWorkGraph(&Graph, &Pipeline));
+  if (FAILED(Result)) {
+    std::fprintf(stderr, "FeMe WARP work graph %ls failed to link: 0x%08x\n",
+                 Desc.ProgramName, unsigned(Result));
+    return Result;
+  }
+  Program->Pipeline = Pipeline;
+  Result = HRESULT(FeMeWarpGetWorkGraphMemory(Pipeline, &Program->Memory));
+  if (FAILED(Result))
+    return Result;
+  Program->Key = NextRayIdentifier.fetch_add(1);
+  Out = std::move(Program);
+  return S_OK;
+}
+
 // The caller holds RootSignatureLock. Root signatures without parameters or
 // static samplers take no local arguments and snapshot as null.
 std::shared_ptr<const RayLocalRoot>
@@ -3793,17 +4014,21 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
                          const D3D12DDI_STATE_SUBOBJECT_0054 *Subobjects,
                          const StateObject *Parent, StateObject &Out) {
   if (Type != D3D12DDI_STATE_OBJECT_TYPE_COLLECTION &&
-      Type != D3D12DDI_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE)
+      Type != D3D12DDI_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE &&
+      !(Type == D3D12DDI_STATE_OBJECT_TYPE_EXECUTABLE &&
+        feme::probe::warpExperimentalWorkGraphs()))
     return E_NOTIMPL;
   if (NumSubobjects && !Subobjects)
     return E_INVALIDARG;
   Out.Type = Type;
   std::vector<std::pair<std::wstring, std::shared_ptr<const RayLocalRoot>>>
       LocalRoots;
+  std::vector<const D3D12DDI_WORK_GRAPH_DESC_0108 *> WorkGraphs;
   if (Parent) {
     Out.Shaders = Parent->Shaders;
     Out.HitGroups = Parent->HitGroups;
     Out.Libraries = Parent->Libraries;
+    Out.Programs = Parent->Programs;
     mergeConfig(Out, *Parent);
   }
   // Library copies are indexed by subobject, so each library can link with
@@ -3961,6 +4186,13 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
       Out.HitGroups.push_back(std::move(Group));
       break;
     }
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_WORK_GRAPH:
+      // Like the runtime, only executables hold work graphs (A3).
+      if (Type != D3D12DDI_STATE_OBJECT_TYPE_EXECUTABLE)
+        return E_INVALIDARG;
+      WorkGraphs.push_back(
+          static_cast<const D3D12DDI_WORK_GRAPH_DESC_0108 *>(Subobject.pDesc));
+      break;
     default:
       std::fprintf(stderr,
                    "FeMe WARP state object: unsupported subobject type %u\n",
@@ -4006,6 +4238,18 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
               Import.empty() ? nullptr : findRayShader(Out, Import);
           Shader && Shader->LocalRoot && !Group.LocalRoot)
         Group.LocalRoot = Shader->LocalRoot;
+  }
+  for (const auto *Desc : WorkGraphs) {
+    // Additions to an existing graph are not supported yet (B6).
+    if (Desc->Flags & D3D12DDI_WORK_GRAPH_FLAG_ADD_TO_EXISTING_WORK_GRAPH)
+      return E_NOTIMPL;
+    std::shared_ptr<const WorkGraphProgram> Program;
+    if (HRESULT Result = linkWorkGraph(Out, *Desc, Program); FAILED(Result))
+      return Result;
+    for (const auto &Existing : Out.Programs)
+      if (Existing->Name == Program->Name)
+        return E_INVALIDARG;
+    Out.Programs.push_back(std::move(Program));
   }
   return Pipeline ? linkRayPipeline(Out) : S_OK;
 }
@@ -4079,6 +4323,7 @@ HRESULT createStateObjectFrom(D3D12DDI_HDEVICE Device,
     Object->PipelineFlags = Pending->PipelineFlags;
     Object->Pipeline = std::exchange(Pending->Pipeline, nullptr);
     Object->LocalRoots = std::move(Pending->LocalRoots);
+    Object->Programs = std::move(Pending->Programs);
     Object->Libraries = std::move(Pending->Libraries);
     Object->Charge.swap(Charge);
     Object->Next = StateObjects;
@@ -4139,6 +4384,42 @@ void *APIENTRY getShaderIdentifier(D3D12DDI_HSTATEOBJECT_0054 Handle,
     if (Group.Name == Wanted)
       return Group.Identifier.data();
   return nullptr;
+}
+
+const WorkGraphProgram *findProgram(const StateObject *State, LPCWSTR Name) {
+  if (!State || !Name)
+    return nullptr;
+  for (const auto &Program : State->Programs)
+    if (Program->Name == Name)
+      return Program.get();
+  return nullptr;
+}
+
+// Like stock, an unknown program has an all-zero identifier (B7).
+D3D12DDI_PROGRAM_IDENTIFIER_0108 APIENTRY
+getProgramIdentifier(D3D12DDI_HSTATEOBJECT_0054 Handle, LPCWSTR Name) {
+  CommandObjectAccess Access;
+  const auto *Program = findProgram(findStateObject(Handle.pDrvPrivate), Name);
+  return Program ? programIdentifier(*Program)
+                 : D3D12DDI_PROGRAM_IDENTIFIER_0108{};
+}
+
+// FeMe's own sizes (WG-D3, B8): every graph runs at the minimum, and an
+// unknown program reports zeros.
+void APIENTRY getWorkGraphMemoryRequirements(
+    D3D12DDI_HSTATEOBJECT_0054 Handle, LPCWSTR Name,
+    D3D12DDI_WORK_GRAPH_MEMORY_REQUIREMENTS_0108 *Requirements) {
+  if (!Requirements)
+    return;
+  *Requirements = {};
+  CommandObjectAccess Access;
+  if (const auto *Program =
+          findProgram(findStateObject(Handle.pDrvPrivate), Name)) {
+    Requirements->MinSizeInBytes = Program->Memory.MinSizeInBytes;
+    Requirements->MaxSizeInBytes = Program->Memory.MaxSizeInBytes;
+    Requirements->SizeGranularityInBytes =
+        static_cast<UINT>(Program->Memory.SizeInBytesGranularity);
+  }
 }
 
 // Like stock, FeMe needs no application-managed stack: shader stack sizes
@@ -4756,7 +5037,8 @@ struct RecordedCommandData {
     AccelerationStructurePostbuild,
     AccelerationStructureCopy,
     DispatchRays,
-    IndirectDispatchRays
+    IndirectDispatchRays,
+    DispatchGraph
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
   void *Pipeline = nullptr;
@@ -4853,6 +5135,25 @@ struct AccelerationStructureCommand {
   FeMeWarpBindingStorage<D3D12DDI_GPU_VIRTUAL_ADDRESS> Sources;
 };
 
+// DispatchGraph: the program and its SetProgram memory, and the inputs. CPU
+// inputs are copied when recorded, compacted to the entry's record size;
+// GPU inputs are read when the command executes.
+struct GraphCommand {
+  std::shared_ptr<const WorkGraphProgram> Program;
+  D3D12DDI_GPU_VIRTUAL_ADDRESS_RANGE Backing{};
+  D3D12DDI_GPU_VIRTUAL_ADDRESS_RANGE_AND_STRIDE LocalTable{};
+  D3D12DDI_DISPATCH_MODE_0108 Mode = D3D12DDI_DISPATCH_MODE_NODE_CPU_INPUT_0108;
+  D3D12DDI_GPU_VIRTUAL_ADDRESS GPUInput = 0;
+  struct Input {
+    UINT Entrypoint = 0;
+    UINT Count = 0;
+    size_t Offset = 0;
+  };
+  std::vector<Input> Inputs;
+  std::vector<std::uint8_t> Records;
+  feme::probe::WarpMemoryReservation Charge{};
+};
+
 struct RecordedCommand : RecordedCommandData {
   // Retire retained payloads before returning the node allowance.
   feme::probe::WarpMemoryReservation Charge{};
@@ -4866,6 +5167,7 @@ struct RecordedCommand : RecordedCommandData {
   std::unique_ptr<GraphicsCommand> Graphics;
   std::unique_ptr<feme::probe::WarpTileMappingOp> Mapping;
   std::unique_ptr<AccelerationStructureCommand> RayTracing;
+  std::unique_ptr<GraphCommand> Graph;
   // DispatchRays: the local root signatures of the pipeline's records.
   std::shared_ptr<const RayLocalRoots> LocalRoots;
   // Draws snapshot root bindings per graphics stage.
@@ -5201,6 +5503,9 @@ struct CommandList {
   // Pipeline is a ray tracing pipeline set by SetPipelineState1.
   bool RayPipeline = false;
   std::shared_ptr<const RayLocalRoots> LocalRoots;
+  // Pipeline is this work graph, set by SetProgram with its memory.
+  std::shared_ptr<const WorkGraphProgram> Program;
+  D3D12DDI_SET_WORK_GRAPH_DESC_0108 ProgramDesc{};
   GraphicsBindings Graphics{};
   UINT ActiveQueries = 0;
   RootBindingState ComputeRoot{}, GraphicsRoot{};
@@ -5227,6 +5532,7 @@ struct CommandList {
     GraphicsMesh = false;
     RayPipeline = false;
     LocalRoots.reset();
+    Program.reset();
     Graphics = {};
     ThreadsPerGroup = 0;
     ActiveQueries = 0;
@@ -6113,6 +6419,7 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
   if (!State)
     return;
   State->RayPipeline = false;
+  State->Program.reset();
   CommandObjectAccess Access;
   auto *Object = *findCommandObject(Pipelines, Pipeline.pDrvPrivate);
   if (!Object || Object->Owner != State->Owner ||
@@ -6648,8 +6955,9 @@ HRESULT prepareBindings(const CommandList &List, const RootBindingState &Root,
 HRESULT prepareDispatch(CommandList *State,
                         std::unique_ptr<RecordedCommand> &Command,
                         const IndirectDispatchLayout *Indirect = nullptr,
-                        bool Rays = false) {
-  if (!State->Pipeline || State->RayPipeline != Rays)
+                        bool Rays = false, bool Graph = false) {
+  if (!State->Pipeline || State->RayPipeline != Rays ||
+      bool(State->Program) != Graph)
     return E_INVALIDARG;
   HRESULT Result = allocateRecordedCommand(Command);
   if (FAILED(Result))
@@ -6733,6 +7041,7 @@ void APIENTRY setPipelineState1(D3D12DDI_HCOMMANDLIST List,
   State->ThreadsPerGroup = 0;
   State->RayPipeline = true;
   State->LocalRoots = std::move(LocalRoots);
+  State->Program.reset();
   if (State->GraphicsPipeline)
     FeMeWarpDestroyGraphicsPipeline(State->GraphicsPipeline);
   State->GraphicsPipeline = nullptr;
@@ -6753,6 +7062,152 @@ void APIENTRY dispatchRays(D3D12DDI_HCOMMANDLIST List,
   Command->Type = RecordedCommand::Kind::DispatchRays;
   Command->Rays = *Args;
   Command->LocalRoots = State->LocalRoots;
+  State->append(Command.release());
+}
+
+// The owner's work graph with this identifier; the caller holds
+// CommandObjectAccess.
+std::shared_ptr<const WorkGraphProgram>
+findGraphProgram(const feme::probe::WarpDeviceState *Owner,
+                 const D3D12DDI_SET_WORK_GRAPH_DESC_0108 &Desc) {
+  for (auto *Object = StateObjects; Object; Object = Object->Next)
+    if (Object->Owner == Owner)
+      for (const auto &Candidate : Object->Programs)
+        if (auto Other = programIdentifier(*Candidate);
+            !std::memcmp(&Desc.ProgramIdentifier, &Other, sizeof(Other)))
+          return Candidate;
+  return nullptr;
+}
+void APIENTRY setProgram(D3D12DDI_HCOMMANDLIST List,
+                         const D3D12DDI_SET_PROGRAM_DESC_0108 *Desc) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  // Like stock, SetProgram has no ray tracing pipeline branch (G5).
+  if (Desc && Desc->Type == D3D12DDI_PROGRAM_TYPE_RAYTRACING_PIPELINE_0108)
+    return;
+  if (Desc && Desc->Type != D3D12DDI_PROGRAM_TYPE_WORK_GRAPH_0108) {
+    reportRecordingError(State, E_NOTIMPL);
+    return;
+  }
+  // Like stock, backing memory above 4 GiB is refused (G1).
+  if (!Desc || !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE) ||
+      Desc->WorkGraph.BackingMemory.SizeInBytes > (UINT64{1} << 32)) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  void *Retained = nullptr;
+  HRESULT Result = E_INVALIDARG;
+  std::shared_ptr<const WorkGraphProgram> Program;
+  {
+    CommandObjectAccess Access;
+    Program = findGraphProgram(State->Owner, Desc->WorkGraph);
+    if (Program)
+      Result = FeMeWarpRetainComputePipeline(Program->Pipeline, &Retained);
+  }
+  if (FAILED(Result)) {
+    reportObjectError(List, Result);
+    return;
+  }
+  if (State->Pipeline)
+    FeMeWarpDestroyComputePipeline(State->Pipeline);
+  State->Pipeline = Retained;
+  State->ThreadsPerGroup = 0;
+  State->RayPipeline = false;
+  State->LocalRoots.reset();
+  State->Program = std::move(Program);
+  State->ProgramDesc = Desc->WorkGraph;
+  if (State->GraphicsPipeline)
+    FeMeWarpDestroyGraphicsPipeline(State->GraphicsPipeline);
+  State->GraphicsPipeline = nullptr;
+}
+
+// Inputs bigger than this are refused when recorded.
+constexpr UINT64 MaxGraphInputBytes = UINT64{1} << 32;
+
+HRESULT recordGraphInputs(const D3D12DDI_DISPATCH_GRAPH_DESC_0108 &Desc,
+                          GraphCommand &Out) {
+  const auto &Program = *Out.Program;
+  Out.Mode = Desc.Mode;
+  auto Add = [&](const D3D12DDI_NODE_CPU_INPUT_0108 &Input) {
+    // Like stock's unchecked index, an entrypoint past the program's is
+    // bounded: FeMe drops the input (G3, WG-D3).
+    if (Input.EntrypointIndex >= Program.Entrypoints.size() ||
+        !Input.NumRecords)
+      return S_OK;
+    UINT Size = Program.Entrypoints[Input.EntrypointIndex].second;
+    UINT64 Bytes = UINT64{Input.NumRecords} * Size;
+    if (Bytes && !Input.pRecords)
+      return E_INVALIDARG;
+    if (Bytes > MaxGraphInputBytes - Out.Records.size())
+      return E_OUTOFMEMORY;
+    size_t Offset = Out.Records.size();
+    try {
+      Out.Records.resize(Offset + size_t(Bytes));
+      Out.Inputs.push_back({Input.EntrypointIndex, Input.NumRecords, Offset});
+    } catch (const std::bad_alloc &) {
+      return E_OUTOFMEMORY;
+    }
+    const auto *Source = static_cast<const std::uint8_t *>(Input.pRecords);
+    for (UINT I = 0; Size && I < Input.NumRecords; ++I)
+      std::memcpy(Out.Records.data() + Offset + size_t(I) * Size,
+                  Source + I * Input.RecordStrideInBytes, Size);
+    return S_OK;
+  };
+  switch (Desc.Mode) {
+  case D3D12DDI_DISPATCH_MODE_NODE_CPU_INPUT_0108:
+    return Add(Desc.NodeCPUInput);
+  case D3D12DDI_DISPATCH_MODE_MULTI_NODE_CPU_INPUT_0108: {
+    const auto &Multi = Desc.MultiNodeCPUInput;
+    if (Multi.NumNodeInputs && !Multi.pNodeInputs)
+      return E_INVALIDARG;
+    const auto *Inputs =
+        reinterpret_cast<const std::uint8_t *>(Multi.pNodeInputs);
+    for (UINT I = 0; I < Multi.NumNodeInputs; ++I) {
+      D3D12DDI_NODE_CPU_INPUT_0108 Input;
+      std::memcpy(&Input, Inputs + I * Multi.NodeInputStrideInBytes,
+                  sizeof(Input));
+      if (HRESULT Result = Add(Input); FAILED(Result))
+        return Result;
+    }
+    return S_OK;
+  }
+  case D3D12DDI_DISPATCH_MODE_NODE_GPU_INPUT_0108:
+    Out.GPUInput = Desc.NodeGPUInput;
+    return S_OK;
+  case D3D12DDI_DISPATCH_MODE_MULTI_NODE_GPU_INPUT_0108:
+    Out.GPUInput = Desc.MultiNodeGPUInput;
+    return S_OK;
+  default:
+    return E_INVALIDARG;
+  }
+}
+
+void APIENTRY dispatchGraph(D3D12DDI_HCOMMANDLIST List,
+                            const D3D12DDI_DISPATCH_GRAPH_DESC_0108 *Desc) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  std::unique_ptr<RecordedCommand> Command;
+  std::unique_ptr<GraphCommand> Graph(new (std::nothrow) GraphCommand);
+  HRESULT Result = !Graph ? E_OUTOFMEMORY
+                   : Desc && State->Program
+                       ? prepareDispatch(State, Command, nullptr, false, true)
+                       : E_INVALIDARG;
+  if (SUCCEEDED(Result)) {
+    Graph->Program = State->Program;
+    Graph->Backing = State->ProgramDesc.BackingMemory;
+    Graph->LocalTable = State->ProgramDesc.NodeLocalRootArgumentsTable;
+    Result = recordGraphInputs(*Desc, *Graph);
+  }
+  if (SUCCEEDED(Result) && !Graph->Records.empty())
+    Result = Graph->Charge.reserve(Graph->Records.size());
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
+    return;
+  }
+  Command->Type = RecordedCommand::Kind::DispatchGraph;
+  Command->Graph = std::move(Graph);
   State->append(Command.release());
 }
 
@@ -9987,7 +10442,8 @@ HRESULT prepareRayRecord(CommandQueue *State, const RecordedCommand &Command,
                          feme::probe::WarpBufferAccess &Access,
                          const DispatchBindings &Global,
                          const RayLocalRoot &Local, const std::uint8_t *Record,
-                         RayRecordBindings &Out) {
+                         RayRecordBindings &Out,
+                         UINT ArgumentOffset = FeMeWarpRayIdentifierSize) {
   std::unique_ptr<RecordedCommand> Bound;
   HRESULT Result = allocateRecordedCommand(Bound);
   if (SUCCEEDED(Result))
@@ -10010,7 +10466,7 @@ HRESULT prepareRayRecord(CommandQueue *State, const RecordedCommand &Command,
   std::copy(Local.Ranges.begin(), Local.Ranges.end(), Root->RootRanges.data());
   std::copy(Local.StaticSamplers.begin(), Local.StaticSamplers.end(),
             Root->StaticSamplers.data());
-  const std::uint8_t *Arguments = Record + FeMeWarpRayIdentifierSize;
+  const std::uint8_t *Arguments = Record + ArgumentOffset;
   for (UINT I = 0; I < Local.Count; ++I) {
     auto &Parameter = Root->RootParameters[I];
     const std::uint8_t *Argument = Arguments + Local.RecordOffsets[I];
@@ -10125,6 +10581,176 @@ HRESULT prepareRayRecords(CommandQueue *State, const RecordedCommand &Command,
   Rays.RecordBindingCount = static_cast<std::uint32_t>(Out.Records.size());
   Rays.RecordBindings = Out.Records.data();
   return S_OK;
+}
+
+// GPU graph inputs past this many are ignored (WG-D3).
+constexpr UINT MaxGraphGPUInputs = 1u << 20;
+
+// Resolve a GPU node input: records past their resource are clamped off and
+// an entrypoint past the program's is dropped, like CPU inputs.
+HRESULT graphGPUInput(feme::probe::WarpBufferAccess &Access,
+                      const WorkGraphProgram &Program,
+                      const D3D12DDI_NODE_GPU_INPUT_0108 &Input,
+                      std::vector<FeMeWarpGraphInput> &Out) {
+  if (Input.EntrypointIndex >= Program.Entrypoints.size() || !Input.NumRecords)
+    return S_OK;
+  auto [Node, Size] = Program.Entrypoints[Input.EntrypointIndex];
+  UINT64 Count = Input.NumRecords;
+  const void *Records = nullptr;
+  if (Size) {
+    void *Mapped = nullptr;
+    UINT64 Extent = 0;
+    HRESULT Result = Access.address(Input.Records.StartAddress, Mapped, Extent);
+    if (FAILED(Result))
+      return Result;
+    if (Extent < Size)
+      return E_INVALIDARG;
+    UINT64 Stride = Input.Records.StrideInBytes;
+    if (Stride)
+      Count = std::min(Count, (Extent - Size) / Stride + 1);
+    Records = Mapped;
+  }
+  Out.push_back({Node, static_cast<std::uint32_t>(Count),
+                 Input.Records.StrideInBytes, Records});
+  return S_OK;
+}
+
+template <typename T>
+HRESULT readGraphMemory(feme::probe::WarpBufferAccess &Access,
+                        D3D12DDI_GPU_VIRTUAL_ADDRESS Address, T &Out) {
+  void *Mapped = nullptr;
+  UINT64 Extent = 0;
+  HRESULT Result = Access.address(Address, Mapped, Extent);
+  if (FAILED(Result))
+    return Result;
+  if (Extent < sizeof(T))
+    return E_INVALIDARG;
+  std::memcpy(&Out, Mapped, sizeof(T));
+  return S_OK;
+}
+
+HRESULT executeDispatchGraph(CommandQueue *State,
+                             feme::probe::WarpBufferAccess &Access,
+                             const RecordedCommand *Command) {
+  const auto &Graph = *Command->Graph;
+  const auto &Program = *Graph.Program;
+  std::vector<FeMeWarpGraphInput> Inputs;
+  HRESULT Result = S_OK;
+  try {
+    switch (Graph.Mode) {
+    case D3D12DDI_DISPATCH_MODE_NODE_CPU_INPUT_0108:
+    case D3D12DDI_DISPATCH_MODE_MULTI_NODE_CPU_INPUT_0108:
+      for (const auto &Input : Graph.Inputs) {
+        auto [Node, Size] = Program.Entrypoints[Input.Entrypoint];
+        Inputs.push_back(
+            {Node, Input.Count, Size, Graph.Records.data() + Input.Offset});
+      }
+      break;
+    case D3D12DDI_DISPATCH_MODE_NODE_GPU_INPUT_0108: {
+      D3D12DDI_NODE_GPU_INPUT_0108 Input;
+      Result = readGraphMemory(Access, Graph.GPUInput, Input);
+      if (SUCCEEDED(Result))
+        Result = graphGPUInput(Access, Program, Input, Inputs);
+      break;
+    }
+    case D3D12DDI_DISPATCH_MODE_MULTI_NODE_GPU_INPUT_0108: {
+      D3D12DDI_MULTI_NODE_GPU_INPUT_0108 Multi;
+      Result = readGraphMemory(Access, Graph.GPUInput, Multi);
+      UINT Count = std::min(Multi.NumNodeInputs, MaxGraphGPUInputs);
+      for (UINT I = 0; SUCCEEDED(Result) && I < Count; ++I) {
+        D3D12DDI_NODE_GPU_INPUT_0108 Input;
+        UINT64 Offset = 0;
+        if (Multi.NodeInputs.StrideInBytes >
+                std::numeric_limits<UINT64>::max() / Count ||
+            (Offset = I * Multi.NodeInputs.StrideInBytes) >
+                std::numeric_limits<UINT64>::max() -
+                    Multi.NodeInputs.StartAddress)
+          Result = E_INVALIDARG;
+        if (SUCCEEDED(Result))
+          Result = readGraphMemory(
+              Access, Multi.NodeInputs.StartAddress + Offset, Input);
+        if (SUCCEEDED(Result))
+          Result = graphGPUInput(Access, Program, Input, Inputs);
+      }
+      break;
+    }
+    default:
+      Result = E_INVALIDARG;
+    }
+  } catch (const std::bad_alloc &) {
+    Result = E_OUTOFMEMORY;
+  }
+  if (FAILED(Result))
+    return Result;
+
+  FeMeWarpDispatchGraphDesc Desc;
+  if (Graph.Backing.StartAddress && Graph.Backing.SizeInBytes) {
+    void *Mapped = nullptr;
+    UINT64 Extent = 0;
+    Result = Access.address(Graph.Backing.StartAddress, Mapped, Extent, true);
+    if (FAILED(Result))
+      return Result;
+    Desc.Backing = Mapped;
+    Desc.BackingSize = std::min(Graph.Backing.SizeInBytes, Extent);
+  }
+  Desc.InputCount = static_cast<std::uint32_t>(Inputs.size());
+  Desc.Inputs = Inputs.data();
+  Desc.Invocations = &State->ComputeInvocations;
+
+  DispatchWorkspaceAccess WorkspaceAccess(Command->Workspace);
+  DispatchBindings Local;
+  auto &Prepared = Command->Workspace ? Command->Workspace->Prepared : Local;
+  Result = resolveDispatchBindings(State, Command, Access, Prepared, nullptr);
+  if (FAILED(Result))
+    return Result;
+
+  // Nodes with local root arguments bind their record of the table.
+  RayRecordBindings Records;
+  std::vector<const FeMeWarpDispatchDesc *> NodeBindings;
+  if (!Program.LocalNodes.empty()) {
+    try {
+      NodeBindings.assign(Program.NodeCount, nullptr);
+    } catch (const std::bad_alloc &) {
+      return E_OUTOFMEMORY;
+    }
+    const auto &Table = Graph.LocalTable;
+    for (const auto &Node : Program.LocalNodes) {
+      if (!Node.Root->Count)
+        continue;
+      UINT64 Offset = UINT64{Node.TableIndex} * Table.StrideInBytes;
+      if (!Table.StartAddress ||
+          (Table.StrideInBytes &&
+           Offset / Table.StrideInBytes != Node.TableIndex) ||
+          Offset > Table.SizeInBytes ||
+          Node.Root->RecordSize > Table.SizeInBytes - Offset ||
+          Offset > std::numeric_limits<UINT64>::max() - Table.StartAddress)
+        return E_INVALIDARG;
+      void *Mapped = nullptr;
+      UINT64 Extent = 0;
+      Result = Access.address(Table.StartAddress + Offset, Mapped, Extent);
+      if (FAILED(Result))
+        return Result;
+      if (Extent < Node.Root->RecordSize)
+        return E_INVALIDARG;
+      Result = prepareRayRecord(State, *Command, Access, Prepared, *Node.Root,
+                                static_cast<const std::uint8_t *>(Mapped),
+                                Records, 0);
+      if (FAILED(Result))
+        return Result;
+      if (Node.Node < NodeBindings.size())
+        NodeBindings[Node.Node] = Records.Records.back().Dispatch;
+    }
+    Desc.NodeBindingCount = static_cast<std::uint32_t>(NodeBindings.size());
+    Desc.NodeBindings = NodeBindings.data();
+  }
+
+  Prepared.Dispatch.Graph = &Desc;
+  Result = FeMeWarpDispatchComputeWithWorkspace(
+      Command->Pipeline,
+      Command->Workspace ? Command->Workspace->CompilerWorkspace : nullptr,
+      &Prepared.Dispatch);
+  Prepared.Dispatch.Graph = nullptr;
+  return Result;
 }
 
 FeMeWarpRTResolver asResolver(feme::probe::WarpBufferAccess &Access) {
@@ -11060,6 +11686,12 @@ HRESULT executeRecording(CommandQueue *State,
       }
       continue;
     }
+    if (Command->Type == RecordedCommand::Kind::DispatchGraph) {
+      Result = executeDispatchGraph(State, Access, Command);
+      if (SUCCEEDED(Result))
+        ++DispatchesExecuted;
+      continue;
+    }
     const bool Rays =
         Command->Type == RecordedCommand::Kind::DispatchRays ||
         Command->Type == RecordedCommand::Kind::IndirectDispatchRays;
@@ -11764,6 +12396,92 @@ void APIENTRY bundleDispatchRays(D3D12DDI_HCOMMANDLIST List,
       [&](BundleWriter &Writer) { Writer.value(*Args); });
 }
 
+// Bundles log SetProgram by value and also note the program on the bundle,
+// so that its dispatches copy their CPU records at the entry record sizes.
+void APIENTRY bundleSetProgram(D3D12DDI_HCOMMANDLIST List,
+                               const D3D12DDI_SET_PROGRAM_DESC_0108 *Desc) {
+  if (!Desc || Desc->Type != D3D12DDI_PROGRAM_TYPE_WORK_GRAPH_0108) {
+    setProgram(List, Desc);
+    return;
+  }
+  if (auto *State = recordingList(List)) {
+    CommandObjectAccess Access;
+    State->Program = findGraphProgram(State->Owner, Desc->WorkGraph);
+  }
+  logBundleOp(
+      List,
+      [](D3D12DDI_HCOMMANDLIST Target, BundleReader &Reader) {
+        auto Value = Reader.value<D3D12DDI_SET_PROGRAM_DESC_0108>();
+        setProgram(Target, &Value);
+      },
+      [&](BundleWriter &Writer) { Writer.value(*Desc); });
+}
+
+// Bundles copy a graph dispatch's CPU records when recorded, as direct lists
+// do, and replay them into the calling list as a multi-node CPU input.
+void APIENTRY bundleDispatchGraph(
+    D3D12DDI_HCOMMANDLIST List, const D3D12DDI_DISPATCH_GRAPH_DESC_0108 *Desc) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  GraphCommand Graph;
+  Graph.Program = State->Program;
+  HRESULT Result = Desc && Graph.Program ? S_OK : E_INVALIDARG;
+  std::vector<D3D12DDI_NODE_CPU_INPUT_0108> Inputs;
+  try {
+    if (SUCCEEDED(Result))
+      Result = recordGraphInputs(*Desc, Graph);
+    // Inputs hold offsets into the logged records.
+    for (const auto &Input : Graph.Inputs)
+      Inputs.push_back(
+          {Input.Entrypoint, Input.Count,
+           reinterpret_cast<const void *>(std::uintptr_t(Input.Offset)),
+           Graph.Program->Entrypoints[Input.Entrypoint].second});
+  } catch (const std::bad_alloc &) {
+    Result = E_OUTOFMEMORY;
+  }
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
+    return;
+  }
+  logBundleOp(
+      List,
+      [](D3D12DDI_HCOMMANDLIST Target, BundleReader &Reader) {
+        auto Value = Reader.value<D3D12DDI_DISPATCH_GRAPH_DESC_0108>();
+        auto Count = Reader.value<UINT>();
+        auto Bytes = Reader.value<UINT64>();
+        const auto *Inputs = Reader.array<D3D12DDI_NODE_CPU_INPUT_0108>(Count);
+        const auto *Records = Reader.array<std::uint8_t>(size_t(Bytes));
+        if (Value.Mode != D3D12DDI_DISPATCH_MODE_NODE_CPU_INPUT_0108 &&
+            Value.Mode != D3D12DDI_DISPATCH_MODE_MULTI_NODE_CPU_INPUT_0108) {
+          dispatchGraph(Target, &Value);
+          return;
+        }
+        std::vector<D3D12DDI_NODE_CPU_INPUT_0108> Resolved;
+        try {
+          if (Count)
+            Resolved.assign(Inputs, Inputs + Count);
+        } catch (const std::bad_alloc &) {
+          if (auto *State = recordingList(Target))
+            reportRecordingError(State, E_OUTOFMEMORY);
+          return;
+        }
+        for (auto &Input : Resolved)
+          Input.pRecords =
+              Records + reinterpret_cast<std::uintptr_t>(Input.pRecords);
+        Value.Mode = D3D12DDI_DISPATCH_MODE_MULTI_NODE_CPU_INPUT_0108;
+        Value.MultiNodeCPUInput = {Count, Resolved.data(),
+                                   sizeof(D3D12DDI_NODE_CPU_INPUT_0108)};
+        dispatchGraph(Target, &Value);
+      },
+      [&](BundleWriter &Writer) {
+        Writer.value(*Desc);
+        Writer.value(UINT(Inputs.size()));
+        Writer.value(UINT64(Graph.Records.size()));
+        Writer.array(Inputs.data(), Inputs.size());
+        Writer.array(Graph.Records.data(), Graph.Records.size());
+      });
+}
 // The runtime initializes each bundle with a zero depth bias and no strip
 // cut; that initialization is not replayed into the calling list.
 void APIENTRY bundleSetDepthBias(D3D12DDI_HCOMMANDLIST List, FLOAT Bias,
@@ -12050,6 +12768,10 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnSetPipelineStackSize = setPipelineStackSize;
     Table.pfnCalcPrivateAddToStateObjectSize = addToStateObjectSize;
     Table.pfnAddToStateObject = addToStateObject;
+    if (feme::probe::warpExperimentalWorkGraphs()) {
+      Table.pfnGetProgramIdentifier = getProgramIdentifier;
+      Table.pfnGetWorkGraphMemoryRequirements = getWorkGraphMemoryRequirements;
+    }
 #endif
     return publish(Destination, Size, Table, 0);
   }
@@ -12162,6 +12884,10 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnCopyRaytracingAccelerationStructure = asCopy;
       Table.pfnSetPipelineState1 = setPipelineState1;
       Table.pfnDispatchRays = dispatchRays;
+      if (feme::probe::warpExperimentalWorkGraphs()) {
+        Table.pfnSetProgram = setProgram;
+        Table.pfnDispatchGraph = dispatchGraph;
+      }
     }
     if (TableIndex == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
       // Bundles log their state and work for replay into the calling list;
@@ -12209,6 +12935,10 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
       Table.pfnExecuteIndirect = BundleLogged<executeIndirect>::call;
       Table.pfnSetPipelineState1 = BundleLogged<setPipelineState1>::call;
       Table.pfnDispatchRays = bundleDispatchRays;
+      if (feme::probe::warpExperimentalWorkGraphs()) {
+        Table.pfnSetProgram = bundleSetProgram;
+        Table.pfnDispatchGraph = bundleDispatchGraph;
+      }
       Table.pfnSetDescriptorHeaps = bundleSetDescriptorHeaps;
       Table.pfnSetMarker = BundleLogged<setMarker>::call;
       Table.pfnClearRootArguments = BundleLogged<clearRootArguments>::call;
