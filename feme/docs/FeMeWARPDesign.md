@@ -1294,7 +1294,8 @@ Specific reporting rules include:
   and `SampleCmpGrad`, `SV_StartVertexLocation` and
   `SV_StartInstanceLocation`, ranged `WaveSize` and the memory-type and
   handle barriers) and reports 6.8 with `WorkGraphsTier` NOT_SUPPORTED, which
-  the runtime accepts.
+  the runtime accepts. W6 E6 adds work graphs and reports tier 1.0 like
+  stock.
 - The format table is operation-specific. A format is not advertised for
   sampling, filtering, typed load/store, render target, blend, depth/stencil,
   multisampling, resolve, display, or atomic access until that exact operation
@@ -3645,9 +3646,10 @@ models graph executables, program identifiers, backing-memory requirements,
 entrypoint records, node-local and shared inputs, output record allocation,
 recursion/depth limits, and dispatch modes explicitly. Graph scheduling reuses
 the queue worker pool but must preserve the ordering and forward-progress rules
-of the reported Work Graphs tier. Generic programs or later graph revisions
-are added only when their separately versioned DDI and shader semantics are
-implemented.
+of the reported Work Graphs tier. W6 E6 implements tier 1.0. Released
+runtimes refuse generic programs before the driver, so the driver answers
+them only with bounded refusals; later graph revisions are added only when
+their separately versioned DDI and shader semantics are implemented.
 
 ## Presentation and DXGI Interoperability
 
@@ -5690,7 +5692,7 @@ Deferred:
   slice 3); executing A12 sampler flags at SM 6.7 (closed in W6 slice 4);
   relaxed casting with enhanced barriers
   (G7); enhanced barriers and work graphs (G10; enhanced barriers closed in W6
-  slice 1; work graphs follow W5, W6-D2).
+  slice 1; work graphs closed in W6 E6 after W5, W6-D2).
 - W7: feature level 12_2 reporting (H1); stock's values for the options
   outside W4 (G10); bit-exact sloped per-sample depth (plane equation
   rather than barycentric interpolation); a guard band, if the inbox
@@ -5765,14 +5767,14 @@ Feature level 12_2 reporting remains W7.
   matrix.
 - Evaluate D3D11-on-12 coverage before considering a native D3D11 DDI.
 
-Result: W6 is complete except work graphs (E6), which follow W5 (W6-D2).
-FeMe matches stock WARP for enhanced barriers, DXGI presentation and
-shader models 6.6 to 6.8 without DXR. `feme/docs/WARPW6GapReport.json`
-records each W6 capability and row, and an off-screen W6 corpus matches
-stock exactly
-([W6 caps, corpus, gap report and close](WARPRoadmap.md#w6-caps-corpus-gap-report-and-close)).
+Result: W6 is complete. FeMe matches stock WARP for enhanced barriers,
+DXGI presentation, shader models 6.6 to 6.8 without DXR and work graphs
+tier 1.0 (E6, which followed W5 per W6-D2).
+`feme/docs/WARPW6GapReport.json` records each W6 capability and row, and
+off-screen W6 and work-graph corpora match stock exactly
+([W6 caps, corpus, gap report and close](WARPRoadmap.md#w6-caps-corpus-gap-report-and-close),
+[W6 E6 work graphs](WARPRoadmap.md#w6-e6-work-graphs)).
 Every remaining caps deviation names its owner:
-- After W5: `WorkGraphsTier` (E6).
 - W5: `RaytracingTier` and the DXR operations (closed in W5, which reports
   tier 1.1 like stock).
 - W7: feature level 12_x reporting, the three OPTIONS13 fields and the

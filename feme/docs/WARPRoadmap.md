@@ -515,7 +515,7 @@ exceptions.
 | ~~W3 — Conventional graphics~~ | **Complete** | Closed 2026-12-16 against the [finite acceptance list](#w3-finite-acceptance-list-from-stock-warp) derived from stock WARP: PSOs with every stage, input assembly, rasterization, interpolation, depth/stencil, blending, logic ops, MSAA, geometry shaders, stream output, tessellation, graphics queries, predication, indirect draws, bundles, pipeline libraries, graphics caps and an off-screen corpus are Covered with owned and stock-reference controls. Advanced features (conservative rasterization, depth bounds, VRS, ROVs, tiled resources, sampler feedback) move to W4; SM 6.6 items to W6; feature level 11_1, DDI-gated options and formats, and the Vulkan corpus comparison to W7. |
 | ~~W4 — FL 12_2 advanced graphics/resources~~ | **Complete** | Closed 2026-12-17 against the [finite acceptance list](#w4-finite-acceptance-list-from-stock-warp) derived from stock WARP: DDI 0110, SM 6.5, depth bounds, conservative rasterization tier 3, ROVs, view instancing, VRS tier 1, tiled resources tier 3, mesh and amplification shaders, sampler feedback, the OPTIONS14 to 19 features, cross-driver MS sharing, the machine-readable gap report and an off-screen W4 corpus are Covered with owned and stock-reference controls. DXR moves to W5; SM 6.6 and later, enhanced barriers and work graphs to W6; feature level 12_2 reporting, the non-W4 options and bit-exact sloped depth to W7. VRS tier 2, per-primitive shading rate and 40-bit resource addresses are stock limitations that FeMe matches. |
 | ~~W5 — DXR 1.1~~ | **Complete** | Closed 2026-12-18 against the [finite acceptance list](#w5-finite-acceptance-list-from-stock-warp) derived from stock WARP: ray tracing tier 1.1 reported by default like stock, acceleration structures (builds, updates, postbuild info, copies, serialization and visualization), inline `RayQuery` in compute, pixel, vertex, mesh and amplification shaders, state objects with collections, local root arguments and `AddToStateObject`, `DispatchRays` direct, in bundles and through `ExecuteIndirect`, every ray shader stage and DXIL ray op of tier 1.1, the W5 gap report and an off-screen ray tracing corpus are Covered with owned and stock-reference controls ([W5 caps, corpus, gap report and close](#w5-caps-corpus-gap-report-and-close)). The development gate is removed. Opacity micromaps and shader execution reordering are excluded because the installed stock does not expose them (W5-D1); stock bugs and invalid-usage differences are accepted deviations in the gap report. |
-| ~~W6 — Presentation and modern options~~ | **Complete except E6 (work graphs in progress)** | Closed 2026-12-17 against the [finite acceptance list](#w6-finite-acceptance-list-from-stock-warp) derived from stock WARP: enhanced barriers with layouts, queues and relaxed casting, DXGI presentation, shader models 6.6 to 6.8 without DXR, the W6 gap report and an off-screen W6 corpus are Covered with owned and stock-reference controls ([W6 caps, corpus, gap report and close](#w6-caps-corpus-gap-report-and-close)). Work graphs (E6) followed W5 (W6-D2) and are in progress against the [E6 finite acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp); DXR operations stay W5; feature level 12_x reporting, the OPTIONS13 fields and the 0102 heap sizes stay W7. |
+| ~~W6 — Presentation and modern options~~ | **Complete** | Closed 2026-12-17 against the [finite acceptance list](#w6-finite-acceptance-list-from-stock-warp) derived from stock WARP: enhanced barriers with layouts, queues and relaxed casting, DXGI presentation, shader models 6.6 to 6.8 without DXR, the W6 gap report and an off-screen W6 corpus are Covered with owned and stock-reference controls ([W6 caps, corpus, gap report and close](#w6-caps-corpus-gap-report-and-close)). Work graphs (E6) followed W5 (W6-D2) and closed 2026-12-19 against the [E6 finite acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp): tier 1.0 reported by default like stock, every launch type, dispatch mode and node op, limits and invalid input, and an off-screen work-graph corpus that matches stock ([W6 E6 work graphs](#w6-e6-work-graphs)); generic programs are refused by released runtimes before the driver. DXR operations stay W5; feature level 12_x reporting, the OPTIONS13 fields and the 0102 heap sizes stay W7. |
 | W7 — Product/conformance evidence | **Open** | No complete capability profile, applicable Direct3D conformance result, or release evidence. |
 
 Shared extractions WS0-WS3 (image mechanics, task execution, and regression
@@ -534,7 +534,7 @@ not a device or runtime.
 | **~~W3: Conventional graphics~~** | Completed: map D3D12 graphics state and stages to the shared executor; validate rasterization, depth/stencil, blending, MSAA, tessellation/geometry, indirect drawing, and off-screen output. |
 | **~~W4: FL 12_2 advanced graphics/resources~~** | Completed: migrate the DDI to 0110 and report SM 6.5; implement and test mesh/amplification, VRS, sampler feedback, tiled resources, conservative rasterization, and the remaining FL 12_2 limits and formats at stock WARP's values; and generate the machine-readable gap report. |
 | **W5: DXR 1.1** | Implement shared acceleration structures, traversal, shader/state-object execution, dispatch, updates, compaction, and the complete selected DXR 1.1 contract. |
-| **~~W6: Presentation and independent options~~** | Completed except work graphs (E6, in progress against the [E6 finite acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp)): enhanced barriers, display-capable DXGI presentation and shader models 6.6 to 6.8 without DXR at stock WARP's values, with the W6 gap report and an off-screen W6 corpus that matches stock. |
+| **~~W6: Presentation and independent options~~** | Completed: enhanced barriers, display-capable DXGI presentation, shader models 6.6 to 6.8 without DXR and work graphs tier 1.0 ([E6 finite acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp)) at stock WARP's values, with the W6 gap report and off-screen W6 and work-graph corpora that match stock. |
 | **W7: Product and conformance** | Reconcile every reported capability with focused tests and applicable Microsoft runtime conformance; record runtime identities, skips, failures, performance, and any separate certification scope. |
 
 ## Dependencies
@@ -7568,8 +7568,8 @@ the runtime and stock.
 | ID | Stock WARP behavior (citation) | Status |
 |---|---|---|
 | A1 | Negotiate DDI 0110: `GetSupportedVersions` lists 0110 as the highest version, and the runtime creates the device at 0110 (Adapter.cpp:1451-1555) | Covered (slice 1, [W4 DDI migration](#w4-ddi-migration)). The three WARP package shims pin `D3D12DDI_SUPPORTED_0110`, so `getSupportedVersions` lists 0110 last. `os-routed-warp-compiler-owned-graphics-ddi-caps` reads the bootstrap audit and requires that the runtime created the device at `D3D12DDI_SUPPORTED_0110` (interface `0x000c0050`, build 110); the W0 prototype probe requires the same |
-| A2 | Device core table at 0110, stock's 0109 table (Adapter.cpp:386-726): the 12 changed signatures and 7 new entries listed under the DDI findings | Covered (slice 1). FeMe fills `D3D12DDI_DEVICE_FUNCS_CORE_0109` (`WarpTables.cpp`, `WarpHeap.cpp` `populateWarpHeapDDIs`, `WarpTableEntries.def`). The resource entries that take `D3D12DDIARG_CREATERESOURCE_0109` translate it to the legacy descriptor: castable-format lists, sampler feedback and creation at a chosen virtual address return E_NOTIMPL, and the initial barrier layout maps to the matching legacy state, or to an internal any-state value for layouts that name no single state (buffers' undefined layout and the read layouts). The 0096 sampler descriptor's new flags are refused (A12). Mesh, amplification and sampler-feedback UAV entries refuse cleanly until E1 and F2; `GetProgramIdentifier` and `GetWorkGraphMemoryRequirements` refuse until W6; `ImplicitShaderCacheControl` is null like stock. Tests: `feme-warp-table-tests`, `feme-warp-heap-tests` (0109 layout scenarios), `feme-warp-compiler-test --ddi` and every package probe |
-| A3 | 3D command-list table at 0108, direct and bundle (Adapter.cpp:735-990): the 8 new entries listed under the DDI findings | Covered (slice 1). FeMe fills `_FUNCS_3D_0108` for direct lists and bundles. `DispatchMesh` and `Barrier`, which stock implements, record E_NOTIMPL and make Close fail without device removal until E3 and the enhanced-barrier rows implement them (`Barrier` since W6 slice 1); `SetProgram` and `DispatchGraph` do the same until W6 (`feme-warp-compiler-test --ddi`, `testRefusedListWork`). `OmSetFrontAndBackStencilRef` sets the reference when both faces match and records E_NOTIMPL otherwise (A8). `RSSetDepthBias` and `IASetIndexBufferStripCutValue` are no-ops; the runtime calls them while initializing every list, and they only affect pipelines with the dynamic flags, which creation refuses (A10). `OmSetAlphaBlendFactor` is null, like stock's entry |
+| A2 | Device core table at 0110, stock's 0109 table (Adapter.cpp:386-726): the 12 changed signatures and 7 new entries listed under the DDI findings | Covered (slice 1). FeMe fills `D3D12DDI_DEVICE_FUNCS_CORE_0109` (`WarpTables.cpp`, `WarpHeap.cpp` `populateWarpHeapDDIs`, `WarpTableEntries.def`). The resource entries that take `D3D12DDIARG_CREATERESOURCE_0109` translate it to the legacy descriptor: castable-format lists, sampler feedback and creation at a chosen virtual address return E_NOTIMPL, and the initial barrier layout maps to the matching legacy state, or to an internal any-state value for layouts that name no single state (buffers' undefined layout and the read layouts). The 0096 sampler descriptor's new flags are refused (A12). Mesh, amplification and sampler-feedback UAV entries refuse cleanly until E1 and F2; `GetProgramIdentifier` and `GetWorkGraphMemoryRequirements` refused until W6 E6 implemented them ([W6 E6 work graphs](#w6-e6-work-graphs)); `ImplicitShaderCacheControl` is null like stock. Tests: `feme-warp-table-tests`, `feme-warp-heap-tests` (0109 layout scenarios), `feme-warp-compiler-test --ddi` and every package probe |
+| A3 | 3D command-list table at 0108, direct and bundle (Adapter.cpp:735-990): the 8 new entries listed under the DDI findings | Covered (slice 1). FeMe fills `_FUNCS_3D_0108` for direct lists and bundles. `DispatchMesh` and `Barrier`, which stock implements, record E_NOTIMPL and make Close fail without device removal until E3 and the enhanced-barrier rows implement them (`Barrier` since W6 slice 1); `SetProgram` and `DispatchGraph` did the same until W6 E6 implemented them. `OmSetFrontAndBackStencilRef` sets the reference when both faces match and records E_NOTIMPL otherwise (A8). `RSSetDepthBias` and `IASetIndexBufferStripCutValue` are no-ops; the runtime calls them while initializing every list, and they only affect pipelines with the dynamic flags, which creation refuses (A10). `OmSetAlphaBlendFactor` is null, like stock's entry |
 | A4 | Command-queue table `_CORE_0001` with `UpdateTileMappings` and `CopyTileMappings` (CommandQueue.cpp:156-205) | Covered (slice 4, [W4 tiled resources](#w4-tiled-resources)): `UpdateTileMappings` and `CopyTileMappings` in `_CORE_0001` on direct, compute and copy queues, ordered with each queue's work (`tiled-mappings`) |
 | A5 | 0096 extended-features table, type 27 (32 bytes) | Covered (slice 1). `FillDDITable` returns the 32-byte type-27 `D3D12DDI_EXTENDED_FEATURES_FUNCS_0096` table and refuses the 0020 type-8 request with E_NOTIMPL (`feme-warp-table-tests`) |
 | A6 | Every cap the runtime queries at 0110 (listed under the DDI findings): the 0089-sized `D3D12_OPTIONS` (Adapter.cpp:3702-3800), SHADER at 0084 (3268-3358), OPTIONS_0090 to _0110 (3377-3469), OPTIONS1_0103 (4130-4146), SM6_8_OPTIONS_0110 (4375) | Covered (slice 1). `getCaps` answers OPTIONS_0090, _0091, _0093, _0102, _0109, _0110, OPTIONS1_0103 and SM6_8_OPTIONS_0110 with FeMe's real values: zero for unimplemented features; 4000 sampler, 4000 static-sampler and 1,000,000 view descriptors (W2 a7); `SupportedSampleCountsWithNoOutputs` 1; `ExecuteIndirectTier` 1.0 (E4). Like stock, OPTIONS_0098, OPTIONS_0101, mis-sized options and a mis-sized 3DPIPELINESUPPORT1 return E_UNEXPECTED. `os-routed-warp-compiler-{owned,reference}-graphics-ddi-caps` checks 32 public answers against each driver's expected value, requires for the owned driver that the runtime queried each option and FeMe answered it, creates the largest reported sampler heap and checks that one more is refused, and creates a root signature 1.2. `-graphics-caps` stays green (42 options, 118 formats). The runtime queries SM6_8_OPTIONS_0110 only from SM 6.8 drivers, so no public probe reaches it. The runtime reports nine OPTIONS14 to 19 fields for every 0110 driver, whatever the driver says; they become rows A8 to A13. Matching stock on the rest stays with E, F and G10 |
@@ -7625,7 +7625,7 @@ the runtime and stock.
 | G7 | Relaxed format casting (`RelaxedFormatCastingSupported`, OPTIONS_0090, Adapter.cpp:3377-3388): castable-format lists through the 0109 resource descriptor | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): FeMe reports `RelaxedFormatCastingSupported` 1, as stock does, and keeps the 0109 castable-format list. Views, render targets and depth targets may take any castable format, and block-compressed resources accept uncompressed UAV and RTV views with block-scaled extents. The runtime reports relaxed casting only alongside enhanced barriers, so until W6 row B1 the owned twin checked the clean refusal. Since W6 slice 1 both twins of `-graphics-castable-formats` run stock's BC1 block writes and castable render targets |
 | G8 | `OutputMergerLogicOp` and `VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`, which FL 12_2 requires | Covered (W3 A4, C9) |
 | G9 | Cross-driver MS sharing: stock MS exports open in FeMe and FeMe's open in stock | Covered (slice 7, [W4 binding and misc caps](#w4-binding-and-misc-caps)): committed and shared multisample textures use stock's 2x2-quad layout and stock's private export info (storage layout 2), and shares open in both directions, including 64KB_UNDEFINED and arrays (`-graphics-msaa-share-to-owned` and `-to-reference`, four process routes) |
-| G10 | Options reachable at 0110 that are not W4 features: enhanced barriers and the 0102 heap sizes, the other OPTIONS12 to 21 fields, `AlphaBlendFactorSupported`, R9G9B9E5 and A4B4G4R4, work graphs, `RecreateAtTier` | Deferred: W6/W7. Slice 1 (A6) answers each with FeMe's real value (`-graphics-ddi-caps`). `AlphaBlendFactorSupported` and A4B4G4R4 already pass (W3 A3, W2 b5). The 0102 heap sizes stay at 4000/4000/1,000,000 against stock's 2,097,152 (W2 a7, W7). R9G9B9E5 render targets became public when slice 3 raised the reported feature level to 11_1 (C3), and they match stock. `RecreateAtTier` is 0 on both drivers. Enhanced barriers match stock since W6 slice 1 ([W6 enhanced barriers](#w6-enhanced-barriers)). Matching stock on the rest is W6 (work graphs, SM 6.6+) or W7 (W4-D1) |
+| G10 | Options reachable at 0110 that are not W4 features: enhanced barriers and the 0102 heap sizes, the other OPTIONS12 to 21 fields, `AlphaBlendFactorSupported`, R9G9B9E5 and A4B4G4R4, work graphs, `RecreateAtTier` | Deferred: W7. Slice 1 (A6) answers each with FeMe's real value (`-graphics-ddi-caps`). `AlphaBlendFactorSupported` and A4B4G4R4 already pass (W3 A3, W2 b5). The 0102 heap sizes stay at 4000/4000/1,000,000 against stock's 2,097,152 (W2 a7, W7). R9G9B9E5 render targets became public when slice 3 raised the reported feature level to 11_1 (C3), and they match stock. `RecreateAtTier` is 0 on both drivers. Enhanced barriers match stock since W6 slice 1 ([W6 enhanced barriers](#w6-enhanced-barriers)), shader models 6.6 to 6.8 since W6 slices 3 to 5, and work graphs since W6 E6 ([W6 E6 work graphs](#w6-e6-work-graphs)). Matching stock on the rest is W7 (W4-D1) |
 | H1 | Feature-level reporting: the installed binary reports 12_1 through `3DPIPELINESUPPORT` (Adapter.cpp:4163-4183) and fails `3DPIPELINESUPPORT1` | Deferred: W7 (W4-D3). Stock does not support; FeMe matches for 12_2. The newer source reports 12_2 (Adapter.cpp:4190-4220) |
 | H2 | DXR 1.1 (`RaytracingTier` 1.1 in the installed binary; the source says 1.2, Adapter.cpp:3756) and `RayQuery` | Covered by W5 ([W5 finite acceptance list](#w5-finite-acceptance-list-from-stock-warp)) |
 | H3 | Machine-readable gap report | Covered (W4 caps, gap report and close). `feme/docs/WARPW4GapReport.json` lists each feature level 12_2 requirement, plus the inherited 12_0/12_1 ones (23 in all). Each entry gives the requirement, the minimum, the comparison, FeMe's value, stock's value, a status (meets, matches-stock-below-12_2, or deferred Wn) and the row. It also lists the status of every W4 row. `-graphics-gap-report` (owned and reference twins) regenerates the report from the live answers plus the other driver's recorded column and requires a byte match. A live cap that diverges from the JSON fails, and so does any requirement that is below 12_2 without matching stock or carrying a deferral. `FEME_GAP_REPORT_WRITE=<path>` writes the regenerated report. Deliberate break: changing FeMe's recorded shader model in the JSON failed both twins |
@@ -8139,9 +8139,9 @@ Every W5 row is Covered.
 
 ### W6 finite acceptance list (from stock WARP)
 
-**W6 complete except E6 (2026-12-17).** Every row below except E6 is Covered. Slices 1 to 6 cover enhanced barriers, DXGI presentation, shader models 6.6 to 6.8 without DXR, the W6 gap report (`feme/docs/WARPW6GapReport.json`) and an off-screen W6 corpus that matches stock exactly, with owned and stock-reference controls on the production service package ([W6 caps, corpus, gap report and close](#w6-caps-corpus-gap-report-and-close)). Deferrals and their milestones:
+**W6 complete (2026-12-17; E6 2026-12-19).** Every row below is Covered. Slices 1 to 6 cover enhanced barriers, DXGI presentation, shader models 6.6 to 6.8 without DXR, the W6 gap report (`feme/docs/WARPW6GapReport.json`) and an off-screen W6 corpus that matches stock exactly, with owned and stock-reference controls on the production service package ([W6 caps, corpus, gap report and close](#w6-caps-corpus-gap-report-and-close)). Deferrals and their milestones:
 
-- After W5: work graphs (E6, W6-D2), now in progress against the [W6 E6 finite work-graph acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp).
+- After W5: work graphs (E6, W6-D2). Closed 2026-12-19 against the [W6 E6 finite work-graph acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp); FeMe reports tier 1.0 like stock.
 - W5: DXR operations, payload access qualifiers, `RayQuery` and `RaytracingTier` (W6-D1). Covered by W5, which reports tier 1.1 like stock.
 - W7: feature level 12_x reporting; the OPTIONS13 fields and the 0102 heap sizes (W6-D3); bit-exact sRGB encoding of values close to a rounding tie, where stock's rounding differs from FeMe's.
 
@@ -8166,7 +8166,8 @@ is the highest DDI the runtime negotiates (W4 DDI findings).
   `GetWorkGraphMemoryRequirements` and DXIL ops 238 to 253) need the state
   object and DXIL library linking machinery that DXR also needs. They are
   built after W5 on that foundation (row E6). They are the only W6 item
-  that depends on W5.
+  that depends on W5. Resolved 2026-12-19: E6 is Covered and FeMe reports
+  `WorkGraphsTier` 1.0 by default.
 - **W6-D3: the OPTIONS13 fields and the 0102 heap sizes stay W7**, as
   W4-D1 decided. W6 does not change their answers.
 
@@ -8202,9 +8203,9 @@ is the highest DDI the runtime negotiates (W4 DDI findings).
 | E2 | `StartVertexLocation` and `StartInstanceLocation` (`ExtendedCommandInfoSupported` 1; JIT\ShaderInstructions.cpp:5663-5664, 18063-18080) | Covered (slice 5): `-graphics-sm68-start-location` reads both values and `SV_VertexID`/`SV_InstanceID` in direct, indexed, indirect and indexed indirect draws. FeMe reports the cap, as stock does |
 | E3 | The `WaveSizeRange` entry attribute | Covered (slice 5): `-graphics-sm68-wave-size-range`. Ranges containing 4 run with four-lane waves; the runtime refuses ranges that exclude 4 at pipeline creation and the device stays healthy |
 | E4 | `BarrierByMemoryType` and `BarrierByMemoryHandle` outside work graphs (JIT\ShaderInstructions.cpp:5651-5652) | Covered (slice 5): `-graphics-sm68-barriers` exchanges values between waves through groupshared memory and the UAV across group-synchronizing memory-type and handle barriers, and runs the non-synchronizing forms |
-| E5 | `SHADER_MODELS` lists 6.8, stock's `HighestShaderModel` | Covered (slice 5): FeMe reports 6.8 (W6-D1) with `WorkGraphsTier` NOT_SUPPORTED (W6-D2); `-graphics-caps`, `-graphics-ddi-caps` and `-graphics-gap-report` match the new values |
-| E6 | Work graphs (`WorkGraphsTier` 1.0, OPTIONS21) | In progress (W6-D2): [W6 E6 finite work-graph acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp) |
-| F1 | Caps: every option matches stock except the W5 and W7 deferrals, with no W6 entries left in the owned-deviation tables | Covered (slice 6, [W6 caps, corpus, gap report and close](#w6-caps-corpus-gap-report-and-close)): every owned deviation in `-graphics-caps` and `-graphics-ddi-caps` names its owner (W5, W7 or E6 after W5), and both twins fail an unowned deviation or an owner on an answer that matches stock. No W6 entries remained |
+| E5 | `SHADER_MODELS` lists 6.8, stock's `HighestShaderModel` | Covered (slice 5): FeMe reports 6.8 (W6-D1), at first with `WorkGraphsTier` NOT_SUPPORTED (W6-D2) and since E6 with tier 1.0; `-graphics-caps`, `-graphics-ddi-caps` and `-graphics-gap-report` match the new values |
+| E6 | Work graphs (`WorkGraphsTier` 1.0, OPTIONS21) | Covered (W6-D2, [W6 E6 finite work-graph acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp)): FeMe reports tier 1.0 like stock by default; every work-graph row is Covered except B9 (generic programs), which released runtimes refuse before the driver; `os-routed-warp-compiler-{owned,reference}-graphics-wg-corpus` matches stock ([W6 E6 work graphs](#w6-e6-work-graphs)) |
+| F1 | Caps: every option matches stock except the W5 and W7 deferrals, with no W6 entries left in the owned-deviation tables | Covered (slice 6, [W6 caps, corpus, gap report and close](#w6-caps-corpus-gap-report-and-close)): every owned deviation in `-graphics-caps` and `-graphics-ddi-caps` names its owner (W5, W7 or, until E6 closed, E6 after W5), and both twins fail an unowned deviation or an owner on an answer that matches stock. No W6 entries remained |
 | F2 | Off-screen corpus with W6 features | Covered (slice 6): `os-routed-warp-compiler-{owned,reference}-graphics-corpus-w6` render seven W6 scenes and compare 15 outputs exactly with hashes captured from stock |
 | F3 | Gap report updated for W6 | Covered (slice 6): `feme/docs/WARPW6GapReport.json` and `os-routed-warp-compiler-{owned,reference}-graphics-gap-report-w6`; the W4 report's G10 row now records enhanced barriers as covered |
 
@@ -8220,9 +8221,12 @@ through the inbox runtime:
 
 ### W6 E6 finite work-graph acceptance list (from stock WARP)
 
-**E6 in progress (opened 2026-12-19).** Rows A to G are Covered behind
-WG-D4's gate except B9, which the runtime does not expose (generic
-programs). Slice 5 covers B5 and B6 (`wg-state-objects`), and slice 6
+**E6 complete (2026-12-19).** Every row is Covered except B9 (generic
+programs), which released runtimes refuse before the driver; the
+measured refusal is its evidence and it is not an open gap. FeMe reports
+`WorkGraphsTier` 1.0 by default: slice 7 removed WG-D4's development
+gate, added the work-graph corpus and regenerated the gap reports
+([W6 E6 work graphs](#w6-e6-work-graphs)). Slice 5 covers B5 and B6 (`wg-state-objects`), and slice 6
 covers rows G1 to G6 (`wg-limits` and the invalid-input modes over
 `WorkGraphLimits.hlsl`).
 Slice 1 raises lib_6_8 node shaders
@@ -8285,15 +8289,16 @@ on the production service package.
   contracts are tested. Where stock leaves invalid input undefined (rows
   G2 to G4) FeMe bounds it without corrupting memory outside the backing
   range, as W5 G3 did.
-- **WG-D4: work graphs are gated during development.** Until the close
-  slice, `WorkGraphsTier` stays NOT_SUPPORTED and the work-graph DDIs keep
-  refusing unless `FEME_WARP_EXPERIMENTAL_WORK_GRAPHS=1` is set. The close
-  slice removes the gate and reports tier 1.0 by default, like W5-D3.
+- **WG-D4: work graphs were gated during development.** Until the close
+  slice, `WorkGraphsTier` stayed NOT_SUPPORTED and the work-graph DDIs
+  refused unless a development environment variable was set. The close
+  slice (slice 7) removed the gate and the variable, and FeMe reports tier
+  1.0 by default, like W5-D3.
 
 | ID | Stock WARP behavior (citation) | Status |
 |---|---|---|
-| A1 | `OPTIONS21.WorkGraphsTier` 1.0: DDI caps type `D3D12DDICAPS_TYPE_OPTIONS1_0103` (`D3D12DDI_OPTIONS1_DATA_0103`) answers TIER_1_0 and a wrong `DataSize` E_UNEXPECTED (Adapter.cpp:4131-4147); FeMe answers NOT_SUPPORTED (`feme/utils/windows-adapter-bootstrap/BootstrapStub.cpp`:1675-1676) | Covered under the gate (slice 3): with `FEME_WARP_EXPERIMENTAL_WORK_GRAPHS=1` FeMe answers TIER_1_0 like stock, and `os-routed-warp-compiler-{owned,reference}-graphics-wg-caps` checks `OPTIONS21`. The default answer stays NOT_SUPPORTED until H4 removes the gate (WG-D4) |
-| A2 | DDI entries: device `GetProgramIdentifier` and `GetWorkGraphMemoryRequirements` (DeviceDDITables12.cpp:4432-4433; Device.cpp:15982, 15990) and command-list `SetProgram` and `DispatchGraph` (DeviceDDITables12.cpp:1348-1349). FeMe's `SetProgram` and `DispatchGraph` record E_NOTIMPL and fail `Close`, and the device entries refuse (`WARPHeadlessCapabilities.json.in`:171; `WarpTableEntries.def`:132) | Covered (slice 3): the four entries are filled under the gate on direct, compute and bundle lists; `os-routed-warp-compiler-{owned,reference}-graphics-wg-caps`, `-wg-launch`, `-wg-inputs` and `-wg-bundle` reach every one |
+| A1 | `OPTIONS21.WorkGraphsTier` 1.0: DDI caps type `D3D12DDICAPS_TYPE_OPTIONS1_0103` (`D3D12DDI_OPTIONS1_DATA_0103`) answers TIER_1_0 and a wrong `DataSize` E_UNEXPECTED (Adapter.cpp:4131-4147); FeMe answered NOT_SUPPORTED before E6 | Covered (slices 3 and 7): FeMe answers TIER_1_0 like stock by default (`BootstrapStub.cpp`, `D3D12DDICAPS_TYPE_OPTIONS1_0103`); `os-routed-warp-compiler-{owned,reference}-graphics-wg-caps` checks `OPTIONS21`, and `-graphics-ddi-caps` and `-graphics-gap-report-w6` match stock |
+| A2 | DDI entries: device `GetProgramIdentifier` and `GetWorkGraphMemoryRequirements` (DeviceDDITables12.cpp:4432-4433; Device.cpp:15982, 15990) and command-list `SetProgram` and `DispatchGraph` (DeviceDDITables12.cpp:1348-1349). FeMe's `SetProgram` and `DispatchGraph` record E_NOTIMPL and fail `Close`, and the device entries refuse (`WARPHeadlessCapabilities.json.in`:171; `WarpTableEntries.def`:132) | Covered (slice 3): the four entries are filled on direct, compute and bundle lists; `os-routed-warp-compiler-{owned,reference}-graphics-wg-caps`, `-wg-launch`, `-wg-inputs` and `-wg-bundle` reach every one |
 | A3 | Runtime routing: the runtime refuses work-graph subobjects below tier 1.0 and in non-EXECUTABLE state objects (`Common\StateObject\StateObjectProcessing.cpp`:11384-11393), calls `GetProgramIdentifier` only at tier 1.0 or for generic pipelines and `GetWorkGraphMemoryRequirements` only at tier 1.0 (`D3DCore\LowFreq\DriverStateObject.cpp`:1142-1150, 1346-1350), and passes `SetProgram` and `DispatchGraph` to the driver unvalidated (`D3DCore\HighFreq\CommandList12_hf.cpp`:5317-5346, 5391-5398), so the driver sees raw application input | Covered (slice 3): every probe creates an EXECUTABLE state object with a `WORK_GRAPH` subobject through the inbox runtime, which calls both device entries at tier 1.0 and passes `SetProgram` and `DispatchGraph` through; FeMe validates the raw input itself (G1 to G3) |
 | B1 | `WORK_GRAPH` subobject (type 13): program name, nodes, entrypoints and flags (`D3D12DDI_WORK_GRAPH_DESC_0108`) parsed at state-object creation (DeviceFunctions.cpp:5788-5796, 5853, 5503-5690; entrypoints 5641-5660). Node type `SHADER` only at 0108 | Covered (slice 3): `WorkGraph.hlsl`'s "Main" graph (`INCLUDE_ALL_AVAILABLE_NODES`, 16 nodes, 8 entrypoints) links on both drivers; `-wg-caps` checks the graph, node and entrypoint counts and that the entrypoint indices are a permutation |
 | B2 | Node properties (`D3D12DDI_*_LAUNCH_NODE_PROPERTIES_0108`): launch type, `bProgramEntry`, `InputRecordSizeInBytes`, `GroupSharedUsageInBytes`, `MaxRecursionDepth`, local root arguments table index, `pShareInputOfNode`, input nodes and the nodes sharing this node's input (DeviceFunctions.cpp:4463-4647) | Covered (slices 1 and 3): node metadata is raised from the lib_6_8 library (`dxil-raise-node-library.hlsl`) and linked into the state object; `-wg-caps` checks each entrypoint's record size (stock: Grid32 16, Grid16 8, Grid1 12, Fixed 8, NoInput 0, CrossFeed 4, Rec 4, Local 0) and `-wg-launch` exercises every launch type, local root index and `NodeShareInputOf` |
@@ -8328,8 +8333,8 @@ on the production service package.
 | E7 | Output records for a node whose input is shared are copied to every sharing node (`HW\workgraph.cpp`:1392-1400; DeviceFunctions.cpp:4577-4647) | Covered (slices 2 and 3): `Fixed`'s output records to `Coal`, whose input `Mirror` shares, reach both nodes (`-wg-launch`, Out[64..119]) |
 | E8 | Record lifetime: an input record is released after the last group that reads it, entry CPU records live in the command and linearized GPU inputs are reference-counted (`HW\workgraph.cpp`:1411-1456) | Covered (slices 2 and 3): records are released after their last group; `-wg-launch` runs at the minimum backing size, and running the graph twice without `INITIALIZE` shows no leaked records |
 | F1 | `BarrierByMemoryType` (244), `BarrierByMemoryHandle` (245) and `BarrierByNodeRecordHandle` (246): `GROUP_SYNC` synchronizes the group and the memory flags, including node input and output, are otherwise satisfied by coherent CPU memory (`JIT\ShaderInstructions.cpp`:17950-17979) | Covered (slices 2 and 3): memory-type, handle and node-record barriers with `GROUP_SYNC` order groupshared exchanges in `-wg-launch` |
-| F2 | `FinishedCrossGroupSharing` (243) on a `globallycoherent RWDispatchNodeInputRecord` of a broadcasting node: an atomic count, exactly one group sees true, and the record is released after it (`JIT\ShaderInstructions.cpp`:17931-17948; `PixelJIT\be\DescribeComputeShader.cpp`:690-716; `HW\workgraph.cpp`:1418-1428) | Covered (slices 2 and 3): `Cross` (fed through `CrossFeed`, because graph entries may not declare `NodeTrackRWInputSharing`) counts its groups and exactly one sees `FinishedCrossGroupSharing` true (`-wg-launch`) |
-| F3 | Cross-group atomics on a shared read-write input record are visible to every group of the launch (`HW\workgraph.cpp`:1418-1440) | Covered (slices 2 and 3): `Cross`'s groups add to its shared record and the last group reads the total (`-wg-launch`) |
+| F2 | `FinishedCrossGroupSharing` (243) on a `globallycoherent RWDispatchNodeInputRecord` of a broadcasting node: an atomic count, exactly one group sees true, and the record is released after it (`JIT\ShaderInstructions.cpp`:17931-17948; `PixelJIT\be\DescribeComputeShader.cpp`:690-716; `HW\workgraph.cpp`:1418-1428) | Covered (slices 2 and 3): `Cross` (fed through `CrossFeed`, because graph entries may not declare `NodeTrackRWInputSharing`) counts its groups and exactly one sees `FinishedCrossGroupSharing` true (owned `-wg-launch`, `-wg-inputs` and `-wg-bundle`). The stock twins skip `CrossFeed`: the installed stock intermittently loses or misplaces the shared record (see the stock measurements in [W6 E6 work graphs](#w6-e6-work-graphs)) |
+| F3 | Cross-group atomics on a shared read-write input record are visible to every group of the launch (`HW\workgraph.cpp`:1418-1440) | Covered (slices 2 and 3): `Cross`'s groups add to its shared record and the last group reads the total (owned `-wg-launch`; stock twins skip it, as in F2) |
 | F4 | Scheduling: no order among records; ready nodes run before new entry records, and a node launches only when its maximum output records are free, so a graph always finishes when the backing memory is at least the minimum (`HW\workgraph.cpp`:878-901, 482-546) | Covered (slices 2 and 3): every probe finishes at `MinSizeInBytes`, and the oracles do not depend on record order |
 | G1 | Backing memory: above 4 GiB or read-only fails `SetProgram` with E_INVALIDARG and a device error (Context.cpp:6734-6795); below the minimum is only asserted (`HW\workgraph.cpp`:46-107) | Covered (slice 6; `-wg-backing-large`, `-wg-backing-small`, `-wg-backing-zero`, owned and stock): FeMe refuses a size above `UINT_MAX` in `SetProgram` with E_INVALIDARG and removes the device, as the source does; a size below its requirement, or zero, fails at execution with out of memory and removes the device (G4). The process survives in every case. Measured: the installed stock never refuses, running the graph with sizes from zero to 2^64-8 and staying healthy, so the stock twins check that it runs |
 | G2 | Unchecked shader limits: allocations past `MaxRecords` and an output array index past the array are not checked (`PixelJIT\be\DescribeComputeShader.cpp`:590-674); FeMe bounds them (WG-D3) | Covered (slice 6; `-wg-over-alloc`, `-wg-over-index`, owned only): four thread allocations against `MaxRecords(2)` deliver the first two records; an output index of 3 into a two-node array reads `IsValid` false and its record is dropped; the device stays healthy. Measured: stock removes the device (0x887a0020) on the over-allocation and crashes the process on the index, so these have no stock twins |
@@ -8337,10 +8342,10 @@ on the production service package.
 | G4 | Execution failures (out of memory, JIT failure) set a device error and a removed device stops the scheduler (`HW\workgraph.cpp`:1474-1478; Draw.cpp:5732-5852) | Covered (slice 6; `-wg-backing-small`, `-wg-backing-zero`, and the scheduler's "small backing refused" case): backing memory too small for FeMe's queues fails the dispatch with out of memory, FeMe removes the device and later work does not run, and the process survives. JIT failure is not reachable from the API: a node that does not link fails `CreateStateObject` |
 | G5 | `SetProgram` with `D3D12DDI_PROGRAM_TYPE_RAYTRACING_PIPELINE` has no branch and is ignored (CommandList.cpp:2692-2826) | Covered (slice 6; `-wg-ray-program`, owned and stock): a ray tracing `SetProgram` with a zero identifier after a work graph's is ignored on both, and the work graph still dispatches |
 | G6 | API limits at their spec values on owned and stock: 32 graph depth, 256 coalescing records, record and group-shared sizes, dispatch grid limits and node array sizes | Covered (slice 6; `-wg-limits`, owned and stock, over `WorkGraphLimits.hlsl`): a 32 KiB CPU input record read at its last word with 32 KiB of groupshared memory; 600 records into a `MaxRecords(256)` coalescing node (largest batch 256 on both); a 65535-group grid; and a thread node recursing through all 32 levels (`NodeMaxRecursionDepth(31)`). A 33-level graph is refused by `CreateStateObject` with E_INVALIDARG on both. Node arrays up to the sparse threshold are B3 and E6 |
-| H1 | Caps match stock with no E6-owned deviations: the `WorkGraphsTier` deviation (`WarpGraphicsCorpusProbe.cpp`:432, 587, 1159) is removed | Gap |
-| H2 | Work-graph corpus with owned and stock-reference twins: broadcasting, coalescing and thread launch, recursion, node arrays, shared input, `FinishedCrossGroupSharing`, CPU and GPU input | Gap |
-| H3 | Gap report: the W6 report's `WorkGraphsTier` row reads met and every E6 row is covered (`feme/docs/WARPW6GapReport.json`:26) | Gap |
-| H4 | Close: WG-D4's gate is removed, W6 E6 reads Covered and the milestone rows mark W6 complete | Gap |
+| H1 | Caps match stock with no E6-owned deviations: the `WorkGraphsTier` deviation (`WarpGraphicsCorpusProbe.cpp` `DDICaps` and `W6Caps`) is removed | Covered (slice 7): "E6 (after W5)" is no longer an accepted owner and `WorkGraphsTier` is 1.0 in both columns; `-graphics-caps` and `-graphics-ddi-caps` pass on both drivers (7 owned deviations, all W7), and putting the E6 deviation back fails the owned `-graphics-ddi-caps` twin |
+| H2 | Work-graph corpus with owned and stock-reference twins: broadcasting, coalescing and thread launch, recursion, node arrays, shared input, `FinishedCrossGroupSharing`, CPU and GPU input | Covered (slice 7): `os-routed-warp-compiler-{owned,reference}-graphics-wg-corpus` over `WorkGraphCorpus.hlsl` render three scenes seven ways (direct, compute and bundle lists; CPU and GPU, single- and multi-node input) through broadcasting nodes with fixed and `SV_DispatchGrid` grids, coalescing and thread launch, a two-slot node array, `NodeShareInputOf`, empty records and a recursive entry, and match a CPU render and stock's hashes exactly. `FinishedCrossGroupSharing` stays out of the corpus because stock's implementation races (F2); the owned `-wg-launch` covers it |
+| H3 | Gap report: the W6 report's `WorkGraphsTier` row reads met and every E6 row is covered (`feme/docs/WARPW6GapReport.json`:26) | Covered (slice 7): `WorkGraphsTier` reads `matches-stock` and row E6 `covered`; `-graphics-gap-report-w6` now fails any W6 row that is not covered |
+| H4 | Close: WG-D4's gate is removed, W6 E6 reads Covered and the milestone rows mark W6 complete | Covered (slice 7): the gate and its environment variable are removed from code, tests and docs, W6 E6 reads Covered and both milestone rows mark W6 complete |
 
 **Open questions** (measure on stock with a probe before relying on them):
 
@@ -8378,17 +8383,17 @@ on the production service package.
 3. **Coalescing, thread launch, empty records, recursion, node arrays and
    sharing** (C6, D2 to D6, E6, E7, F2, F3).
 4. **Remaining dispatch modes and list behavior** (C4, C5, C8, C9).
-5. **Collections, additions and generic programs** (B5, B6, B9). Done
-   except B9, which the runtime does not expose.
-6. **Limits and invalid input** (G1 to G6).
-7. **Caps, corpus, gap report and close** (A1, H1 to H4).
+5. **Collections, additions and generic programs** (B5, B6, B9). Done;
+   B9 is not reachable with released runtimes.
+6. **Limits and invalid input** (G1 to G6). Done.
+7. **Caps, corpus, gap report and close** (A1, H1 to H4). Done.
 
 ### W6 E6 work graphs
 
-Slices 1 to 6 of the
-[W6 E6 finite work-graph acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp)
-run behind `FEME_WARP_EXPERIMENTAL_WORK_GRAPHS=1` (WG-D4). The harness sets
-the variable for every `wg-*` mode.
+Slices 1 to 7 close the
+[W6 E6 finite work-graph acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp).
+Slices 1 to 6 ran behind a development gate (WG-D4); slice 7 removed it,
+so FeMe reports `WorkGraphsTier` 1.0 by default.
 
 **Design.**
 
@@ -8491,6 +8496,82 @@ driver stays healthy in every other break.
 - `WorkGraphLimits.hlsl`'s "Limits" graph reports min 512 and max 131072
   on stock; FeMe reports 1128016 for both, mostly the 32 KiB
   group-shared and record space per launch.
+- Cross-group sharing races in stock. With `CrossFeed` dispatched, the
+  stock twins of `-wg-launch`, `-wg-inputs` and `-wg-bundle` failed
+  intermittently: 8 of 30 package lit runs at `-j 8` and 4 of 40 serial
+  runs, and 9 of 80 `-wg-launch` runs at `MinSizeInBytes` (3 of 64 and 1
+  of 64 at `MaxSizeInBytes`). `Cross`'s counter sum came up short, no group
+  or two groups saw `FinishedCrossGroupSharing` true, `Rec`'s later records
+  received `Cross`'s atomics, and once every stock scheduler thread waited
+  in `Task_DispatchGraph` forever. Without `CrossFeed`, 64 of 64 runs were
+  clean, so stock releases the `globallycoherent` shared record while its
+  groups still use it. The stock twins skip `CrossFeed` (F2 and F3 are
+  owned-only); afterwards 240 stock and 120 owned stress runs, eight at a
+  time, and 12 runs of the work-graph lit tests at `-j 8` all passed.
+- `WorkGraphCorpus.hlsl`'s "Corpus" graph reports min 4608 and max 387072
+  on stock; FeMe reports 84112 for both.
+
+**Close (slice 7).** Rows A1 and H1 to H4.
+
+- **Exposure.** `WorkGraphsTier` 1.0 is reported by default
+  (`BootstrapStub.cpp`), and the work-graph DDIs and EXECUTABLE state
+  objects are always installed (`WarpTables.cpp`). The development
+  variable and the harness code that set it are removed.
+- **Caps (H1).** The caps probe no longer accepts an "E6 (after W5)"
+  owner. `WorkGraphsTier` is 1.0 in both columns of the DDI caps and W6
+  tables. `-graphics-ddi-caps` matches 37 answers with 7 owned deviations,
+  all W7; `-graphics-caps` matches 51 options and 118 formats.
+- **Corpus (H2).** `WorkGraphCorpus.hlsl` renders a 64 x 48 image and six
+  totals. The `Frame` entry is a broadcasting node over a fixed 8 x 6 grid;
+  it writes a gradient and sends:
+  - disc pixels to the thread-launch `Disc` node and its
+    `NodeShareInputOf` twin `Halo`;
+  - stripe pixels to a two-slot coalescing node array (`Stripe0` with 16
+    threads, `Stripe1` with 4);
+  - tiles with disc pixels to `Tile`, a broadcasting node with an
+    `SV_DispatchGrid` of 1 to 3 groups.
+
+  `Disc`'s bright pixels count through the `EmptyNodeInput` node `Core`,
+  and a recursive thread-launch entry `Spiral` walks a turning path up to
+  15 levels. Every write is an add into a field that cannot carry, or an
+  OR, so the result does not depend on scheduling. `wg-corpus` renders
+  three scenes seven ways, like `rt-corpus`:
+  - each scene from CPU records in one multi-node dispatch;
+  - the first scene also through single-node CPU dispatches on a compute
+    list, through `MULTI_NODE_GPU_INPUT`, and from a bundle;
+  - the second scene through `MULTI_NODE_GPU_INPUT` on a compute list.
+
+  Each render must equal a CPU render of the graph, keep every node busy,
+  and match the FNV-1a hash captured from stock. The corpus leaves out
+  `FinishedCrossGroupSharing` because of the stock race above. The
+  reference twin passed 80 of 80 runs and the owned twin 40 of 40, eight
+  at a time.
+- **Gap reports (H3).** `feme/docs/WARPW6GapReport.json` lists
+  `WorkGraphsTier` as `matches-stock` and row E6 as covered;
+  `-graphics-gap-report-w6` now fails any W6 row that is not covered. The
+  W4 report's G10 row reads "deferred W7 (0102 heap sizes); enhanced
+  barriers and work graphs covered (W6)". The W5 report is unchanged.
+- **Deliberate breaks** (each failed as expected and was reverted):
+  - restoring the previous caps tables (the E6 deviation and owner) failed
+    the owned `-graphics-ddi-caps` twin ("got 0xa, expected 0x0"), both
+    `-graphics-gap-report-w6` twins and both `-graphics-gap-report` twins
+    (the checked-in reports differ);
+  - reporting `WorkGraphsTier` NOT_SUPPORTED again in `BootstrapStub.cpp`
+    failed the owned `-graphics-ddi-caps`, `-graphics-gap-report-w6`,
+    `-wg-launch` and `-wg-corpus` twins ("Work graphs tier 1.0 failed");
+    the reference twins passed.
+
+**Results.** `check-feme` passes all 4760 tests with 0 failures; the
+gate removal changed `feme-warp-compiler-test --ddi` (`testRefusedListWork`)
+to check that the work-graph list entries validate their arguments and
+refuse generic programs. The package lit suite (11414 tests) passes except
+the known `private-ordinal-interception`, `public-exports-interception`,
+`reference-forwarding` and two stride-2048 record-counter timeouts. The
+work-graph lit tests passed 12 runs in a row at `-j 8` after the
+`CrossFeed` change, and the 29 including `-wg-corpus` passed 10 more.
+`graphics-present-queries`, which failed once on both drivers at
+`SetFullscreenState` in an earlier full run, passes alone and in this run;
+it competes for the display with other tests and is not affected by E6.
 
 ### W6 enhanced barriers
 
@@ -8900,8 +8981,9 @@ passes 4809/4809; the full package lit passes 11345/11350 with only the known pr
 W6 slice 5 closes rows E1 to E5 of the
 [W6 finite acceptance list](#w6-finite-acceptance-list-from-stock-warp).
 FeMe reports shader model 6.8 (W6-D1), `SampleCmpGradientAndBiasSupported`
-and `ExtendedCommandInfoSupported`, as stock does. Work graphs (E6) follow
-W5 (W6-D2), so FeMe reports `WorkGraphsTier` NOT_SUPPORTED. The OPTIONS13
+and `ExtendedCommandInfoSupported`, as stock does. Work graphs (E6) followed
+W5 (W6-D2), so slice 5 reported `WorkGraphsTier` NOT_SUPPORTED; since E6
+FeMe reports tier 1.0 like stock ([W6 E6 work graphs](#w6-e6-work-graphs)). The OPTIONS13
 fields and the 0102 heap sizes stay in W7 (W6-D3).
 
 **Stock behavior.** Measured through the public API on stock WARP:
@@ -9000,14 +9082,15 @@ W6 slice 6 closes rows F1 to F3 of the
 and audits every W6 row. Each row now names its test or its deferral.
 
 **Caps audit (F1).** Every owned deviation in the caps probe now names
-the milestone that owns it, and only W5, W7 and "E6 (after W5)" are
-accepted. Both `-graphics-caps` and `-graphics-ddi-caps` fail when a
+the milestone that owns it, and only W5, W7 and "E6 (after W5)" were
+accepted; E6's close removed the E6 owner, so only W7 remains. Both `-graphics-caps` and `-graphics-ddi-caps` fail when a
 deviation has no owner, and when an entry carries an owner but its answer
 matches stock (a stale deferral). The audit found no W6 entries left to
 remove. The remaining deviations from stock are:
 - `FEATURE_LEVELS.MaxSupportedFeatureLevel`, 11_1 rather than 12_1 (W7);
 - `OPTIONS21.WorkGraphsTier`, NOT_SUPPORTED rather than 1.0 (E6, after
-  W5);
+  W5). E6's close removed it; the W6 report now lists it as
+  `matches-stock`;
 - the three OPTIONS13 fields `UnrestrictedBufferTextureCopyPitchSupported`,
   `UnrestrictedVertexElementAlignmentSupported` and
   `InvertedViewportHeightFlipsYSupported`, 0 rather than 1 (W7, W6-D3);
@@ -9020,7 +9103,8 @@ remove. The remaining deviations from stock are:
 
 `-graphics-caps` matches stock on 50 options and 118 formats, with the
 two OPTIONS13 fields it checks deferred. `-graphics-ddi-caps` matches 36
-answers and lists 8 owned deviations, each with its owner.
+answers and lists 8 owned deviations, each with its owner. Since E6's
+close it matches 37 answers with 7 owned deviations, all W7.
 
 **Gap report (F3).** `feme/docs/WARPW6GapReport.json` follows the W4
 report. It lists 29 capabilities that W6 depends on, with FeMe's value,
@@ -9035,17 +9119,17 @@ stock's value, a status and the row:
 - the deviations above.
 
 Each status is `matches-stock` or `deferred` with the owner. The report
-also lists every W6 row: E6 is "deferred after W5 (W6-D2)" and every
-other row is covered.
+also lists every W6 row. E6 read "deferred after W5 (W6-D2)" until E6's
+close; every row now reads covered.
 
 `os-routed-warp-compiler-{owned,reference}-graphics-gap-report-w6`
 regenerate the report and require a byte match. They fail on:
 - a live answer that differs from the JSON;
 - a deviation without an accepted owner;
-- a row other than E6 that is not covered.
+- a row that is not covered (until E6's close, a row other than E6).
 
-The W4 report's G10 row now reads "deferred after W5 (work graphs) and W7
-(0102 heap sizes); enhanced barriers covered (W6)".
+The W4 report's G10 row now reads "deferred W7 (0102 heap sizes); enhanced
+barriers and work graphs covered (W6)".
 
 **Corpus (F2).** `--graphics-corpus` gains a `corpus-w6` mode
 (`GraphicsCorpusW6.hlsl`, shader model 6.8). It uses a root signature that
@@ -9108,7 +9192,9 @@ distinct output values, so an empty frame cannot pass.
   divergent-call error;
 - changing a `msaa-uav` golden failed both `corpus-w6` twins;
 - marking F2 as a gap in the W6 JSON failed both `gap-report-w6` twins;
-- removing the owner of `WorkGraphsTier` failed both `ddi-caps` twins;
+- removing the owner of `WorkGraphsTier` failed both `ddi-caps` twins (E6's
+  close removed the deviation; its deliberate breaks are in
+  [W6 E6 work graphs](#w6-e6-work-graphs));
 - giving `EnhancedBarriersSupported`, which matches stock, an owner failed
   both `ddi-caps` twins as a stale deferral.
 
@@ -9124,9 +9210,8 @@ Results:
 - warp-compiler lit passes 25/25;
 - check-feme passes 4643 tests with no failures.
 
-Every W6 row except E6 is Covered, and E6 is deferred until after W5.
-W6 is complete for everything outside W5 (see the status note at the
-top of the list).
+Every W6 row is Covered: E6 closed on 2026-12-19
+([W6 E6 work graphs](#w6-e6-work-graphs)), and W6 is complete.
 
 Root-signature lifecycle, pipeline admission, indirect signature admission
 and compute root binding check the live root registry. Shader creation and
