@@ -440,8 +440,7 @@ vkCmdEndQueryIndexedEXT
 vkCmdDrawIndirectByteCountEXT
 
 # Roadmap J3/J4: VK_KHR_deferred_host_operations and the API half of
-# VK_KHR_acceleration_structure, gated behind
-# FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1 (ProcAddr.cpp).
+# VK_KHR_acceleration_structure.
 vkCreateDeferredOperationKHR
 vkDestroyDeferredOperationKHR
 vkGetDeferredOperationMaxConcurrencyKHR
@@ -464,8 +463,7 @@ vkWriteAccelerationStructuresPropertiesKHR
 vkGetAccelerationStructureDeviceAddressKHR
 vkGetDeviceAccelerationStructureCompatibilityKHR
 
-# Roadmap J6/J7: VK_KHR_ray_tracing_pipeline and VK_KHR_ray_tracing_maintenance1,
-# gated behind FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1 (ProcAddr.cpp).
+# Roadmap J6/J7: VK_KHR_ray_tracing_pipeline and VK_KHR_ray_tracing_maintenance1.
 vkCreateRayTracingPipelinesKHR
 vkGetRayTracingShaderGroupHandlesKHR
 vkGetRayTracingCaptureReplayShaderGroupHandlesKHR

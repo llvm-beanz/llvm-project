@@ -19,7 +19,6 @@
 //===----------------------------------------------------------------------===//
 
 #include "ProcAddr.h"
-#include "DeviceAddress.h"
 #include "EntryPoints.h"
 
 #include <cstring>
@@ -69,25 +68,13 @@ const Entry *findEntry(const char *pName) {
   return nullptr;
 }
 
-/// Commands of the experimental ray-tracing extensions (roadmap RT-D3) do
-/// not resolve at all unless FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1, the
-/// same gate `getSupportedDeviceExtensions` applies to their names.
-bool isGatedOff(const Entry &E) {
-  if (!E.OwningExtension || isExperimentalRayTracingEnabled())
-    return false;
-  return std::strcmp(E.OwningExtension, "VK_KHR_deferred_host_operations") ==
-             0 ||
-         std::strcmp(E.OwningExtension, "VK_KHR_acceleration_structure") == 0 ||
-         std::strcmp(E.OwningExtension, "VK_KHR_ray_tracing_pipeline") == 0 ||
-         std::strcmp(E.OwningExtension, "VK_KHR_ray_tracing_maintenance1") == 0;
-}
 
 } // namespace
 
 PFN_vkVoidFunction feme::vulkan::getInstanceProcAddr(VkInstance instance,
                                                      const char *pName) {
   const Entry *E = findEntry(pName);
-  if (!E || !E->Addr || isGatedOff(*E))
+  if (!E || !E->Addr)
     return nullptr;
   // A null instance may only resolve a command that needs no instance to
   // dispatch (see "Loader Integration": "Global commands needed before an
@@ -108,7 +95,7 @@ PFN_vkVoidFunction
 feme::vulkan::getDeviceProcAddr(const char *pName,
                                 const llvm::StringSet<> *EnabledExtensions) {
   const Entry *E = findEntry(pName);
-  if (!E || !E->Addr || E->Level != DispatchLevel::DEVICE || isGatedOff(*E))
+  if (!E || !E->Addr || E->Level != DispatchLevel::DEVICE)
     return nullptr;
   // (Roadmap L236) An extension-owned command must not resolve unless its
   // one owning extension was actually enabled -- see ProcAddr.h's own doc

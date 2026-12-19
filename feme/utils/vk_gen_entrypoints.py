@@ -173,12 +173,10 @@ SUPPORTED_EXTENSIONS = (
     # other entry in this tuple.
     "VK_EXT_transform_feedback",
     # (roadmap J3/J4) Deferred host operations (DeferredOperation.cpp) and the
-    # acceleration-structure API (AccelerationStructure.cpp). Both are listed
-    # by \getSupportedDeviceExtensions\ and resolvable through ProcAddr.cpp
-    # only while FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1 (roadmap RT-D3).
+    # acceleration-structure API (AccelerationStructure.cpp).
     "VK_KHR_deferred_host_operations",
     "VK_KHR_acceleration_structure",
-    # (roadmap J6/J7) Ray tracing pipelines and maintenance1, same gate.
+    # (roadmap J6/J7) Ray tracing pipelines and maintenance1.
     "VK_KHR_ray_tracing_pipeline",
     "VK_KHR_ray_tracing_maintenance1",
 )

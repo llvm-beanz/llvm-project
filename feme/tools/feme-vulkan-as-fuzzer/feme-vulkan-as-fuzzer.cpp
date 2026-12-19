@@ -154,11 +154,6 @@ struct Context {
   }
 
   void init() {
-#ifdef _WIN32
-    _putenv_s("FEME_VULKAN_EXPERIMENTAL_RAY_TRACING", "1");
-#else
-    setenv("FEME_VULKAN_EXPERIMENTAL_RAY_TRACING", "1", 1);
-#endif
     VkInstanceCreateInfo InstInfo{};
     check(vkCreateInstance(&InstInfo, nullptr, &Instance) == VK_SUCCESS,
           "vkCreateInstance");

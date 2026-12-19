@@ -123,25 +123,6 @@ const uint32_t RayQueryComputeSpirv[] = {
 
 #include "RayTracingTestShaders.inc"
 
-constexpr const char *GateVariable = "FEME_VULKAN_EXPERIMENTAL_RAY_TRACING";
-
-void setGate(bool Enabled) {
-#ifdef _WIN32
-  _putenv_s(GateVariable, Enabled ? "1" : "");
-#else
-  if (Enabled)
-    setenv(GateVariable, "1", 1);
-  else
-    unsetenv(GateVariable);
-#endif
-}
-
-/// Restores the gate to "off" whatever a test does.
-struct GateGuard {
-  explicit GateGuard(bool Enabled) { setGate(Enabled); }
-  ~GateGuard() { setGate(false); }
-};
-
 bool hasExtension(VkPhysicalDevice Physical, llvm::StringRef Name) {
   uint32_t Count = 0;
   vkEnumerateDeviceExtensionProperties(Physical, nullptr, &Count, nullptr);
@@ -211,7 +192,6 @@ Hit traceDown(llvm::ArrayRef<uint8_t> TopLevel,
 class AccelerationStructureTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    setGate(true);
     VkInstanceCreateInfo InstInfo{};
     ASSERT_EQ(vkCreateInstance(&InstInfo, nullptr, &Instance), VK_SUCCESS);
     uint32_t Count = 1;
@@ -278,7 +258,6 @@ protected:
     vkDestroyCommandPool(Device, Pool, nullptr);
     vkDestroyDevice(Device, nullptr);
     vkDestroyInstance(Instance, nullptr);
-    setGate(false);
   }
 
   DeviceAddressRegistry &registry() {
@@ -526,87 +505,7 @@ protected:
   std::deque<BufferAlloc> Buffers;
 };
 
-//===----------------------------------------------------------------------===//
-// Gating (RT-D3)
-//===----------------------------------------------------------------------===//
-
-TEST(AccelerationStructureGateTest, GateOffExposesNothing) {
-  GateGuard Gate(false);
-  VkInstance Instance = VK_NULL_HANDLE;
-  VkInstanceCreateInfo InstInfo{};
-  ASSERT_EQ(vkCreateInstance(&InstInfo, nullptr, &Instance), VK_SUCCESS);
-  uint32_t Count = 1;
-  VkPhysicalDevice Physical = VK_NULL_HANDLE;
-  ASSERT_EQ(vkEnumeratePhysicalDevices(Instance, &Count, &Physical),
-            VK_SUCCESS);
-
-  EXPECT_FALSE(hasExtension(Physical, "VK_KHR_acceleration_structure"));
-  EXPECT_FALSE(hasExtension(Physical, "VK_KHR_deferred_host_operations"));
-  EXPECT_FALSE(hasExtension(Physical, "VK_KHR_ray_query"));
-  EXPECT_FALSE(hasExtension(Physical, "VK_KHR_ray_tracing_position_fetch"));
-  EXPECT_FALSE(hasExtension(Physical, "VK_KHR_ray_tracing_pipeline"));
-  EXPECT_FALSE(hasExtension(Physical, "VK_KHR_ray_tracing_maintenance1"));
-  EXPECT_EQ(getInstanceProcAddr(Instance, "vkCreateAccelerationStructureKHR"),
-            nullptr);
-  EXPECT_EQ(getInstanceProcAddr(Instance, "vkCreateRayTracingPipelinesKHR"),
-            nullptr);
-  EXPECT_EQ(getInstanceProcAddr(Instance, "vkCmdTraceRaysIndirect2KHR"),
-            nullptr);
-  EXPECT_EQ(getInstanceProcAddr(Instance, "vkDeferredOperationJoinKHR"),
-            nullptr);
-
-  VkPhysicalDeviceAccelerationStructureFeaturesKHR Features{};
-  Features.sType =
-      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
-  VkPhysicalDeviceFeatures2 Features2{};
-  Features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-  Features2.pNext = &Features;
-  vkGetPhysicalDeviceFeatures2(Physical, &Features2);
-  EXPECT_FALSE(Features.accelerationStructure);
-  EXPECT_FALSE(Features.accelerationStructureHostCommands);
-  VkPhysicalDeviceRayTracingPipelineFeaturesKHR PipelineFeatures{};
-  PipelineFeatures.sType =
-      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
-  Features2.pNext = &PipelineFeatures;
-  vkGetPhysicalDeviceFeatures2(Physical, &Features2);
-  EXPECT_FALSE(PipelineFeatures.rayTracingPipeline);
-
-  VkFormatProperties Props{};
-  vkGetPhysicalDeviceFormatProperties(Physical, VK_FORMAT_R32G32B32_SFLOAT,
-                                      &Props);
-  EXPECT_FALSE(Props.bufferFeatures &
-               VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR);
-
-  // Enabling the extension is rejected while it is not advertised.
-  const char *Extension = VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME;
-  float Priority = 1.0f;
-  VkDeviceQueueCreateInfo QueueInfo{};
-  QueueInfo.queueCount = 1;
-  QueueInfo.pQueuePriorities = &Priority;
-  VkDeviceCreateInfo DevInfo{};
-  DevInfo.queueCreateInfoCount = 1;
-  DevInfo.pQueueCreateInfos = &QueueInfo;
-  DevInfo.enabledExtensionCount = 1;
-  DevInfo.ppEnabledExtensionNames = &Extension;
-  VkDevice Device = VK_NULL_HANDLE;
-  EXPECT_EQ(vkCreateDevice(Physical, &DevInfo, nullptr, &Device),
-            VK_ERROR_EXTENSION_NOT_PRESENT);
-
-  DevInfo.enabledExtensionCount = 0;
-  ASSERT_EQ(vkCreateDevice(Physical, &DevInfo, nullptr, &Device), VK_SUCCESS);
-  VkQueryPoolCreateInfo QueryInfo{};
-  QueryInfo.queryType = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR;
-  QueryInfo.queryCount = 1;
-  VkQueryPool QueryPool = VK_NULL_HANDLE;
-  EXPECT_NE(vkCreateQueryPool(Device, &QueryInfo, nullptr, &QueryPool),
-            VK_SUCCESS);
-  EXPECT_FALSE(
-      isSupportedDescriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR));
-  vkDestroyDevice(Device, nullptr);
-  vkDestroyInstance(Instance, nullptr);
-}
-
-TEST_F(AccelerationStructureTest, GateOnAdvertisesExtensionsAndFeatures) {
+TEST_F(AccelerationStructureTest, AdvertisesExtensionsAndFeatures) {
   EXPECT_TRUE(hasExtension(Physical, "VK_KHR_acceleration_structure"));
   EXPECT_TRUE(hasExtension(Physical, "VK_KHR_deferred_host_operations"));
   EXPECT_TRUE(hasExtension(Physical, "VK_KHR_ray_query"));

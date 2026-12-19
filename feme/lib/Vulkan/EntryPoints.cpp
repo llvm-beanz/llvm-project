@@ -2472,39 +2472,34 @@ void fillFeatures2Chain(void *pNext) {
       Features->computeDerivativeGroupLinear = VK_TRUE;
       break;
     }
-    // (roadmap J4) Builds, copies, queries and host commands are
-    // implemented (AccelerationStructure.cpp) but only exposed under
-    // FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1 (RT-D3); otherwise every bit is
-    // false like any other unadvertised extension's. Capture/replay is not
-    // implemented. Update-after-bind is mandatory with the extension and
-    // already holds: an AS descriptor is just an address in the set, which
+    // (roadmap J4) Builds, copies, queries and host commands
+    // (AccelerationStructure.cpp). Capture/replay is not implemented.
+    // Update-after-bind is mandatory with the extension and already holds:
+    // an AS descriptor is just an address in the set, which
     // `buildBoundResources` reads at execution time like every other
     // update-after-bind descriptor (see `DescriptorSet`).
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR: {
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceAccelerationStructureFeaturesKHR *>(
               Base);
-      VkBool32 Enabled = isExperimentalRayTracingEnabled() ? VK_TRUE : VK_FALSE;
-      Features->accelerationStructure = Enabled;
+      Features->accelerationStructure = VK_TRUE;
       Features->accelerationStructureCaptureReplay = VK_FALSE;
-      Features->accelerationStructureIndirectBuild = Enabled;
-      Features->accelerationStructureHostCommands = Enabled;
-      Features->descriptorBindingAccelerationStructureUpdateAfterBind = Enabled;
+      Features->accelerationStructureIndirectBuild = VK_TRUE;
+      Features->accelerationStructureHostCommands = VK_TRUE;
+      Features->descriptorBindingAccelerationStructureUpdateAfterBind = VK_TRUE;
       break;
     }
-    // (roadmap J5) Inline ray queries, under the same gate.
+    // (roadmap J5) Inline ray queries.
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR: {
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceRayQueryFeaturesKHR *>(Base);
-      Features->rayQuery =
-          isExperimentalRayTracingEnabled() ? VK_TRUE : VK_FALSE;
+      Features->rayQuery = VK_TRUE;
       break;
     }
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR: {
       auto *Features = reinterpret_cast<
           VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR *>(Base);
-      Features->rayTracingPositionFetch =
-          isExperimentalRayTracingEnabled() ? VK_TRUE : VK_FALSE;
+      Features->rayTracingPositionFetch = VK_TRUE;
       break;
     }
     // (roadmap J6/J7) Ray tracing pipelines. Capture/replay is left false:
@@ -2513,22 +2508,20 @@ void fillFeatures2Chain(void *pNext) {
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceRayTracingPipelineFeaturesKHR *>(
               Base);
-      VkBool32 Enabled = isExperimentalRayTracingEnabled() ? VK_TRUE : VK_FALSE;
-      Features->rayTracingPipeline = Enabled;
+      Features->rayTracingPipeline = VK_TRUE;
       Features->rayTracingPipelineShaderGroupHandleCaptureReplay = VK_FALSE;
       Features->rayTracingPipelineShaderGroupHandleCaptureReplayMixed =
           VK_FALSE;
-      Features->rayTracingPipelineTraceRaysIndirect = Enabled;
-      Features->rayTraversalPrimitiveCulling = Enabled;
+      Features->rayTracingPipelineTraceRaysIndirect = VK_TRUE;
+      Features->rayTraversalPrimitiveCulling = VK_TRUE;
       break;
     }
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_MAINTENANCE_1_FEATURES_KHR: {
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceRayTracingMaintenance1FeaturesKHR *>(
               Base);
-      VkBool32 Enabled = isExperimentalRayTracingEnabled() ? VK_TRUE : VK_FALSE;
-      Features->rayTracingMaintenance1 = Enabled;
-      Features->rayTracingPipelineTraceRaysIndirect2 = Enabled;
+      Features->rayTracingMaintenance1 = VK_TRUE;
+      Features->rayTracingPipelineTraceRaysIndirect2 = VK_TRUE;
       break;
     }
     default:
@@ -2784,8 +2777,7 @@ VKAPI_ATTR void VKAPI_CALL feme::vulkan::vkGetPhysicalDeviceFormatProperties(
     pFormatProperties->bufferFeatures |= VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
   // (roadmap J4) Exactly the vertex formats the shared acceleration-
   // structure builder decodes (AccelerationStructure.cpp).
-  if (isExperimentalRayTracingEnabled() &&
-      isAccelerationStructureVertexFormat(format))
+  if (isAccelerationStructureVertexFormat(format))
     pFormatProperties->bufferFeatures |=
         VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR;
 }

@@ -30,8 +30,7 @@ bool feme::vulkan::isSupportedDescriptorType(VkDescriptorType Type) {
          isTexelBufferDescriptorType(Type) || isImageDescriptorType(Type) ||
          Type == VK_DESCRIPTOR_TYPE_SAMPLER ||
          isInlineUniformBlockDescriptorType(Type) ||
-         (Type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR &&
-          isExperimentalRayTracingEnabled());
+         Type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
 }
 
 bool feme::vulkan::isTexelBufferDescriptorType(VkDescriptorType Type) {

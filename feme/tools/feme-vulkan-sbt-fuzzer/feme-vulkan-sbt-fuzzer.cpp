@@ -390,11 +390,6 @@ struct Context {
   }
 
   void init() {
-#ifdef _WIN32
-    _putenv_s("FEME_VULKAN_EXPERIMENTAL_RAY_TRACING", "1");
-#else
-    setenv("FEME_VULKAN_EXPERIMENTAL_RAY_TRACING", "1", 1);
-#endif
     createDevice();
     Table = createBuffer(VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR);
     Indirect = createBuffer(VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);

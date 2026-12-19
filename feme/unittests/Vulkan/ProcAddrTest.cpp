@@ -49,13 +49,15 @@ TEST(ProcAddr, NonNullInstanceResolvesEveryImplementedLevel) {
 
 TEST(ProcAddr, UnimplementedCommandNeverResolves) {
   // The generated table includes genuinely unimplemented commands as null.
-  EXPECT_EQ(getInstanceProcAddr(dummyInstance(), "vkCmdTraceRaysKHR"), nullptr);
+  EXPECT_EQ(getInstanceProcAddr(dummyInstance(),
+                                "vkCmdSetRenderingAttachmentLocationsKHR"),
+            nullptr);
   // `vkCmdBindIndexBuffer2KHR` is a real device-level command (its core,
   // non-`KHR`-suffixed alias `vkCmdBindIndexBuffer2` is implemented, see
   // `ImplementedEntrypoints.txt`, but the `KHR`-suffixed name itself is
   // not in that file, so the generated table still maps it to null --
   // exercising `getDeviceProcAddr`'s own null-`Addr` path, distinct from
-  // the instance-level command above).
+  // the `getInstanceProcAddr` lookup above).
   EXPECT_EQ(getDeviceProcAddr("vkCmdBindIndexBuffer2KHR"), nullptr);
 }
 

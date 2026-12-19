@@ -554,11 +554,19 @@ advertisement, so this table is unaffected.
 
 | Status | Count |
 |---|---:|
-| Advertised | 51 |
+| Advertised | 57 |
 | Implemented (core, not advertised by name) | 19 |
-| Planned (in scope, not implemented) | 38 |
+| Planned (in scope, not implemented) | 32 |
 | Not implemented | 194 |
 | **Total** | **302** |
+
+Roadmap J3-J8 moves the six ray-tracing extensions (`VK_KHR_deferred_host_operations`,
+`VK_KHR_acceleration_structure`, `VK_KHR_ray_query`,
+`VK_KHR_ray_tracing_pipeline`, `VK_KHR_ray_tracing_maintenance1` and
+`VK_KHR_ray_tracing_position_fetch`) from planned to advertised: the
+`FEME_VULKAN_EXPERIMENTAL_RAY_TRACING` gate is gone (57 advertised names;
+the device enumerator now reports 54 extensions). These rows were edited by
+hand for the same reason as below.
 
 Roadmap J2/K5 moves `VK_EXT_descriptor_indexing` from planned to advertised
 (51 advertised names; the device enumerator now reports 48 extensions). The
@@ -787,7 +795,7 @@ changing that historical inventory coverage.
 | `VK_EXT_zero_initialize_device_memory` | Not implemented | S |  |
 | `VK_KHR_16bit_storage` | Planned (in scope, not implemented) | N/A | core-promoted into Vulkan 1.1: part of the mandatory floor a 1.4 claim inherits (roadmap 1.9.10, K-series) |
 | `VK_KHR_8bit_storage` | Planned (in scope, not implemented) | N/A | core-promoted into Vulkan 1.2: part of the mandatory floor a 1.4 claim inherits (roadmap 1.9.10, K-series) |
-| `VK_KHR_acceleration_structure` | Planned (in scope, not implemented) | S | roadmap J4: implemented and consumed by ray query and ray tracing pipelines, but gated -- advertised only with FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1; zero Fail/crash/timeout in the gated CTS (VulkanCTSReport.md, "Ray tracing (gated)"). Remaining: lift the gate (FeMeVulkanDesign.md, "Acceleration structures"); capture/replay and sparse-backed structures stay unsupported |
+| `VK_KHR_acceleration_structure` | Advertised | N/A | roadmap J4: acceleration structures (AccelerationStructure.cpp) |
 | `VK_KHR_android_surface` | Not implemented | L |  |
 | `VK_KHR_bind_memory2` | Implemented (core, not advertised by name) | N/A | vkBindBufferMemory2/vkBindImageMemory2 implemented (Buffer.cpp, Image.cpp) |
 | `VK_KHR_buffer_device_address` | Planned (in scope, not implemented) | N/A | roadmap J1 |
@@ -798,7 +806,7 @@ changing that historical inventory coverage.
 | `VK_KHR_copy_memory_indirect` | Not implemented | M |  |
 | `VK_KHR_create_renderpass2` | Advertised | N/A | roadmap L412(d): render-pass-2 entry points, also available to sub-1.2 devices |
 | `VK_KHR_dedicated_allocation` | Planned (in scope, not implemented) | M | core-promoted into Vulkan 1.1: part of the mandatory floor a 1.4 claim inherits (roadmap 1.9.10, K-series) |
-| `VK_KHR_deferred_host_operations` | Planned (in scope, not implemented) | S | roadmap J3: implemented (host builds and deferred ray-pipeline creation) but gated with VK_KHR_acceleration_structure behind FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1 |
+| `VK_KHR_deferred_host_operations` | Advertised | N/A | roadmap J3: deferred host operations (DeferredOperation.cpp) |
 | `VK_KHR_depth_clamp_zero_one` | Not implemented | S |  |
 | `VK_KHR_depth_stencil_resolve` | Advertised | N/A | roadmap K6/L412(d): sample-zero resolve, also available to sub-1.2 devices |
 | `VK_KHR_descriptor_update_template` | Implemented (core, not advertised by name) | N/A | descriptor-set update templates implemented; the push-descriptor template type is explicitly rejected as the separate, unimplemented VK_KHR_push_descriptor (Descriptor.cpp's vkCreateDescriptorUpdateTemplate/vkUpdateDescriptorSetWithTemplate) |
@@ -867,10 +875,10 @@ changing that historical inventory coverage.
 | `VK_KHR_present_wait` | Not implemented | M |  |
 | `VK_KHR_present_wait2` | Not implemented | M |  |
 | `VK_KHR_push_descriptor` | Advertised | N/A |  |
-| `VK_KHR_ray_query` | Planned (in scope, not implemented) | S | roadmap J5: implemented in compute, graphics and ray stages but gated -- advertised only with FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1; zero Fail/crash/timeout in the gated CTS (VulkanCTSReport.md, "Ray tracing (gated)"). Remaining: lift the gate |
-| `VK_KHR_ray_tracing_maintenance1` | Planned (in scope, not implemented) | S | roadmap J7: query types, vkCmdTraceRaysIndirect2KHR, ray-tracing barrier stage bits and CullMask implemented but gated -- advertised only with FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1; zero Fail/crash/timeout in the gated CTS (VulkanCTSReport.md, "Ray tracing (gated)"). Remaining: lift the gate |
-| `VK_KHR_ray_tracing_pipeline` | Planned (in scope, not implemented) | S | roadmap J6/J7: all group types, pipeline libraries, deferred creation, indirect traces and SBT resolution through the device-address registry implemented but gated -- advertised only with FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1; zero Fail/crash/timeout in the gated CTS (VulkanCTSReport.md, "Ray tracing (gated)"). Remaining: lift the gate; shader-group-handle capture/replay stays false |
-| `VK_KHR_ray_tracing_position_fetch` | Planned (in scope, not implemented) | S | roadmap J8: implemented for ray queries and hit stages but gated -- advertised only with FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1; zero Fail/crash/timeout in the gated CTS (VulkanCTSReport.md, "Ray tracing (gated)"). Remaining: lift the gate |
+| `VK_KHR_ray_query` | Advertised | N/A | roadmap J5: inline ray queries in every stage |
+| `VK_KHR_ray_tracing_maintenance1` | Advertised | N/A | roadmap J7: AS size/serialization queries and vkCmdTraceRaysIndirect2KHR |
+| `VK_KHR_ray_tracing_pipeline` | Advertised | N/A | roadmap J6: ray tracing pipelines (RayTracingPipeline.cpp) |
+| `VK_KHR_ray_tracing_position_fetch` | Advertised | N/A | roadmap J8: hit triangle vertex positions |
 | `VK_KHR_relaxed_block_layout` | Implemented (core, not advertised by name) | N/A | SPIR-V block access uses each member's declared offset/stride rather than imposing or validating a std140 re-layout (SPIRVToLLVMPatterns.cpp's getUniformBlockElement) |
 | `VK_KHR_robustness2` | Not implemented | L |  |
 | `VK_KHR_sampler_mirror_clamp_to_edge` | Advertised | N/A | roadmap K6b: mirror-clamp address mode |

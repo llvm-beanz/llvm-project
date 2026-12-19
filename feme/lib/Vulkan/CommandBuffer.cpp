@@ -1266,7 +1266,7 @@ Error runDispatch(
   // never reads through the pointer.
   Resources.RootConstants = PushConstants;
   std::optional<RayQueryBinding> Rays;
-  if (ExecutionDevice && isExperimentalRayTracingEnabled()) {
+  if (ExecutionDevice) {
     Rays.emplace(*ExecutionDevice);
     Resources.RayContext = Rays->get();
   }
@@ -2670,7 +2670,7 @@ Error runPreparedDraw(const GraphicsPipeline &Pipeline,
   Resources.BoundSamplers = Materialized.SamplerBindings;
   Resources.RootConstants = PushConstants;
   std::optional<RayQueryBinding> Rays;
-  if (Gfx.ExecutionDevice && isExperimentalRayTracingEnabled()) {
+  if (Gfx.ExecutionDevice) {
     Rays.emplace(*Gfx.ExecutionDevice);
     Resources.RayContext = Rays->get();
   }
@@ -4466,13 +4466,12 @@ vkResetCommandBuffer(VkCommandBuffer commandBuffer, VkCommandBufferResetFlags) {
   return VK_SUCCESS;
 }
 
-/// The bind points this ICD records state for: graphics, compute and, with
-/// experimental ray tracing enabled (roadmap J6), ray tracing.
+/// The bind points this ICD records state for: graphics, compute and ray
+/// tracing (roadmap J6).
 static bool isSupportedBindPoint(VkPipelineBindPoint BindPoint) {
   return BindPoint == VK_PIPELINE_BIND_POINT_COMPUTE ||
          BindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS ||
-         (BindPoint == VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR &&
-          isExperimentalRayTracingEnabled());
+         BindPoint == VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR;
 }
 
 VKAPI_ATTR void VKAPI_CALL

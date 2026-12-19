@@ -58,6 +58,13 @@ VK_KHR_shader_float_controls = roadmap K6f/L455: floating-point control properti
 VK_EXT_sampler_filter_minmax = roadmap K6g: component-wise min/max sampler reduction
 VK_KHR_draw_indirect_count = roadmap K6h: indirect count-buffer commands
 VK_EXT_descriptor_indexing = roadmap J2/K5: descriptor indexing (required by VK_KHR_acceleration_structure)
+# Roadmap J3-J8: ray tracing (FeMeVulkanDesign.md, "Ray tracing pipelines").
+VK_KHR_deferred_host_operations = roadmap J3: deferred host operations (DeferredOperation.cpp)
+VK_KHR_acceleration_structure = roadmap J4: acceleration structures (AccelerationStructure.cpp)
+VK_KHR_ray_query = roadmap J5: inline ray queries in every stage
+VK_KHR_ray_tracing_pipeline = roadmap J6: ray tracing pipelines (RayTracingPipeline.cpp)
+VK_KHR_ray_tracing_maintenance1 = roadmap J7: AS size/serialization queries and vkCmdTraceRaysIndirect2KHR
+VK_KHR_ray_tracing_position_fetch = roadmap J8: hit triangle vertex positions
 
 # Roadmap H10 (V8, partially closed): instance-level surface object model.
 VK_KHR_surface = roadmap H10 (V8): headless surface first (Surface.cpp)

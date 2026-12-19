@@ -60,11 +60,6 @@ class AccelerationStructure;
 class Buffer;
 class DeviceMemory;
 
-/// True if `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1` (roadmap RT-D3): gates
-/// every ray-tracing extension, entry point, descriptor type, query type and
-/// format feature this ICD exposes. Read on every call (not cached) so tests
-/// can toggle it.
-bool isExperimentalRayTracingEnabled();
 
 /// Buffer usage bits that make a buffer's range resolvable by address.
 constexpr VkBufferUsageFlags AddressableBufferUsage =

@@ -28,13 +28,11 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateQueryPool(
     break;
   // (roadmap J4) Acceleration-structure property queries
   // (`vkCmdWriteAccelerationStructuresPropertiesKHR`), including
-  // VK_KHR_ray_tracing_maintenance1's two; experimental-gated (RT-D3).
+  // VK_KHR_ray_tracing_maintenance1's two.
   case VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR:
   case VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SERIALIZATION_SIZE_KHR:
   case VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SIZE_KHR:
   case VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SERIALIZATION_BOTTOM_LEVEL_POINTERS_KHR:
-    if (!isExperimentalRayTracingEnabled())
-      return VK_ERROR_INITIALIZATION_FAILED;
     break;
   default:
     return VK_ERROR_INITIALIZATION_FAILED;

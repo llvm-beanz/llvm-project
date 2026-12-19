@@ -10,17 +10,12 @@
 #include "AccelerationStructure.h"
 #include "Buffer.h"
 
-#include <cstdlib>
 #include <cstring>
 #include <mutex>
 
 using namespace feme::vulkan;
 using namespace llvm;
 
-bool feme::vulkan::isExperimentalRayTracingEnabled() {
-  const char *Value = std::getenv("FEME_VULKAN_EXPERIMENTAL_RAY_TRACING");
-  return Value && std::strcmp(Value, "1") == 0;
-}
 
 void DeviceAddressRegistry::registerBuffer(Buffer *Buf) {
   if (!Buf || !Buf->isBound() || !Buf->data())

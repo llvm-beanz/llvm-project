@@ -367,7 +367,7 @@ TEST_F(DescriptorTest, PushDescriptorTemplateTypeIsAccepted) {
 
 TEST_F(DescriptorTest, UnsupportedDescriptorTypeInTemplateEntryIsRejected) {
   VkDescriptorUpdateTemplateEntry Entry{};
-  Entry.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+  Entry.descriptorType = VK_DESCRIPTOR_TYPE_MUTABLE_EXT;
   Entry.descriptorCount = 1;
   VkDescriptorUpdateTemplateCreateInfo TemplateInfo{};
   TemplateInfo.descriptorUpdateEntryCount = 1;

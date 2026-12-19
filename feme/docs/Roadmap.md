@@ -220,11 +220,9 @@ Rasterization, output merge/MSAA, tessellation, geometry, mesh/task and
 transform-feedback execution have scoped implementation and tests.
 Preserve those completions while extending remaining profile breadth.
 
-Ray-tracing engine/API completion remains G7/G8 and R36/R37, together with
-J3-J8. Existing schemas, builders or tests are foundations, not a Vulkan
-ray-tracing capability claim. The shared acceleration-structure and traversal
-engine (`FeMeRayTracing`, RT-D1) backs both the D3D12 ray path and the gated
-Vulkan ray extensions (J3-J8).
+The shared acceleration-structure and traversal engine (`FeMeRayTracing`,
+RT-D1) backs both the D3D12 ray path and the Vulkan ray extensions (J3-J8),
+both exposed by default.
 
 ### 1.9 Vulkan runtime
 
@@ -337,13 +335,13 @@ false (emulated, not native).
 
 | Remaining item | Work |
 |---|---|
-| J1(b) | Ray build-input/device-address contract done (gated): a per-device registry resolves addresses only inside live, bound, addressable buffers and validated acceleration structures (FeMeVulkanDesign.md "Device addresses"). The shader binding table and indirect trace arguments resolve through the same registry. Remaining: address stability for future sparse rebinding. |
-| J3 | Done, gated behind `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1` (FeMeVulkanDesign.md "Deferred host operations"); deferred ray-pipeline creation uses it. Remaining: lift the gate. |
-| J4 / R36 | Shared-engine half done (RT-D1: `FeMeRayTracing` provides the canonical blob, prebuild/build/refit/clone/compact/serialize and ray-query/trace traversal; see FeMeGraphicsDesign.md "Acceleration structures and ray execution"). Vulkan API half done, gated behind `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1`: objects, device/indirect/host build and update, copy/compact/serialize/deserialize with the specification's serialization header, all four property queries, compatibility, acceleration-structure descriptors, vertex-format feature bits and a fuzzer over build inputs (FeMeVulkanDesign.md "Acceleration structures"). J5/J6 consume the structures and the shader-visible CTS groups pass (VulkanCTSReport.md "Ray tracing (gated)"). Remaining: lift the gate; capture/replay and sparse-backed structures. |
-| J5 | Done, gated: SPIR-V ray queries in compute, every graphics stage and the ray stages; `dEQP-VK.ray_query.*` has no Fail/crash/timeout (FeMeVulkanDesign.md "Ray queries and ray tracing stages"). Remaining: lift the gate; opacity micromaps. |
-| J6 / R37 | Done, gated: every ray stage and group type, pipelines, SBT resolution, direct/indirect traces, recursion limits; `dEQP-VK.ray_tracing_pipeline.*` has no Fail/crash/timeout (FeMeVulkanDesign.md "Ray tracing pipelines"). Remaining: lift the gate; shader-group-handle capture/replay, invocation reorder. |
-| J7 | Done, gated: `VK_KHR_pipeline_library` ray libraries (handles stay valid across linking), deferred creation and `VK_KHR_ray_tracing_maintenance1` (indirect2 traces, query types, cull mask). Remaining: lift the gate; `VK_KHR_pipeline_library_group_handles`. |
-| J8 | Position fetch done, gated (`VK_KHR_ray_tracing_position_fetch`, ray queries and hit stages). Remaining: dependent ray-extension breadth (opacity micromaps, linear swept spheres, device-address commands). |
+| J1(b) | Ray build-input/device-address contract done: a per-device registry resolves addresses only inside live, bound, addressable buffers and validated acceleration structures (FeMeVulkanDesign.md "Device addresses"). The shader binding table and indirect trace arguments resolve through the same registry. Remaining: address stability for future sparse rebinding. |
+| J3 | Complete and advertised by default (FeMeVulkanDesign.md "Deferred host operations"); deferred ray-pipeline creation uses it. |
+| J4 / R36 | Shared-engine half done (RT-D1: `FeMeRayTracing` provides the canonical blob, prebuild/build/refit/clone/compact/serialize and ray-query/trace traversal; see FeMeGraphicsDesign.md "Acceleration structures and ray execution"). Vulkan API half complete and advertised by default: objects, device/indirect/host build and update, copy/compact/serialize/deserialize with the specification's serialization header, all four property queries, compatibility, acceleration-structure descriptors, vertex-format feature bits and a fuzzer over build inputs (FeMeVulkanDesign.md "Acceleration structures"). J5/J6 consume the structures and the shader-visible CTS groups pass (VulkanCTSReport.md "Ray tracing"). Not implemented (features left false): capture/replay and sparse-backed structures. |
+| J5 | Complete, advertised by default: SPIR-V ray queries in compute, every graphics stage and the ray stages; `dEQP-VK.ray_query.*` has no Fail/crash/timeout (FeMeVulkanDesign.md "Ray queries and ray tracing stages"). Not implemented: opacity micromaps (separate extension). |
+| J6 / R37 | Complete, advertised by default: every ray stage and group type, pipelines, SBT resolution, direct/indirect traces, recursion limits; `dEQP-VK.ray_tracing_pipeline.*` has no Fail/crash/timeout (FeMeVulkanDesign.md "Ray tracing pipelines"). Not implemented (left false or separate extensions): shader-group-handle capture/replay, invocation reorder. |
+| J7 | Complete, advertised by default: `VK_KHR_pipeline_library` ray libraries (handles stay valid across linking), deferred creation and `VK_KHR_ray_tracing_maintenance1` (indirect2 traces, query types, cull mask). Not implemented: `VK_KHR_pipeline_library_group_handles` (separate extension). |
+| J8 | Position fetch complete and advertised by default (`VK_KHR_ray_tracing_position_fetch`, ray queries and hit stages). Out of J8 scope: dependent ray-extension breadth (opacity micromaps, linear swept spheres, device-address commands). |
 
 Completed ray schema/test infrastructure is not completion of these APIs.
 
@@ -527,9 +525,9 @@ tessellation/geometry/mesh foundations exist. R40's SPIR-V Component,
 Centroid, Sample and PerPrimitiveEXT deserialization is complete.
 
 Prioritize remaining legal graphics/resource correctness and supported
-profile coverage, then scheduled optional H-series capabilities. R36/R37
-ray completion depends on continuation work and J3-J8 API integration. The
-shared acceleration-structure/traversal engine is done (RT-D1). R38 is
+profile coverage, then scheduled optional H-series capabilities. Vulkan ray
+tracing (R36/R37, J3-J8) and the shared acceleration-structure/traversal
+engine (RT-D1) are done. R38 is
 resourceful round-trip verification, not the old misidentified opcode
 incompatibility.
 

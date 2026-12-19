@@ -34,8 +34,7 @@ device), and that the device-address registry is unchanged.
 
 This tool is a testing-only entry point; it is not intended for end users and
 has no CLI options of its own — all options come from libFuzzer itself. It is
-only built when a Vulkan SDK is found (`FEME_ENABLE_VULKAN`, the default),
-and sets `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1` for itself.
+only built when a Vulkan SDK is found (`FEME_ENABLE_VULKAN`, the default).
 
 ## BUILDING
 

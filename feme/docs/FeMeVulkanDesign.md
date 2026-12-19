@@ -3176,11 +3176,11 @@ repurposed `FemeMeshArgs::Reserved32` field -- same size and struct
 position, zero ABI impact.
 
 Ray tracing (`VK_KHR_ray_query`, `VK_KHR_ray_tracing_pipeline`,
-`VK_KHR_acceleration_structure`) remains inside this document's declared
-conformance scope (see "Conformance Target"), so "not advertised" is a
-tracked gap rather than a settled non-goal. It is not one extension but a
+`VK_KHR_acceleration_structure`) is inside this document's declared
+conformance scope (see "Conformance Target"). It is not one extension but a
 dependency set, and advertising any member of it without the rest is
-exactly the partial exposure the rule above forbids:
+exactly the partial exposure the rule above forbids, so all six are
+advertised together:
 `VK_KHR_acceleration_structure` requires `VK_KHR_deferred_host_operations`
 and buffer device address (core since 1.2, verified for ordinary bound buffers);
 `VK_KHR_ray_tracing_pipeline` additionally requires `VK_KHR_pipeline_library`
@@ -3204,17 +3204,15 @@ owned here:
 **Status (roadmap J1(b)/J3-J8):** `VK_KHR_deferred_host_operations`,
 `VK_KHR_acceleration_structure`, `VK_KHR_ray_query`,
 `VK_KHR_ray_tracing_position_fetch`, `VK_KHR_ray_tracing_pipeline` and
-`VK_KHR_ray_tracing_maintenance1` are implemented but exposed only when the
-environment variable `FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1` is set
-(roadmap RT-D3). With it unset nothing changes: none of the six extensions
-is advertised, their entry points are not returned by `vkGet*ProcAddr`, the
-ray features are false, the acceleration-structure descriptor and query
-types are rejected and no format reports
-`VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR`. With it
-set, `dEQP-VK.ray_query.*` and `dEQP-VK.ray_tracing_pipeline.*` run with no
-`Fail`, crash or timeout (VulkanCTSReport.md, "Ray tracing (gated)"). The
-gate is not lifted yet: the inventory records the extensions as
-implemented-but-gated until the default flips.
+`VK_KHR_ray_tracing_maintenance1` are implemented and advertised by
+default, with their features, entry points, the acceleration-structure
+descriptor and query types, the ray tracing bind point and
+`VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR`. The
+`FEME_VULKAN_EXPERIMENTAL_RAY_TRACING` gate they were developed behind
+(roadmap RT-D3) has been removed, following the D3D12 side's removal of its
+own experimental ray tracing gate. `dEQP-VK.ray_query.*` and
+`dEQP-VK.ray_tracing_pipeline.*` run with no `Fail`, crash or timeout
+(VulkanCTSReport.md, "Ray tracing").
 
 Features deliberately left false, each of which accounts for some of the
 remaining `NotSupported` cases: `accelerationStructureCaptureReplay` and
@@ -3243,6 +3241,13 @@ accesses are relaxed to byte alignment because the caller (or the
 application's SBT) owns that memory. Position fetch reads the triangle
 vertices the builder keeps for structures built with
 `ALLOW_DATA_ACCESS`.
+
+Every compute dispatch and draw passes a `RayContext` (`CommandBuffer.cpp`'s
+`RayQueryBinding`), since nothing records whether a stage uses ray queries
+and a query may name a structure by a raw 64-bit address rather than a
+descriptor. The binding holds the address registry's shared lock for the
+whole dispatch or draw, so buffer binding, destruction and memory frees on
+other threads wait for the in-flight dispatch or draw to finish.
 
 #### Ray tracing pipelines
 

@@ -1164,8 +1164,7 @@ VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndirectByteCountEXT(
     uint32_t vertexStride);
 
 // VK_KHR_deferred_host_operations (DeferredOperation.cpp) and
-// VK_KHR_acceleration_structure (AccelerationStructure.cpp); exposed only
-// with FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1.
+// VK_KHR_acceleration_structure (AccelerationStructure.cpp).
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateDeferredOperationKHR(
     VkDevice device, const VkAllocationCallbacks *pAllocator,
     VkDeferredOperationKHR *pDeferredOperation);
@@ -1240,8 +1239,7 @@ VKAPI_ATTR void VKAPI_CALL vkGetDeviceAccelerationStructureCompatibilityKHR(
     VkAccelerationStructureCompatibilityKHR *pCompatibility);
 
 // VK_KHR_ray_tracing_pipeline (RayTracingPipeline.cpp, CommandBuffer.cpp)
-// and VK_KHR_ray_tracing_maintenance1; exposed only with
-// FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1.
+// and VK_KHR_ray_tracing_maintenance1.
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateRayTracingPipelinesKHR(
     VkDevice device, VkDeferredOperationKHR deferredOperation,
     VkPipelineCache pipelineCache, uint32_t createInfoCount,

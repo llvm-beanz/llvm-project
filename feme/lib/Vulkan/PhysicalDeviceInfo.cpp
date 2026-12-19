@@ -1731,9 +1731,8 @@ feme::vulkan::getSupportedDeviceExtensions() {
       // as the two extensions immediately above.
       {VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME,
        VK_KHR_DRAW_INDIRECT_COUNT_SPEC_VERSION},
-      // (roadmap J3/J4) Must stay last: experimental ray tracing (RT-D3),
-      // listed only while FEME_VULKAN_EXPERIMENTAL_RAY_TRACING=1 -- see
-      // ExperimentalRayTracingExtensionCount below.
+      // (roadmap J3/J4) Ray tracing.
+
       {VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
        VK_KHR_DEFERRED_HOST_OPERATIONS_SPEC_VERSION},
       {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
@@ -1751,9 +1750,5 @@ feme::vulkan::getSupportedDeviceExtensions() {
       {VK_KHR_RAY_TRACING_MAINTENANCE_1_EXTENSION_NAME,
        VK_KHR_RAY_TRACING_MAINTENANCE_1_SPEC_VERSION},
   };
-  constexpr size_t ExperimentalRayTracingExtensionCount = 6;
-  llvm::ArrayRef<VkExtensionProperties> All(Extensions);
-  return isExperimentalRayTracingEnabled()
-             ? All
-             : All.drop_back(ExperimentalRayTracingExtensionCount);
+  return Extensions;
 }
