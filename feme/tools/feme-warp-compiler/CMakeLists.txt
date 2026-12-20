@@ -51,7 +51,7 @@ target_compile_definitions(FeMeWarpCompilerMemory PRIVATE
   NOMINMAX WIN32_LEAN_AND_MEAN FEME_WARP_COMPILER_STATIC)
 
 add_feme_library(FeMeWarpShaderRuntime STATIC PARTIAL_SOURCES_INTENDED
-  WarpShaderRuntime.cpp
+  WarpShaderRuntime.cpp WarpThreadPool.cpp
   DISABLE_INSTALL
   LINK_LIBS PRIVATE FeMeTargetCPURuntime FeMeWarpRootValidation FeMeImage
     FeMeGraphicsRuntime FeMeGraphics

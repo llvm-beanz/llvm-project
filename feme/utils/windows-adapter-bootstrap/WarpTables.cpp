@@ -9339,7 +9339,9 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
   Prepared.Dispatch.ValidateExecutionState =
       DispatchBindings::validateExecutionState;
   Prepared.Dispatch.ExecutionStateContext = &Prepared;
-  Prepared.Dispatch.ExecutionFlags = FeMeWarpDispatchCooperativeExecution;
+  Prepared.Dispatch.ExecutionFlags =
+      FeMeWarpDispatchCooperativeExecution | FeMeWarpDispatchConcurrentGroups |
+      FeMeWarpDispatchBindingScopedBufferValidation;
   Prepared.Dispatch.RuntimeExtentCount = Command->RuntimeExtentCount;
   Prepared.Dispatch.RuntimeExtents = Command->RuntimeExtents.data();
   if (ValidateDescriptors) {
@@ -10241,9 +10243,10 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     if (Argument)
       applyIndirectConstants(Prepared.RootConstants.data(), Layout, Argument,
                              CommandIndex);
-    // Draws run on the calling thread, and a mismatched table descriptor
+    // Draw stages aren't cooperative, and a mismatched table descriptor
     // binds no data instead of faulting the access.
-    Prepared.Dispatch.ExecutionFlags = 0;
+    Prepared.Dispatch.ExecutionFlags =
+        FeMeWarpDispatchBindingScopedBufferValidation;
     Prepared.Dispatch.ValidateDescriptorBinding = nullptr;
     Prepared.Dispatch.DescriptorBindingContext = nullptr;
     Stages[Stage] = &Prepared.Dispatch;

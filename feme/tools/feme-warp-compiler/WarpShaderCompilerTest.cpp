@@ -183,7 +183,7 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   Bad = Desc;
   Bad.ExecutionFlags = FeMeWarpDispatchCooperativeExecution;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
-  Bad.ExecutionFlags = 2;
+  Bad.ExecutionFlags = ~FeMeWarpDispatchKnownFlags;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   for (auto Mapping : {0u, 0x1006u, 0x1007u, 0x3000u, 0x168du}) {
     Buffer.Shader4ComponentMapping = Mapping;
@@ -304,7 +304,7 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
     auto Before = Words;
     auto PreviousCalls = Policy.Calls[0].load();
     Bad = Desc;
-    Bad.ExecutionFlags = 2;
+    Bad.ExecutionFlags = ~FeMeWarpDispatchKnownFlags;
     Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) == E_INVALIDARG &&
             Execution.Calls == 0 && Words == Before;
     Bad = Desc;
@@ -379,6 +379,42 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
         Execution.Calls == 19 && Policy.Calls[0] - PreviousCalls == 8;
     for (unsigned I = 0; I < Words.size(); ++I)
       Good &= Words[I] == Before[I] + (I < 4 ? I + 24 : 0);
+
+    // Opted-in dispatches may validate each binding once and run groups
+    // concurrently, each with its own groupshared storage.
+    auto ExpectFullDispatch = [&](const std::vector<std::uint32_t> &Prior) {
+      bool Match = true;
+      for (unsigned I = 0; I < Words.size(); ++I) {
+        unsigned Expected = Prior[I];
+        if (I < 180) {
+          unsigned X = I % 15, Y = I / 15 % 6, Z = I / 90;
+          unsigned Peer = ((Z * 3 + Y % 3) * 5 + X % 5 + 1) % 30;
+          unsigned PeerIndex =
+              ((Peer / 15) * 6 + Y / 3 * 3 + (Peer / 5) % 3) * 15 + X / 5 * 5 +
+              Peer % 5;
+          Expected += PeerIndex + 23;
+        }
+        Match &= Words[I] == Expected;
+      }
+      return Match;
+    };
+    Desc.ValidateExecutionState = nullptr;
+    Desc.ExecutionStateContext = nullptr;
+    Desc.ExecutionFlags = FeMeWarpDispatchBindingScopedBufferValidation;
+    Before = Words;
+    PreviousCalls = Policy.Calls[0].load();
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == S_OK &&
+            Policy.Calls[0] - PreviousCalls == 1 && ExpectFullDispatch(Before);
+    Desc.ExecutionFlags = FeMeWarpDispatchConcurrentGroups |
+                          FeMeWarpDispatchBindingScopedBufferValidation;
+    Before = Words;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == S_OK &&
+            ExpectFullDispatch(Before);
+    Before = Words;
+    Policy.BlockedIndex = 0;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == E_ACCESSDENIED &&
+            Words == Before;
+    Policy.BlockedIndex = ~0u;
   }
   FeMeWarpDestroyComputePipeline(Pipeline);
   return Good;

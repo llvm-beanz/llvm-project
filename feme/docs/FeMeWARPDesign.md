@@ -3562,8 +3562,9 @@ That generic runner uses `std::thread`, `std::function` and deque allocation
 without a checked DDI creation/enqueue error contract. The Windows worker
 preserves FIFO/drain semantics while owning its kernel readiness/completion
 handshake and partial-creation cleanup. This is a frontend scheduling
-specialization, not a second portable shader executor. Initial dispatch runs
-thread groups sequentially; parallel device-group scheduling is future work.
+specialization, not a second portable shader executor. Within one command,
+compute groups, ray tracing rays and graphics tiles run in parallel; see
+[Threading Rules](#threading-rules).
 
 Worker failures report through the runtime and skip subsequent owned work;
 native callback tests cover failed waits/canceled events and partial OOM.
@@ -3743,6 +3744,37 @@ identity matching, and an option to disable loading it entirely.
 - Queue locks are never held while waiting on fences another queue must signal.
 - LLVM target initialization is guarded once, and no LLVM/MLIR symbols escape
   the adapter binary.
+
+### Command execution workers
+
+The queue worker runs commands in order, but each command spreads its work over
+the Windows default thread pool (`WarpThreadPool`). That pool owns no threads
+of its own, so unloading the DLL never joins threads under the loader lock.
+The command waits for all of its tasks before the next command starts.
+
+- Compute dispatches that set `FeMeWarpDispatchConcurrentGroups` claim thread
+  groups from a shared cursor. Each extra worker gets its own groupshared
+  storage, charged to the memory budget; if the charge fails, the dispatch
+  runs serially. Without the flag, groups run serially in order.
+- `DispatchRays` claims 64-ray chunks from a shared cursor.
+- Draws rasterize screen tiles in parallel. Tiles own disjoint pixels, so
+  per-pixel primitive order, including rasterizer-ordered views, is
+  unchanged. Query and statistics counters are summed per tile and published
+  once.
+- The first failure stops further work and is the one reported.
+
+`FEME_WARP_THREADS` (1 to 1024) sets the number of workers per command.
+Unset, it uses the hardware concurrency; `1` makes every command serial.
+
+Hot paths avoid the UMD's exclusive transition lock:
+
+- With `FeMeWarpDispatchBindingScopedBufferValidation`, a buffer binding is
+  checked once per dispatch for its whole range.
+- An access already recorded for the current batch is accepted under a shared
+  lock.
+- Each worker thread caches the acceleration structures it resolved and the
+  structure headers it validated. Resolutions are tied to one dispatch; a
+  header is reused only if its bytes and size are unchanged.
 
 ## Implementation Milestones
 
@@ -5250,9 +5282,13 @@ Guarded functions discard memory/callback/termination assumptions incompatible
 with the introduced callbacks. A guard consumes one reserved dispatch pointer,
 preserving the argument byte size and other fields' physical offsets.
 
-Owned WARP dispatches set `FeMeWarpDispatchCooperativeExecution`; borrowed bridge
-callers default to group-only polling and must supply a status callback when
-enabling the flag. Unknown flags and older/truncated PODs are rejected. Native
+Owned WARP dispatches set `FeMeWarpDispatchCooperativeExecution`, plus the
+opt-ins `FeMeWarpDispatchConcurrentGroups` and
+`FeMeWarpDispatchBindingScopedBufferValidation` described under
+[Command execution workers](#command-execution-workers). Borrowed bridge
+callers default to serial, per-access, group-only polling and must supply a
+status callback when enabling cooperative execution. Unknown flags and
+older/truncated PODs are rejected. Native
 guards observe an already retained resource failure before consulting execution
 status, normalize positive results to E_UNEXPECTED and preserve the first error.
 Zero groups do not poll. The guard/context must outlive synchronous invocation,

@@ -17,24 +17,47 @@
 #include "../../utils/windows-adapter-bootstrap/WarpRayTracingABI.h"
 #include "feme/RayTracing/Traversal.h"
 
+#include <array>
+#include <atomic>
+#include <cstdint>
+
 namespace feme::warp {
 
 class BridgeResolver final : public feme::raytracing::AddressResolver {
   const FeMeWarpRTResolver *Resolver;
+  // Distinguishes resolvers that reuse an address, so a thread's cached
+  // resolutions never outlive the dispatch that made them.
+  std::uint64_t Id = NextId.fetch_add(1, std::memory_order_relaxed) + 1;
+  static inline std::atomic<std::uint64_t> NextId{0};
 
 public:
   explicit BridgeResolver(const FeMeWarpRTResolver *Resolver)
       : Resolver(Resolver) {}
+  /// Every ray re-resolves the instances it enters. The UMD's resource list
+  /// can't change during a dispatch, so each worker caches recent hits.
   llvm::ArrayRef<uint8_t>
   resolveAccelerationStructure(uint64_t Address) const override {
+    struct Entry {
+      std::uint64_t Resolver = 0, Address = 0;
+      llvm::ArrayRef<uint8_t> Bytes;
+    };
+    thread_local std::array<Entry, 8> Cache;
+    thread_local unsigned Next = 0;
+    if (!Address)
+      return {};
+    for (const Entry &E : Cache)
+      if (E.Resolver == Id && E.Address == Address)
+        return E.Bytes;
     const std::uint8_t *Data = nullptr;
     std::uint64_t Size = 0;
-    if (!Address || !Resolver || !Resolver->ResolveAccelerationStructure ||
+    if (!Resolver || !Resolver->ResolveAccelerationStructure ||
         !Resolver->ResolveAccelerationStructure(Resolver->Context, Address,
                                                 &Data, &Size) ||
         !Data)
       return {};
-    return {Data, static_cast<size_t>(Size)};
+    llvm::ArrayRef<uint8_t> Bytes(Data, static_cast<size_t>(Size));
+    Cache[Next++ % Cache.size()] = {Id, Address, Bytes};
+    return Bytes;
   }
   bool readMemory(uint64_t Address,
                   llvm::MutableArrayRef<uint8_t> Out) const override {

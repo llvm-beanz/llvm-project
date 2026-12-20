@@ -11,6 +11,7 @@
 #include "..\..\utils\windows-adapter-bootstrap\WarpBindingStorage.h"
 #include "WarpRayResolver.h"
 #include "WarpStageOwnership.h"
+#include "WarpThreadPool.h"
 #include "feme/Direct3D/ComputePlan.h"
 #include "feme/Graphics/Executor.h"
 #include "feme/Graphics/ImageFixture.h"
@@ -67,18 +68,67 @@ struct VertexPipeline {
 };
 
 struct BufferAccessContext {
+  enum : std::uint8_t { Unchecked, Partial, Whole };
   const FeMeWarpDispatchDesc *Dispatch = nullptr;
   std::uint32_t Index = 0;
   std::atomic<std::int32_t> *Failure = nullptr;
+  // The binding's byte extent. Once the UMD accepts all of it for this
+  // dispatch, every in-bounds data access is accepted too: a buffer is one
+  // subresource, so its state checks don't depend on the offset.
+  std::uint64_t SizeInBytes = 0;
+  std::atomic<std::uint8_t> Coverage{Unchecked};
+
+  BufferAccessContext() = default;
+  BufferAccessContext(const FeMeWarpDispatchDesc *Dispatch, std::uint32_t Index,
+                      std::atomic<std::int32_t> *Failure,
+                      std::uint64_t SizeInBytes)
+      : Dispatch(Dispatch), Index(Index), Failure(Failure),
+        SizeInBytes(SizeInBytes) {}
+  BufferAccessContext(const BufferAccessContext &Other) { *this = Other; }
+  BufferAccessContext &operator=(const BufferAccessContext &Other) {
+    Dispatch = Other.Dispatch;
+    Index = Other.Index;
+    Failure = Other.Failure;
+    SizeInBytes = Other.SizeInBytes;
+    Coverage.store(Other.Coverage.load(std::memory_order_relaxed),
+                   std::memory_order_relaxed);
+    return *this;
+  }
 };
 
 std::int32_t validateBufferAccess(void *Context, std::uint64_t Offset,
                                   std::uint64_t Size, std::uint32_t Flags) {
   auto &Access = *static_cast<BufferAccessContext *>(Context);
   const auto &Dispatch = *Access.Dispatch;
-  auto Result = Dispatch.ValidateBufferAccess(
-      Dispatch.BufferAccessContext, Access.Index, Offset, Size, Flags);
-  return Result > 0 ? Unexpected : Result;
+  auto Validate = [&](std::uint64_t Offset, std::uint64_t Size) {
+    auto Result = Dispatch.ValidateBufferAccess(
+        Dispatch.BufferAccessContext, Access.Index, Offset, Size, Flags);
+    return Result > 0 ? Unexpected : Result;
+  };
+  // Counter accesses (flag 1) target a different resource; never cache them.
+  bool InBinding = (Dispatch.ExecutionFlags &
+                    FeMeWarpDispatchBindingScopedBufferValidation) &&
+                   !Flags && Size && Offset <= Access.SizeInBytes &&
+                   Size <= Access.SizeInBytes - Offset;
+  if (!InBinding)
+    return Validate(Offset, Size);
+  auto Coverage = Access.Coverage.load(std::memory_order_acquire);
+  if (Coverage == BufferAccessContext::Whole) {
+    if (Dispatch.ValidateExecutionState)
+      if (auto Result =
+              Dispatch.ValidateExecutionState(Dispatch.ExecutionStateContext))
+        return Result > 0 ? Unexpected : Result;
+    return 0;
+  }
+  if (Coverage == BufferAccessContext::Unchecked &&
+      Access.Coverage.compare_exchange_strong(Coverage,
+                                              BufferAccessContext::Partial) &&
+      !Validate(0, Access.SizeInBytes)) {
+    Access.Coverage.store(BufferAccessContext::Whole,
+                          std::memory_order_release);
+    return 0;
+  }
+  return Validate(Offset, Size);
 }
 
 void recordBufferAccessFailure(void *Context, std::int32_t Result) {
@@ -2863,7 +2913,9 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
        {Desc->VertexBindings, Desc->PixelBindings, Desc->GeometryBindings,
         Desc->HullBindings, Desc->HullPatchConstantBindings,
         Desc->DomainBindings, Desc->MeshBindings, Desc->AmplificationBindings})
-    if (Stage && (!validDispatchInputs(Stage) || Stage->ExecutionFlags ||
+    if (Stage && (!validDispatchInputs(Stage) ||
+                  (Stage->ExecutionFlags &
+                   ~FeMeWarpDispatchBindingScopedBufferValidation) ||
                   Stage->ValidateDescriptorBinding)) {
       llvm::errs() << "FeMe WARP graphics draw: invalid stage bindings\n";
       return InvalidArgument;
@@ -3336,6 +3388,7 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   // the mask leaves enabled.
   std::uint64_t Replays = 0;
   Draw.D3DShadingRate = Desc->ShadingRate;
+  feme::warp::WarpThreadPool Workers;
   for (std::uint32_t View = 0; View < std::max(Object.ViewCount, 1u); ++View) {
     if (Object.ViewMasking && !(Desc->ViewInstanceMask >> View & 1))
       continue;
@@ -3345,7 +3398,7 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     Draw.D3DViewportOffset = Object.ViewLocations[View][0];
     Draw.D3DLayerOffset = Object.ViewLocations[View][1];
     ++Replays;
-    if (auto Error = executeDraws(Graphics, Draw)) {
+    if (auto Error = executeDraws(Graphics, Draw, Workers)) {
       llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
                                   "FeMe WARP graphics draw: ");
       return CompileFailure;
@@ -3550,8 +3603,9 @@ static bool validDispatchInputs(const FeMeWarpDispatchDesc *Desc) {
          (!Desc->DescriptorBindingContext || Desc->ValidateDescriptorBinding) &&
          (!Desc->ValidateDescriptorBinding ||
           (Desc->ExecutionFlags & FeMeWarpDispatchCooperativeExecution)) &&
-         !(Desc->ExecutionFlags & ~FeMeWarpDispatchCooperativeExecution) &&
-         (!Desc->ExecutionFlags || Desc->ValidateExecutionState);
+         !(Desc->ExecutionFlags & ~FeMeWarpDispatchKnownFlags) &&
+         (!(Desc->ExecutionFlags & FeMeWarpDispatchCooperativeExecution) ||
+          Desc->ValidateExecutionState);
 }
 
 // Bind one stage's descriptors to its declared ranges. Workspace, when set,
@@ -3688,7 +3742,7 @@ static std::int32_t prepareStageBindings(
     Descriptor.Residency =
         prepareResidency(Buffer.Residency, Storage.BufferResidency[I]);
     if (Desc->ValidateBufferAccess) {
-      AccessContexts[I] = {Desc, I, &AccessFailure};
+      AccessContexts[I] = {Desc, I, &AccessFailure, Buffer.SizeInBytes};
       AccessGuards[I] = {validateBufferAccess, recordBufferAccessFailure,
                          &AccessContexts[I]};
       Descriptor.AccessGuard = &AccessGuards[I];
@@ -4134,7 +4188,8 @@ static std::int32_t dispatchRays(const RayPipelineState &State,
   if (!Prepared.empty())
     Trace.Resources = Prepared.front().Resources;
   Trace.LaunchSize = {Rays->Width, Rays->Height, Rays->Depth};
-  if (auto Error = feme::raytracing::dispatchRays(Pipeline, Trace))
+  feme::warp::WarpThreadPool Workers;
+  if (auto Error = feme::raytracing::dispatchRays(Pipeline, Trace, &Workers))
     return report(std::move(Error));
   if (auto Result = AccessFailure.load()) {
     llvm::errs() << "FeMe WARP dispatch rays: executed shader validation "
@@ -5066,6 +5121,91 @@ static std::int32_t dispatchCompute(void *Pipeline,
                    << '\n';
     return Result;
   };
+  std::uint64_t Total = std::uint64_t(Plan.GroupCount[0]) * Plan.GroupCount[1] *
+                        Plan.GroupCount[2];
+  // The caller decides whether its callbacks tolerate concurrent groups.
+  unsigned Workers = Desc->ExecutionFlags & FeMeWarpDispatchConcurrentGroups
+                         ? static_cast<unsigned>(std::min<std::uint64_t>(
+                               feme::warp::commandWorkerCount(), Total))
+                         : 1u;
+  // Each extra worker needs its own groupshared storage, charged like the
+  // pipeline's. Without the allowance the dispatch runs serially.
+  CompilerMemoryLease WorkerSharedCharge;
+  std::unique_ptr<std::uint8_t[]> WorkerShared;
+  if (Workers > 1 && Space) {
+    if (Space > std::numeric_limits<std::size_t>::max() / (Workers - 1))
+      Workers = 1;
+    else if (const auto *Callbacks = Object->Charge.callbacks();
+             Callbacks &&
+             WorkerSharedCharge.reserve(Callbacks, Space * (Workers - 1)))
+      Workers = 1;
+    else {
+      WorkerShared.reset(new (std::nothrow)
+                             std::uint8_t[Space * (Workers - 1)]);
+      if (!WorkerShared)
+        Workers = 1;
+    }
+  }
+  if (Workers > 1) {
+    std::unique_lock<std::mutex> SharedLock;
+    if (OwnedShared)
+      SharedLock = std::unique_lock<std::mutex>(OwnedShared->Mutex);
+    std::atomic<std::uint64_t> Cursor{0};
+    std::atomic<bool> Stop{false};
+    std::mutex ResultMutex;
+    std::int32_t FirstResult = 0;
+    auto Fail = [&](std::int32_t Result) {
+      Stop.store(true);
+      std::lock_guard<std::mutex> Lock(ResultMutex);
+      if (!FirstResult)
+        FirstResult = Result;
+    };
+    feme::warp::WarpThreadPool Pool(Workers);
+    llvm::ThreadPoolTaskGroup Group(Pool);
+    for (unsigned Worker = 0; Worker != Workers; ++Worker)
+      Group.async(
+          [&, Worker] {
+            void *WorkerMemory = Memory;
+            if (Worker && Space) {
+              WorkerMemory = WorkerShared.get() + Space * (Worker - 1);
+              std::size_t Available = Space;
+              std::size_t Extent = Bytes;
+              if (!std::align(static_cast<std::size_t>(Shared.Alignment),
+                              Extent, WorkerMemory, Available))
+                return Fail(InvalidArgument);
+            }
+            for (;;) {
+              std::uint64_t I = Cursor.fetch_add(1);
+              if (I >= Total || Stop.load())
+                return;
+              if (auto Result = ExecutionStatus())
+                return Fail(Result);
+              if (Bytes)
+                std::memset(WorkerMemory, 0, Bytes);
+              std::array<std::uint32_t, 3> Id{
+                  static_cast<std::uint32_t>(I % Plan.GroupCount[0]),
+                  static_cast<std::uint32_t>(I / Plan.GroupCount[0] %
+                                             Plan.GroupCount[1]),
+                  static_cast<std::uint32_t>(
+                      I / (std::uint64_t(Plan.GroupCount[0]) *
+                           Plan.GroupCount[1]))};
+              if (auto Error = Stage.invokeGroup(
+                      *Prepared, Id,
+                      {static_cast<std::uint8_t *>(WorkerMemory), Bytes}))
+                return Fail(report(std::move(Error)));
+              if (auto Result = AccessFailure.load()) {
+                llvm::errs()
+                    << "FeMe WARP dispatch: executed shader validation failed: "
+                    << Result << '\n';
+                return Fail(Result);
+              }
+            }
+          });
+    Group.wait();
+    if (FirstResult)
+      return FirstResult;
+    return ExecutionStatus();
+  }
   for (std::uint32_t Z = 0; Z < Plan.GroupCount[2]; ++Z)
     for (std::uint32_t Y = 0; Y < Plan.GroupCount[1]; ++Y)
       for (std::uint32_t X = 0; X < Plan.GroupCount[0]; ++X) {

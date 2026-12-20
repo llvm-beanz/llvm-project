@@ -15,6 +15,18 @@
 
 inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 45;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
+/// Workgroups may run concurrently and in any order. Every callback must be
+/// thread-safe, and execution-state and access failures may be observed after
+/// other groups have started.
+constexpr std::uint32_t FeMeWarpDispatchConcurrentGroups = 2;
+/// For an in-bounds data access (Flags zero), ValidateBufferAccess's result
+/// depends only on the binding, not on the offset. The runtime may then
+/// validate each binding's whole extent once per dispatch instead of every
+/// access, polling ValidateExecutionState (when set) for the rest.
+constexpr std::uint32_t FeMeWarpDispatchBindingScopedBufferValidation = 4;
+constexpr std::uint32_t FeMeWarpDispatchKnownFlags =
+    FeMeWarpDispatchCooperativeExecution | FeMeWarpDispatchConcurrentGroups |
+    FeMeWarpDispatchBindingScopedBufferValidation;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
 inline constexpr std::uint32_t FeMeWarpDefaultComponentMapping = 0x1688;
@@ -632,7 +644,8 @@ struct FeMeWarpDispatchDesc {
   /// Return S_OK or a failure HRESULT; zero-group dispatches do not poll.
   std::int32_t (*ValidateExecutionState)(void *Context) = nullptr;
   void *ExecutionStateContext = nullptr;
-  /// FeMeWarpDispatchCooperativeExecution enables wave and loop polls.
+  /// FeMeWarpDispatchCooperativeExecution enables wave and loop polls; see
+  /// FeMeWarpDispatchKnownFlags for the others.
   std::uint32_t ExecutionFlags = 0;
   /// Exactly one extent per unbounded declaration; finite declarations must
   /// not appear. Every descriptor in a nonempty extent must be supplied.

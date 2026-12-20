@@ -1544,10 +1544,55 @@ bool overlapsSubresource(const ResourceState &Resource, UINT I, UINT64 Offset,
 #endif
 }
 
+// Whether a validateDataAccess call would succeed without changing the
+// resource's state, i.e. a repeat access in the same batch. Called with
+// TransitionLock held shared.
+bool dataAccessUnchanged(const ResourceState &Resource, UINT64 Offset,
+                         UINT64 Size, UINT64 Batch,
+                         D3D12DDI_RESOURCE_STATES Usage) {
+  constexpr auto AccelerationStructureState =
+      D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
+  UINT Count = subresourceCount(Resource.Desc);
+  if (Resource.HasSplitHistory)
+    for (UINT I = 0; I < Count; ++I)
+      if (Resource.History.Pending[I].Active &&
+          overlapsSubresource(Resource, I, Offset, Size))
+        return false;
+  if (!Batch)
+    return true;
+  if (!Usage || !Resource.HasExecutionHistory ||
+      (Usage == AccelerationStructureState &&
+       !Resource.AccelerationStructure) ||
+      FAILED(validateResourceState(Resource.Desc, Usage)))
+    return false;
+  for (UINT I = 0; I < Count; ++I) {
+    if (!overlapsSubresource(Resource, I, Offset, Size))
+      continue;
+    const auto &State = Resource.History.Execution[I];
+    if (State.LastBatch != Batch)
+      return false;
+    if (Usage == AccelerationStructureState) {
+      if (State.State != Usage || State.PromotedRead)
+        return false;
+    } else if (State.State != UnknownResourceState &&
+               (State.State & Usage) != Usage) {
+      return false;
+    }
+  }
+  return true;
+}
+
 HRESULT validateDataAccess(
     ResourceState &Resource, UINT64 Offset, UINT64 Size, UINT64 Batch = 0,
     D3D12DDI_RESOURCE_STATES Usage = D3D12DDI_RESOURCE_STATE_COMMON) {
   if (!Size)
+    return S_OK;
+  // Shader accesses repeat per lane; let concurrent workers share the lock
+  // when the access was already recorded.
+  AcquireSRWLockShared(&Resource.TransitionLock);
+  bool Unchanged = dataAccessUnchanged(Resource, Offset, Size, Batch, Usage);
+  ReleaseSRWLockShared(&Resource.TransitionLock);
+  if (Unchanged)
     return S_OK;
   HRESULT Result = S_OK;
   AcquireSRWLockExclusive(&Resource.TransitionLock);
