@@ -91,8 +91,10 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/MathExtras.h"
+#include "llvm/Support/ThreadPool.h"
 
 #include <algorithm>
 #include <array>
@@ -2558,8 +2560,9 @@ static void captureD3DStreamOutput(const PreparedDraw &Draw, uint32_t Stream,
   }
 }
 
-Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
-                   uint32_t WorkerCount) {
+static Error executeDrawsImpl(const GraphicsPipeline &Pipeline,
+                              const PreparedDraw &Draw, uint32_t WorkerCount,
+                              ThreadPoolInterface *Pool) {
   const bool D3DRaster = Pipeline.getDirect3DRasterization();
   const bool D3DMultisample = Pipeline.getDirect3DMultisample();
   uint32_t SampleCount = Pipeline.getSampleCount();
@@ -4993,10 +4996,23 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
     const bool CoarseShaderDepth =
         FSDepthOut && PipelineDepth.Compare == CompareOp::Always;
 
+    // Tiles may run concurrently, so each accumulates its query counters
+    // and publishes them once, on every exit path.
+    std::mutex CounterMutex;
     auto processTile = [&](int32_t TX, int32_t TY) -> Error {
       ArrayRef<uint32_t> Bin = Bins[tileIndex(TX, TY)];
       if (Bin.empty())
         return Error::success();
+      uint64_t TileShaderInvocations = 0, TilePassedSamples = 0;
+      scope_exit PublishCounters([&] {
+        if (!TileShaderInvocations && !TilePassedSamples)
+          return;
+        std::lock_guard<std::mutex> Lock(CounterMutex);
+        if (Draw.Stats)
+          Draw.Stats->FragmentShaderInvocations += TileShaderInvocations;
+        if (Draw.PassedSampleCounter)
+          *Draw.PassedSampleCounter += TilePassedSamples;
+      });
       int32_t TileMinX = MinX + TX * TileSize;
       int32_t TileMinY = MinY + TY * TileSize;
       int32_t TileMaxX = std::min(MaxX, TileMinX + TileSize);
@@ -5343,7 +5359,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             if (!AnyCovered) {
               if (D3DRaster && Draw.Stats && Pipeline.hasFragmentStage() &&
                   !FSExplicitEarlyFragmentTests && countsEmptySpanQuad(QX, QY))
-                Draw.Stats->FragmentShaderInvocations += 4;
+                TileShaderInvocations += 4;
               continue;
             }
             // D3D counts pixel shader invocations over each primitive's
@@ -5352,7 +5368,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             // [earlydepthstencil] shader counts after the early test, below.
             if (D3DRaster && Draw.Stats && Pipeline.hasFragmentStage() &&
                 !FSExplicitEarlyFragmentTests)
-              Draw.Stats->FragmentShaderInvocations += 4;
+              TileShaderInvocations += 4;
 
             for (unsigned Lane = 0; Lane != 4; ++Lane) {
               float B0 = Quad.Bary0[Lane], B1 = Quad.Bary1[Lane],
@@ -5551,7 +5567,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               continue;
             if (D3DRaster && Draw.Stats && Pipeline.hasFragmentStage() &&
                 FSExplicitEarlyFragmentTests)
-              Draw.Stats->FragmentShaderInvocations += 4;
+              TileShaderInvocations += 4;
 
             QuadInvocations.push_back(Inv);
             Quads.push_back(Quad);
@@ -5580,7 +5596,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
                ++Q)
             for (unsigned Lane = 0; Lane != 4; ++Lane)
               if ((Quads[Q].Coverage >> Lane) & 1u)
-                *Draw.PassedSampleCounter +=
+                TilePassedSamples +=
                     llvm::popcount(QuadInvocations[Q].Coverage[Lane]);
         return Error::success();
       }
@@ -6075,8 +6091,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         // explicitly permits this), once per `PassSample` when sample
         // shading re-invokes the shader per covered sample.
         if (Draw.Stats && !D3DRaster)
-          Draw.Stats->FragmentShaderInvocations +=
-              static_cast<uint64_t>(QuadCount) * 4;
+          TileShaderInvocations += static_cast<uint64_t>(QuadCount) * 4;
 
         for (uint32_t Q = 0; Q != QuadCount; ++Q) {
           const cpu::FemeFragmentResult &Result = Results[Q];
@@ -6241,7 +6256,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
               if (PassMask == 0)
                 continue;
               if (Draw.PassedSampleCounter)
-                *Draw.PassedSampleCounter += llvm::popcount(PassMask);
+                TilePassedSamples += llvm::popcount(PassMask);
 
               for (uint32_t AttIdx = 0; AttIdx != Draw.Attachments.size();
                    ++AttIdx) {
@@ -6341,36 +6356,43 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
     // same pixel), the result is identical regardless of which worker
     // processes which tile or in what order -- the deterministic
     // parallel schedule this milestone adds.
-    if (WorkerCount <= 1) {
+    int32_t TotalTiles = TilesX * TilesY;
+    unsigned Workers = Pool ? Pool->getMaxConcurrency() : WorkerCount;
+    if (Workers <= 1 || TotalTiles <= 1) {
       for (int32_t TY = 0; TY != TilesY; ++TY)
         for (int32_t TX = 0; TX != TilesX; ++TX)
           if (Error E = processTile(TX, TY))
             return E;
     } else {
       std::atomic<int32_t> Cursor{0};
-      int32_t TotalTiles = TilesX * TilesY;
-      unsigned NumThreads =
-          std::min<unsigned>(WorkerCount, std::max(TotalTiles, 1));
+      unsigned NumThreads = std::min<unsigned>(Workers, TotalTiles);
       std::mutex ErrorMutex;
       std::vector<std::string> ErrorMessages;
-      std::vector<std::thread> Threads;
-      Threads.reserve(NumThreads);
-      for (unsigned T = 0; T != NumThreads; ++T) {
-        Threads.emplace_back([&]() {
-          for (;;) {
-            int32_t Idx = Cursor.fetch_add(1);
-            if (Idx >= TotalTiles)
-              return;
-            int32_t TX = Idx % TilesX, TY = Idx / TilesX;
-            if (Error E = processTile(TX, TY)) {
-              std::lock_guard<std::mutex> Lock(ErrorMutex);
-              ErrorMessages.push_back(toString(std::move(E)));
-            }
+      auto Work = [&]() {
+        for (;;) {
+          int32_t Idx = Cursor.fetch_add(1);
+          if (Idx >= TotalTiles)
+            return;
+          int32_t TX = Idx % TilesX, TY = Idx / TilesX;
+          if (Error E = processTile(TX, TY)) {
+            std::lock_guard<std::mutex> Lock(ErrorMutex);
+            ErrorMessages.push_back(toString(std::move(E)));
           }
-        });
+        }
+      };
+      if (Pool) {
+        ThreadPoolTaskGroup Group(*Pool);
+        for (unsigned T = 0; T != NumThreads; ++T)
+          Group.async(Work);
+        Group.wait();
+      } else {
+        std::vector<std::thread> Threads;
+        Threads.reserve(NumThreads);
+        for (unsigned T = 0; T != NumThreads; ++T)
+          Threads.emplace_back(Work);
+        for (std::thread &Th : Threads)
+          Th.join();
       }
-      for (std::thread &Th : Threads)
-        Th.join();
       if (!ErrorMessages.empty())
         return createStringError(inconvertibleErrorCode(), "%s",
                                  ErrorMessages.front().c_str());
@@ -8367,6 +8389,16 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
   }
 
   return Error::success();
+}
+
+Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
+                   uint32_t WorkerCount) {
+  return executeDrawsImpl(Pipeline, Draw, WorkerCount, nullptr);
+}
+
+Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
+                   ThreadPoolInterface &Pool) {
+  return executeDrawsImpl(Pipeline, Draw, 1, &Pool);
 }
 
 } // namespace feme::graphics

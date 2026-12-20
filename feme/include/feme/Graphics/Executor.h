@@ -39,6 +39,9 @@
 
 #include <cstdint>
 
+namespace llvm {
+class ThreadPoolInterface;
+} // namespace llvm
 namespace feme::graphics {
 
 class GraphicsPipeline;
@@ -62,6 +65,12 @@ struct PreparedDraw;
 /// feme/docs/Roadmap.md's §2.6.3 both require.
 llvm::Error executeDraws(const GraphicsPipeline &Pipeline,
                          const PreparedDraw &Draw, uint32_t WorkerCount = 1);
+
+/// As above, but dispatches tiles as tasks on \p Pool (up to its maximum
+/// concurrency) instead of starting threads for the draw.
+llvm::Error executeDraws(const GraphicsPipeline &Pipeline,
+                         const PreparedDraw &Draw,
+                         llvm::ThreadPoolInterface &Pool);
 
 } // namespace feme::graphics
 

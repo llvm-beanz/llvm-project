@@ -28,6 +28,7 @@
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/SourceMgr.h"
+#include "llvm/Support/ThreadPool.h"
 #include "llvm/Testing/Support/Error.h"
 #include "gtest/gtest.h"
 
@@ -7488,9 +7489,15 @@ TEST(ExecutorTest, ParallelTileScheduleMatchesSequentialOutput) {
   Cmd.InstanceCount = 1;
   std::array<DrawCommand, 1> Draws = {Cmd};
 
-  auto render = [&](uint32_t Workers) {
-    std::vector<uint8_t> Storage(64u * 64u * 4u, 0);
-    AttachmentView Color{Storage, cpu::ResourceFormat::R8G8B8A8_UNORM, 64, 64};
+  struct Result {
+    std::vector<uint8_t> Pixels;
+    uint64_t FragmentInvocations = 0;
+    uint64_t PassedSamples = 0;
+  };
+  auto render = [&](auto &&Execute) {
+    Result R;
+    R.Pixels.assign(64u * 64u * 4u, 0);
+    AttachmentView Color{R.Pixels, cpu::ResourceFormat::R8G8B8A8_UNORM, 64, 64};
     std::array<AttachmentView, 1> Attachs{Color};
     PreparedDraw Draw;
     Draw.Attachments = Attachs;
@@ -7498,15 +7505,31 @@ TEST(ExecutorTest, ParallelTileScheduleMatchesSequentialOutput) {
     Draw.Scissors[0] = ScissorRect{0, 0, 64, 64};
     Draw.VertexBuffers = Bindings;
     Draw.Draws = Draws;
-    EXPECT_THAT_ERROR(executeDraws(*Pipeline, Draw, Workers), Succeeded());
-    return Storage;
+    PreparedDraw::PipelineStatsCounters Stats;
+    Draw.Stats = &Stats;
+    Draw.PassedSampleCounter = &R.PassedSamples;
+    EXPECT_THAT_ERROR(Execute(Draw), Succeeded());
+    R.FragmentInvocations = Stats.FragmentShaderInvocations;
+    return R;
+  };
+  auto withWorkers = [&](uint32_t Workers) {
+    return render([&](PreparedDraw &Draw) {
+      return executeDraws(*Pipeline, Draw, Workers);
+    });
   };
 
-  std::vector<uint8_t> Sequential = render(1);
-  std::vector<uint8_t> EightWorkers = render(8);
-  std::vector<uint8_t> SixtyFourWorkers = render(64);
-  EXPECT_EQ(Sequential, EightWorkers);
-  EXPECT_EQ(Sequential, SixtyFourWorkers);
+  Result Sequential = withWorkers(1);
+  EXPECT_NE(Sequential.FragmentInvocations, 0u);
+  EXPECT_NE(Sequential.PassedSamples, 0u);
+  // Tiles running on a shared pool sum their counters exactly once.
+  llvm::StdThreadPool Pool(llvm::hardware_concurrency(8));
+  Result Pooled = render(
+      [&](PreparedDraw &Draw) { return executeDraws(*Pipeline, Draw, Pool); });
+  for (const Result &Parallel : {withWorkers(8), withWorkers(64), Pooled}) {
+    EXPECT_EQ(Sequential.Pixels, Parallel.Pixels);
+    EXPECT_EQ(Sequential.FragmentInvocations, Parallel.FragmentInvocations);
+    EXPECT_EQ(Sequential.PassedSamples, Parallel.PassedSamples);
+  }
 }
 
 //===----------------------------------------------------------------------===//
