@@ -4209,6 +4209,24 @@ bool testWorkerJoinFailure(const std::uint32_t *Words, std::uint32_t Count,
   return Good;
 }
 
+bool testDetachedStandardError(const std::uint32_t *Words, std::uint32_t Count,
+                               bool DXIL, std::uint32_t Bindings,
+                               bool Externals) {
+  // GUI hosts have no standard error handle; workers still launch.
+  HANDLE Saved = GetStdHandle(STD_ERROR_HANDLE);
+  bool Null = SetStdHandle(STD_ERROR_HANDLE, nullptr) &&
+              run(Words, Count, DXIL, Control::Compile, Bindings, Externals);
+  bool Invalid = SetStdHandle(STD_ERROR_HANDLE, INVALID_HANDLE_VALUE) &&
+                 run(Words, Count, DXIL, Control::Compile, Bindings, Externals);
+  bool Restored = SetStdHandle(STD_ERROR_HANDLE, Saved) &&
+                  GetStdHandle(STD_ERROR_HANDLE) == Saved;
+  bool Good = Null && Invalid && Restored;
+  std::printf("Worker detached-stderr null=%u invalid=%u restored=%u: %s\n",
+              unsigned(Null), unsigned(Invalid), unsigned(Restored),
+              Good ? "PASS" : "FAIL");
+  return Good;
+}
+
 bool testWorkerAdmission(const std::uint32_t *Words, std::uint32_t Count,
                          bool DXIL, std::uint32_t Bindings, bool Externals) {
   UINT64 Limit = 0, Before = 0, After = 0;
@@ -5670,6 +5688,8 @@ int wmain(int Argc, wchar_t **Argv) {
       Good &= testStartupAdmission();
       Good &= testWorkerJoinFailure(Words, Count, DXIL, Bindings, Externals);
       Good &= testStartupCleanup();
+      Good &=
+          testDetachedStandardError(Words, Count, DXIL, Bindings, Externals);
       for (auto Mode : {Control::Calibrate,
                         Control::Compile,
                         Control::TightCompile,

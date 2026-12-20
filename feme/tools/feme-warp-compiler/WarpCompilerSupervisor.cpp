@@ -50,6 +50,22 @@ struct WorkerStack {
   }
 };
 
+// Hosts without a standard error handle (GUI applications) give the worker
+// NUL for its diagnostics.
+HRESULT openWorkerDiagnostics(SECURITY_ATTRIBUTES &Security, HANDLE &Out) {
+  HANDLE Error = GetStdHandle(STD_ERROR_HANDLE);
+  if (Error && Error != INVALID_HANDLE_VALUE &&
+      DuplicateHandle(GetCurrentProcess(), Error, GetCurrentProcess(), &Out, 0,
+                      TRUE, DUPLICATE_SAME_ACCESS))
+    return S_OK;
+  Out = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    &Security, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (Out != INVALID_HANDLE_VALUE)
+    return S_OK;
+  Out = nullptr;
+  return nativeFailure("Open worker diagnostic handle");
+}
+
 HRESULT verifyStartup(const PROCESS_INFORMATION &Process,
                       const CompilerStartupImage &Image,
                       const wchar_t *ExpectedName,
@@ -397,10 +413,9 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
   if (Null.Value == INVALID_HANDLE_VALUE)
     return nativeFailure("Create compiler null input");
   CompilerHandle Diagnostics(CleanupCounter);
-  if (!DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_ERROR_HANDLE),
-                       GetCurrentProcess(), &Diagnostics.Value, 0, TRUE,
-                       DUPLICATE_SAME_ACCESS))
-    return nativeFailure("Duplicate worker diagnostic handle");
+  Result = openWorkerDiagnostics(Security, Diagnostics.Value);
+  if (Result)
+    return Result;
   auto &M = *new (Shared.Data) Message;
   M.Words = Count;
   M.DXIL = DXIL;
@@ -735,10 +750,9 @@ HRESULT launchSession(CompilerArtifact &Artifact,
                   &Security, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (S.Null.Value == INVALID_HANDLE_VALUE)
     return nativeFailure("Create compiler null input");
-  if (!DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_ERROR_HANDLE),
-                       GetCurrentProcess(), &S.Diagnostics.Value, 0, TRUE,
-                       DUPLICATE_SAME_ACCESS))
-    return nativeFailure("Duplicate worker diagnostic handle");
+  Result = openWorkerDiagnostics(Security, S.Diagnostics.Value);
+  if (Result)
+    return Result;
   CompilerProcessAttributes Attr(CleanupCounter);
   Result = Attr.initialize(&Artifact.Memory);
   if (Result)

@@ -99,6 +99,7 @@ ret
 // CHECK: Worker failed-join startup-uncharged=1: PASS
 // CHECK: Worker failed-join startup-pin-retained=1: PASS
 // CHECK: Worker startup cleanup charged-through-close=1 retained={{[0-9]+}} import-restored=1 recovery=1: PASS
+// CHECK: Worker detached-stderr null=1 invalid=1 restored=1: PASS
 // CHECK: Worker startup image={{[0-9]+}} stack={{[0-9]+}} mapped-image={{[0-9]+}} reserved-stack={{[0-9]+}} pinned=1: PASS
 // CHECK: Worker loaded images count={{[0-9]+}} admitted-dlls={{[0-9]+}} mapped-image-bytes={{[0-9]+}} allowance={{[0-9]+}} pinned=1: PASS
 // CHECK: Worker loaded initial stack=[[STACK:[0-9]+]] allowance=[[STACK]] stable-base=1: PASS
