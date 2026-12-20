@@ -12,6 +12,7 @@
 #include "llvm/Support/ThreadPool.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <mutex>
 #include <new>
@@ -613,14 +614,20 @@ Error feme::raytracing::dispatchRays(const RayPipeline &Pipeline,
   if (!Pool || Total == 1) {
     RunRange(0, Total);
   } else {
+    // Ray cost varies across the launch, so workers claim small chunks.
+    constexpr uint64_t Chunk = 64;
+    std::atomic<uint64_t> Cursor{0};
     ThreadPoolTaskGroup Group(*Pool);
-    unsigned Tasks = static_cast<unsigned>(
-        std::min<uint64_t>(Pool->getMaxConcurrency(), Total));
+    unsigned Tasks = static_cast<unsigned>(std::min<uint64_t>(
+        Pool->getMaxConcurrency(), (Total + Chunk - 1) / Chunk));
     for (unsigned Task = 0; Task != Tasks; ++Task)
-      Group.async([&, Task] {
-        uint64_t Begin =
-            (Total / Tasks) * Task + std::min<uint64_t>(Task, Total % Tasks);
-        RunRange(Begin, Begin + Total / Tasks + (Task < Total % Tasks));
+      Group.async([&] {
+        for (;;) {
+          uint64_t Begin = Cursor.fetch_add(Chunk);
+          if (Begin >= Total)
+            return;
+          RunRange(Begin, std::min(Total, Begin + Chunk));
+        }
       });
     Group.wait();
   }

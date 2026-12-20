@@ -10,7 +10,9 @@
 #include "BlobAccess.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <utility>
 
@@ -167,11 +169,38 @@ bool RayQuery::enterStructure(Structure &S, ArrayRef<uint8_t> Bytes,
                               StructureKind Kind) {
   S.StackDepth = 0;
   S.LeafCursor = S.LeafEnd = 0;
-  Expected<BlobHeader> H = validateBlob(Bytes, ValidationLevel::Header);
-  if (!H) {
-    consumeError(H.takeError());
-    return false;
+  // Header validation depends only on the header's bytes and the blob's
+  // size. Rays enter the same few structures repeatedly, so each thread
+  // remembers recently validated headers and compares their bytes instead
+  // of rehashing them.
+  struct ValidatedHeader {
+    const uint8_t *Data = nullptr;
+    size_t Size = 0;
+    BlobHeader Header;
+  };
+  thread_local std::array<ValidatedHeader, 8> Validated;
+  thread_local unsigned NextValidated = 0;
+  const BlobHeader *Cached = nullptr;
+  for (const ValidatedHeader &V : Validated)
+    if (V.Data && V.Data == Bytes.data() && V.Size == Bytes.size() &&
+        !std::memcmp(Bytes.data(), &V.Header, sizeof(BlobHeader))) {
+      Cached = &V.Header;
+      break;
+    }
+  BlobHeader Header;
+  if (Cached) {
+    Header = *Cached;
+  } else {
+    Expected<BlobHeader> H = validateBlob(Bytes, ValidationLevel::Header);
+    if (!H) {
+      consumeError(H.takeError());
+      return false;
+    }
+    Header = *H;
+    Validated[NextValidated++ % Validated.size()] = {Bytes.data(), Bytes.size(),
+                                                     Header};
   }
+  const BlobHeader *H = &Header;
   if (H->Kind != static_cast<uint32_t>(Kind) || H->NodeCount == 0)
     return false;
   S.Bytes = Bytes;
