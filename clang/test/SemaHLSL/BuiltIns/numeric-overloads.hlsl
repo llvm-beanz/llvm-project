@@ -1,4 +1,4 @@
-// RUN: %clang_cc1 -finclude-default-header -triple dxil-pc-shadermodel6.6-library -std=hlsl2021 -fnative-half-type -fnative-int16-type -Wno-deprecated-declarations -Wno-vector-conversion -Wno-matrix-conversion -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// RUN: %clang_cc1 -finclude-default-header -triple dxil-pc-shadermodel6.6-library -std=hlsl2021 -fnative-half-type -fnative-int16-type -Wno-hlsl-202x-extensions -Wno-deprecated-declarations -Wno-vector-conversion -Wno-matrix-conversion -fsyntax-only -verify -verify-ignore-unexpected=note %s
 // RUN: %clang_cc1 -finclude-default-header -triple spirv-unknown-vulkan-library -std=hlsl202x -fnative-half-type -fnative-int16-type -Wno-deprecated-declarations -Wno-vector-conversion -Wno-matrix-conversion -fsyntax-only -verify -verify-ignore-unexpected=note %s
 // RUN: %clang_cc1 -finclude-default-header -triple dxil-pc-shadermodel6.6-library -std=hlsl202x -Wno-deprecated-declarations -Wno-vector-conversion -Wno-matrix-conversion -fsyntax-only -verify -verify-ignore-unexpected=note %s
 
