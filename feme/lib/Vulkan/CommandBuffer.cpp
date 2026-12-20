@@ -2637,15 +2637,14 @@ resolveDrawAttachments(const GraphicsPipeline &Pipeline,
 /// hands the result to `feme::graphics::executeDraws` -- the single path
 /// every `vkCmdDraw*`/`vkCmdDrawMeshTasks*` command funnels through
 /// (roadmap H6f).
-Error runPreparedDraw(const GraphicsPipeline &Pipeline,
-                     GraphicsState &Gfx,
-                     const ResolvedDrawAttachments &Resolved,
-                     llvm::ArrayRef<BoundSetState> BoundSets,
-                     llvm::ArrayRef<uint8_t> PushConstants,
-                     llvm::ArrayRef<ActiveOcclusionQuery> ActiveOcclusionQueries,
-                     llvm::ArrayRef<ActivePipelineStatsQuery>
-                         ActivePipelineStatsQueries,
-                     feme::graphics::PreparedDraw &Prepared) {
+Error runPreparedDraw(
+    const GraphicsPipeline &Pipeline, GraphicsState &Gfx,
+    const ResolvedDrawAttachments &Resolved,
+    llvm::ArrayRef<BoundSetState> BoundSets,
+    llvm::ArrayRef<uint8_t> PushConstants,
+    llvm::ArrayRef<ActiveOcclusionQuery> ActiveOcclusionQueries,
+    llvm::ArrayRef<ActivePipelineStatsQuery> ActivePipelineStatsQueries,
+    feme::graphics::PreparedDraw &Prepared, ThreadPoolInterface *ComputePool) {
   const std::vector<feme::graphics::AttachmentView> &Attachments =
       Resolved.Attachments;
   const std::vector<feme::graphics::AttachmentView> &ResolveAttachments =
@@ -2816,8 +2815,14 @@ Error runPreparedDraw(const GraphicsPipeline &Pipeline,
     Prepared.SubpassInputHeap = SubpassInputHeap;
     Prepared.ViewIndex = ViewIndex;
 
-    if (Error E = feme::graphics::executeDraws(
-            Pipeline.buildExecutorPipeline(Gfx.Dynamic), Prepared))
+    // Tiles own disjoint pixels and merge their query counters, so running
+    // them on the device's compute pool matches the sequential result.
+    const feme::graphics::GraphicsPipeline &ExecPipeline =
+        Pipeline.buildExecutorPipeline(Gfx.Dynamic);
+    if (Error E = ComputePool
+                      ? feme::graphics::executeDraws(ExecPipeline, Prepared,
+                                                     *ComputePool)
+                      : feme::graphics::executeDraws(ExecPipeline, Prepared))
       return E;
 
     for (const ActiveOcclusionQuery &Query : ActiveOcclusionQueries)
@@ -2878,13 +2883,14 @@ bool bindingHasAnyAttribute(const GraphicsPipeline &Pipeline,
 /// vertex buffer the pipeline declares (and the index buffer, for an
 /// indexed \p Draw), then hands the result to `runPreparedDraw` -- the
 /// same shared path `runMeshDraw` below uses for a mesh pipeline.
-Error runDraw(const GraphicsPipeline &Pipeline, GraphicsState &Gfx,
-              const feme::graphics::DrawCommand &Draw,
-              llvm::ArrayRef<BoundSetState> BoundSets,
-              llvm::ArrayRef<uint8_t> PushConstants,
-              llvm::ArrayRef<ActiveOcclusionQuery> ActiveOcclusionQueries,
-              llvm::ArrayRef<ActivePipelineStatsQuery>
-                  ActivePipelineStatsQueries) {
+Error runDraw(
+    const GraphicsPipeline &Pipeline, GraphicsState &Gfx,
+    const feme::graphics::DrawCommand &Draw,
+    llvm::ArrayRef<BoundSetState> BoundSets,
+    llvm::ArrayRef<uint8_t> PushConstants,
+    llvm::ArrayRef<ActiveOcclusionQuery> ActiveOcclusionQueries,
+    llvm::ArrayRef<ActivePipelineStatsQuery> ActivePipelineStatsQueries,
+    ThreadPoolInterface *ComputePool) {
   Expected<ResolvedDrawAttachments> Resolved =
       resolveDrawAttachments(Pipeline, Gfx);
   if (!Resolved)
@@ -3045,8 +3051,8 @@ Error runDraw(const GraphicsPipeline &Pipeline, GraphicsState &Gfx,
   Prepared.Draws = llvm::ArrayRef<feme::graphics::DrawCommand>(Draw);
   Prepared.XfbBuffers = XfbCaptures;
   return runPreparedDraw(Pipeline, Gfx, *Resolved, BoundSets, PushConstants,
-                        ActiveOcclusionQueries, ActivePipelineStatsQueries,
-                        Prepared);
+                         ActiveOcclusionQueries, ActivePipelineStatsQueries,
+                         Prepared, ComputePool);
 }
 
 /// (Roadmap H6f) Builds and runs a mesh-pipeline draw
@@ -3060,13 +3066,14 @@ Error runDraw(const GraphicsPipeline &Pipeline, GraphicsState &Gfx,
 /// `resolveDrawAttachments`/`runPreparedDraw` path `runDraw` does, so a mesh
 /// dispatch's attachments, resources, viewport/scissor and multiview
 /// handling are never duplicated logic of their own.
-Error runMeshDraw(const GraphicsPipeline &Pipeline, GraphicsState &Gfx,
-                  const feme::graphics::MeshDrawCommand &MeshDraw,
-                  llvm::ArrayRef<BoundSetState> BoundSets,
-                  llvm::ArrayRef<uint8_t> PushConstants,
-                  llvm::ArrayRef<ActiveOcclusionQuery> ActiveOcclusionQueries,
-                  llvm::ArrayRef<ActivePipelineStatsQuery>
-                      ActivePipelineStatsQueries) {
+Error runMeshDraw(
+    const GraphicsPipeline &Pipeline, GraphicsState &Gfx,
+    const feme::graphics::MeshDrawCommand &MeshDraw,
+    llvm::ArrayRef<BoundSetState> BoundSets,
+    llvm::ArrayRef<uint8_t> PushConstants,
+    llvm::ArrayRef<ActiveOcclusionQuery> ActiveOcclusionQueries,
+    llvm::ArrayRef<ActivePipelineStatsQuery> ActivePipelineStatsQueries,
+    ThreadPoolInterface *ComputePool) {
   Expected<ResolvedDrawAttachments> Resolved =
       resolveDrawAttachments(Pipeline, Gfx);
   if (!Resolved)
@@ -3076,8 +3083,8 @@ Error runMeshDraw(const GraphicsPipeline &Pipeline, GraphicsState &Gfx,
   Prepared.MeshDraws =
       llvm::ArrayRef<feme::graphics::MeshDrawCommand>(MeshDraw);
   return runPreparedDraw(Pipeline, Gfx, *Resolved, BoundSets, PushConstants,
-                        ActiveOcclusionQueries, ActivePipelineStatsQueries,
-                        Prepared);
+                         ActiveOcclusionQueries, ActivePipelineStatsQueries,
+                         Prepared, ComputePool);
 }
 
 /// Validates a draw's *index* fetch (an indexed draw has a real index
@@ -3166,13 +3173,15 @@ Error runValidatedDraw(
     llvm::ArrayRef<BoundSetState> BoundSets,
     llvm::ArrayRef<uint8_t> PushConstants,
     llvm::ArrayRef<ActiveOcclusionQuery> ActiveOcclusionQueries,
-    llvm::ArrayRef<ActivePipelineStatsQuery> ActivePipelineStatsQueries) {
+    llvm::ArrayRef<ActivePipelineStatsQuery> ActivePipelineStatsQueries,
+    ThreadPoolInterface *ComputePool) {
   if (Error E = validateDrawCounts(DeviceInfo, Draw))
     return E;
   if (Error E = validateDrawFetchBounds(Pipeline, Gfx, Draw))
     return E;
   return runDraw(Pipeline, Gfx, Draw, BoundSets, PushConstants,
-                 ActiveOcclusionQueries, ActivePipelineStatsQueries);
+                 ActiveOcclusionQueries, ActivePipelineStatsQueries,
+                 ComputePool);
 }
 
 /// Reads \p DrawCount `VkDrawIndirectCommand`/`VkDrawIndexedIndirectCommand`
@@ -4133,11 +4142,10 @@ Error executeCommandsInto(
       } else {
         Draw.FirstVertex = Cmd.FirstVertexOrIndex;
       }
-      if (Error E = runValidatedDraw(*BoundGraphicsPipeline, Gfx, Draw,
-                                     DeviceInfo, BoundGraphicsSets,
-                                     PushConstantsGraphics,
-                                     ActiveOcclusionQueries,
-                                     ActivePipelineStatsQueries))
+      if (Error E = runValidatedDraw(
+              *BoundGraphicsPipeline, Gfx, Draw, DeviceInfo, BoundGraphicsSets,
+              PushConstantsGraphics, ActiveOcclusionQueries,
+              ActivePipelineStatsQueries, ComputePool))
         return E;
       break;
     }
@@ -4198,11 +4206,11 @@ Error executeCommandsInto(
       if (!Draws)
         return Draws.takeError();
       for (const feme::graphics::DrawCommand &Draw : *Draws)
-        if (Error E = runValidatedDraw(*BoundGraphicsPipeline, Gfx, Draw,
-                                       DeviceInfo, BoundGraphicsSets,
-                                       PushConstantsGraphics,
-                                       ActiveOcclusionQueries,
-                                       ActivePipelineStatsQueries))
+        if (Error E =
+                runValidatedDraw(*BoundGraphicsPipeline, Gfx, Draw, DeviceInfo,
+                                 BoundGraphicsSets, PushConstantsGraphics,
+                                 ActiveOcclusionQueries,
+                                 ActivePipelineStatsQueries, ComputePool))
           return E;
       break;
     }
@@ -4217,9 +4225,9 @@ Error executeCommandsInto(
       feme::graphics::MeshDrawCommand MeshDraw;
       MeshDraw.GroupCount = Cmd.Count;
       if (Error E = runMeshDraw(*BoundGraphicsPipeline, Gfx, MeshDraw,
-                               BoundGraphicsSets, PushConstantsGraphics,
-                               ActiveOcclusionQueries,
-                               ActivePipelineStatsQueries))
+                                BoundGraphicsSets, PushConstantsGraphics,
+                                ActiveOcclusionQueries,
+                                ActivePipelineStatsQueries, ComputePool))
         return E;
       break;
     }
@@ -4247,9 +4255,9 @@ Error executeCommandsInto(
         return MeshDraws.takeError();
       for (const feme::graphics::MeshDrawCommand &MeshDraw : *MeshDraws)
         if (Error E = runMeshDraw(*BoundGraphicsPipeline, Gfx, MeshDraw,
-                                 BoundGraphicsSets, PushConstantsGraphics,
-                                 ActiveOcclusionQueries,
-                                 ActivePipelineStatsQueries))
+                                  BoundGraphicsSets, PushConstantsGraphics,
+                                  ActiveOcclusionQueries,
+                                  ActivePipelineStatsQueries, ComputePool))
           return E;
       break;
     }
@@ -4266,11 +4274,10 @@ Error executeCommandsInto(
       Draw.VertexCount = *VertexCount;
       Draw.InstanceCount = Cmd.InstanceCount;
       Draw.FirstInstance = Cmd.FirstInstance;
-      if (Error E =
-              runValidatedDraw(*BoundGraphicsPipeline, Gfx, Draw, DeviceInfo,
-                               BoundGraphicsSets, PushConstantsGraphics,
-                               ActiveOcclusionQueries,
-                               ActivePipelineStatsQueries))
+      if (Error E = runValidatedDraw(
+              *BoundGraphicsPipeline, Gfx, Draw, DeviceInfo, BoundGraphicsSets,
+              PushConstantsGraphics, ActiveOcclusionQueries,
+              ActivePipelineStatsQueries, ComputePool))
         return E;
       break;
     }

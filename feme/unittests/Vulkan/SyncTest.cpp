@@ -1462,6 +1462,16 @@ TEST(ExecutionTimeoutEnvTest, OptionalBudgetAndInvalidValues) {
   EXPECT_EQ(parseExecutionTimeoutMsEnv("120000"), 120'000'000'000ULL);
 }
 
+TEST(ComputeThreadsEnvTest, ValidCountsAndFallback) {
+  EXPECT_EQ(parseComputeThreadsEnv(nullptr), 0u);
+  EXPECT_EQ(parseComputeThreadsEnv(""), 0u);
+  EXPECT_EQ(parseComputeThreadsEnv("-1"), 0u);
+  EXPECT_EQ(parseComputeThreadsEnv("4x"), 0u);
+  EXPECT_EQ(parseComputeThreadsEnv("1025"), 0u);
+  EXPECT_EQ(parseComputeThreadsEnv("1"), 1u);
+  EXPECT_EQ(parseComputeThreadsEnv("1024"), 1024u);
+}
+
 TEST_F(SyncTest,
        ProgressingSubmissionOutlastsStallBudgetWithoutExtendingCallerTimeout) {
   uint64_t Budget = getSafetyNetTimeoutNs();

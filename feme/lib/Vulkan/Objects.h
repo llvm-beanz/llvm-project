@@ -178,7 +178,10 @@ private:
                               ImplicitPipelineCacheMaxEntries};
   // (Roadmap L236) See `enableExtension`/`getEnabledExtensions` above.
   llvm::StringSet<> EnabledExtensions;
-  llvm::DefaultThreadPool ComputePool{llvm::hardware_concurrency(4)};
+  // Threads start on first use, so devices that never execute work stay
+  // cheap. Sized by `getComputeWorkerCount` (Sync.h).
+  llvm::DefaultThreadPool ComputePool{
+      llvm::hardware_concurrency(getComputeWorkerCount())};
   DeviceAddressRegistry AddressRegistry;
   // Declared last: destroyed first, so every `QueueExecutor`'s worker
   // thread (which may still be running a task that touches `Lost`/

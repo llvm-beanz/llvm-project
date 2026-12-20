@@ -96,6 +96,13 @@ uint64_t getSafetyNetTimeoutNs();
 uint64_t parseExecutionTimeoutMsEnv(const char *Env);
 uint64_t getExecutionTimeoutNs();
 
+/// Worker count for each device's compute pool, which runs compute
+/// workgroups, ray batches and draw tiles. `FEME_VULKAN_THREADS` (1..1024)
+/// overrides it; unset or malformed values return zero, meaning every
+/// hardware thread.
+unsigned parseComputeThreadsEnv(const char *Env);
+unsigned getComputeWorkerCount();
+
 /// Submission progress includes its queue's FIFO prerequisites. Only completed
 /// units of work record progress, never execution-guard polls.
 class ExecutionProgress {

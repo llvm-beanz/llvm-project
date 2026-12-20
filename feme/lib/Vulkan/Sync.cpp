@@ -71,6 +71,20 @@ uint64_t getExecutionTimeoutNs() {
   return TimeoutNs;
 }
 
+unsigned parseComputeThreadsEnv(const char *Env) {
+  unsigned Threads = 0;
+  if (!Env || !*Env || StringRef(Env).getAsInteger(10, Threads) ||
+      Threads > 1024)
+    return 0;
+  return Threads;
+}
+
+unsigned getComputeWorkerCount() {
+  static const unsigned Threads =
+      parseComputeThreadsEnv(std::getenv("FEME_VULKAN_THREADS"));
+  return Threads;
+}
+
 } // namespace feme::vulkan
 
 namespace {

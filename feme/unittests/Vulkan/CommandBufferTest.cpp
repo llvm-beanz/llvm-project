@@ -812,7 +812,9 @@ void probeParallelDispatch(const feme::cpu::FemeDispatchArgs *Args) {
 }
 
 TEST_F(CommandBufferTest, DispatchGroupsOverlapWithPrivateScratchAndBaseIDs) {
-  if (!LLVM_ENABLE_THREADS)
+  if (!LLVM_ENABLE_THREADS || fromHandle<feme::vulkan::Device>(Device)
+                                      ->getComputePool()
+                                      .getMaxConcurrency() < 2)
     GTEST_SKIP() << "requires worker threads";
   auto &Stage = fromHandle<ComputePipeline>(Pipeline)->getStage();
   Stage.EntryFn = reinterpret_cast<void *>(&probeParallelDispatch);

@@ -2090,6 +2090,19 @@ Within a dispatch, independent workgroups can run on the device worker pool.
 Each workgroup receives private groupshared storage. Commands before and after
 the dispatch remain ordered according to the queue and barrier model.
 
+Draws use the same pool: the rasterizer's screen tiles for one draw are claimed
+from an atomic cursor by up to `getMaxConcurrency()` pool workers, and the draw
+joins its task group before the next command runs. Per-tile statistics and
+occlusion counts are accumulated tile-locally and published under a mutex, so
+results are independent of the worker count.
+
+The pool (`Device::ComputePool`, `Objects.h`) uses every hardware thread by
+default; its threads start lazily on first use. `FEME_VULKAN_THREADS=N`
+(1..1024) caps it; unset or malformed values fall back to the default.
+`FEME_VULKAN_THREADS=1` makes dispatches and draws run sequentially, which is
+useful for debugging and for checking that results do not depend on
+scheduling.
+
 The scheduling layers are therefore:
 
 ```text
@@ -2097,7 +2110,8 @@ queue order (each queue's own QueueExecutor worker thread, FIFO)
   -> submission order
     -> command-buffer order
       -> command order
-        -> parallel workgroups within one dispatch
+        -> parallel workgroups within one dispatch, or parallel tiles within
+           one draw
 ```
 
 A single queue's own worker thread processes its FIFO task queue strictly in
