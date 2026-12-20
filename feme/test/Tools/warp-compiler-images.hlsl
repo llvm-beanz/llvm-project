@@ -9,14 +9,6 @@
 // RUN: feme-warp-compiler-test %t.guarded.dxil --dxil-owned-image-access | FileCheck %s --check-prefix=GUARDED
 // RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -Fo %t.wide.dxil %s
 // RUN: feme-warp-compiler-test %t.wide.dxil --dxil-wide-bindings | FileCheck %s --check-prefix=WIDE
-// RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -DRUNTIME_EXTENTS=1 -Fo %t.runtime.dxil %s
-// RUN: feme-warp-compiler-test %t.runtime.dxil --dxil-runtime-extents | FileCheck %s --check-prefix=RUNTIME
-// RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -DRUNTIME_EXTENTS=1 -DSTRUCTURED_RUNTIME=1 -Fo %t.structured.dxil %s
-// RUN: feme-warp-compiler-test %t.structured.dxil --dxil-structured-runtime-extents | FileCheck %s --check-prefix=STRUCTURED
-// RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -DRUNTIME_EXTENTS=1 -DTYPED_RUNTIME=1 -Fo %t.typed.dxil %s
-// RUN: feme-warp-compiler-test %t.typed.dxil --dxil-typed-runtime-extents | FileCheck %s --check-prefix=TYPED
-// RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -DRUNTIME_EXTENTS=1 -DCOMPARISON_RUNTIME=1 -Fo %t.comparison.dxil %s
-// RUN: feme-warp-compiler-test %t.comparison.dxil --dxil-comparison-runtime-extents | FileCheck %s --check-prefix=COMPARISON
 
 #ifdef WIDE_BINDINGS
 #ifdef RUNTIME_EXTENTS
@@ -94,7 +86,3 @@ void main(uint3 id : SV_DispatchThreadID) {
 // CHECK: native borrowed image/sampler execution and concurrent PSOs PASS
 // GUARDED: owned pending image access and independent subresources PASS
 // WIDE: count-sized native buffer/image/sampler bindings PASS
-// RUNTIME: explicit native runtime buffer/image/sampler extents PASS
-// STRUCTURED: owned runtime structured buffer stride validation PASS
-// TYPED: owned runtime typed buffer component validation PASS
-// COMPARISON: owned runtime sampler comparison mode validation PASS

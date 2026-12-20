@@ -1,0 +1,12 @@
+# Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+# See https://llvm.org/LICENSE.txt for license information.
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# The typed mode of warp-compiler-images.hlsl, split into its own test so
+# lit can run the slow image modes in parallel.
+
+# REQUIRES: feme-warp-compiler, system-dxc-dxil
+# RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -DRUNTIME_EXTENTS=1 -DTYPED_RUNTIME=1 -Fo %t.dxil %S/warp-compiler-images.hlsl
+# RUN: feme-warp-compiler-test %t.dxil --dxil-typed-runtime-extents | FileCheck %s
+
+# CHECK: owned runtime typed buffer component validation PASS

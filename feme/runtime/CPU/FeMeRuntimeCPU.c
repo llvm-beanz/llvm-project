@@ -25,6 +25,12 @@
 // definitions here (so a linker can pull them in by name), but every call
 // site that matters is expected to inline and specialize them away, exactly
 // as the previous hand-written IR did with the `alwaysinline` attribute.
+// The exceptions are the per-texel fetch and format-decode helpers
+// (`femeRTFetchTexel2D*`, `femeRTUnpackImageTexel*`,
+// `femeRTUnpackPairTexel`), which are `noinline`: the format is always
+// read from a runtime descriptor, so inlining specializes nothing, yet each
+// filtered sample path calls them once per tap, and inlining them made a
+// single sampling shader's module ~10x larger and its JIT take seconds.
 //
 // The descriptor layout (`FemeRTDescriptor`) mirrors
 // `feme::cpu::FemeDescriptor` in feme/include/feme/Target/CPU/RuntimeABI.h
@@ -717,7 +723,7 @@ __attribute__((always_inline)) static uint64_t
 femeRTImageFormatElementSize(uint32_t Format);
 __attribute__((always_inline)) static uint32_t
 femeRTBufferResidency(FemeRTLoaded Desc, uint64_t ByteOffset);
-__attribute__((always_inline)) static FemeRTv4f32
+__attribute__((noinline)) static FemeRTv4f32
 femeRTUnpackImageTexel(uint32_t Format, const unsigned char *Ptr);
 __attribute__((always_inline)) static void
 femeRTPackImageTexel(uint32_t Format, unsigned char *Ptr, FemeRTv4f32 Texel);
@@ -1059,7 +1065,7 @@ femeRTPackR16G16Sint(FemeRTv4i32 Value, uint16_t Out[2]) {
 // typed-buffer `<4 x i32>` load/store below reuse them directly, the
 // same way the `<4 x float>` view above reuses `femeRTUnpackImageTexel`/
 // `femeRTPackImageTexel`.
-__attribute__((always_inline)) static FemeRTv4i32
+__attribute__((noinline)) static FemeRTv4i32
 femeRTUnpackImageTexelI32(uint32_t Format, const unsigned char *Ptr);
 __attribute__((always_inline)) static void
 femeRTPackImageTexelI32(uint32_t Format, unsigned char *Ptr,
@@ -3150,7 +3156,7 @@ femeRTUnpackR5G6B5Unorm(uint16_t Raw, int FirstIsRed) {
 // way SPIR-V's own `OpImageFetch`/`OpImageSampleImplicitLod` do for a
 // partial-component image format: an unread color channel reads `0.0`, an
 // unread alpha channel reads `1.0`.
-__attribute__((always_inline)) static FemeRTv4f32
+__attribute__((noinline)) static FemeRTv4f32
 femeRTUnpackImageTexel(uint32_t Format, const unsigned char *Ptr) {
   FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
   switch (Format) {
@@ -3476,7 +3482,7 @@ femeRTPackR10G10B10A2Sint(FemeRTv4i32 Texel) {
 // scalar conversion: the four 32-bit lanes are reinterpreted directly, the
 // same identity-format shortcut `femeCpuResourceLoadTypedV4I32` already
 // takes for the typed-buffer view.
-__attribute__((always_inline)) static FemeRTv4i32
+__attribute__((noinline)) static FemeRTv4i32
 femeRTUnpackImageTexelI32(uint32_t Format, const unsigned char *Ptr) {
   FemeRTv4i32 Zero = {0, 0, 0, 0};
   switch (Format) {
@@ -5196,7 +5202,7 @@ femeRTImageOOBValueI32(const FemeRTImageDescriptor *Img) {
 
 // Decodes texel \p Odd of a packed 4:2:2 pixel-pair block: both texels share
 // the block's red and blue bytes, each has its own green, and alpha is one.
-__attribute__((always_inline)) static FemeRTv4f32
+__attribute__((noinline)) static FemeRTv4f32
 femeRTUnpackPairTexel(uint32_t Format, const unsigned char *Ptr, uint32_t Odd) {
   // R8G8_B8G8 stores R, G0, B, G1; G8R8_G8B8 stores G0, R, G1, B.
   _Bool GreenFirst = Format == 137;
@@ -5251,7 +5257,7 @@ femeRTUnpackPairTexel(uint32_t Format, const unsigned char *Ptr, uint32_t Odd) {
 // real `VkSampler`'s addressing mode, never present for a `Load*` access),
 // so gating it by the same flag is safe and never observably changes its
 // already-CTS-verified L125(d)/(e) behavior.
-__attribute__((always_inline)) static FemeRTv4f32
+__attribute__((noinline)) static FemeRTv4f32
 femeRTFetchTexel2D(const FemeRTImageDescriptor *Img, uint32_t Level,
                    uint32_t Layer, int32_t X, int32_t Y, uint32_t Sample,
                    _Bool UseBorder, const float BorderColor[4],
@@ -5313,7 +5319,7 @@ femeRTFetchTexel2D(const FemeRTImageDescriptor *Img, uint32_t Level,
 // `VkComponentMapping`) and `femeCpuImageLoad*V4I32` (an `OpImageRead`
 // storage-image load, which must not) -- see `femeRTFetchTexel2D`'s own
 // comment for the full rationale, identical here.
-__attribute__((always_inline)) static FemeRTv4i32
+__attribute__((noinline)) static FemeRTv4i32
 femeRTFetchTexel2DI32(const FemeRTImageDescriptor *Img, uint32_t Level,
                       uint32_t Layer, int32_t X, int32_t Y, uint32_t Sample,
                       _Bool ApplySwizzle) {
