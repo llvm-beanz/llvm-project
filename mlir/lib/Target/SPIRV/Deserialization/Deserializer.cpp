@@ -2206,6 +2206,18 @@ LogicalResult spirv::Deserializer::processConstant(ArrayRef<uint32_t> operands,
 
   auto resultID = operands[1];
 
+  if (isa<::mlir::MXI8Type>(resultType)) {
+    if (failed(checkOperandSizeForBitwidth(8)))
+      return failure();
+    auto attr =
+        opBuilder.getIntegerAttr(opBuilder.getI8Type(), APInt(8, operands[2]));
+    if (isSpec)
+      return emitError(unknownLoc,
+                       "mxi8 specialization constants are unsupported");
+    constantMap.try_emplace(resultID, attr, resultType);
+    return success();
+  }
+
   if (auto intType = dyn_cast<IntegerType>(resultType)) {
     auto bitwidth = intType.getWidth();
     if (failed(checkOperandSizeForBitwidth(bitwidth))) {
@@ -2786,7 +2798,7 @@ spirv::Deserializer::processConstantNull(ArrayRef<uint32_t> operands) {
 }
 
 Attribute spirv::Deserializer::getNullAttrForType(Type type) {
-  if (type.isIntOrFloat() || isa<VectorType>(type))
+  if (type.isIntOrFloat() || isa<::mlir::MXI8Type, VectorType>(type))
     return opBuilder.getZeroAttr(type);
   // A `spirv.matrix`'s null value is the same flat, broadcast-element
   // `DenseElementsAttr` shape `processConstantComposite` builds for one of

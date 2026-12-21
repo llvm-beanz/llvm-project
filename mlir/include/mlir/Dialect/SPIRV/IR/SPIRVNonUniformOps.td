@@ -272,64 +272,6 @@ def SPIRV_GroupNonUniformInverseBallotOp : SPIRV_Op<"GroupNonUniformInverseBallo
 
 // -----
 
-def SPIRV_GroupNonUniformBallotBitExtractOp : SPIRV_Op<"GroupNonUniformBallotBitExtract", [
-  SPIRV_ExecutionScopeAttrIs<"execution_scope", ["Subgroup"]>]> {
-
-  let summary = [{
-    Result is true if the bit numbered Index in Value is set to 1,
-    otherwise the result is false.
-  }];
-
-  let description = [{
-    Result Type must be a Boolean type.
-
-    Execution must be Subgroup Scope.
-
-    Value must be a vector of four components of integer type scalar, whose
-    Width operand is 32 and whose Signedness operand is 0.
-
-    Value is a set of bitfields where the first invocation is represented in
-    the lowest bit of the first vector component and the last (up to the
-    size of the group) is the higher bit number of the last bitmask needed
-    to represent all bits of the group invocations.
-
-    Index must be a scalar of integer type, whose Signedness operand is 0.
-
-    #### Example:
-
-    ```mlir
-    %vector = ... : vector<4xi32>
-    %index = ... : i32
-    %0 = spirv.GroupNonUniformBallotBitExtract <Subgroup> %vector, %index : vector<4xi32>, i32
-    ```
-  }];
-
-  let availability = [
-    MinVersion<SPIRV_V_1_3>,
-    MaxVersion<SPIRV_V_1_6>,
-    Extension<[]>,
-    Capability<[SPIRV_C_GroupNonUniformBallot]>
-  ];
-
-  let arguments = (ins
-    SPIRV_ScopeAttr:$execution_scope,
-    SPIRV_IOrUIVec4:$value,
-    SPIRV_Integer:$index
-  );
-
-  let results = (outs
-    SPIRV_Bool:$result
-  );
-
-  let assemblyFormat = [{
-    $execution_scope $value `,` $index attr-dict `:` type($value) `,` type($index)
-  }];
-
-  let hasVerifier = 0;
-}
-
-// -----
-
 def SPIRV_GroupNonUniformBroadcastOp : SPIRV_Op<"GroupNonUniformBroadcast", [
   Pure, AllTypesMatch<["value", "result"]>,
   SPIRV_ExecutionScopeAttrIs<"execution_scope", ["Subgroup"]>]> {
@@ -1482,6 +1424,75 @@ def SPIRV_GroupNonUniformLogicalXorOp :
                 SPIRV_C_GroupNonUniformClustered,
                 SPIRV_C_GroupNonUniformPartitionedNV]>
   ];
+}
+
+// -----
+
+def SPIRV_GroupNonUniformBallotBitExtractOp : SPIRV_Op<
+    "GroupNonUniformBallotBitExtract",
+    [SPIRV_ExecutionScopeAttrIs<"execution_scope", ["Subgroup"]>]> {
+
+  let summary = [{
+    Evaluates a value for all tangled invocations within the Execution scope,
+    resulting in true if the bit in Value that corresponds to Index is set to
+    one, otherwise the result is false. 
+  }];
+
+  let description = [{
+    Result Type must be a Boolean type.
+
+    Execution is the scope defining the scope restricted tangle affected by this
+    command. It must be Subgroup.
+
+    Value must be a vector of four components of integer type scalar, whose
+    Width operand is 32 and whose Signedness operand is 0.
+
+    Value is a set of bitfields where the first invocation is represented in the
+    lowest bit of the first vector component and the last (up to the size of the
+    scope) is the higher bit number of the last bitmask needed to represent all
+    bits of the invocations in the scope restricted tangle.
+
+    Index must be a scalar of integer type, whose Signedness operand is 0.
+
+    The resulting value is poison if Index is greater than or equal to the size
+    of the scope.
+
+    An invocation will not execute a dynamic instance of this instruction (X')
+    until all invocations in its scope restricted tangle have executed all
+    dynamic instances that are program-ordered before X'.
+
+    <!-- End of AutoGen section -->
+
+    #### Example
+
+    ```mlir
+    %bit = spirv.GroupNonUniformBallotBitExtract <Subgroup> %value, %index : vector<4xi32>, i32 -> i1
+    ```
+  }];
+
+  let availability = [
+    MinVersion<SPIRV_V_1_3>,
+    MaxVersion<SPIRV_V_1_6>,
+    Extension<[]>,
+    Capability<[SPIRV_C_GroupNonUniformBallot]>
+  ];
+
+  let arguments = (ins
+    SPIRV_ScopeAttr:$execution_scope,
+    SPIRV_Int32Vec4:$value,
+    SPIRV_SignlessOrUnsignedInt: $index
+  );
+
+  let results = (outs
+    SPIRV_Bool:$result
+  );
+
+  let assemblyFormat = [{
+    $execution_scope $value `,` $index attr-dict `:`
+    type($value) `,` type($index) `->` type($result)
+  }];
+
+  let hasVerifier = 0;
 }
 
 // -----

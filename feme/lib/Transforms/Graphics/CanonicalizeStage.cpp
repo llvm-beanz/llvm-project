@@ -8559,7 +8559,8 @@ bool canonicalizeSPIRVStage(
     if (!ShadowValues.empty()) {
       DominatorTree DT(*Fn);
       SmallVector<AllocaInst *, 8> Allocas = ShadowValues.takeAllocas();
-      PromoteMemToReg(Allocas, DT);
+      PromoteMemToReg(
+          SmallVector<Instruction *, 8>(Allocas.begin(), Allocas.end()), DT);
       Changed = true;
     }
   }

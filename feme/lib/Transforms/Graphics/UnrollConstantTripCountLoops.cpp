@@ -163,7 +163,8 @@ UnrollConstantTripCountStageLoopsPass::run(Module &M, ModuleAnalysisManager &) {
   FPM.addPass(LCSSAPass());
   FPM.addPass(MarkLoopsForForcedFullUnroll());
   FPM.addPass(createFunctionToLoopPassAdaptor(
-      LoopFullUnrollPass(/*OptLevel=*/2, /*OnlyWhenForced=*/true)));
+      LoopFullUnrollPass(LoopFullUnrollOptions(/*OptLevel=*/2,
+                                               /*OnlyWhenForced=*/true))));
   // Cleans up the fully-unrolled loop's now-redundant control flow and
   // per-iteration copies of loop-invariant instructions, so
   // `CanonicalizeStagePass` (run immediately after this pass, see this

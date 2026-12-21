@@ -682,7 +682,7 @@ compileComputePipeline(const VkComputePipelineCreateInfo &CreateInfo,
     if (F.isDeclaration())
       continue;
     DominatorTree DT(F);
-    SmallVector<AllocaInst *, 8> Locals;
+    SmallVector<Instruction *, 8> Locals;
     for (Instruction &I : F.getEntryBlock())
       if (auto *Local = dyn_cast<AllocaInst>(&I);
           Local && isAllocaPromotable(Local))

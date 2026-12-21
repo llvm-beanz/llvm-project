@@ -40,8 +40,7 @@ runLLVMBackend(const std::shared_ptr<llvm::SourceMgr> &SourceMgr,
   const llvm::MemoryBuffer *Input =
       SourceMgr->getMemoryBuffer(SourceMgr->getMainFileID());
 
-  llvm::LLVMContext LLVMCtx;
-  LLVMCtx.getLibraryOptions().assign(mlir::getTranslationLibraryOptions());
+  llvm::LLVMContext LLVMCtx(&mlir::getTranslationLibraryOptions());
   llvm::SMDiagnostic Err;
   std::unique_ptr<llvm::Module> M =
       llvm::parseIR(Input->getMemBufferRef(), Err, LLVMCtx);

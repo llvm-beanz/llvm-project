@@ -64,7 +64,7 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.3, [Shader, GroupNonUniform,
 // CHECK: llvm.return %[[RESULT]] : i1
 spirv.module Logical GLSL450 requires #spirv.vce<v1.3, [Shader, GroupNonUniform, GroupNonUniformBallot], []> {
   spirv.func @bit_extract(%value : vector<4xi32>, %index : i32) -> i1 "None" {
-    %0 = spirv.GroupNonUniformBallotBitExtract <Subgroup> %value, %index : vector<4xi32>, i32
+    %0 = spirv.GroupNonUniformBallotBitExtract <Subgroup> %value, %index : vector<4xi32>, i32 -> i1
     spirv.ReturnValue %0 : i1
   }
 }

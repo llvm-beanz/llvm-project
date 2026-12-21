@@ -4244,7 +4244,7 @@ void Translator::promoteTemps(llvm::Function &Entry) {
   // Promote in slot order so that the phi nodes of a block, which mem2reg
   // creates one alloca at a time, come out in a stable order.
   llvm::sort(Ordered, llvm::less_first());
-  llvm::SmallVector<llvm::AllocaInst *, 16> Slots;
+  llvm::SmallVector<llvm::Instruction *, 16> Slots;
   for (auto [Key, Slot] : Ordered)
     Slots.push_back(Slot);
   llvm::DominatorTree DT(Entry);
