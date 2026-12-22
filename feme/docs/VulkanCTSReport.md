@@ -668,6 +668,82 @@ Artifacts:
 and `verified-image-comparison.json` record exact outcomes and retained
 controls. Baseline/fixed query and native-runtime proof logs are separate.
 
+## Verified cooperative matrices
+
+Roadmap SM-D4 advertises `VK_KHR_cooperative_matrix`,
+`VK_EXT_cooperative_matrix_maintenance1`, `VK_KHR_shader_bfloat16` and
+`VK_EXT_shader_float8` by default (design: "Cooperative matrices" in
+FeMeVulkanDesign.md and FeMeCPUDesign.md). The development gate
+`FEME_VULKAN_EXPERIMENTAL_COOPERATIVE_MATRIX` is removed.
+
+`dEQP-VK.compute.pipeline.cooperative_matrix.*` (18,444 cases, 8 shards):
+
+| Run | Pass | NotSupported | Fail/Crash/Timeout |
+| --- | --- | --- | --- |
+| Before (extensions not exposed) | 0 | 18,444 | 0 |
+| After | **4,150** | 14,294 | **0** |
+
+The bf16/fp8 and feature-query cases outside that group (821 cases:
+`glsl.bfloat16`, every bf16/float8 `glsl.builtin` case, and the
+`api.info`/`api.device_init`/`api.array` cases that touch these feature
+structs) went from 56 Pass / 765 NotSupported to **204 Pass / 617
+NotSupported, 0 Fail**. All 16 `glsl.bfloat16` cases pass.
+`dEQP-VK.spirv_assembly` has no bf16/float8 cases. FeMe does not expose
+`VK_EXT_shader_object`, so the `compute.shader_object_*` variants do not
+apply. The remaining mustpass cases that mention bf16/float8 belong to
+`VK_NV_cooperative_vector` and `VK_ARM_tensors`, which FeMe does not
+implement.
+
+Every remaining cooperative-matrix NotSupported has one of these reasons:
+
+| Cases | Reason |
+| --- | --- |
+| 12,861 | `VK_NV_cooperative_matrix2` (not implemented) |
+| 674 | `VK_NV_cooperative_matrix` (not implemented) |
+| 482 | float8 C/Result combination: deliberately not reported (below) |
+| 216 | `shaderSplitBarrier` (not implemented) |
+| 55 | workgroup-storage shapes above `maxComputeSharedMemorySize` (32 KiB) |
+| 6 | `shader64BitIndexing` (not implemented) |
+
+The MulAdd helper implements float8 C/Result combinations, and every CTS
+case for them passed except `reduce_sum`. That check compares the float8
+result against the unrounded float sum with a 3/1024 relative tolerance,
+which no float8 value can meet, so the combinations stay unreported.
+`cooperativeMatrixRobustBufferAccess` is false. Workgroup scope and
+flexible dimensions are not reported.
+
+Outside the cooperative-matrix group, the 617 `glsl.builtin` NotSupported
+cases come from features absent device-wide:
+
+| Cases | Reason |
+| --- | --- |
+| 168 | `shaderFloat64` |
+| 252 | `shaderFloat4` |
+| 96 | `longVector` |
+| 42 | `shaderMXInt8` |
+| 42 | `shaderFloat8UnsignedE8M0` |
+| 17 | 66,288 work groups exceed `maxComputeWorkGroupCount` (65,535) |
+
+The CTS runs found these defects, each fixed with lit or unit coverage:
+
+- Spec-constant matrix dimensions.
+- A Linearize divisor guard that made uniform matrices look divergent.
+- bf16 vectors left unconverted by the LLVM type converter.
+- Shaders that overflowed a 1 MiB application-thread stack (pipelines now
+  compile on a 16 MiB thread).
+- X86 instruction selection of huge masked gathers (replaced by a copy
+  helper).
+- Out-of-bounds workgroup loads of unused operands (copies are now bounded
+  to their groupshared array).
+- Reductions:
+  - a left-to-right bf16 sum that lost precision;
+  - a VectorCombine shuffle blowup on unrolled reductions;
+  - per-access whole-vector stack temporaries.
+
+  These are fixed by a pairwise loop tree over a scratch alloca.
+
+The final `check-feme` passes **4,816 tests with 0 failures**.
+
 ## Finite-workload timeout follow-up
 
 All four remaining finite experimental compute stress cases **pass unchanged

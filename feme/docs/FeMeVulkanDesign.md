@@ -1031,6 +1031,78 @@ image handle types, but its documented gaps include:
 Buffer descriptors are the first required extension. Sampling and image
 resources remain a later milestone.
 
+### Cooperative matrices
+
+The ICD advertises `VK_KHR_cooperative_matrix`,
+`VK_EXT_cooperative_matrix_maintenance1`, `VK_KHR_shader_bfloat16` and
+`VK_EXT_shader_float8` (roadmap SM-D4). Their prerequisites (`shaderFloat16`,
+`shaderInt8`, `shaderInt16` and 8/16-bit storage-buffer access) were already
+true through the core Vulkan 1.1/1.2 feature structs.
+
+Features:
+
+- `cooperativeMatrix` is true and `cooperativeMatrixRobustBufferAccess` is
+  false: descriptor-buffer accesses are bounds-checked per element, but
+  physical-pointer copies are not. Workgroup copies are bounded only to the
+  groupshared array they address.
+- `shaderBFloat16Type`, `shaderBFloat16DotProduct`,
+  `shaderBFloat16CooperativeMatrix`, `shaderFloat8` and
+  `shaderFloat8CooperativeMatrix` are true.
+- Maintenance1's `cooperativeMatrixProperties2`, `Reductions`,
+  `Conversions`, `PerElementOperations` and `GetCoordinate` are true.
+- `cooperativeMatrixSupportedStages` is compute only.
+
+`vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR` reports only
+subgroup-scope 16x16x16 combinations, each covered by CTS:
+
+| A/B | C/Result | Saturating |
+| --- | --- | --- |
+| f16 | f16, f32 | no |
+| f32 | f32 | no |
+| bf16 | bf16, f32 | no |
+| e4m3, e5m2 | f16, f32 | no |
+| u8 | u8, u32, s32 | both |
+| s8 | s8, s32 | both |
+| u16 | u16, u32 | both |
+| s16 | s16, s32 | both |
+| u32 | u8, u32 | both |
+| s32 | s8, s32 | both |
+
+`vkGetPhysicalDeviceCooperativeMatrixProperties2EXT` repeats each KHR
+combination for the subgroup scope with M x N shapes 16x16 (first, the
+preferred shape), 32x32, 48x16, 16x48 and 48x48, K = 16. FeMe exposes no
+flexible-dimension feature, so each is an exact size. Every R x C product is a
+multiple of the largest wave width, which the lane distribution in
+"Cooperative matrices" in FeMeCPUDesign.md requires. Workgroup scope,
+`shaderSplitBarrier` and `VK_NV_cooperative_matrix2` are not implemented, so
+CTS reports those cases NotSupported. float8 C/Result combinations are
+implemented by the MulAdd helper but deliberately not reported. CTS checks a
+float8 `reduce_sum` result against the unrounded float sum with a 3/1024
+relative tolerance, which no float8 value can meet.
+
+Lowering lives in
+`feme/lib/Conversion/SPIRVToLLVM/CooperativeMatrix.cpp`. Its header comment
+is the canonical summary. Upstream MLIR's SPIR-V dialect gained the narrow
+float types on cooperative matrices, the Float8 decoration, constant and
+specialization-constant-sized matrices, and the maintenance1 ops.
+
+bf16 is carried as `i16` and float8 as `i8`. Conversions decode and encode
+explicitly with round-to-nearest-even. Saturating conversions follow the
+`SaturatedToLargestFloat8NormalConversionEXT` decoration: they clamp to the
+largest finite value. Without it, overflow yields E4M3 NaN (0x7F) or E5M2
+infinity. `OpCooperativeMatrixMulAddKHR` multiplies, sums the products of a
+float multiply in f32 in K order, then adds C and rounds once to the result
+type. Integer multiplies accumulate in 64 bits, honor every signedness
+operand, and clamp to the result width under `SaturatingAccumulation`.
+Saturating float-to-integer conversions use `llvm.fpto[su]i.sat`.
+
+Pipeline stages compile on a 16 MiB-stack thread (`runOnCompileStack` in
+`feme/lib/Vulkan/Pipeline.h`). The deeply nested MLIR and LLVM passes a
+large cooperative-matrix shader runs overflowed the 1 MiB default stack
+of an application thread. LLVM's own tools link with a 10 MB stack, which
+hid the problem in offline testing.
+
+
 ## CPU Runtime API Changes
 
 `feme::cpu::JITEngine` already separates compilation from execution:

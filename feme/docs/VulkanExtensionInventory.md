@@ -572,8 +572,8 @@ device, so `VK_KHR_16bit_storage`, `VK_KHR_8bit_storage` and
 `VK_KHR_shader_float16_int8` stay in the planned category: their names are not
 needed on a 1.4 device and `storagePushConstant{8,16}` remain false. The
 deliberately false optional features behind every cooperative-matrix
-`NotSupported` CTS result are listed in VulkanCTSReport.md, "Cooperative
-matrices".
+`NotSupported` CTS result are listed in VulkanCTSReport.md, "Verified
+cooperative matrices".
 
 Roadmap J3-J8 moves the six ray-tracing extensions (`VK_KHR_deferred_host_operations`,
 `VK_KHR_acceleration_structure`, `VK_KHR_ray_query`,

@@ -4764,6 +4764,69 @@ own bitcode-compile step (`feme/runtime/CPU/CMakeLists.txt`) now passes
 `-mno-outline-atomics` when the host is AArch64 to force inline atomic
 instructions instead.
 
+## Cooperative matrices
+
+A SPIR-V subgroup-scope cooperative matrix is one wave-uniform LLVM vector
+`<R*C x T>` that holds the whole matrix in row-major order. Every lane holds
+the same value, so element-wise arithmetic on it stays unwidened. The
+per-invocation view that SPIR-V exposes splits the elements across lanes:
+`OpCooperativeMatrixLengthKHR` is `R*C / SubgroupSize`, and invocation `l`'s
+element `i` is vector index `i * SubgroupSize + l`. R*C must therefore be a
+multiple of every wave width the pipeline may use (`MaxWaveSize`, 128).
+
+The wave width is only chosen by `feme::cpu::SIMDizePass`, so SPIR-V to LLVM
+emits `feme.coopmat.*` calls for the operations that depend on it, and
+SIMDize resolves them (`FunctionWidener::widenCoopMatCall`):
+
+- `length`, `extract` and `insert` become constants, a per-lane index
+  computation and a `shufflevector` or `insertelement` chain.
+- `splat` of a divergent scalar shuffles the widened scalar, so element k
+  takes lane `k % W`'s value.
+- A whole-matrix `load` or `store` from workgroup or physical-pointer memory
+  calls `feme.cpu.rt.coopmat.copy`. The helper copies between memory and a
+  packed row-major entry-block alloca, and the whole vector is then loaded
+  from that alloca (or stored to it first). Element (r, c) is at
+  `r * stride + c * size` in row-major layout and at `c * stride + r * size`
+  in column-major layout. A single `<R*C>` masked gather or scatter would be
+  simpler, but X86 instruction selection of one takes about 12 seconds for
+  1024 half elements and does not finish for 768.
+- SPIR-V requires a uniform pointer and stride. SIMDize reads them from the
+  first active lane, and the copy runs if any lane is active.
+- A workgroup copy is bounded to the groupshared array it addresses: the
+  helper takes that array's byte range, loads 0 for elements outside it and
+  skips storing them. CTS shaders load unused operands at offsets past the
+  end of small workgroup arrays, which otherwise faulted.
+- Descriptor-buffer loads and stores are expanded per element, with the
+  ordinary bounds checks.
+- `feme.coopmat.var` is a Function- or Private-storage matrix variable. It
+  stays one uniform alloca.
+
+`OpCooperativeMatrixMulAddKHR` calls `feme.cpu.rt.coopmat.muladd`. It passes
+the four packed operands and the component-type codes, so one helper covers
+every float and integer combination. Maintenance1 conversions and
+transposes are shuffles of the uniform vector.
+
+`OpCooperativeMatrixReduceEXT` stores the matrix into an entry-block scratch
+alloca and combines it as a pairwise tree. Each tree level is a runtime loop
+that combines member k with member k + s through scalar loads, a call of the
+combine function and a scalar store. A final loop gathers each group's result
+into a second alloca, which is loaded whole. The specification leaves the
+combine order implementation-defined. Two simpler forms failed:
+
+- A left-to-right chain lost too much bf16 precision over 2304 elements to
+  pass CTS.
+- Unrolled extracts became whole-vector shuffles that X86 codegen never
+  finished. Dynamic extracts on the vector made X86 allocate a whole-vector
+  stack temporary per access, which overflowed the stack.
+
+The per-element-operation function may take per-invocation operands, so it
+runs in a loop over each invocation's own elements.
+
+`feme::cpu::LinearizePass` no longer guards a divisor that cannot trap, such
+as a nonzero constant. The guard's `select` made a uniform cooperative
+matrix divisor look divergent.
+
+
 ## Ray tracing
 
 Ray tracing has one shader-side contract for both API frontends. The DXIL
