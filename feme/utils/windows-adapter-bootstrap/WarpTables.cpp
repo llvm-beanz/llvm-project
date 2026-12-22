@@ -5054,6 +5054,465 @@ struct GraphicsCommand {
   }
 };
 
+#ifdef FEME_WARP_DDI_0122
+// ConvertLinearAlgebraMatrix with the preview stock WARP's semantics: FP8 in
+// an optimal layout is stored as FP16, floats convert through FP32 with
+// round-to-nearest-even, float-to-integer rounds to nearest even, and integer
+// results saturate. Offsets and extents are computed in 64 bits and checked
+// against the resources before anything is touched.
+namespace linalg {
+using DataType = D3D12DDI_LINEAR_ALGEBRA_DATATYPE_0115;
+using MatrixLayout = D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_0115;
+
+UINT componentBytes(DataType Type) {
+  switch (Type) {
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT8:
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT8:
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT8_E4M3FN:
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT8_E5M2:
+    return 1;
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT16:
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT16:
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT16:
+    return 2;
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT32:
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT32:
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT32:
+    return 4;
+  default:
+    return 0;
+  }
+}
+
+bool validLayout(MatrixLayout Layout) {
+  return UINT(Layout) <=
+         UINT(D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_OUTER_PRODUCT_OPTIMAL);
+}
+
+bool optimalLayout(MatrixLayout Layout) {
+  return Layout == D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_MUL_OPTIMAL ||
+         Layout == D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_OUTER_PRODUCT_OPTIMAL;
+}
+
+bool isF8(DataType Type) {
+  return Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT8_E4M3FN ||
+         Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT8_E5M2;
+}
+
+bool isFloat(DataType Type) {
+  return isF8(Type) || Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT16 ||
+         Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT32;
+}
+
+bool isUnsigned(DataType Type) {
+  return Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT8 ||
+         Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT16 ||
+         Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT32;
+}
+
+// Optimal layouts hold FP8 matrices as FP16.
+DataType storedType(DataType Type, MatrixLayout Layout) {
+  return isF8(Type) && optimalLayout(Layout)
+             ? D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT16
+             : Type;
+}
+
+/// A sign, ExpBits exponent and FracBits fraction format. HasInf is false for
+/// E4M3FN, whose top exponent holds normal numbers and whose only NaN is
+/// S.1111.111.
+template <unsigned FracBits, unsigned ExpBits, bool HasInf> struct SmallFloat {
+  static constexpr UINT32 Bias = (1u << (ExpBits - 1)) - 1;
+  static constexpr UINT32 FracMask = (1u << FracBits) - 1;
+  static constexpr UINT32 ExpMask = ((1u << ExpBits) - 1) << FracBits;
+  static constexpr unsigned SignBit = FracBits + ExpBits;
+  static constexpr unsigned Shift = 23 - FracBits;
+  static constexpr UINT32 Rebias = (127 - Bias) << 23;
+  static constexpr UINT32 MaxN = HasInf
+                                     ? (ExpMask - (1u << FracBits)) | FracMask
+                                     : ExpMask | (FracMask - 1);
+  // The largest finite narrow value and the narrow minimum normal, as FP32.
+  static constexpr UINT32 MaxW = (MaxN << Shift) + Rebias;
+  static constexpr UINT32 MinNormW = (128 - Bias) << 23;
+
+  static UINT32 pack(UINT32 Wide) {
+    UINT32 Sign = (Wide >> 31) << SignBit;
+    UINT32 Abs = Wide & 0x7FFFFFFF;
+    if (Abs > 0x7F800000) {
+      if constexpr (!HasInf) {
+        return Sign | ExpMask | FracMask;
+      } else {
+        // Fold the fraction so that narrow-wide-narrow keeps the payload.
+        UINT32 Frac = Abs & 0x7FFFFF, Folded = Frac;
+        for (int Bits = int(Shift); Bits > 0; Bits -= int(FracBits))
+          Folded |= Frac >> Bits;
+        return Sign | ExpMask | (Folded & FracMask);
+      }
+    }
+    if (Abs > MaxW) {
+      if constexpr (!HasInf) {
+        return Sign | MaxN;
+      } else {
+        // Round to nearest even past the maximum: ties go to infinity.
+        constexpr UINT32 NextBinadeW = ((ExpMask >> FracBits) - Bias + 127)
+                                       << 23;
+        constexpr UINT32 TieW = MaxW + ((NextBinadeW - MaxW) >> 1);
+        return Sign | (Abs >= TieW ? ExpMask : MaxN);
+      }
+    }
+    if (Abs >= MinNormW) {
+      UINT32 Narrow = (Abs >> Shift) - (Rebias >> Shift);
+      UINT32 Guard = (Abs >> (Shift - 1)) & 1;
+      UINT32 Sticky = (Abs & ((1u << (Shift - 1)) - 1)) != 0;
+      return Sign | (Narrow + (Guard & (Sticky | Narrow)));
+    }
+    // Denormal or zero: the value is ValueW * 2^PowerW.
+    int PowerW = -149;
+    UINT32 ValueW = Abs;
+    if (Abs > 0x7FFFFF) {
+      PowerW = int(Abs >> 23) - 150;
+      ValueW = (Abs & 0x7FFFFF) | 0x800000;
+    }
+    constexpr int PowerN = 1 - int(Bias) - int(FracBits);
+    int Diff = PowerN - PowerW;
+    UINT32 Narrow = Diff <= 23 ? ValueW >> Diff : 0;
+    UINT32 Guard = 0, Sticky = 0;
+    if (Diff >= 1 && Diff <= 24) {
+      Guard = (ValueW >> (Diff - 1)) & 1;
+      Sticky = (ValueW & ((1u << (Diff - 1)) - 1)) != 0;
+    }
+    return Sign | (Narrow + (Guard & (Sticky | Narrow)));
+  }
+
+  static UINT32 unpack(UINT32 Narrow) {
+    UINT32 Sign = ((Narrow >> SignBit) & 1) << 31;
+    UINT32 Abs = Narrow & (ExpMask | FracMask);
+    if (!Abs)
+      return Sign;
+    if (Abs <= FracMask) {
+      unsigned Msb = 0;
+      while (Abs >> (Msb + 1))
+        ++Msb;
+      UINT32 Exponent = UINT32(int(Msb) + 1 - int(Bias) - int(FracBits) + 127);
+      return Sign | (Exponent << 23) | ((Abs << (23 - Msb)) & 0x7FFFFF);
+    }
+    if constexpr (!HasInf) {
+      if (Abs == (ExpMask | FracMask))
+        return Sign | 0x7FFFFFFF;
+    } else if (Abs >= ExpMask) {
+      return Sign | 0x7F800000 | ((Abs & FracMask) << Shift);
+    }
+    return Sign | ((Abs << Shift) + Rebias);
+  }
+};
+using Half = SmallFloat<10, 5, true>;
+using E4M3 = SmallFloat<3, 4, false>;
+using E5M2 = SmallFloat<2, 5, true>;
+
+template <typename T> T load(const unsigned char *Data) {
+  T Value;
+  std::memcpy(&Value, Data, sizeof(T));
+  return Value;
+}
+
+template <typename T> void store(unsigned char *Data, T Value) {
+  std::memcpy(Data, &Value, sizeof(T));
+}
+
+UINT32 readFloat(const unsigned char *Data, DataType Type) {
+  switch (Type) {
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT16:
+    return Half::unpack(load<UINT16>(Data));
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT8_E4M3FN:
+    return E4M3::unpack(load<UINT8>(Data));
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT8_E5M2:
+    return E5M2::unpack(load<UINT8>(Data));
+  default:
+    return load<UINT32>(Data);
+  }
+}
+
+void writeFloat(unsigned char *Data, DataType Type, UINT32 Bits) {
+  switch (Type) {
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT16:
+    store(Data, UINT16(Half::pack(Bits)));
+    break;
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT8_E4M3FN:
+    store(Data, UINT8(E4M3::pack(Bits)));
+    break;
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT8_E5M2:
+    store(Data, UINT8(E5M2::pack(Bits)));
+    break;
+  default:
+    store(Data, Bits);
+    break;
+  }
+}
+
+// Integers widen to 64 bits; UINT32 sources keep their unsigned value.
+INT64 readInt(const unsigned char *Data, DataType Type) {
+  switch (Type) {
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT8:
+    return load<INT8>(Data);
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT8:
+    return load<UINT8>(Data);
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT16:
+    return load<INT16>(Data);
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT16:
+    return load<UINT16>(Data);
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT32:
+    return load<INT32>(Data);
+  default:
+    return load<UINT32>(Data);
+  }
+}
+
+void writeIntSaturated(unsigned char *Data, DataType Type, INT64 Value) {
+  auto Clamp = [&](INT64 Low, INT64 High) {
+    return Value < Low ? Low : Value > High ? High : Value;
+  };
+  switch (Type) {
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT8:
+    store(Data, INT8(Clamp(INT8_MIN, INT8_MAX)));
+    break;
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT8:
+    store(Data, UINT8(Clamp(0, UINT8_MAX)));
+    break;
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT16:
+    store(Data, INT16(Clamp(INT16_MIN, INT16_MAX)));
+    break;
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT16:
+    store(Data, UINT16(Clamp(0, UINT16_MAX)));
+    break;
+  case D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT32:
+    store(Data, INT32(Clamp(INT32_MIN, INT32_MAX)));
+    break;
+  default:
+    store(Data, UINT32(Clamp(0, UINT32_MAX)));
+    break;
+  }
+}
+
+// Round to nearest even and saturate to 32 bits; NaN becomes 0. Narrower
+// destinations then saturate again.
+INT64 floatToInt(UINT32 Bits, bool Unsigned) {
+  float Value;
+  std::memcpy(&Value, &Bits, sizeof(Value));
+  if (std::isnan(Value))
+    return 0;
+  Value = std::nearbyint(Value);
+  if (Unsigned) {
+    if (Value <= 0.0f)
+      return 0;
+    if (Value >= 4294967296.0f)
+      return UINT32_MAX;
+    return INT64(UINT32(Value));
+  }
+  if (Value >= 2147483648.0f)
+    return INT32_MAX;
+  if (Value <= -2147483648.0f)
+    return INT32_MIN;
+  return INT32(Value);
+}
+
+bool checkedMulAdd(UINT64 A, UINT64 B, UINT64 C, UINT64 &Result) {
+  if (A && B > (UINT64_MAX - C) / A)
+    return false;
+  Result = A * B + C;
+  return true;
+}
+
+/// The strides and touched extents of one conversion.
+struct Plan {
+  DataType Source{}, Destination{};
+  UINT SourceComponent = 0, DestinationComponent = 0;
+  UINT64 SourceRow = 0, SourceColumn = 0, DestinationRow = 0,
+         DestinationColumn = 0;
+  // Whole rows or columns are copied when the stored types match and both
+  // layouts are column major or neither is.
+  bool Copy = false;
+  bool ByColumn = false;
+  UINT64 SourceExtent = 0, DestinationExtent = 0;
+};
+
+bool validConversion(
+    const D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115 &Info) {
+  return componentBytes(Info.DestInfo.DestDataType) &&
+         componentBytes(Info.SrcInfo.SrcDataType) &&
+         validLayout(Info.DestInfo.DestLayout) &&
+         validLayout(Info.SrcInfo.SrcLayout);
+}
+
+HRESULT
+planConversion(const D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115 &Info,
+               Plan &P) {
+  if (!validConversion(Info))
+    return E_INVALIDARG;
+  const auto &Dst = Info.DestInfo;
+  const auto &Src = Info.SrcInfo;
+  P.Source = storedType(Src.SrcDataType, Src.SrcLayout);
+  P.Destination = storedType(Dst.DestDataType, Dst.DestLayout);
+  P.SourceComponent = componentBytes(P.Source);
+  P.DestinationComponent = componentBytes(P.Destination);
+  // Optimal rows are packed to 4 bytes; like stock, the source rows also
+  // use the destination's column count.
+  auto RowStride = [&](UINT Component, MatrixLayout Layout, UINT Stride) {
+    switch (Layout) {
+    case D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_ROW_MAJOR:
+      return UINT64(Stride);
+    case D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_COLUMN_MAJOR:
+      return UINT64(Component);
+    default:
+      return (UINT64(Component) * Dst.NumColumns + 3) & ~UINT64(3);
+    }
+  };
+  auto ColumnStride = [](UINT Component, MatrixLayout Layout, UINT Stride) {
+    return UINT64(Layout == D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_COLUMN_MAJOR
+                      ? Stride
+                      : Component);
+  };
+  P.SourceRow = RowStride(P.SourceComponent, Src.SrcLayout, Src.SrcStride);
+  P.SourceColumn =
+      ColumnStride(P.SourceComponent, Src.SrcLayout, Src.SrcStride);
+  P.DestinationRow =
+      RowStride(P.DestinationComponent, Dst.DestLayout, Dst.DestStride);
+  P.DestinationColumn =
+      ColumnStride(P.DestinationComponent, Dst.DestLayout, Dst.DestStride);
+  bool SourceColumns =
+      Src.SrcLayout == D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_COLUMN_MAJOR;
+  bool DestinationColumns =
+      Dst.DestLayout == D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_COLUMN_MAJOR;
+  P.Copy = P.Source == P.Destination && SourceColumns == DestinationColumns;
+  P.ByColumn = SourceColumns;
+  P.SourceExtent = P.DestinationExtent = 0;
+  if (P.Copy) {
+    UINT Count = P.ByColumn ? Dst.NumColumns : Dst.NumRows;
+    UINT64 SourceStep = P.ByColumn ? P.SourceColumn : P.SourceRow;
+    UINT64 DestinationStep =
+        P.ByColumn ? P.DestinationColumn : P.DestinationRow;
+    UINT64 Bytes = SourceStep < DestinationStep ? SourceStep : DestinationStep;
+    if (!Count || !Bytes)
+      return S_OK;
+    if (!checkedMulAdd(SourceStep, Count - 1, Bytes, P.SourceExtent) ||
+        !checkedMulAdd(DestinationStep, Count - 1, Bytes, P.DestinationExtent))
+      return E_INVALIDARG;
+    return S_OK;
+  }
+  if (!Dst.NumRows || !Dst.NumColumns)
+    return S_OK;
+  UINT64 SourceLast = 0, DestinationLast = 0;
+  if (!checkedMulAdd(P.SourceColumn, Dst.NumColumns - 1, P.SourceComponent,
+                     SourceLast) ||
+      !checkedMulAdd(P.SourceRow, Dst.NumRows - 1, SourceLast,
+                     P.SourceExtent) ||
+      !checkedMulAdd(P.DestinationColumn, Dst.NumColumns - 1,
+                     P.DestinationComponent, DestinationLast) ||
+      !checkedMulAdd(P.DestinationRow, Dst.NumRows - 1, DestinationLast,
+                     P.DestinationExtent))
+    return E_INVALIDARG;
+  return S_OK;
+}
+
+HRESULT convert(const D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115 &Info,
+                const Plan &P, const void *Source, UINT64 SourceBytes,
+                void *Destination, UINT64 DestinationBytes) {
+  if (P.SourceExtent > SourceBytes || P.DestinationExtent > DestinationBytes)
+    return E_INVALIDARG;
+  if (!P.SourceExtent && !P.DestinationExtent)
+    return S_OK;
+  const auto *In = static_cast<const unsigned char *>(Source);
+  auto *Out = static_cast<unsigned char *>(Destination);
+  const auto &Dst = Info.DestInfo;
+  if (P.Copy) {
+    UINT Count = P.ByColumn ? Dst.NumColumns : Dst.NumRows;
+    UINT64 SourceStep = P.ByColumn ? P.SourceColumn : P.SourceRow;
+    UINT64 DestinationStep =
+        P.ByColumn ? P.DestinationColumn : P.DestinationRow;
+    UINT64 Bytes = SourceStep < DestinationStep ? SourceStep : DestinationStep;
+    for (UINT64 I = 0; I < Count; ++I)
+      std::memmove(Out + DestinationStep * I, In + SourceStep * I,
+                   size_t(Bytes));
+    return S_OK;
+  }
+  bool SourceFloat = isFloat(P.Source);
+  bool DestinationFloat = isFloat(P.Destination);
+  bool DestinationUnsigned = isUnsigned(P.Destination);
+  for (UINT64 Row = 0; Row < Dst.NumRows; ++Row) {
+    for (UINT64 Column = 0; Column < Dst.NumColumns; ++Column) {
+      unsigned char *To =
+          Out + P.DestinationRow * Row + P.DestinationColumn * Column;
+      const unsigned char *From =
+          In + P.SourceRow * Row + P.SourceColumn * Column;
+      if (P.Source == P.Destination) {
+        std::memmove(To, From, P.SourceComponent);
+      } else if (SourceFloat && DestinationFloat) {
+        writeFloat(To, P.Destination, readFloat(From, P.Source));
+      } else if (!SourceFloat && !DestinationFloat) {
+        writeIntSaturated(To, P.Destination, readInt(From, P.Source));
+      } else if (SourceFloat) {
+        writeIntSaturated(
+            To, P.Destination,
+            floatToInt(readFloat(From, P.Source), DestinationUnsigned));
+      } else {
+        // Integers round to FP32 first, as stock does, even when the
+        // destination is narrower.
+        INT64 Value = readInt(From, P.Source);
+        float Wide = float(Value);
+        UINT32 Bits;
+        std::memcpy(&Bits, &Wide, sizeof(Bits));
+        writeFloat(To, P.Destination, Bits);
+      }
+    }
+  }
+  return S_OK;
+}
+
+HRESULT executeConversion(
+    feme::probe::WarpBufferAccess &Access,
+    const D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115 &Info) {
+  Plan P;
+  HRESULT Result = planConversion(Info, P);
+  void *Source = nullptr, *Destination = nullptr;
+  UINT64 SourceBytes = 0, DestinationBytes = 0;
+  // Like stock, the conversion does not require particular resource states.
+  if (SUCCEEDED(Result) && P.SourceExtent)
+    Result = Access.address(Info.DataDesc.SrcVA, Source, SourceBytes);
+  if (SUCCEEDED(Result) && P.DestinationExtent)
+    Result =
+        Access.address(Info.DataDesc.DestVA, Destination, DestinationBytes);
+  if (FAILED(Result))
+    return Result;
+  return convert(Info, P, Source, SourceBytes, Destination, DestinationBytes);
+}
+
+// Stock computes the size in 32 bits and wraps; FeMe saturates instead, and
+// reports 0 for layouts and data types it cannot size.
+void destinationInfo(
+    D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_DEST_INFO_0115 &Info) {
+  UINT64 Size = 0;
+  switch (Info.DestLayout) {
+  case D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_ROW_MAJOR:
+    Size = UINT64(Info.DestStride) * Info.NumRows;
+    break;
+  case D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_COLUMN_MAJOR:
+    Size = UINT64(Info.DestStride) * Info.NumColumns;
+    break;
+  case D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_MUL_OPTIMAL:
+  case D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_OUTER_PRODUCT_OPTIMAL: {
+    UINT64 Component =
+        componentBytes(storedType(Info.DestDataType, Info.DestLayout));
+    UINT64 Stride = (Component * Info.NumColumns + 3) & ~UINT64(3);
+    if (!checkedMulAdd(Stride, Info.NumRows, 0, Size))
+      Size = UINT64_MAX;
+    break;
+  }
+  default:
+    break;
+  }
+  Info.DestSize = Size > UINT_MAX ? UINT_MAX : UINT(Size);
+}
+} // namespace linalg
+#endif
+
 struct RecordedCommandData {
   enum class Kind {
     Dispatch,
@@ -5082,7 +5541,8 @@ struct RecordedCommandData {
     AccelerationStructureCopy,
     DispatchRays,
     IndirectDispatchRays,
-    DispatchGraph
+    DispatchGraph,
+    ConvertLinearAlgebraMatrix
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
   void *Pipeline = nullptr;
@@ -5144,6 +5604,9 @@ struct RecordedCommandData {
   UINT32 ImmediateValue = 0;
   D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 ImmediateMode =
       D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_DEFAULT;
+#ifdef FEME_WARP_DDI_0122
+  D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115 LinearAlgebra{};
+#endif
   // CopyTiles: the tiled resource, its region and the copy direction; the
   // linear buffer is Destination.
   D3D12DDI_HRESOURCE TiledResource{};
@@ -11721,6 +12184,12 @@ HRESULT executeRecording(CommandQueue *State,
       }
       continue;
     }
+#ifdef FEME_WARP_DDI_0122
+    if (Command->Type == RecordedCommand::Kind::ConvertLinearAlgebraMatrix) {
+      Result = linalg::executeConversion(Access, Command->LinearAlgebra);
+      continue;
+    }
+#endif
     if (Command->Type == RecordedCommand::Kind::DispatchGraph) {
       Result = executeDispatchGraph(State, Access, Command);
       if (SUCCEEDED(Result))
@@ -12637,6 +13106,121 @@ void APIENTRY bundleWriteBufferImmediate(
 }
 #endif
 
+#ifdef FEME_WARP_DDI_0122
+std::atomic<UINT32> LinearAlgebraVersion{0};
+
+void APIENTRY linearAlgebraDestinationInfo(
+    D3D12DDI_HDEVICE,
+    D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_DEST_INFO_0115 *Info) {
+  if (Info)
+    linalg::destinationInfo(*Info);
+}
+
+// Like stock, each conversion is recorded as given and executes in list
+// order. Unlike stock, record time rejects data types and layouts the
+// conversion cannot size; extents are checked when it executes.
+void APIENTRY convertLinearAlgebraMatrix(
+    D3D12DDI_HCOMMANDLIST List,
+    const D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115 *Descs,
+    UINT Count) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  bool Valid = Descs || !Count;
+  for (UINT I = 0; Valid && I < Count; ++I)
+    Valid = linalg::validConversion(Descs[I]);
+  if (!Valid) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  if (State->Type == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
+    logBundleOp(
+        List,
+        [](D3D12DDI_HCOMMANDLIST Target, BundleReader &Reader) {
+          UINT Count = Reader.value<UINT>();
+          convertLinearAlgebraMatrix(
+              Target,
+              Reader.array<D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115>(
+                  Count),
+              Count);
+        },
+        [&](BundleWriter &Writer) {
+          Writer.value(Count);
+          Writer.array(Descs, Count);
+        });
+    return;
+  }
+  CommandChain Prepared;
+  for (UINT I = 0; I < Count; ++I) {
+    std::unique_ptr<RecordedCommand> Command;
+    HRESULT Result = allocateRecordedCommand(Command);
+    if (FAILED(Result)) {
+      reportRecordingError(State, Result);
+      return;
+    }
+    Command->Type = RecordedCommand::Kind::ConvertLinearAlgebraMatrix;
+    Command->LinearAlgebra = Descs[I];
+    appendCommand(Prepared.First, Prepared.Last, Command.release());
+  }
+  if (Prepared.First) {
+    State->append(Prepared.First);
+    State->Last = Prepared.Last;
+    Prepared.First = Prepared.Last = nullptr;
+  }
+}
+
+// The linear algebra extended feature, the only one this driver reports.
+// Stock keeps the enabled version per adapter; FeMe keeps one per process.
+constexpr UINT32 LinearAlgebraVersions[] = {
+    D3D12DDI_FEATURE_VERSION_LINEAR_ALGEBRA_0115_1,
+    D3D12DDI_FEATURE_VERSION_LINEAR_ALGEBRA_0115_2};
+
+HRESULT APIENTRY linearAlgebraFeatures(D3D12DDI_HDEVICE,
+                                       D3D12DDI_FEATURE_0020 Highest,
+                                       UINT32 *Count,
+                                       D3D12DDI_FEATURE_0020 *Features) {
+  if (!Count)
+    return E_INVALIDARG;
+  UINT32 Total = Highest >= D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA ? 1 : 0;
+  if (!Features) {
+    *Count = Total;
+    return S_OK;
+  }
+  if (Total > *Count)
+    return E_INVALIDARG;
+  if (Total)
+    Features[0] = D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA;
+  return S_OK;
+}
+
+HRESULT APIENTRY linearAlgebraFeatureVersions(D3D12DDI_HDEVICE,
+                                              D3D12DDI_FEATURE_0020 Feature,
+                                              UINT32 *Count, UINT32 *Versions) {
+  if (!Count || Feature != D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA)
+    return E_INVALIDARG;
+  constexpr UINT32 Total = UINT32(std::size(LinearAlgebraVersions));
+  if (!Versions)
+    *Count = Total;
+  for (UINT32 I = 0; Versions && I < Total && I < *Count; ++I)
+    Versions[I] = LinearAlgebraVersions[I];
+  return *Count == Total ? S_OK : E_INVALIDARG;
+}
+
+HRESULT APIENTRY enableLinearAlgebraFeature(D3D12DDI_HDEVICE,
+                                            D3D12DDI_FEATURE_0020 Feature,
+                                            UINT32 Version) {
+  if (Feature != D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA)
+    return E_INVALIDARG;
+  for (UINT32 Known : LinearAlgebraVersions) {
+    if (Known == Version) {
+      LinearAlgebraVersion.store(Version);
+      return S_OK;
+    }
+  }
+  return E_INVALIDARG;
+}
+#endif
+
 HRESULT APIENTRY extendedFeatures(D3D12DDI_HDEVICE, D3D12DDI_FEATURE_0020,
                                   UINT32 *Count, D3D12DDI_FEATURE_0020 *) {
   if (!Count)
@@ -13365,11 +13949,32 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     return S_OK;
   }
   case D3D12DDI_TABLE_TYPE_0096_EXTENDED_FEATURES: {
+#ifdef FEME_WARP_DDI_0122
+    if (warpExperimentalSM610() && Version >= D3D12DDI_SUPPORTED_0115) {
+      D3D12DDI_EXTENDED_FEATURES_FUNCS_0096 Table{
+          linearAlgebraFeatures, linearAlgebraFeatureVersions,
+          enableLinearAlgebraFeature, extendedCallbacks};
+      return publish(Destination, Size, Table, 3);
+    }
+#endif
     D3D12DDI_EXTENDED_FEATURES_FUNCS_0096 Table{
         extendedFeatures, extendedVersions, enableExtendedFeature,
         extendedCallbacks};
     return publish(Destination, Size, Table, 3);
   }
+#ifdef FEME_WARP_DDI_0122
+  case D3D12DDI_TABLE_TYPE_0115_LINEAR_ALGEBRA: {
+    if (!warpExperimentalSM610() || Version < D3D12DDI_SUPPORTED_0115)
+      return E_NOTIMPL;
+    // Like stock, a larger table is accepted and only its prefix written.
+    if (!Destination || Size < sizeof(D3D12DDI_LINEAR_ALGEBRA_FUNCS_0115))
+      return E_INVALIDARG;
+    D3D12DDI_LINEAR_ALGEBRA_FUNCS_0115 Table{linearAlgebraDestinationInfo,
+                                             convertLinearAlgebraMatrix};
+    std::memcpy(Destination, &Table, sizeof(Table));
+    return S_OK;
+  }
+#endif
   default:
     return E_NOTIMPL;
   }
@@ -13399,6 +14004,292 @@ UINT32 feme::probe::warpSupportedDDIVersions(UINT64 *Versions,
     Versions[Index] = Supported[Index];
   return Count;
 }
+
+namespace {
+// The linear algebra matrix operations this driver reports, with stock's
+// rules. FeMe runs waves of 4 lanes (stock's minimum), so every native shape
+// is 4 x 4 x 4. Matrices of FP8 are emulated, and so are not native; vector
+// multiplies accept FP8 inputs.
+namespace linalgcaps {
+using DataType = D3D12DDI_LINEAR_ALGEBRA_DATATYPE_0115;
+using Flags = D3D12DDI_LINEAR_ALGEBRA_MULTIPLICATION_SUPPORT_FLAGS_0115;
+constexpr UINT WaveSize = 4;
+constexpr UINT MaxThreadGroupSize = 1024;
+constexpr DataType NativeTypes[] = {D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT16,
+                                    D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT16,
+                                    D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT32,
+                                    D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT32,
+                                    D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT16,
+                                    D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT32,
+                                    D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT8,
+                                    D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT8};
+constexpr DataType AllTypes[] = {D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT16,
+                                 D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT16,
+                                 D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT32,
+                                 D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT32,
+                                 D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT16,
+                                 D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT32,
+                                 D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT8,
+                                 D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT8,
+                                 D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT8_E4M3FN,
+                                 D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT8_E5M2};
+constexpr DataType VectorResultTypes[] = {
+    D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT16,
+    D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT16,
+    D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT32,
+    D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT32,
+    D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT16,
+    D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT32};
+// Every outer-product result type must also accumulate-store, and only the
+// float types do.
+constexpr DataType FloatTypes[] = {D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT16,
+                                   D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT32};
+
+bool native(DataType Type) {
+  for (DataType Known : NativeTypes)
+    if (Known == Type)
+      return true;
+  return false;
+}
+
+bool floatType(DataType Type) {
+  return Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT16 ||
+         Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT32;
+}
+
+bool f8(DataType Type) {
+  return Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT8_E4M3FN ||
+         Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT8_E5M2;
+}
+
+bool sub32(DataType Type) {
+  return f8(Type) || Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT16 ||
+         Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT16 ||
+         Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT16 ||
+         Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT8 ||
+         Type == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT8;
+}
+
+// A wave size of 0 means any, and is answered for the minimum.
+bool waveInRange(UINT Size) { return Size == 0 || Size == WaveSize; }
+
+bool shapeSupported(const D3D12DDI_LINEAR_ALGEBRA_MATRIX_SHAPE_0115_2 &Shape) {
+  return Shape.M % WaveSize == 0 && Shape.K % 4 == 0 && Shape.N % WaveSize == 0;
+}
+
+Flags multiplyFlags(DataType Accumulator) {
+  return sub32(Accumulator)
+             ? D3D12DDI_LINEAR_ALGEBRA_MULTIPLICATION_SUPPORT_FLAG_SUPPORTED |
+                   D3D12DDI_LINEAR_ALGEBRA_MULTIPLICATION_SUPPORT_FLAG_EMULATED_OUTPUTS
+             : D3D12DDI_LINEAR_ALGEBRA_MULTIPLICATION_SUPPORT_FLAG_SUPPORTED;
+}
+
+bool multiplySupported(
+    const D3D12DDI_LINEAR_ALGEBRA_WAVE_MATRIX_MULTIPLY_INPUTS_0115 &Inputs) {
+  return native(Inputs.MatrixAComponentType) &&
+         native(Inputs.MatrixBComponentType) &&
+         native(Inputs.AccumulatorComponentType) &&
+         waveInRange(Inputs.WaveSize);
+}
+
+Flags vectorFlags(DataType Vector, DataType Matrix, DataType Bias,
+                  DataType Result) {
+  bool BiasAccepted =
+      Bias == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_NONE || Bias == Result;
+  // No 8-bit results, and native() already excludes FP8 results.
+  if (!BiasAccepted || !native(Result) ||
+      Result == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT8 ||
+      Result == D3D12DDI_LINEAR_ALGEBRA_DATATYPE_UINT8 ||
+      (!native(Vector) && !f8(Vector)) || (!native(Matrix) && !f8(Matrix)))
+    return D3D12DDI_LINEAR_ALGEBRA_MULTIPLICATION_SUPPORT_FLAG_NONE;
+  Flags Value = multiplyFlags(Result);
+  if (f8(Matrix))
+    Value |=
+        D3D12DDI_LINEAR_ALGEBRA_MULTIPLICATION_SUPPORT_FLAG_EMULATED_INPUTS;
+  return Value;
+}
+
+template <typename Operation> HRESULT commonGranular(Operation &Data) {
+  switch (Data.OperationType) {
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_THREAD_VECTOR_MATRIX_MULTIPLY: {
+    auto &Query = Data.ThreadVectorMatrixMultiply;
+    Query.SupportFlags =
+        vectorFlags(Query.VectorInputType, Query.MatrixInputType,
+                    Query.BiasInputType, Query.VectorResultType);
+    return S_OK;
+  }
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_THREAD_OUTER_PRODUCT: {
+    auto &Query = Data.ThreadOuterProductSupport;
+    Query.Supported = floatType(Query.InputComponentType) &&
+                      floatType(Query.ResultComponentType);
+    return S_OK;
+  }
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_ATOMIC_ACCUMULATE_STORE: {
+    auto &Query = Data.AccumulateStore;
+    BOOL Supported = floatType(Query.ComponentType);
+    Query.RWByteAddressBufferSupported = Supported;
+    Query.GroupSharedSupported = Supported;
+    return S_OK;
+  }
+  default:
+    return E_INVALIDARG;
+  }
+}
+
+// Feature version 0115_1: shape lists and minimum sizes.
+HRESULT granular(D3D12DDI_LINEAR_ALGEBRA_MATRIX_OPERATION_SUPPORT_0115 &Data) {
+  switch (Data.OperationType) {
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_MATRIX_CONSTRUCTION: {
+    auto &Query = Data.MatrixConstruction;
+    UINT Minimum = native(Query.ComponentType) ? 4 : 0;
+    Query.MinM = Query.MinK = Query.MinN = Minimum;
+    return S_OK;
+  }
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_WAVE_MATRIX_MULTIPLY: {
+    auto &Query = Data.WaveMatrixMultiply;
+    if (!multiplySupported(Query.Inputs)) {
+      Query.SupportFlags =
+          D3D12DDI_LINEAR_ALGEBRA_MULTIPLICATION_SUPPORT_FLAG_NONE;
+      Query.NumShapes = 0;
+      return S_OK;
+    }
+    Query.SupportFlags = multiplyFlags(Query.Inputs.AccumulatorComponentType);
+    if (Query.Shapes && Query.NumShapes >= 1)
+      Query.Shapes[0] = {WaveSize, 4, WaveSize};
+    Query.NumShapes = 1;
+    return S_OK;
+  }
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_THREADGROUP_MATRIX_MULTIPLY: {
+    auto &Query = Data.ThreadGroupMatrixMultiply;
+    bool Supported = multiplySupported(Query.WaveInputs);
+    Query.SupportFlags =
+        Supported ? multiplyFlags(Query.WaveInputs.AccumulatorComponentType)
+                  : D3D12DDI_LINEAR_ALGEBRA_MULTIPLICATION_SUPPORT_FLAG_NONE;
+    Query.MinThreadGroupSize = Supported ? WaveSize : 0;
+    Query.MaxThreadGroupSize = Supported ? MaxThreadGroupSize : 0;
+    Query.PreferredThreadGroupSize = Supported ? WaveSize : 0;
+    return S_OK;
+  }
+  default:
+    return commonGranular(Data);
+  }
+}
+
+// Feature version 0115_2: one shape in, a yes or no out.
+HRESULT
+granular(D3D12DDI_LINEAR_ALGEBRA_MATRIX_OPERATION_SUPPORT_0115_2 &Data) {
+  switch (Data.OperationType) {
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_MATRIX_CONSTRUCTION: {
+    auto &Query = Data.MatrixConstruction;
+    Query.Supported = native(Query.ComponentType) &&
+                      waveInRange(Query.WaveSize) &&
+                      shapeSupported(Query.Shape);
+    return S_OK;
+  }
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_WAVE_MATRIX_MULTIPLY: {
+    auto &Query = Data.WaveMatrixMultiply;
+    Query.SupportFlags =
+        multiplySupported(Query.Inputs) && shapeSupported(Query.Shape)
+            ? multiplyFlags(Query.Inputs.AccumulatorComponentType)
+            : D3D12DDI_LINEAR_ALGEBRA_MULTIPLICATION_SUPPORT_FLAG_NONE;
+    return S_OK;
+  }
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_THREADGROUP_MATRIX_MULTIPLY: {
+    auto &Query = Data.ThreadGroupMatrixMultiply;
+    bool Supported =
+        multiplySupported(Query.WaveInputs) && shapeSupported(Query.Shape);
+    Query.SupportFlags =
+        Supported ? multiplyFlags(Query.WaveInputs.AccumulatorComponentType)
+                  : D3D12DDI_LINEAR_ALGEBRA_MULTIPLICATION_SUPPORT_FLAG_NONE;
+    Query.MinThreadGroupSize = Supported ? WaveSize : 0;
+    Query.MaxThreadGroupSize = Supported ? MaxThreadGroupSize : 0;
+    Query.PreferredThreadGroupSize = Supported ? WaveSize : 0;
+    return S_OK;
+  }
+  default:
+    return commonGranular(Data);
+  }
+}
+
+// Every native configuration of one operation, in stock's order. NumEntries
+// is the capacity in and the total out; entries past the capacity are
+// counted but not written.
+HRESULT enumerate(D3D12DDI_LINEAR_ALGEBRA_OPERATION_ENUMERATION_0115_2 &Data) {
+  UINT Capacity = Data.NumEntries, Written = 0;
+  auto Put = [&](auto *Entries, const auto &Entry) {
+    if (Entries && Written < Capacity)
+      Entries[Written] = Entry;
+    ++Written;
+  };
+  switch (Data.OperationType) {
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_MATRIX_CONSTRUCTION:
+    for (DataType Type : NativeTypes)
+      Put(Data.MatrixConstruction,
+          D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONSTRUCTION_ENUMERATION_ENTRY_0115_2{
+              Type, WaveSize, WaveSize, {WaveSize, 4, WaveSize}});
+    break;
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_WAVE_MATRIX_MULTIPLY:
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_THREADGROUP_MATRIX_MULTIPLY:
+    for (DataType A : NativeTypes)
+      for (DataType B : NativeTypes)
+        for (DataType Accumulator : NativeTypes) {
+          if (Data.OperationType ==
+              D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_WAVE_MATRIX_MULTIPLY)
+            Put(Data.WaveMatrixMultiply,
+                D3D12DDI_LINEAR_ALGEBRA_WAVE_MATRIX_MULTIPLY_ENUMERATION_ENTRY_0115_2{
+                    WaveSize,
+                    WaveSize,
+                    A,
+                    B,
+                    Accumulator,
+                    multiplyFlags(Accumulator),
+                    {WaveSize, 4, WaveSize}});
+          else
+            Put(Data.ThreadGroupMatrixMultiply,
+                D3D12DDI_LINEAR_ALGEBRA_THREADGROUP_MATRIX_MULTIPLY_ENUMERATION_ENTRY_0115_2{
+                    WaveSize,
+                    WaveSize,
+                    A,
+                    B,
+                    Accumulator,
+                    multiplyFlags(Accumulator),
+                    {WaveSize, 4, WaveSize},
+                    WaveSize,
+                    MaxThreadGroupSize,
+                    WaveSize});
+        }
+    break;
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_THREAD_VECTOR_MATRIX_MULTIPLY:
+    for (DataType Vector : AllTypes)
+      for (DataType Matrix : AllTypes)
+        for (DataType Result : VectorResultTypes)
+          for (DataType Bias : {D3D12DDI_LINEAR_ALGEBRA_DATATYPE_NONE, Result})
+            Put(Data.ThreadVectorMatrixMultiply,
+                D3D12DDI_LINEAR_ALGEBRA_THREAD_VECTOR_MATRIX_MULTIPLY_ENUMERATION_ENTRY_0115_2{
+                    Vector, Matrix, Bias, Result,
+                    vectorFlags(Vector, Matrix, Bias, Result)});
+    break;
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_THREAD_OUTER_PRODUCT:
+    for (DataType Input : FloatTypes)
+      for (DataType Result : FloatTypes)
+        Put(Data.ThreadOuterProduct,
+            D3D12DDI_LINEAR_ALGEBRA_THREAD_OUTER_PRODUCT_ENUMERATION_ENTRY_0115_2{
+                Input, Result});
+    break;
+  case D3D12DDI_LINEAR_ALGEBRA_OPERATION_TYPE_0115_ATOMIC_ACCUMULATE_STORE:
+    for (DataType Type : FloatTypes)
+      Put(Data.AccumulateStore,
+          D3D12DDI_LINEAR_ALGEBRA_ATOMIC_ACCUMULATE_STORE_ENUMERATION_ENTRY_0115_2{
+              Type, TRUE, TRUE});
+    break;
+  default:
+    return E_INVALIDARG;
+  }
+  Data.NumEntries = Written;
+  return S_OK;
+}
+} // namespace linalgcaps
+} // namespace
 
 bool feme::probe::warpPreviewCaps(const D3D12DDIARG_GETCAPS &Args,
                                   HRESULT &Result) {
@@ -13519,19 +14410,80 @@ bool feme::probe::warpPreviewCaps(const D3D12DDIARG_GETCAPS &Args,
       Result = S_OK;
     }
     return true;
-  // Shader execution reordering and linear algebra are not implemented yet:
-  // nothing reorders, and the linear algebra tier is not supported, so the
-  // runtime has no matrix operations to query.
+  // Shader execution reordering is not implemented yet: nothing reorders.
   case D3D12DDICAPS_TYPE_OPTIONS_0118:
     return Answer(D3D12DDI_OPTIONS_DATA_0118{FALSE});
   case D3D12DDICAPS_TYPE_LINEAR_ALGEBRA_TIER:
-    return Answer(D3D12DDI_LINEAR_ALGEBRA_TIER_NOT_SUPPORTED);
-  case D3D12DDICAPS_TYPE_LINEAR_ALGEBRA_MATRIX_OPERATION_SUPPORT:
+    return Answer(D3D12DDI_LINEAR_ALGEBRA_TIER_1_0);
+  case D3D12DDICAPS_TYPE_LINEAR_ALGEBRA_MATRIX_OPERATION_SUPPORT: {
+    // The layout follows the feature version the runtime enabled.
     Result = E_UNEXPECTED;
+    if (LinearAlgebraVersion.load() <
+        D3D12DDI_FEATURE_VERSION_LINEAR_ALGEBRA_0115_2) {
+      if (Args.pData &&
+          Args.DataSize ==
+              sizeof(D3D12DDI_LINEAR_ALGEBRA_MATRIX_OPERATION_SUPPORT_0115))
+        Result = linalgcaps::granular(
+            *static_cast<D3D12DDI_LINEAR_ALGEBRA_MATRIX_OPERATION_SUPPORT_0115
+                             *>(Args.pData));
+    } else if (
+        Args.pData &&
+        Args.DataSize ==
+            sizeof(D3D12DDI_LINEAR_ALGEBRA_MATRIX_OPERATION_SUPPORT_0115_2)) {
+      Result = linalgcaps::granular(
+          *static_cast<D3D12DDI_LINEAR_ALGEBRA_MATRIX_OPERATION_SUPPORT_0115_2
+                           *>(Args.pData));
+    }
+    return true;
+  }
+  // Query forms and enumeration are 0115_2 additions.
+  case D3D12DDICAPS_TYPE_LINEAR_ALGEBRA_QUERY_FORMS: {
+    if (LinearAlgebraVersion.load() <
+        D3D12DDI_FEATURE_VERSION_LINEAR_ALGEBRA_0115_2) {
+      Result = E_INVALIDARG;
+      return true;
+    }
+    const auto Both = D3D12DDI_LINEAR_ALGEBRA_QUERY_FORM_FLAG_GRANULAR |
+                      D3D12DDI_LINEAR_ALGEBRA_QUERY_FORM_FLAG_ENUMERATION;
+    return Answer(D3D12DDI_LINEAR_ALGEBRA_QUERY_FORMS_0115_2{Both, Both, Both,
+                                                             Both, Both, Both});
+  }
+  case D3D12DDICAPS_TYPE_LINEAR_ALGEBRA_OPERATION_ENUMERATION:
+    if (LinearAlgebraVersion.load() <
+        D3D12DDI_FEATURE_VERSION_LINEAR_ALGEBRA_0115_2)
+      Result = E_INVALIDARG;
+    else if (!Args.pData ||
+             Args.DataSize !=
+                 sizeof(D3D12DDI_LINEAR_ALGEBRA_OPERATION_ENUMERATION_0115_2))
+      Result = E_UNEXPECTED;
+    else
+      Result = linalgcaps::enumerate(
+          *static_cast<D3D12DDI_LINEAR_ALGEBRA_OPERATION_ENUMERATION_0115_2 *>(
+              Args.pData));
     return true;
   default:
     return false;
   }
+}
+
+UINT32 feme::probe::warpLinearAlgebraVersion() {
+  return LinearAlgebraVersion.load();
+}
+
+void feme::probe::setWarpLinearAlgebraVersion(UINT32 Version) {
+  LinearAlgebraVersion.store(Version);
+}
+
+HRESULT feme::probe::convertWarpLinearAlgebraMatrix(
+    const D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115 &Info,
+    const void *Source, UINT64 SourceBytes, void *Destination,
+    UINT64 DestinationBytes) {
+  linalg::Plan P;
+  HRESULT Result = linalg::planConversion(Info, P);
+  if (FAILED(Result))
+    return Result;
+  return linalg::convert(Info, P, Source, SourceBytes, Destination,
+                         DestinationBytes);
 }
 #endif
 

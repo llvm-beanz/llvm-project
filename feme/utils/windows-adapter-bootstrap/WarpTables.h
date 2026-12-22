@@ -49,6 +49,19 @@ UINT32 warpSupportedDDIVersions(UINT64 *Versions, UINT32 Capacity);
 /// Answer the capabilities introduced after DDI 0110 and the extended shader
 /// model list. Returns false when the query is not one of them.
 bool warpPreviewCaps(const D3D12DDIARG_GETCAPS &Args, HRESULT &Result);
+
+/// The linear algebra extended feature version the runtime enabled, or 0.
+/// It selects the layout of the matrix operation capability queries.
+UINT32 warpLinearAlgebraVersion();
+void setWarpLinearAlgebraVersion(UINT32 Version);
+
+/// Run one ConvertLinearAlgebraMatrix between host buffers whose sizes bound
+/// the accesses. Returns E_INVALIDARG, touching nothing, for an invalid data
+/// type or layout or an access outside either buffer.
+HRESULT convertWarpLinearAlgebraMatrix(
+    const D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115 &Info,
+    const void *Source, UINT64 SourceBytes, void *Destination,
+    UINT64 DestinationBytes);
 #endif
 
 } // namespace probe
