@@ -349,3 +349,13 @@ spirv.module Physical64 OpenCL requires #spirv.vce<v1.0, [Kernel, Addresses, Int
     spirv.Return
   }
 }
+
+// -----
+
+spirv.module Logical Vulkan requires #spirv.vce<v1.3, [Shader, Linkage, Float8EXT], [SPV_EXT_float8]> {
+  spirv.func @fconvert_saturated_to_float8(%arg: f32) -> f8E4M3FN "None" {
+    // CHECK: spirv.FConvert %{{.*}} {saturated_to_largest_float8_normal_conversion_ext} : f32 to f8E4M3FN
+    %0 = spirv.FConvert %arg {saturated_to_largest_float8_normal_conversion_ext} : f32 to f8E4M3FN
+    spirv.ReturnValue %0 : f8E4M3FN
+  }
+}

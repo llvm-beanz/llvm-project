@@ -20,6 +20,7 @@
 
 #include "ProcAddr.h"
 #include "EntryPoints.h"
+#include "PhysicalDeviceInfo.h"
 
 #include <cstring>
 
@@ -68,6 +69,17 @@ const Entry *findEntry(const char *pName) {
   return nullptr;
 }
 
+/// (roadmap SM-D4) Physical-device commands of extensions newer than the
+/// SDK's vk.xml, which `vk_gen_entrypoints.py` therefore can't see. The
+/// loader doesn't know them either, so it resolves them through
+/// `vk_icdGetPhysicalDeviceProcAddr`.
+PFN_vkVoidFunction findUnknownPhysicalDeviceCommand(const char *pName) {
+  if (std::strcmp(pName,
+                  "vkGetPhysicalDeviceCooperativeMatrixProperties2EXT") == 0)
+    return reinterpret_cast<PFN_vkVoidFunction>(
+        &feme::vulkan::vkGetPhysicalDeviceCooperativeMatrixProperties2EXT);
+  return nullptr;
+}
 
 } // namespace
 
@@ -75,7 +87,7 @@ PFN_vkVoidFunction feme::vulkan::getInstanceProcAddr(VkInstance instance,
                                                      const char *pName) {
   const Entry *E = findEntry(pName);
   if (!E || !E->Addr)
-    return nullptr;
+    return instance ? findUnknownPhysicalDeviceCommand(pName) : nullptr;
   // A null instance may only resolve a command that needs no instance to
   // dispatch (see "Loader Integration": "Global commands needed before an
   // instance exists").
@@ -85,10 +97,8 @@ PFN_vkVoidFunction feme::vulkan::getInstanceProcAddr(VkInstance instance,
 }
 
 PFN_vkVoidFunction feme::vulkan::getPhysicalDeviceProcAddr(VkInstance,
-                                                           const char *) {
-  // This milestone advertises no unknown physical-device extension command
-  // (see ProcAddr.h's doc comment).
-  return nullptr;
+                                                           const char *pName) {
+  return findUnknownPhysicalDeviceCommand(pName);
 }
 
 PFN_vkVoidFunction

@@ -923,6 +923,7 @@ void ConvertSPIRVToLLVMPass::runOnOperation() {
       // wrapping op's place and legalize like any other ordinary
       // instruction, via whichever pattern already handles that op kind.
       feme::spirv::inlineSpecConstantOperations(SPIRVModule);
+      feme::spirv::splitCooperativeMatrixTransposes(SPIRVModule);
       // Roadmap H81: a structured-control-flow `spirv.func` body may
       // still contain a block with no predecessors at all -- e.g. the
       // merge block SPIR-V's own structured-CFG rules require after an
@@ -959,6 +960,7 @@ void ConvertSPIRVToLLVMPass::runOnOperation() {
   mlir::LLVMTypeConverter TypeConverter(Ctx, Options);
   mlir::populateSPIRVToLLVMTypeConversion(TypeConverter);
   feme::spirv::populateSPIRVToLLVMTargetTypeConversions(TypeConverter);
+  feme::spirv::populateCooperativeMatrixTypeConversions(TypeConverter);
 
   mlir::RewritePatternSet Patterns(Ctx);
   mlir::populateSPIRVToLLVMModuleConversionPatterns(TypeConverter, Patterns);
@@ -968,6 +970,7 @@ void ConvertSPIRVToLLVMPass::runOnOperation() {
       TypeConverter, Patterns, Resources, StageIOVariables, SpecConstants,
       RoundingModeRTZWidths, DenormFlushToZeroWidths, DenormPreserveWidths,
       FastMathDefaults);
+  feme::spirv::populateCooperativeMatrixPatterns(TypeConverter, Patterns);
 
   mlir::ConversionTarget Target(*Ctx);
   Target.addIllegalDialect<mlir::spirv::SPIRVDialect>();

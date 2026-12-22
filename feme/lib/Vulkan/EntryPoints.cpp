@@ -1421,6 +1421,14 @@ void fillProperties2Chain(const PhysicalDeviceInfo &Info, void *pNext) {
       Props->meshAndTaskShaderDerivatives = VK_FALSE;
       break;
     }
+    // (roadmap SM-D4) Cooperative matrices are compute-only.
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR: {
+      auto *Props =
+          reinterpret_cast<VkPhysicalDeviceCooperativeMatrixPropertiesKHR *>(
+              Base);
+      Props->cooperativeMatrixSupportedStages = VK_SHADER_STAGE_COMPUTE_BIT;
+      break;
+    }
     // (roadmap J4) `VK_KHR_acceleration_structure`: the shared builder's
     // own limits (feme/RayTracing/AccelerationStructure.h). Scratch memory
     // is never touched (the builder allocates on the host), so its
@@ -2524,6 +2532,42 @@ void fillFeatures2Chain(void *pNext) {
       Features->rayTracingPipelineTraceRaysIndirect2 = VK_TRUE;
       break;
     }
+    // (roadmap SM-D4) Cooperative matrices: see "Cooperative matrices" in
+    // FeMeVulkanDesign.md. Robust buffer access for cooperative matrix
+    // loads/stores is not claimed.
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR: {
+      auto *Features =
+          reinterpret_cast<VkPhysicalDeviceCooperativeMatrixFeaturesKHR *>(
+              Base);
+      Features->cooperativeMatrix = VK_TRUE;
+      Features->cooperativeMatrixRobustBufferAccess = VK_FALSE;
+      break;
+    }
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_BFLOAT16_FEATURES_KHR: {
+      auto *Features =
+          reinterpret_cast<VkPhysicalDeviceShaderBfloat16FeaturesKHR *>(Base);
+      Features->shaderBFloat16Type = VK_TRUE;
+      Features->shaderBFloat16DotProduct = VK_TRUE;
+      Features->shaderBFloat16CooperativeMatrix = VK_TRUE;
+      break;
+    }
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT: {
+      auto *Features =
+          reinterpret_cast<VkPhysicalDeviceShaderFloat8FeaturesEXT *>(Base);
+      Features->shaderFloat8 = VK_TRUE;
+      Features->shaderFloat8CooperativeMatrix = VK_TRUE;
+      break;
+    }
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT: {
+      auto *Features = reinterpret_cast<
+          VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT *>(Base);
+      Features->cooperativeMatrixProperties2 = VK_TRUE;
+      Features->cooperativeMatrixReductions = VK_TRUE;
+      Features->cooperativeMatrixConversions = VK_TRUE;
+      Features->cooperativeMatrixPerElementOperations = VK_TRUE;
+      Features->cooperativeMatrixGetCoordinate = VK_TRUE;
+      break;
+    }
     default:
       break;
     }
@@ -2637,6 +2681,18 @@ bool hasUnsupportedEnabledFeature(const PhysicalDeviceInfo &Info,
       FEME_VALIDATE_FEATURE_STRUCT(
           VkPhysicalDeviceRayTracingMaintenance1FeaturesKHR,
           VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_MAINTENANCE_1_FEATURES_KHR)
+      FEME_VALIDATE_FEATURE_STRUCT(
+          VkPhysicalDeviceCooperativeMatrixFeaturesKHR,
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR)
+      FEME_VALIDATE_FEATURE_STRUCT(
+          VkPhysicalDeviceShaderBfloat16FeaturesKHR,
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_BFLOAT16_FEATURES_KHR)
+      FEME_VALIDATE_FEATURE_STRUCT(
+          VkPhysicalDeviceShaderFloat8FeaturesEXT,
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT)
+      FEME_VALIDATE_FEATURE_STRUCT(
+          VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT,
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT)
 #undef FEME_VALIDATE_FEATURE_STRUCT
           default : break;
     }
@@ -3151,6 +3207,55 @@ VKAPI_ATTR VkResult VKAPI_CALL feme::vulkan::vkEnumerateDeviceLayerProperties(
     VkPhysicalDevice, uint32_t *pPropertyCount,
     VkLayerProperties *pProperties) {
   return enumerate<VkLayerProperties>(0, nullptr, pPropertyCount, pProperties);
+}
+
+// (roadmap SM-D4) `VK_KHR_cooperative_matrix`: see "Cooperative matrices" in
+// FeMeVulkanDesign.md for why each reported combination is 16x16x16.
+VKAPI_ATTR VkResult VKAPI_CALL
+feme::vulkan::vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(
+    VkPhysicalDevice, uint32_t *pPropertyCount,
+    VkCooperativeMatrixPropertiesKHR *pProperties) {
+  llvm::ArrayRef<VkCooperativeMatrixPropertiesKHR> Properties =
+      getCooperativeMatrixProperties();
+  uint32_t Count = static_cast<uint32_t>(Properties.size());
+  if (!pProperties) {
+    *pPropertyCount = Count;
+    return VK_SUCCESS;
+  }
+  uint32_t Written = std::min(*pPropertyCount, Count);
+  for (uint32_t I = 0; I != Written; ++I) {
+    // Preserve the caller's own `pNext` chain.
+    void *Next = pProperties[I].pNext;
+    pProperties[I] = Properties[I];
+    pProperties[I].pNext = Next;
+  }
+  *pPropertyCount = Written;
+  return Written < Count ? VK_INCOMPLETE : VK_SUCCESS;
+}
+
+// (roadmap SM-D4) `VK_EXT_cooperative_matrix_maintenance1`. Not in the SDK's
+// vk.xml, so it's resolved by `getPhysicalDeviceProcAddr` (ProcAddr.cpp)
+// rather than the generated entrypoint table.
+VKAPI_ATTR VkResult VKAPI_CALL
+feme::vulkan::vkGetPhysicalDeviceCooperativeMatrixProperties2EXT(
+    VkPhysicalDevice,
+    const VkPhysicalDeviceCooperativeMatrixInfo2EXT *pCooperativeMatrixInfo,
+    uint32_t *pPropertyCount, VkCooperativeMatrixProperties2EXT *pProperties) {
+  std::vector<VkCooperativeMatrixProperties2EXT> Properties =
+      getCooperativeMatrixProperties2(*pCooperativeMatrixInfo);
+  uint32_t Count = static_cast<uint32_t>(Properties.size());
+  if (!pProperties) {
+    *pPropertyCount = Count;
+    return VK_SUCCESS;
+  }
+  uint32_t Written = std::min(*pPropertyCount, Count);
+  for (uint32_t I = 0; I != Written; ++I) {
+    void *Next = pProperties[I].pNext;
+    pProperties[I] = Properties[I];
+    pProperties[I].pNext = Next;
+  }
+  *pPropertyCount = Written;
+  return Written < Count ? VK_INCOMPLETE : VK_SUCCESS;
 }
 
 // (roadmap E19) `VK_EXT_tooling_info`: this ICD is not itself a layer or

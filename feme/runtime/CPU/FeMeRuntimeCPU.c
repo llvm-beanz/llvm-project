@@ -2733,6 +2733,306 @@ __attribute__((always_inline)) static uint16_t femeRTFloatToHalf(float F) {
   return (uint16_t)(Sign | ((uint32_t)Exp << 10) | Half);
 }
 
+// Cooperative matrix multiply-add (SPV_KHR_cooperative_matrix's
+// `OpCooperativeMatrixMulAddKHR`, see "Cooperative matrices" in
+// feme/docs/FeMeVulkanDesign.md). Every matrix is its whole subgroup's
+// row-major `R x C` array, so this runs once per wave, not once per lane:
+// `D = A * B + C` with `A` `M x K`, `B` `K x N`, `C`/`D` `M x N`.
+//
+// `TypeCodes` packs one 4-bit component-type code per matrix (A in bits
+// 0-3, B 4-7, C 8-11, D 12-15): 0 f16, 1 f32, 2 f64, 3 bf16, 4 float8 E4M3,
+// 5 float8 E5M2, 6 i8, 7 i16, 8 i32, 9 i64. `Flags` is SPIR-V's own
+// Cooperative Matrix Operands mask (`0x1`-`0x8` A/B/C/Result signed,
+// `0x10` saturating accumulation).
+//
+// Float products are rounded to `float` and summed in `k` order before `C`
+// is added and the sum rounded (to nearest even) to D's type -- the
+// reference order the Vulkan CTS checks against at its exact tolerance.
+// Integer products and their sum wrap; with saturating accumulation, the
+// exact `A * B + C` is clamped to the result type's range instead.
+
+enum {
+  FemeRTCMF16 = 0,
+  FemeRTCMF32 = 1,
+  FemeRTCMF64 = 2,
+  FemeRTCMBF16 = 3,
+  FemeRTCME4M3 = 4,
+  FemeRTCME5M2 = 5,
+  FemeRTCMI8 = 6,
+  FemeRTCMI16 = 7,
+  FemeRTCMI32 = 8,
+  FemeRTCMI64 = 9,
+};
+
+// Decodes the float8 bit pattern `V` (E4M3 when `IsE4M3`, else E5M2) to the
+// exactly equal `float`.
+static float femeRTF8ToFloat(uint8_t V, _Bool IsE4M3) {
+  uint32_t ExpBits = IsE4M3 ? 4 : 5, MantBits = IsE4M3 ? 3 : 2;
+  int32_t Bias = IsE4M3 ? 7 : 15;
+  uint32_t Sign = (uint32_t)(V >> 7) << 31;
+  uint32_t Exp = (V >> MantBits) & ((1u << ExpBits) - 1);
+  uint32_t Mant = V & ((1u << MantBits) - 1);
+  uint32_t Bits;
+  if (IsE4M3 && (V & 0x7Fu) == 0x7Fu) {
+    Bits = Sign | 0x7FC00000u;
+  } else if (!IsE4M3 && Exp == 31) {
+    Bits = Sign | 0x7F800000u | (Mant << 21);
+  } else if (Exp == 0) {
+    // The smallest subnormal: 2^-9 for E4M3, 2^-16 for E5M2.
+    float F = (float)Mant * (IsE4M3 ? 0x1p-9f : 0x1p-16f);
+    __builtin_memcpy(&Bits, &F, sizeof(Bits));
+    Bits |= Sign;
+  } else {
+    Bits =
+        Sign | ((Exp + 127 - (uint32_t)Bias) << 23) | (Mant << (23 - MantBits));
+  }
+  float F;
+  __builtin_memcpy(&F, &Bits, sizeof(F));
+  return F;
+}
+
+// Rounds `F` to nearest even as float8 (E4M3 when `IsE4M3`, else E5M2). An
+// out-of-range value becomes infinity (E5M2) or NaN (E4M3, which has no
+// infinity), matching an unsaturated `OpFConvert`.
+static uint8_t femeRTFloatToF8(float F, _Bool IsE4M3) {
+  uint32_t MantBits = IsE4M3 ? 3 : 2;
+  int32_t Bias = IsE4M3 ? 7 : 15;
+  uint32_t MaxFinite = IsE4M3 ? 0x7Eu : 0x7Bu;
+  uint32_t Bits;
+  __builtin_memcpy(&Bits, &F, sizeof(Bits));
+  uint8_t Sign = (uint8_t)((Bits >> 24) & 0x80u);
+  uint32_t Abs = Bits & 0x7FFFFFFFu;
+  if (Abs > 0x7F800000u)
+    return (uint8_t)(Sign | (IsE4M3 ? 0x7Fu : 0x7Eu));
+  float AbsF;
+  __builtin_memcpy(&AbsF, &Abs, sizeof(AbsF));
+  uint32_t Enc;
+  if (AbsF < (IsE4M3 ? 0x1p-6f : 0x1p-14f)) {
+    // Scale to units of the smallest subnormal (exact), then round to an
+    // integer, to nearest even, by adding and subtracting 2^23. No libcall
+    // (`ldexpf`/`roundevenf`) is involved.
+    float Scaled = AbsF * (IsE4M3 ? 0x1p9f : 0x1p16f);
+    Enc = (uint32_t)((Scaled + 0x1p23f) - 0x1p23f);
+  } else {
+    uint32_t Shift = 23 - MantBits;
+    uint32_t R =
+        (Abs + (1u << (Shift - 1)) - 1u + ((Abs >> Shift) & 1u)) >> Shift;
+    Enc = R - ((uint32_t)(127 - Bias) << MantBits);
+  }
+  if (Enc > MaxFinite)
+    Enc = IsE4M3 ? 0x7Fu : 0x7Cu;
+  return (uint8_t)(Sign | Enc);
+}
+
+static float femeRTBF16ToFloat(uint16_t V) {
+  uint32_t Bits = (uint32_t)V << 16;
+  float F;
+  __builtin_memcpy(&F, &Bits, sizeof(F));
+  return F;
+}
+
+static uint16_t femeRTFloatToBF16(float F) {
+  uint32_t Bits;
+  __builtin_memcpy(&Bits, &F, sizeof(Bits));
+  if ((Bits & 0x7FFFFFFFu) > 0x7F800000u)
+    return (uint16_t)((Bits >> 16) | 0x40u);
+  return (uint16_t)((Bits + 0x7FFFu + ((Bits >> 16) & 1u)) >> 16);
+}
+
+static uint32_t femeRTCMSize(uint32_t Code) {
+  switch (Code) {
+  case FemeRTCMF16:
+  case FemeRTCMBF16:
+  case FemeRTCMI16:
+    return 2;
+  case FemeRTCMF32:
+  case FemeRTCMI32:
+    return 4;
+  case FemeRTCMF64:
+  case FemeRTCMI64:
+    return 8;
+  default:
+    return 1;
+  }
+}
+
+static float femeRTCMLoadFloat(const void *P, uint32_t Code, uint32_t Index) {
+  const unsigned char *B = (const unsigned char *)P;
+  switch (Code) {
+  case FemeRTCMF16: {
+    uint16_t V;
+    __builtin_memcpy(&V, B + Index * 2, 2);
+    return femeRTHalfToFloat(V);
+  }
+  case FemeRTCMF32: {
+    float V;
+    __builtin_memcpy(&V, B + Index * 4, 4);
+    return V;
+  }
+  case FemeRTCMF64: {
+    double V;
+    __builtin_memcpy(&V, B + Index * 8, 8);
+    return (float)V;
+  }
+  case FemeRTCMBF16: {
+    uint16_t V;
+    __builtin_memcpy(&V, B + Index * 2, 2);
+    return femeRTBF16ToFloat(V);
+  }
+  default:
+    return femeRTF8ToFloat(B[Index], Code == FemeRTCME4M3);
+  }
+}
+
+static void femeRTCMStoreFloat(void *P, uint32_t Code, uint32_t Index,
+                               float F) {
+  unsigned char *B = (unsigned char *)P;
+  switch (Code) {
+  case FemeRTCMF16: {
+    uint16_t V = femeRTFloatToHalf(F);
+    __builtin_memcpy(B + Index * 2, &V, 2);
+    return;
+  }
+  case FemeRTCMF32:
+    __builtin_memcpy(B + Index * 4, &F, 4);
+    return;
+  case FemeRTCMF64: {
+    double V = F;
+    __builtin_memcpy(B + Index * 8, &V, 8);
+    return;
+  }
+  case FemeRTCMBF16: {
+    uint16_t V = femeRTFloatToBF16(F);
+    __builtin_memcpy(B + Index * 2, &V, 2);
+    return;
+  }
+  default:
+    B[Index] = femeRTFloatToF8(F, Code == FemeRTCME4M3);
+    return;
+  }
+}
+
+static int64_t femeRTCMLoadInt(const void *P, uint32_t Code, uint32_t Index,
+                               _Bool Signed) {
+  const unsigned char *B = (const unsigned char *)P;
+  uint32_t Size = femeRTCMSize(Code);
+  uint64_t V = 0;
+  __builtin_memcpy(&V, B + Index * Size, Size);
+  if (Signed && Size < 8) {
+    uint64_t SignBit = 1ull << (Size * 8 - 1);
+    V = (V ^ SignBit) - SignBit;
+  }
+  return (int64_t)V;
+}
+
+// Copies a whole cooperative matrix between `Packed`, its `Rows` x `Cols`
+// elements of `ElemSize` bytes in row-major order, and memory at address
+// `MemAddr` (an integer, see `widenCoopMatCall` in SIMDize.cpp), where
+// element (r, c) is at `r * StrideBytes + c * ElemSize` (row-major) or
+// `c * StrideBytes + r * ElemSize` (`ColMajor`). `ToMemory` selects the
+// direction; nothing is copied unless `Active` (some invocation of the
+// subgroup is executing the load or store). An element outside the
+// `BoundSize` bytes at `BoundLo` is not stored, and loads as zero.
+void femeRTCoopMatCopy(void *Packed, uint64_t MemAddr, int64_t StrideBytes,
+                       uint64_t BoundLo, uint64_t BoundSize, uint32_t Rows,
+                       uint32_t Cols, uint32_t ColMajor, uint32_t ElemSize,
+                       uint32_t ToMemory,
+                       uint32_t Active) asm("feme.cpu.rt.coopmat.copy");
+
+__attribute__((noinline)) void
+femeRTCoopMatCopy(void *Packed, uint64_t MemAddr, int64_t StrideBytes,
+                  uint64_t BoundLo, uint64_t BoundSize, uint32_t Rows,
+                  uint32_t Cols, uint32_t ColMajor, uint32_t ElemSize,
+                  uint32_t ToMemory, uint32_t Active) {
+  if (!Active)
+    return;
+  unsigned char *P = (unsigned char *)Packed;
+  for (uint32_t R = 0; R != Rows; ++R)
+    for (uint32_t C = 0; C != Cols; ++C) {
+      int64_t Major = ColMajor ? C : R, Minor = ColMajor ? R : C;
+      uint64_t Addr =
+          MemAddr + (uint64_t)(Major * StrideBytes + Minor * (int64_t)ElemSize);
+      unsigned char *E = (unsigned char *)(uintptr_t)Addr;
+      unsigned char *Q = P + ((uint64_t)R * Cols + C) * ElemSize;
+      if (BoundSize < ElemSize || Addr - BoundLo > BoundSize - ElemSize) {
+        if (!ToMemory)
+          __builtin_memset(Q, 0, ElemSize);
+        continue;
+      }
+      unsigned char *Dst = ToMemory ? E : Q;
+      const unsigned char *Src = ToMemory ? Q : E;
+      switch (ElemSize) {
+      case 1:
+        *Dst = *Src;
+        break;
+      case 2:
+        __builtin_memcpy(Dst, Src, 2);
+        break;
+      case 4:
+        __builtin_memcpy(Dst, Src, 4);
+        break;
+      default:
+        __builtin_memcpy(Dst, Src, 8);
+        break;
+      }
+    }
+}
+
+void femeRTCoopMatMulAdd(void *D, const void *A, const void *B, const void *C,
+                         uint32_t M, uint32_t N, uint32_t K, uint32_t TypeCodes,
+                         uint32_t Flags) asm("feme.cpu.rt.coopmat.muladd");
+
+__attribute__((noinline)) void
+femeRTCoopMatMulAdd(void *D, const void *A, const void *B, const void *C,
+                    uint32_t M, uint32_t N, uint32_t K, uint32_t TypeCodes,
+                    uint32_t Flags) {
+#pragma clang fp contract(off)
+  uint32_t ACode = TypeCodes & 0xF, BCode = (TypeCodes >> 4) & 0xF;
+  uint32_t CCode = (TypeCodes >> 8) & 0xF, DCode = (TypeCodes >> 12) & 0xF;
+  if (ACode < FemeRTCMI8) {
+    for (uint32_t I = 0; I != M; ++I)
+      for (uint32_t J = 0; J != N; ++J) {
+        float Sum = 0.0f;
+        for (uint32_t Kk = 0; Kk != K; ++Kk) {
+          float Prod = femeRTCMLoadFloat(A, ACode, I * K + Kk) *
+                       femeRTCMLoadFloat(B, BCode, Kk * N + J);
+          Sum += Prod;
+        }
+        Sum += femeRTCMLoadFloat(C, CCode, I * N + J);
+        femeRTCMStoreFloat(D, DCode, I * N + J, Sum);
+      }
+    return;
+  }
+  _Bool ASigned = Flags & 0x1u, BSigned = Flags & 0x2u;
+  _Bool CSigned = Flags & 0x4u, DSigned = Flags & 0x8u;
+  _Bool Saturate = Flags & 0x10u;
+  uint32_t DSize = femeRTCMSize(DCode);
+  uint32_t DBits = DSize * 8;
+  for (uint32_t I = 0; I != M; ++I)
+    for (uint32_t J = 0; J != N; ++J) {
+      uint64_t Sum = 0;
+      for (uint32_t Kk = 0; Kk != K; ++Kk)
+        Sum += (uint64_t)femeRTCMLoadInt(A, ACode, I * K + Kk, ASigned) *
+               (uint64_t)femeRTCMLoadInt(B, BCode, Kk * N + J, BSigned);
+      int64_t CV = femeRTCMLoadInt(C, CCode, I * N + J, CSigned);
+      uint64_t Result;
+      if (!Saturate || DBits == 64) {
+        Result = Sum + (uint64_t)CV;
+      } else if (DSigned) {
+        uint64_t SignBit = 1ull << (DBits - 1);
+        int64_t Max = (int64_t)(SignBit - 1), Min = -(int64_t)SignBit;
+        int64_t R = (int64_t)Sum + CV;
+        Result = (uint64_t)(R > Max ? Max : R < Min ? Min : R);
+      } else {
+        uint64_t Mask = (1ull << DBits) - 1;
+        uint64_t R = Sum + (uint64_t)CV;
+        Result = R > Mask ? Mask : R;
+      }
+      __builtin_memcpy((unsigned char *)D + (I * N + J) * DSize, &Result,
+                       DSize);
+    }
+}
+
 // Unpacks a `B8G8R8A8_UNORM` value (four normalized `[0, 255]` bytes,
 // little-endian: B, G, R, A) into a `<4 x float>` in `[0.0, 1.0]` -- the
 // same conversion as `femeRTUnpackR8G8B8A8Unorm`, just with the red and

@@ -365,6 +365,7 @@ def SPV_EXT_mesh_shader                  : I32EnumAttrCase<"SPV_EXT_mesh_shader"
 def SPV_EXT_replicated_composites        : I32EnumAttrCase<"SPV_EXT_replicated_composites", 1013>;
 def SPV_EXT_float8                       : I32EnumAttrCase<"SPV_EXT_float8", 1014>;
 def SPV_EXT_ocp_microscaling_types      : I32EnumAttrCase<"SPV_EXT_ocp_microscaling_types", 1015>;
+def SPV_EXT_cooperative_matrix_maintenance1 : I32EnumAttrCase<"SPV_EXT_cooperative_matrix_maintenance1", 1016>;
 
 def SPV_AMD_gpu_shader_half_float_fetch          : I32EnumAttrCase<"SPV_AMD_gpu_shader_half_float_fetch", 2000>;
 def SPV_AMD_shader_ballot                        : I32EnumAttrCase<"SPV_AMD_shader_ballot", 2001>;
@@ -459,7 +460,7 @@ def SPIRV_ExtensionAttr :
       SPV_EXT_shader_atomic_float_add, SPV_EXT_shader_atomic_float_min_max,
       SPV_EXT_shader_image_int64, SPV_EXT_shader_atomic_float16_add,
       SPV_EXT_mesh_shader, SPV_EXT_replicated_composites, SPV_EXT_float8,
-      SPV_EXT_ocp_microscaling_types,
+      SPV_EXT_ocp_microscaling_types, SPV_EXT_cooperative_matrix_maintenance1,
       SPV_ARM_tensors, SPV_ARM_graph,
       SPV_AMD_gpu_shader_half_float_fetch, SPV_AMD_shader_ballot,
       SPV_AMD_shader_explicit_vertex_parameter, SPV_AMD_shader_fragment_mask,
@@ -1537,6 +1538,31 @@ def SPIRV_C_Float8CooperativeMatrixEXT                       : I32EnumAttrCase<"
   ];
 }
 
+def SPIRV_C_CooperativeMatrixConversionsEXT : I32EnumAttrCase<"CooperativeMatrixConversionsEXT", 5429> {
+  list<I32EnumAttrCase> implies = [SPIRV_C_CooperativeMatrixKHR];
+  list<Availability> availability = [
+    Extension<[SPV_EXT_cooperative_matrix_maintenance1]>
+  ];
+}
+def SPIRV_C_CooperativeMatrixReductionsEXT : I32EnumAttrCase<"CooperativeMatrixReductionsEXT", 5430> {
+  list<I32EnumAttrCase> implies = [SPIRV_C_CooperativeMatrixKHR];
+  list<Availability> availability = [
+    Extension<[SPV_EXT_cooperative_matrix_maintenance1]>
+  ];
+}
+def SPIRV_C_CooperativeMatrixPerElementOperationsEXT : I32EnumAttrCase<"CooperativeMatrixPerElementOperationsEXT", 5432> {
+  list<I32EnumAttrCase> implies = [SPIRV_C_CooperativeMatrixKHR];
+  list<Availability> availability = [
+    Extension<[SPV_EXT_cooperative_matrix_maintenance1]>
+  ];
+}
+def SPIRV_C_CooperativeMatrixGetCoordinateEXT : I32EnumAttrCase<"CooperativeMatrixGetCoordinateEXT", 5438> {
+  list<I32EnumAttrCase> implies = [SPIRV_C_CooperativeMatrixKHR];
+  list<Availability> availability = [
+    Extension<[SPV_EXT_cooperative_matrix_maintenance1]>
+  ];
+}
+
 def SPIRV_C_Float6EXT : I32EnumAttrCase<"Float6EXT", 4228> {
   list<Availability> availability = [Extension<[SPV_EXT_ocp_microscaling_types]>];
 }
@@ -1656,7 +1682,11 @@ def SPIRV_CapabilityAttr :
       SPIRV_C_AbortKHR, SPIRV_C_TensorFloat32RoundingINTEL, SPIRV_C_MaskedGatherScatterINTEL,
       SPIRV_C_Float8EXT, SPIRV_C_Float8CooperativeMatrixEXT,
       SPIRV_C_Float6EXT, SPIRV_C_Float4EXT, SPIRV_C_Float8UnsignedE8M0EXT,
-      SPIRV_C_MXInt8EXT, SPIRV_C_BitcastExtractEXT
+      SPIRV_C_MXInt8EXT, SPIRV_C_BitcastExtractEXT,
+      SPIRV_C_CooperativeMatrixConversionsEXT,
+      SPIRV_C_CooperativeMatrixReductionsEXT,
+      SPIRV_C_CooperativeMatrixPerElementOperationsEXT,
+      SPIRV_C_CooperativeMatrixGetCoordinateEXT
     ]>;
 
 def SPIRV_AM_Logical                 : I32EnumAttrCase<"Logical", 0>;
@@ -2745,6 +2775,17 @@ def SPIRV_D_CacheControlStoreINTEL             : I32EnumAttrCase<"CacheControlSt
     Capability<[SPIRV_C_CacheControlsINTEL]>
   ];
 }
+def SPIRV_D_SaturatedToLargestFloat8NormalConversionEXT : I32EnumAttrCase<"SaturatedToLargestFloat8NormalConversionEXT", 4216> {
+  list<Availability> availability = [
+    Capability<[SPIRV_C_Float8EXT]>
+  ];
+}
+
+def SPIRV_D_CooperativeMatrixTransposeEXT : I32EnumAttrCase<"CooperativeMatrixTransposeEXT", 5440> {
+  list<Availability> availability = [
+    Capability<[SPIRV_C_CooperativeMatrixConversionsEXT]>
+  ];
+}
 
 def SPIRV_DecorationAttr :
     SPIRV_I32EnumAttr<"Decoration", "valid SPIR-V Decoration", "decoration", [
@@ -2781,7 +2822,9 @@ def SPIRV_DecorationAttr :
       SPIRV_D_BufferLocationINTEL, SPIRV_D_IOPipeStorageINTEL,
       SPIRV_D_FunctionFloatingPointModeINTEL, SPIRV_D_SingleElementVectorINTEL,
       SPIRV_D_VectorComputeCallableFunctionINTEL, SPIRV_D_MediaBlockIOINTEL,
-      SPIRV_D_CacheControlLoadINTEL, SPIRV_D_CacheControlStoreINTEL
+      SPIRV_D_CacheControlLoadINTEL, SPIRV_D_CacheControlStoreINTEL,
+      SPIRV_D_SaturatedToLargestFloat8NormalConversionEXT,
+      SPIRV_D_CooperativeMatrixTransposeEXT
     ]>;
 
 def SPIRV_D_1D          : I32EnumAttrCase<"Dim1D", 0> {
@@ -4330,6 +4373,19 @@ def SPIRV_KHR_CooperativeMatrixOperandsAttr :
       SPIRV_KHR_CMO_Result_Signed, SPIRV_KHR_CMO_AccSat
     ]>;
 
+// Cooperative Matrix Reduce Mode for the SPV_EXT_cooperative_matrix_maintenance1
+// extension.
+def SPIRV_EXT_CMR_Row       : I32BitEnumAttrCaseBit<"Row", 0>;
+def SPIRV_EXT_CMR_Column    : I32BitEnumAttrCaseBit<"Column", 1>;
+def SPIRV_EXT_CMR_Reduce2x2 : I32BitEnumAttrCaseBit<"Reduce2x2", 2>;
+
+def SPIRV_EXT_CooperativeMatrixReduceAttr :
+    SPIRV_BitEnumAttr<"CooperativeMatrixReduceEXT",
+                      "valid SPIR-V Cooperative Matrix Reduce Mode (EXT)",
+                      "cooperative_matrix_reduce_ext", [
+      SPIRV_EXT_CMR_Row, SPIRV_EXT_CMR_Column, SPIRV_EXT_CMR_Reduce2x2
+    ]>;
+
 def SPIRV_INTEL_LCC_Uncached            : I32EnumAttrCase<"Uncached", 0>;
 def SPIRV_INTEL_LCC_Cached              : I32EnumAttrCase<"Cached", 1>;
 def SPIRV_INTEL_LCC_Streaming           : I32EnumAttrCase<"Streaming", 2>;
@@ -4518,9 +4574,9 @@ class SPIRV_VectorOf<Type type> :
 class SPIRV_ScalarOrVectorOf<Type type> :
     AnyTypeOf<[type, SPIRV_VectorOf<type>]>;
 
-class SPIRV_ScalarOrVectorOrCoopMatrixOf<Type type> :
+class SPIRV_ScalarOrVectorOrCoopMatrixOf<Type type, Type coopType = type> :
     AnyTypeOf<[type, SPIRV_VectorOf<type>,
-               SPIRV_CoopMatrixOfType<[type]>]>;
+               SPIRV_CoopMatrixOfType<[coopType]>]>;
 
 class SPIRV_MatrixOrCoopMatrixOf<Type type> :
     AnyTypeOf<[SPIRV_AnyMatrix,
@@ -4876,8 +4932,12 @@ def SPIRV_OC_OpCooperativeMatrixLengthKHR     : I32EnumAttrCase<"OpCooperativeMa
 def SPIRV_OC_OpConstantCompositeReplicateEXT : I32EnumAttrCase<"OpConstantCompositeReplicateEXT", 4461>;
 def SPIRV_OC_OpSpecConstantCompositeReplicateEXT : I32EnumAttrCase<"OpSpecConstantCompositeReplicateEXT", 4462>;
 def SPIRV_OC_OpAbortKHR                       : I32EnumAttrCase<"OpAbortKHR", 5121>;
+def SPIRV_OC_OpCooperativeMatrixConvertUseEXT : I32EnumAttrCase<"OpCooperativeMatrixConvertUseEXT", 5293>;
 def SPIRV_OC_OpEmitMeshTasksEXT               : I32EnumAttrCase<"OpEmitMeshTasksEXT", 5294>;
 def SPIRV_OC_OpSetMeshOutputsEXT              : I32EnumAttrCase<"OpSetMeshOutputsEXT", 5295>;
+def SPIRV_OC_OpCooperativeMatrixGetCoordinateEXT : I32EnumAttrCase<"OpCooperativeMatrixGetCoordinateEXT", 5363>;
+def SPIRV_OC_OpCooperativeMatrixReduceEXT     : I32EnumAttrCase<"OpCooperativeMatrixReduceEXT", 5366>;
+def SPIRV_OC_OpCooperativeMatrixPerElementOpEXT : I32EnumAttrCase<"OpCooperativeMatrixPerElementOpEXT", 5369>;
 def SPIRV_OC_OpDemoteToHelperInvocation       : I32EnumAttrCase<"OpDemoteToHelperInvocation", 5380>;
 def SPIRV_OC_OpIsHelperInvocationEXT          : I32EnumAttrCase<"OpIsHelperInvocationEXT", 5381>;
 def SPIRV_OC_OpSubgroupBlockReadINTEL         : I32EnumAttrCase<"OpSubgroupBlockReadINTEL", 5575>;
@@ -5036,7 +5096,11 @@ def SPIRV_OpcodeAttr :
       SPIRV_OC_OpCooperativeMatrixMulAddKHR, SPIRV_OC_OpCooperativeMatrixLengthKHR,
       SPIRV_OC_OpConstantCompositeReplicateEXT,
       SPIRV_OC_OpSpecConstantCompositeReplicateEXT, SPIRV_OC_OpAbortKHR,
+      SPIRV_OC_OpCooperativeMatrixConvertUseEXT,
       SPIRV_OC_OpEmitMeshTasksEXT, SPIRV_OC_OpSetMeshOutputsEXT,
+      SPIRV_OC_OpCooperativeMatrixGetCoordinateEXT,
+      SPIRV_OC_OpCooperativeMatrixReduceEXT,
+      SPIRV_OC_OpCooperativeMatrixPerElementOpEXT,
       SPIRV_OC_OpDemoteToHelperInvocation,
       SPIRV_OC_OpIsHelperInvocationEXT,
       SPIRV_OC_OpSubgroupBlockReadINTEL, SPIRV_OC_OpSubgroupBlockWriteINTEL,

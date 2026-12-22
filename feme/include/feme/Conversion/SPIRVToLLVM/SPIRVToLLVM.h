@@ -265,6 +265,29 @@ void populateSPIRVToLLVMTargetPatterns(
     const FloatControlInfoMap &DenormPreserveWidths,
     const FastMathDefaultMap &FastMathDefaults);
 
+/// Adds the `bf16` (carried as its `i16` bit pattern) and
+/// `!spirv.coopmatrix` (a wave-uniform, row-major `vector<R*C x T>`) type
+/// conversions CooperativeMatrix.cpp's patterns rely on. Like
+/// populateSPIRVToLLVMTargetTypeConversions, these take precedence over the
+/// conversions registered before them.
+void populateCooperativeMatrixTypeConversions(
+    mlir::LLVMTypeConverter &TypeConverter);
+
+/// Populates \p Patterns with the SPV_KHR_cooperative_matrix,
+/// SPV_KHR_bfloat16 and SPV_EXT_float8 conversion patterns (see "Cooperative
+/// matrices" in feme/docs/FeMeVulkanDesign.md). They outrank every other
+/// FeMe pattern but only match ops on those types.
+void populateCooperativeMatrixPatterns(
+    const mlir::LLVMTypeConverter &TypeConverter,
+    mlir::RewritePatternSet &Patterns);
+
+/// Splits every conversion carrying SPV_EXT_cooperative_matrix_maintenance1's
+/// `CooperativeMatrixTransposeEXT` decoration (other than
+/// `OpCooperativeMatrixConvertUseEXT` itself) into the undecorated conversion
+/// followed by a transposing `OpCooperativeMatrixConvertUseEXT`, so the
+/// conversion patterns only see the transpose in one place.
+void splitCooperativeMatrixTransposes(mlir::spirv::ModuleOp Module);
+
 /// Creates the pass converting every `spirv.module` nested in a builtin
 /// module into the `llvm` dialect, targeting LLVM's in-tree `SPIRV` backend.
 /// This is a superset of MLIR's own `convert-spirv-to-llvm` -- see this

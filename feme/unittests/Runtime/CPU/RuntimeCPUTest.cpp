@@ -35,6 +35,8 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
+#include <limits>
 #include <thread>
 
 feme::cpu::RuntimeCPUJITTest::~RuntimeCPUJITTest() = default;
@@ -2392,5 +2394,290 @@ TEST_F(RuntimeCPUTest, RawLoadStoreRoundTripV4I16) {
 // this row only needs to confirm each new width's own descriptor-offset
 // size (`sizeof(FemeRTv2f32)`/etc.) and its call name are wired up
 // correctly, which the round-trip tests above already do.
+
+// `feme.cpu.rt.coopmat.copy`: the whole-matrix load/store SIMDize emits.
+class CoopMatCopyTest : public RuntimeCPUJITTest {
+protected:
+  using CopyFn = void (*)(void *, uint64_t, int64_t, uint64_t, uint64_t,
+                          uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+                          uint32_t);
+  static constexpr uint64_t NoBound = ~uint64_t{0};
+  CopyFn get() {
+    Function *F = getRuntimeFunction(*M, "feme.cpu.rt.coopmat.copy");
+    EXPECT_TRUE(F);
+    return F ? resolve<CopyFn>(F) : nullptr;
+  }
+};
+
+TEST_F(CoopMatCopyTest, RowMajorLoadHonorsStride) {
+  CopyFn Copy = get();
+  ASSERT_TRUE(Copy);
+  // A 2x3 matrix of uint16_t with a 4-element (8-byte) row stride.
+  uint16_t Mem[8] = {1, 2, 3, 99, 4, 5, 6, 99};
+  uint16_t Packed[6] = {};
+  Copy(Packed, reinterpret_cast<uintptr_t>(Mem), 8, 0, NoBound, 2, 3, 0, 2, 0,
+       1);
+  const uint16_t Expected[6] = {1, 2, 3, 4, 5, 6};
+  for (unsigned I = 0; I != 6; ++I)
+    EXPECT_EQ(Packed[I], Expected[I]) << I;
+}
+
+TEST_F(CoopMatCopyTest, ColumnMajorStoreHonorsStride) {
+  CopyFn Copy = get();
+  ASSERT_TRUE(Copy);
+  // Row-major 2x3 floats stored column-major, 3 floats (12 bytes) per column:
+  // element (r, c) lands at c * 3 + r; the third slot of each column is
+  // untouched.
+  float Packed[6] = {1, 2, 3, 4, 5, 6};
+  float Mem[9];
+  std::fill(std::begin(Mem), std::end(Mem), -1.0f);
+  Copy(Packed, reinterpret_cast<uintptr_t>(Mem), 12, 0, NoBound, 2, 3, 1, 4, 1,
+       1);
+  const float Expected[9] = {1, 4, -1, 2, 5, -1, 3, 6, -1};
+  for (unsigned I = 0; I != 9; ++I)
+    EXPECT_EQ(Mem[I], Expected[I]) << I;
+}
+
+TEST_F(CoopMatCopyTest, InactiveCopiesNothing) {
+  CopyFn Copy = get();
+  ASSERT_TRUE(Copy);
+  uint8_t Packed[4] = {1, 2, 3, 4};
+  uint8_t Mem[4] = {};
+  Copy(Packed, reinterpret_cast<uintptr_t>(Mem), 2, 0, NoBound, 2, 2, 0, 1, 1,
+       0);
+  for (uint8_t V : Mem)
+    EXPECT_EQ(V, 0);
+}
+
+TEST_F(CoopMatCopyTest, OutOfBoundsElementsLoadZeroAndAreNotStored) {
+  CopyFn Copy = get();
+  ASSERT_TRUE(Copy);
+  // A 2x2 byte matrix with a 4-byte stride whose bound covers only Mem[1..4]:
+  // (0, 0) at Mem[0] and (1, 1) at Mem[5] are outside it.
+  uint8_t Mem[8] = {10, 11, 12, 13, 14, 15, 16, 17};
+  uintptr_t Addr = reinterpret_cast<uintptr_t>(Mem);
+  uint8_t Packed[4] = {};
+  Copy(Packed, Addr, 4, Addr + 1, 4, 2, 2, 0, 1, 0, 1);
+  const uint8_t Loaded[4] = {0, 11, 14, 0};
+  for (unsigned I = 0; I != 4; ++I)
+    EXPECT_EQ(Packed[I], Loaded[I]) << I;
+  const uint8_t Stored[4] = {1, 2, 3, 4};
+  std::copy(std::begin(Stored), std::end(Stored), Packed);
+  Copy(Packed, Addr, 4, Addr + 1, 4, 2, 2, 0, 1, 1, 1);
+  const uint8_t After[8] = {10, 2, 12, 13, 3, 15, 16, 17};
+  for (unsigned I = 0; I != 8; ++I)
+    EXPECT_EQ(Mem[I], After[I]) << I;
+}
+
+// `feme.cpu.rt.coopmat.muladd` (see "Cooperative matrices" in
+// feme/docs/FeMeVulkanDesign.md): `TypeCodes` packs A | B << 4 | C << 8 |
+// D << 12 using its own component-type codes, `Flags` is SPIR-V's
+// Cooperative Matrix Operands mask.
+class CoopMatMulAddTest : public RuntimeCPUJITTest {
+protected:
+  using MulAddFn = void (*)(void *, const void *, const void *, const void *,
+                            uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+  enum : uint32_t {
+    F16 = 0,
+    F32 = 1,
+    BF16 = 3,
+    E4M3 = 4,
+    E5M2 = 5,
+    I8 = 6,
+    I16 = 7,
+    I32 = 8,
+  };
+  static uint32_t codes(uint32_t A, uint32_t B, uint32_t C, uint32_t D) {
+    return A | B << 4 | C << 8 | D << 12;
+  }
+  MulAddFn get() {
+    Function *F = getRuntimeFunction(*M, "feme.cpu.rt.coopmat.muladd");
+    EXPECT_TRUE(F);
+    return F ? resolve<MulAddFn>(F) : nullptr;
+  }
+};
+
+TEST_F(CoopMatMulAddTest, F32RowMajorProduct) {
+  MulAddFn MulAdd = get();
+  ASSERT_TRUE(MulAdd);
+  // A is 2x3, B is 3x2: D = A * B + C.
+  float A[6] = {1, 2, 3, 4, 5, 6};
+  float B[6] = {7, 8, 9, 10, 11, 12};
+  float C[4] = {0.5f, -1, 2, 100};
+  float D[4] = {};
+  MulAdd(D, A, B, C, 2, 2, 3, codes(F32, F32, F32, F32), 0);
+  EXPECT_EQ(D[0], 58.5f);
+  EXPECT_EQ(D[1], 63.0f);
+  EXPECT_EQ(D[2], 141.0f);
+  EXPECT_EQ(D[3], 254.0f);
+}
+
+TEST_F(CoopMatMulAddTest, F32SumsProductsBeforeAddingC) {
+  MulAddFn MulAdd = get();
+  ASSERT_TRUE(MulAdd);
+  // Adding C last gives 0, since 2^24 + 1 rounds to 2^24 in float (like the
+  // CTS's own reference); adding it first would give 1.
+  float A[2] = {16777216.0f, 1.0f};
+  float B[2] = {1.0f, 1.0f};
+  float C[1] = {-16777216.0f};
+  float D[1] = {};
+  MulAdd(D, A, B, C, 1, 1, 2, codes(F32, F32, F32, F32), 0);
+  EXPECT_EQ(D[0], 0.0f);
+}
+
+TEST_F(CoopMatMulAddTest, F16RoundsResultToNearestEven) {
+  MulAddFn MulAdd = get();
+  ASSERT_TRUE(MulAdd);
+  // 1 + 2^-11 is exactly halfway between half 1.0 and its successor, so it
+  // rounds to even (1.0, 0x3C00); 1 + 3 * 2^-11 rounds up to 0x3C02.
+  uint16_t A[1] = {0x3C00}, B[1] = {0x3C00};
+  float C[1] = {0x1p-11f};
+  uint16_t D[1] = {};
+  MulAdd(D, A, B, C, 1, 1, 1, codes(F16, F16, F32, F16), 0);
+  EXPECT_EQ(D[0], 0x3C00);
+  C[0] = 3 * 0x1p-11f;
+  MulAdd(D, A, B, C, 1, 1, 1, codes(F16, F16, F32, F16), 0);
+  EXPECT_EQ(D[0], 0x3C02);
+}
+
+TEST_F(CoopMatMulAddTest, BFloat16AndFloat8Inputs) {
+  MulAddFn MulAdd = get();
+  ASSERT_TRUE(MulAdd);
+  // bf16 1.5 (0x3FC0) * 2.0 (0x4000) summed over K = 2, + 0.25 = 6.25.
+  uint16_t ABF[2] = {0x3FC0, 0x3FC0}, BBF[2] = {0x4000, 0x4000};
+  float C[1] = {0.25f};
+  float D[1] = {};
+  MulAdd(D, ABF, BBF, C, 1, 1, 2, codes(BF16, BF16, F32, F32), 0);
+  EXPECT_EQ(D[0], 6.25f);
+  // E4M3 1.5 is 0x3C, 2.0 is 0x40; the smallest subnormal 2^-9 is 0x01.
+  uint8_t A43[2] = {0x3C, 0x01}, B43[2] = {0x40, 0x40};
+  MulAdd(D, A43, B43, C, 1, 1, 2, codes(E4M3, E4M3, F32, F32), 0);
+  EXPECT_EQ(D[0], 3.25f + 0x1p-8f);
+  // E5M2 1.5 is 0x3E, 2.0 is 0x40, -inf is 0xFC.
+  uint8_t A52[2] = {0x3E, 0x3E}, B52[2] = {0x40, 0x40};
+  MulAdd(D, A52, B52, C, 1, 1, 2, codes(E5M2, E5M2, F32, F32), 0);
+  EXPECT_EQ(D[0], 6.25f);
+  A52[1] = 0xFC;
+  MulAdd(D, A52, B52, C, 1, 1, 2, codes(E5M2, E5M2, F32, F32), 0);
+  EXPECT_EQ(D[0], -std::numeric_limits<float>::infinity());
+}
+
+TEST_F(CoopMatMulAddTest, BFloat16AndFloat8Results) {
+  MulAddFn MulAdd = get();
+  ASSERT_TRUE(MulAdd);
+  float A[1] = {1.0f}, B[1] = {1.0f}, C[1] = {};
+  auto Run = [&](uint32_t DCode, float Value) {
+    C[0] = Value;
+    uint16_t D = 0;
+    MulAdd(&D, A, B, C, 1, 1, 1, codes(F32, F32, F32, DCode), 0);
+    return D;
+  };
+  // bf16's ulp at 2.0 is 2^-6: 2 + 2^-7 is halfway and rounds to even
+  // (0x4000), 2 + 3 * 2^-7 is halfway the other way (up to 0x4002).
+  EXPECT_EQ(Run(BF16, 1.0f + 0x1p-7f), 0x4000);
+  EXPECT_EQ(Run(BF16, 1.0f + 3 * 0x1p-7f), 0x4002);
+  // E4M3's ulp at 2.0 is 0.25: 2.125 rounds to even 2.0 (0x40), 2.375 up
+  // to 2.5 (0x42).
+  EXPECT_EQ(Run(E4M3, 1.125f), 0x40);
+  EXPECT_EQ(Run(E4M3, 1.375f), 0x42);
+  // 448 is E4M3's largest finite value; anything rounding past it is NaN.
+  EXPECT_EQ(Run(E4M3, 447.0f), 0x7E);
+  EXPECT_EQ(Run(E4M3, 1000.0f), 0x7F);
+  EXPECT_EQ(Run(E4M3, -1000.0f), 0xFF);
+  // E5M2's largest finite value is 57344 (0x7B); past it is infinity.
+  EXPECT_EQ(Run(E5M2, 57343.0f), 0x7B);
+  EXPECT_EQ(Run(E5M2, 1.0e6f), 0x7C);
+  // Subnormal results round to nearest even too: with A * B = 2^-10, the
+  // sum 1.5 * 2^-9 is halfway between E4M3 subnormals 0x01 and 0x02.
+  A[0] = 0x1p-10f;
+  EXPECT_EQ(Run(E4M3, 0x1p-9f), 0x02);
+}
+
+TEST_F(CoopMatMulAddTest, IntegerSignednessAndWrapping) {
+  MulAddFn MulAdd = get();
+  ASSERT_TRUE(MulAdd);
+  // u8 * u8 -> u32: 255 * 255 * 2 + 1.
+  uint8_t A[2] = {255, 255}, B[2] = {255, 255};
+  uint32_t C[1] = {1}, D[1] = {};
+  MulAdd(D, A, B, C, 1, 1, 2, codes(I8, I8, I32, I32), 0);
+  EXPECT_EQ(D[0], 130051u);
+  // The same bytes as s8 * s8 (-1 * -1 * 2) + 1 = 3.
+  MulAdd(D, A, B, C, 1, 1, 2, codes(I8, I8, I32, I32), 0xF);
+  EXPECT_EQ(D[0], 3u);
+  // Signed A (-1) times unsigned B (255), + signed C (-1).
+  C[0] = UINT32_MAX;
+  MulAdd(D, A, B, C, 1, 1, 2, codes(I8, I8, I32, I32), 0x1 | 0x4 | 0x8);
+  EXPECT_EQ(static_cast<int32_t>(D[0]), -511);
+  // Non-saturating 8-bit results wrap: 255 * 255 * 2 + 0 = 0x1FC02 -> 0x02.
+  uint8_t C8[1] = {0}, D8[1] = {};
+  MulAdd(D8, A, B, C8, 1, 1, 2, codes(I8, I8, I8, I8), 0);
+  EXPECT_EQ(D8[0], 0x02);
+}
+
+TEST_F(CoopMatMulAddTest, SaturatingAccumulation) {
+  MulAddFn MulAdd = get();
+  ASSERT_TRUE(MulAdd);
+  constexpr uint32_t Sat = 0x10, AllSigned = 0xF;
+  uint8_t A[1] = {1}, B[1] = {1};
+  int32_t C[1] = {INT32_MAX}, D[1] = {};
+  MulAdd(D, A, B, C, 1, 1, 1, codes(I8, I8, I32, I32), AllSigned | Sat);
+  EXPECT_EQ(D[0], INT32_MAX);
+  MulAdd(D, A, B, C, 1, 1, 1, codes(I8, I8, I32, I32), AllSigned);
+  EXPECT_EQ(D[0], INT32_MIN);
+  A[0] = 0xFF; // -1
+  C[0] = INT32_MIN;
+  MulAdd(D, A, B, C, 1, 1, 1, codes(I8, I8, I32, I32), AllSigned | Sat);
+  EXPECT_EQ(D[0], INT32_MIN);
+  // Unsigned: 255 + 1 saturates to UINT32_MAX's 8-bit analogue, 255.
+  uint8_t A8[1] = {255}, B8[1] = {1}, C8[1] = {1}, D8[1] = {};
+  MulAdd(D8, A8, B8, C8, 1, 1, 1, codes(I8, I8, I8, I8), Sat);
+  EXPECT_EQ(D8[0], 255);
+  MulAdd(D8, A8, B8, C8, 1, 1, 1, codes(I8, I8, I8, I8), 0);
+  EXPECT_EQ(D8[0], 0);
+  // Signed 8-bit: 127 + 1 saturates to 127, -128 - 1 to -128.
+  int8_t SA[1] = {127}, SB[1] = {1}, SC[1] = {1}, SD[1] = {};
+  MulAdd(SD, SA, SB, SC, 1, 1, 1, codes(I8, I8, I8, I8), AllSigned | Sat);
+  EXPECT_EQ(SD[0], 127);
+  SA[0] = -128;
+  SC[0] = -1;
+  MulAdd(SD, SA, SB, SC, 1, 1, 1, codes(I8, I8, I8, I8), AllSigned | Sat);
+  EXPECT_EQ(SD[0], -128);
+}
+
+TEST_F(CoopMatMulAddTest, SixteenBitAndNarrowingIntegerCombinations) {
+  MulAddFn MulAdd = get();
+  ASSERT_TRUE(MulAdd);
+  constexpr uint32_t Sat = 0x10, AllSigned = 0xF;
+  // u16 * u16 -> u32: 65535 * 65535 + 1 = 0xFFFE0002.
+  uint16_t A[1] = {65535}, B[1] = {65535};
+  uint32_t C[1] = {1}, D[1] = {};
+  MulAdd(D, A, B, C, 1, 1, 1, codes(I16, I16, I32, I32), 0);
+  EXPECT_EQ(D[0], 0xFFFE0002u);
+  // The same bits as s16 (-1 * -1) + -1 = 0 into s16.
+  int16_t C16[1] = {-1}, D16[1] = {};
+  MulAdd(D16, A, B, C16, 1, 1, 1, codes(I16, I16, I16, I16), AllSigned);
+  EXPECT_EQ(D16[0], 0);
+  // s16 300 * 300 + 0 = 90000 wraps to 24464 or saturates to 32767.
+  int16_t SA[1] = {300}, SB[1] = {300};
+  C16[0] = 0;
+  MulAdd(D16, SA, SB, C16, 1, 1, 1, codes(I16, I16, I16, I16), AllSigned);
+  EXPECT_EQ(D16[0], 24464);
+  MulAdd(D16, SA, SB, C16, 1, 1, 1, codes(I16, I16, I16, I16), AllSigned | Sat);
+  EXPECT_EQ(D16[0], 32767);
+  // s32 * s32 -> s8: -20 * 10 + 0 = -200 wraps to 56 or saturates to -128.
+  int32_t A32[1] = {-20}, B32[1] = {10};
+  int8_t C8[1] = {0}, D8[1] = {};
+  MulAdd(D8, A32, B32, C8, 1, 1, 1, codes(I32, I32, I8, I8), AllSigned);
+  EXPECT_EQ(D8[0], 56);
+  MulAdd(D8, A32, B32, C8, 1, 1, 1, codes(I32, I32, I8, I8), AllSigned | Sat);
+  EXPECT_EQ(D8[0], -128);
+  // u32 * u32 -> u8: 16 * 16 = 256 wraps to 0 or saturates to 255.
+  uint32_t UA[1] = {16}, UB[1] = {16};
+  uint8_t UC[1] = {0}, UD[1] = {};
+  MulAdd(UD, UA, UB, UC, 1, 1, 1, codes(I32, I32, I8, I8), 0);
+  EXPECT_EQ(UD[0], 0);
+  MulAdd(UD, UA, UB, UC, 1, 1, 1, codes(I32, I32, I8, I8), Sat);
+  EXPECT_EQ(UD[0], 255);
+}
 
 } // namespace

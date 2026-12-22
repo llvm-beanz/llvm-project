@@ -25,6 +25,61 @@
 #include <vulkan/vulkan_core.h>
 
 #include <cstdint>
+#include <vector>
+
+// (roadmap SM-D4) `VK_EXT_cooperative_matrix_maintenance1` is newer than the
+// Vulkan SDK headers this ICD builds against; these definitions match the
+// registry's (VK-GL-CTS's vk.xml) and give way to the real ones once the
+// headers catch up.
+#ifndef VK_EXT_cooperative_matrix_maintenance1
+#define VK_EXT_cooperative_matrix_maintenance1 1
+#define VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_SPEC_VERSION 1
+#define VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME                 \
+  "VK_EXT_cooperative_matrix_maintenance1"
+#define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT \
+  static_cast<VkStructureType>(1000659000)
+#define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_INFO_2_EXT        \
+  static_cast<VkStructureType>(1000659001)
+#define VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_2_EXT                  \
+  static_cast<VkStructureType>(1000659002)
+
+typedef enum VkCooperativeMatrixFlagBitsEXT {
+  VK_COOPERATIVE_MATRIX_SATURATING_ACCUMULATION_BIT_EXT = 0x00000001,
+  VK_COOPERATIVE_MATRIX_FLAG_BITS_MAX_ENUM_EXT = 0x7FFFFFFF
+} VkCooperativeMatrixFlagBitsEXT;
+typedef VkFlags VkCooperativeMatrixFlagsEXT;
+
+typedef struct VkPhysicalDeviceCooperativeMatrixInfo2EXT {
+  VkStructureType sType;
+  const void *pNext;
+  VkScopeKHR scope;
+  uint32_t invocations;
+  uint32_t subgroupSize;
+  VkCooperativeMatrixFlagsEXT flags;
+} VkPhysicalDeviceCooperativeMatrixInfo2EXT;
+
+typedef struct VkCooperativeMatrixProperties2EXT {
+  VkStructureType sType;
+  void *pNext;
+  uint32_t MGranularity;
+  uint32_t NGranularity;
+  uint32_t KGranularity;
+  VkComponentTypeKHR AType;
+  VkComponentTypeKHR BType;
+  VkComponentTypeKHR CType;
+  VkComponentTypeKHR ResultType;
+} VkCooperativeMatrixProperties2EXT;
+
+typedef struct VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT {
+  VkStructureType sType;
+  void *pNext;
+  VkBool32 cooperativeMatrixProperties2;
+  VkBool32 cooperativeMatrixReductions;
+  VkBool32 cooperativeMatrixConversions;
+  VkBool32 cooperativeMatrixPerElementOperations;
+  VkBool32 cooperativeMatrixGetCoordinate;
+} VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT;
+#endif
 
 namespace feme::vulkan {
 
@@ -192,6 +247,20 @@ PhysicalDeviceInfo computePhysicalDeviceInfo();
 /// `feme/utils/vk_gen_entrypoints.py`'s `SUPPORTED_EXTENSIONS` must list
 /// exactly the same set.
 llvm::ArrayRef<VkExtensionProperties> getSupportedDeviceExtensions();
+
+/// The `vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR` answer: every
+/// (A/B, C/Result, saturating) combination the CPU runtime's
+/// `feme.cpu.coopmat.muladd` implements, all `Subgroup` scope.
+llvm::ArrayRef<VkCooperativeMatrixPropertiesKHR>
+getCooperativeMatrixProperties();
+
+/// The `vkGetPhysicalDeviceCooperativeMatrixProperties2EXT` answer for
+/// \p Info: the `getCooperativeMatrixProperties` combinations matching its
+/// scope, subgroup size and saturating-accumulation flag, each with exact
+/// (16x16x16) granularities. A `Workgroup` scope query, or one naming a
+/// subgroup size this device cannot run, matches nothing.
+std::vector<VkCooperativeMatrixProperties2EXT> getCooperativeMatrixProperties2(
+    const VkPhysicalDeviceCooperativeMatrixInfo2EXT &Info);
 
 } // namespace feme::vulkan
 

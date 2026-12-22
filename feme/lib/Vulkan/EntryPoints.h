@@ -18,6 +18,8 @@
 #ifndef FEME_LIB_VULKAN_ENTRYPOINTS_H
 #define FEME_LIB_VULKAN_ENTRYPOINTS_H
 
+#include "PhysicalDeviceInfo.h"
+
 #include <vulkan/vulkan_core.h>
 
 // Roadmap H10a: `VK_KHR_xcb_surface`'s own platform header, included here
@@ -117,6 +119,15 @@ VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceLayerProperties(
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceToolProperties(
     VkPhysicalDevice physicalDevice, uint32_t *pToolCount,
     VkPhysicalDeviceToolProperties *pToolProperties);
+VKAPI_ATTR VkResult VKAPI_CALL
+vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(
+    VkPhysicalDevice physicalDevice, uint32_t *pPropertyCount,
+    VkCooperativeMatrixPropertiesKHR *pProperties);
+VKAPI_ATTR VkResult VKAPI_CALL
+vkGetPhysicalDeviceCooperativeMatrixProperties2EXT(
+    VkPhysicalDevice physicalDevice,
+    const VkPhysicalDeviceCooperativeMatrixInfo2EXT *pCooperativeMatrixInfo,
+    uint32_t *pPropertyCount, VkCooperativeMatrixProperties2EXT *pProperties);
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
     VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *pCreateInfo,
     const VkAllocationCallbacks *pAllocator, VkDevice *pDevice);

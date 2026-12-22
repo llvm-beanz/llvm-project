@@ -36,26 +36,30 @@ class SPIRV_ArithmeticBinaryOp<string mnemonic, Type type,
 }
 
 class SPIRV_ArithmeticBinaryOpWithCoopMatrix<string mnemonic, Type type,
-                                             list<Trait> traits = []> :
+                                             list<Trait> traits = [],
+                                             Type coopType = type> :
       // Operands type same as result type.
       SPIRV_BinaryOp<mnemonic, type, type,
                    !listconcat(traits,
                                [Pure, AllTypesMatch<["operand1", "operand2", "result"]>])> {
   // In addition to normal types these arithmetic instructions can support
-  // cooperative matrix.
+  // cooperative matrix, whose component type may be wider than `type` (e.g.
+  // BFloat16/Float8 under BFloat16CooperativeMatrixKHR/
+  // Float8CooperativeMatrixEXT).
   let arguments = (ins
-    SPIRV_ScalarOrVectorOrCoopMatrixOf<type>:$operand1,
-    SPIRV_ScalarOrVectorOrCoopMatrixOf<type>:$operand2
+    SPIRV_ScalarOrVectorOrCoopMatrixOf<type, coopType>:$operand1,
+    SPIRV_ScalarOrVectorOrCoopMatrixOf<type, coopType>:$operand2
   );
 
   let results = (outs
-    SPIRV_ScalarOrVectorOrCoopMatrixOf<type>:$result
+    SPIRV_ScalarOrVectorOrCoopMatrixOf<type, coopType>:$result
   );
   let assemblyFormat = "operands attr-dict `:` type($result)";
 }
 
 class SPIRV_ArithmeticUnaryOp<string mnemonic, Type type,
-                              list<Trait> traits = []> :
+                              list<Trait> traits = [],
+                              Type coopType = type> :
       // Operand type same as result type.
       SPIRV_UnaryOp<mnemonic, type, type,
                    !listconcat(traits,
@@ -63,11 +67,11 @@ class SPIRV_ArithmeticUnaryOp<string mnemonic, Type type,
   // In addition to normal types arithmetic instructions can support cooperative
   // matrix.
   let arguments = (ins
-    SPIRV_ScalarOrVectorOrCoopMatrixOf<type>:$operand
+    SPIRV_ScalarOrVectorOrCoopMatrixOf<type, coopType>:$operand
   );
 
   let results = (outs
-    SPIRV_ScalarOrVectorOrCoopMatrixOf<type>:$result
+    SPIRV_ScalarOrVectorOrCoopMatrixOf<type, coopType>:$result
   );
   let assemblyFormat = "operands attr-dict `:` type($result)";
 }
@@ -99,7 +103,8 @@ class SPIRV_ArithmeticExtendedBinaryOp<string mnemonic, Type type,
 
 // -----
 
-def SPIRV_FAddOp : SPIRV_ArithmeticBinaryOpWithCoopMatrix<"FAdd", SPIRV_Float, [Commutative]> {
+def SPIRV_FAddOp : SPIRV_ArithmeticBinaryOpWithCoopMatrix<"FAdd", SPIRV_Float, [Commutative],
+                                                      SPIRV_AnyFloat> {
   let summary = "Floating-point addition of Operand 1 and Operand 2.";
 
   let description = [{
@@ -121,7 +126,8 @@ def SPIRV_FAddOp : SPIRV_ArithmeticBinaryOpWithCoopMatrix<"FAdd", SPIRV_Float, [
 
 // -----
 
-def SPIRV_FDivOp : SPIRV_ArithmeticBinaryOpWithCoopMatrix<"FDiv", SPIRV_Float, []> {
+def SPIRV_FDivOp : SPIRV_ArithmeticBinaryOpWithCoopMatrix<"FDiv", SPIRV_Float, [],
+                                                      SPIRV_AnyFloat> {
   let summary = "Floating-point division of Operand 1 divided by Operand 2.";
 
   let description = [{
@@ -171,7 +177,8 @@ def SPIRV_FModOp : SPIRV_ArithmeticBinaryOp<"FMod", SPIRV_Float, []> {
 
 // -----
 
-def SPIRV_FMulOp : SPIRV_ArithmeticBinaryOpWithCoopMatrix<"FMul", SPIRV_Float, [Commutative]> {
+def SPIRV_FMulOp : SPIRV_ArithmeticBinaryOpWithCoopMatrix<"FMul", SPIRV_Float, [Commutative],
+                                                      SPIRV_AnyFloat> {
   let summary = "Floating-point multiplication of Operand 1 and Operand 2.";
 
   let description = [{
@@ -193,7 +200,8 @@ def SPIRV_FMulOp : SPIRV_ArithmeticBinaryOpWithCoopMatrix<"FMul", SPIRV_Float, [
 
 // -----
 
-def SPIRV_FNegateOp : SPIRV_ArithmeticUnaryOp<"FNegate", SPIRV_Float, []> {
+def SPIRV_FNegateOp : SPIRV_ArithmeticUnaryOp<"FNegate", SPIRV_Float, [],
+                                               SPIRV_AnyFloat> {
   let summary = [{
     Inverts the sign bit of Operand. (Note, however, that OpFNegate is still
     considered a floating-point instruction, and so is subject to the
@@ -285,7 +293,8 @@ def SPIRV_FRemOp : SPIRV_ArithmeticBinaryOp<"FRem", SPIRV_Float, []> {
 
 // -----
 
-def SPIRV_FSubOp : SPIRV_ArithmeticBinaryOpWithCoopMatrix<"FSub", SPIRV_Float, []> {
+def SPIRV_FSubOp : SPIRV_ArithmeticBinaryOpWithCoopMatrix<"FSub", SPIRV_Float, [],
+                                                      SPIRV_AnyFloat> {
   let summary = "Floating-point subtraction of Operand 2 from Operand 1.";
 
   let description = [{

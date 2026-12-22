@@ -16,10 +16,24 @@
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/IntrinsicsDirectX.h"
 #include "llvm/IR/IntrinsicsSPIRV.h"
+#include "llvm/IR/Operator.h"
 
 using namespace llvm;
 
 namespace feme::cpu {
+
+bool isCoopMatVariablePointer(const Value *Ptr) {
+  // Only a constant-offset address is the same for every lane; a
+  // per-invocation element access keeps its ordinary masked lowering.
+  while (const auto *GEP = dyn_cast<GEPOperator>(Ptr)) {
+    if (!GEP->hasAllConstantIndices())
+      return false;
+    Ptr = GEP->getPointerOperand();
+  }
+  const auto *CI = dyn_cast<CallInst>(Ptr);
+  const Function *Callee = CI ? CI->getCalledFunction() : nullptr;
+  return Callee && Callee->getName() == "feme.coopmat.var";
+}
 
 ValueUniformity WaveTTIImpl::getValueUniformity(const Value *V) const {
   // `feme.cpu.mask.any` (see "Mask representation between phases" in
@@ -40,6 +54,26 @@ ValueUniformity WaveTTIImpl::getValueUniformity(const Value *V) const {
   if (const auto *CI = dyn_cast<CallInst>(V)) {
     const Function *Callee = CI->getCalledFunction();
     if (Callee && Callee->getName() == "feme.cpu.mask.any")
+      return ValueUniformity::AlwaysUniform;
+
+    // Cooperative matrices (see "Cooperative matrices" in
+    // feme/docs/FeMeVulkanDesign.md) are wave-uniform `<R*C x T>` values
+    // owned collectively by the subgroup, but each invocation's own view of
+    // one -- an element read or element address -- differs per lane, while
+    // writing one invocation's element, filling each invocation's elements
+    // with its own scalar, or loading a whole matrix produces a shared
+    // matrix. `feme::cpu::SIMDizePass` lowers these calls.
+    if (Callee && (Callee->getName().starts_with("feme.coopmat.extract.") ||
+                   Callee->getName().starts_with("feme.coopmat.elemptr.")))
+      return ValueUniformity::NeverUniform;
+    if (Callee && (Callee->getName().starts_with("feme.coopmat.insert.") ||
+                   Callee->getName().starts_with("feme.coopmat.splat.") ||
+                   Callee->getName().starts_with("feme.coopmat.load.")))
+      return ValueUniformity::AlwaysUniform;
+    // A whole-matrix access to a cooperative-matrix variable reads the one
+    // subgroup-shared copy, whatever mask linearization gave it.
+    if (Callee && Callee->getName().starts_with("feme.cpu.masked.load.") &&
+        CI->arg_size() != 0 && isCoopMatVariablePointer(CI->getArgOperand(0)))
       return ValueUniformity::AlwaysUniform;
 
     // `feme.cpu.masked.atomicrmw.*` (see `feme::cpu::matchMaskedAtomicRMW`,

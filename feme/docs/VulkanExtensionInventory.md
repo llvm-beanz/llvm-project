@@ -554,11 +554,26 @@ advertisement, so this table is unaffected.
 
 | Status | Count |
 |---|---:|
-| Advertised | 57 |
+| Advertised | 61 |
 | Implemented (core, not advertised by name) | 19 |
 | Planned (in scope, not implemented) | 32 |
-| Not implemented | 194 |
+| Not implemented | 190 |
 | **Total** | **302** |
+
+Roadmap SM-D4 moves `VK_KHR_cooperative_matrix`,
+`VK_EXT_cooperative_matrix_maintenance1`, `VK_KHR_shader_bfloat16` and
+`VK_EXT_shader_float8` from not implemented to advertised: the
+`FEME_VULKAN_EXPERIMENTAL_COOPERATIVE_MATRIX` gate is gone (61 advertised
+names; the device enumerator now reports 58 extensions). The rows were edited
+by hand, for the same reason as below. Their prerequisites
+(`shaderFloat16`, `shaderInt8`, and 8/16-bit storage-buffer access) were
+already exposed through the Vulkan 1.1/1.2 core feature structs of this 1.4
+device, so `VK_KHR_16bit_storage`, `VK_KHR_8bit_storage` and
+`VK_KHR_shader_float16_int8` stay in the planned category: their names are not
+needed on a 1.4 device and `storagePushConstant{8,16}` remain false. The
+deliberately false optional features behind every cooperative-matrix
+`NotSupported` CTS result are listed in VulkanCTSReport.md, "Verified
+cooperative matrices".
 
 Roadmap J3-J8 moves the six ray-tracing extensions (`VK_KHR_deferred_host_operations`,
 `VK_KHR_acceleration_structure`, `VK_KHR_ray_query`,
@@ -658,7 +673,7 @@ changing that historical inventory coverage.
 | `VK_EXT_color_write_enable` | Not implemented | S |  |
 | `VK_EXT_conditional_rendering` | Planned (in scope, not implemented) | M | roadmap H26: split out of roadmap H12's decision to bring this group into scope |
 | `VK_EXT_conservative_rasterization` | Not implemented | L |  |
-| `VK_EXT_cooperative_matrix_maintenance1` | Not implemented | L |  |
+| `VK_EXT_cooperative_matrix_maintenance1` | Advertised | N/A | roadmap SM-D4: conversions, reductions and per-element operations on cooperative matrices; `cooperativeMatrixFlexibleDimensions` (NV) is absent, so Properties2 reports exact shapes |
 | `VK_EXT_custom_border_color` | Not implemented | M |  |
 | `VK_EXT_custom_resolve` | Not implemented | XL |  |
 | `VK_EXT_debug_marker` | Not implemented | S |  |
@@ -763,7 +778,7 @@ changing that historical inventory coverage.
 | `VK_EXT_shader_atomic_float` | Not implemented | L |  |
 | `VK_EXT_shader_atomic_float2` | Not implemented | L |  |
 | `VK_EXT_shader_demote_to_helper_invocation` | Advertised | N/A |  |
-| `VK_EXT_shader_float8` | Not implemented | L |  |
+| `VK_EXT_shader_float8` | Advertised | N/A | roadmap SM-D4: E4M3/E5M2 conversions (RNE, optional saturation) and float8 cooperative matrix A/B operands |
 | `VK_EXT_shader_image_atomic_int64` | Not implemented | L |  |
 | `VK_EXT_shader_long_vector` | Not implemented | L |  |
 | `VK_EXT_shader_module_identifier` | Not implemented | M |  |
@@ -805,7 +820,7 @@ changing that historical inventory coverage.
 | `VK_KHR_buffer_device_address` | Planned (in scope, not implemented) | N/A | roadmap J1 |
 | `VK_KHR_calibrated_timestamps` | Not implemented | S |  |
 | `VK_KHR_compute_shader_derivatives` | Advertised | N/A |  |
-| `VK_KHR_cooperative_matrix` | Not implemented | L |  |
+| `VK_KHR_cooperative_matrix` | Advertised | N/A | roadmap SM-D4: subgroup-scope 16x16x16, compute only; `cooperativeMatrixRobustBufferAccess` false |
 | `VK_KHR_copy_commands2` | Implemented (core, not advertised by name) | N/A | roadmap D0: vkCmdCopyBuffer2/vkCmdCopyImage2/vkCmdBlitImage2/vkCmdCopyBufferToImage2/vkCmdCopyImageToBuffer2/vkCmdResolveImage2 all implemented as core VK_VERSION_1_3 names; extension string never needed by any known CTS case |
 | `VK_KHR_copy_memory_indirect` | Not implemented | M |  |
 | `VK_KHR_create_renderpass2` | Advertised | N/A | roadmap L412(d): render-pass-2 entry points, also available to sub-1.2 devices |
@@ -890,7 +905,7 @@ changing that historical inventory coverage.
 | `VK_KHR_separate_depth_stencil_layouts` | Planned (in scope, not implemented) | N/A | core-promoted into Vulkan 1.2: part of the mandatory floor a 1.4 claim inherits (roadmap 1.9.10, K-series) |
 | `VK_KHR_shader_abort` | Not implemented | M |  |
 | `VK_KHR_shader_atomic_int64` | Planned (in scope, not implemented) | M | core-promoted into Vulkan 1.2: part of the mandatory floor a 1.4 claim inherits (roadmap 1.9.10, K-series) |
-| `VK_KHR_shader_bfloat16` | Not implemented | M |  |
+| `VK_KHR_shader_bfloat16` | Advertised | N/A | roadmap SM-D4: bfloat16 type, dot product and cooperative matrix operands |
 | `VK_KHR_shader_clock` | Not implemented | M |  |
 | `VK_KHR_shader_constant_data` | Not implemented | M |  |
 | `VK_KHR_shader_draw_parameters` | Advertised | N/A | roadmap K6c: base vertex, base instance and draw ID |

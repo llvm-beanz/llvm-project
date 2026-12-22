@@ -4442,8 +4442,10 @@ TEST_F(DrawTest, AdvertisesDynamicRenderingExtension) {
       VK_SUCCESS);
   // Roadmap K6h added VK_KHR_draw_indirect_count and J2/K5 added
   // VK_EXT_descriptor_indexing to the advertised list; J3-J8 added the six
-  // ray-tracing extensions.
-  ASSERT_EQ(Count, 54u);
+  // ray-tracing extensions; the cooperative-matrix track added
+  // VK_KHR_cooperative_matrix, VK_EXT_cooperative_matrix_maintenance1,
+  // VK_KHR_shader_bfloat16 and VK_EXT_shader_float8.
+  ASSERT_EQ(Count, 58u);
   std::vector<VkExtensionProperties> Properties(Count);
   ASSERT_EQ(vkEnumerateDeviceExtensionProperties(Physical, nullptr, &Count,
                                                  Properties.data()),

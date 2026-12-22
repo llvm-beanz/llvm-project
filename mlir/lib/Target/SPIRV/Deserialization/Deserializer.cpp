@@ -412,6 +412,8 @@ LogicalResult spirv::Deserializer::processDecoration(ArrayRef<uint32_t> words) {
   case spirv::Decoration::Sample:
   case spirv::Decoration::Volatile:
   case spirv::Decoration::SaturatedConversion:
+  case spirv::Decoration::SaturatedToLargestFloat8NormalConversionEXT:
+  case spirv::Decoration::CooperativeMatrixTransposeEXT:
     if (words.size() != 2) {
       return emitError(unknownLoc, "OpDecorate with ")
              << decorationName << " needs a single target <id>";
@@ -1712,8 +1714,14 @@ LogicalResult spirv::Deserializer::processCooperativeMatrixTypeKHR(
            << operands[1];
   }
 
+  // Rows and Columns (and, less commonly, Scope and Use) may name a
+  // specialization constant or an `OpSpecConstantOp` expression rather than a
+  // plain `OpConstant`. `spirv::CooperativeMatrixType` has fixed dimensions,
+  // so -- as for `OpTypeArray` lengths -- the specialization constant's own
+  // default value is resolved and used.
+  std::optional<llvm::APInt> scopeVal = resolveConstantArrayLength(operands[2]);
   std::optional<spirv::Scope> scope =
-      spirv::symbolizeScope(getConstantInt(operands[2]).getInt());
+      scopeVal ? spirv::symbolizeScope(scopeVal->getZExtValue()) : std::nullopt;
   if (!scope) {
     return emitError(
                unknownLoc,
@@ -1721,30 +1729,31 @@ LogicalResult spirv::Deserializer::processCooperativeMatrixTypeKHR(
            << operands[2];
   }
 
-  IntegerAttr rowsAttr = getConstantInt(operands[3]);
-  IntegerAttr columnsAttr = getConstantInt(operands[4]);
-  IntegerAttr useAttr = getConstantInt(operands[5]);
+  std::optional<llvm::APInt> rowsVal = resolveConstantArrayLength(operands[3]);
+  std::optional<llvm::APInt> columnsVal =
+      resolveConstantArrayLength(operands[4]);
+  std::optional<llvm::APInt> useVal = resolveConstantArrayLength(operands[5]);
 
-  if (!rowsAttr)
+  if (!rowsVal)
     return emitError(unknownLoc, "OpTypeCooperativeMatrixKHR `Rows` references "
                                  "undefined constant <id> ")
            << operands[3];
 
-  if (!columnsAttr)
+  if (!columnsVal)
     return emitError(unknownLoc, "OpTypeCooperativeMatrixKHR `Columns` "
                                  "references undefined constant <id> ")
            << operands[4];
 
-  if (!useAttr)
+  if (!useVal)
     return emitError(unknownLoc, "OpTypeCooperativeMatrixKHR `Use` references "
                                  "undefined constant <id> ")
            << operands[5];
 
-  unsigned rows = rowsAttr.getInt();
-  unsigned columns = columnsAttr.getInt();
+  unsigned rows = rowsVal->getZExtValue();
+  unsigned columns = columnsVal->getZExtValue();
 
   std::optional<spirv::CooperativeMatrixUseKHR> use =
-      spirv::symbolizeCooperativeMatrixUseKHR(useAttr.getInt());
+      spirv::symbolizeCooperativeMatrixUseKHR(useVal->getZExtValue());
   if (!use) {
     return emitError(
                unknownLoc,
@@ -2816,6 +2825,11 @@ Attribute spirv::Deserializer::getNullAttrForType(Type type) {
   if (auto tensorType = dyn_cast<TensorArmType>(type)) {
     if (auto element = opBuilder.getZeroAttr(tensorType.getElementType()))
       return DenseElementsAttr::get(tensorType, element);
+    return nullptr;
+  }
+  if (auto coopType = dyn_cast<spirv::CooperativeMatrixType>(type)) {
+    if (auto element = opBuilder.getZeroAttr(coopType.getElementType()))
+      return DenseElementsAttr::get(cast<ShapedType>(coopType), element);
     return nullptr;
   }
   if (isa<spirv::ArrayType, spirv::PointerType, spirv::StructType>(type))

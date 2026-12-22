@@ -1004,6 +1004,69 @@ lowerImageQueryOpcodes(llvm::ArrayRef<uint32_t> Words) {
   return FinalWords;
 }
 
+/// (roadmap SM-D4) Drops the `MakePointerAvailable`/`MakePointerVisible`
+/// bits, and the memory-scope <id> operand each one carries, from every
+/// `OpCooperativeMatrixLoadKHR`/`OpCooperativeMatrixStoreKHR` memory
+/// operand. MLIR's `spirv.KHR.CooperativeMatrixLoad`/`Store` model only
+/// `memory_operand` plus an `Aligned` literal (see the "Add scope operand for
+/// MakePointer*" TODO in `SPIRVCooperativeMatrixOps.td`), so its generated
+/// deserializer would otherwise misread the scope <id> as an alignment and
+/// reject the module. Dropping them is exactly as strong as
+/// `VulkanMemoryModelLoadStorePattern`'s own treatment of the same bits on a
+/// plain `OpLoad`/`OpStore`: the CPU backend's barriers are already full
+/// fences.
+llvm::SmallVector<uint32_t>
+stripCooperativeMatrixMemoryScopes(llvm::ArrayRef<uint32_t> Words) {
+  constexpr uint32_t kOpCooperativeMatrixLoadKHR = 4457;
+  constexpr uint32_t kOpCooperativeMatrixStoreKHR = 4458;
+  constexpr uint32_t kMemoryAccessAligned = 0x2;
+  constexpr uint32_t kMemoryAccessMakePointerAvailable = 0x8;
+  constexpr uint32_t kMemoryAccessMakePointerVisible = 0x10;
+  if (!containsOpcode(
+          Words, {kOpCooperativeMatrixLoadKHR, kOpCooperativeMatrixStoreKHR}))
+    return llvm::SmallVector<uint32_t>(Words);
+  llvm::SmallVector<uint32_t> Result(Words.begin(),
+                                     Words.begin() + kSPIRVHeaderWords);
+  for (size_t I = kSPIRVHeaderWords; I < Words.size();) {
+    uint32_t WordCount = Words[I] >> 16;
+    uint32_t Opcode = Words[I] & 0xffff;
+    if (WordCount == 0 || I + WordCount > Words.size()) {
+      Result.append(Words.begin() + I, Words.end());
+      break;
+    }
+    // Load: (ResultType, Result, Pointer, Layout, Stride, MemoryOperand...);
+    // Store: (Pointer, Object, Layout, Stride, MemoryOperand...). The memory
+    // operand is only unambiguous when Stride is present, which every
+    // producer FeMe has seen emits.
+    unsigned MemOpIndex = Opcode == kOpCooperativeMatrixLoadKHR    ? 6
+                          : Opcode == kOpCooperativeMatrixStoreKHR ? 5
+                                                                   : 0;
+    if (!MemOpIndex || WordCount <= MemOpIndex) {
+      Result.append(Words.begin() + I, Words.begin() + I + WordCount);
+      I += WordCount;
+      continue;
+    }
+    uint32_t Mask = Words[I + MemOpIndex];
+    size_t OpStart = Result.size();
+    Result.append(Words.begin() + I, Words.begin() + I + MemOpIndex);
+    Result.push_back(Mask & ~(kMemoryAccessMakePointerAvailable |
+                              kMemoryAccessMakePointerVisible));
+    unsigned Next = MemOpIndex + 1;
+    if ((Mask & kMemoryAccessAligned) && Next < WordCount)
+      Result.push_back(Words[I + Next++]);
+    if (Mask & kMemoryAccessMakePointerAvailable)
+      ++Next;
+    if (Mask & kMemoryAccessMakePointerVisible)
+      ++Next;
+    for (; Next < WordCount; ++Next)
+      Result.push_back(Words[I + Next]);
+    Result[OpStart] =
+        (static_cast<uint32_t>(Result.size() - OpStart) << 16) | Opcode;
+    I += WordCount;
+  }
+  return Result;
+}
+
 } // namespace
 
 llvm::Expected<Module> SPIRVImporter::import(llvm::MemoryBufferRef Buffer,
@@ -1045,6 +1108,7 @@ llvm::Expected<Module> SPIRVImporter::import(llvm::MemoryBufferRef Buffer,
   Filtered = lowerProjectiveImageSamples(Filtered);
   Filtered = lowerImageQueryOpcodes(Filtered);
   Filtered = disambiguateDuplicateStructNames(Filtered);
+  Filtered = stripCooperativeMatrixMemoryScopes(Filtered);
   llvm::ArrayRef<uint32_t> Binary = Filtered;
 
   mlir::spirv::DeserializationOptions DeserOpts;

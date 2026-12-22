@@ -17,7 +17,9 @@
 
 #include <cstddef>
 #include <cstring>
+#include <iterator>
 #include <limits>
+#include <utility>
 #include <vector>
 
 using namespace feme::vulkan;
@@ -779,6 +781,152 @@ TEST_F(PhysicalDeviceProperties2Test,
   EXPECT_EQ(std::memcmp(reinterpret_cast<const char *>(&ExtProps) + ExtBegin,
                         &P.maxUpdateAfterBindDescriptorsInAllPools, Size),
             0);
+}
+
+namespace {
+VkPhysicalDeviceCooperativeMatrixInfo2EXT
+coopMatInfo2(VkScopeKHR Scope, uint32_t SubgroupSize, bool Saturating) {
+  VkPhysicalDeviceCooperativeMatrixInfo2EXT Info{};
+  Info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_INFO_2_EXT;
+  Info.scope = Scope;
+  Info.subgroupSize = SubgroupSize;
+  Info.flags =
+      Saturating ? VK_COOPERATIVE_MATRIX_SATURATING_ACCUMULATION_BIT_EXT : 0;
+  return Info;
+}
+} // namespace
+
+// (roadmap SM-D4) Only subgroup-scope matrices are implemented, so a
+// workgroup-scope query reports nothing.
+TEST(PhysicalDeviceInfo, CooperativeMatrixProperties2HasNoWorkgroupScope) {
+  EXPECT_TRUE(getCooperativeMatrixProperties2(
+                  coopMatInfo2(VK_SCOPE_WORKGROUP_KHR, 0, false))
+                  .empty());
+}
+
+// A subgroup size no pipeline can run with supports nothing; zero ("any")
+// and the device default support every combination.
+TEST(PhysicalDeviceInfo, CooperativeMatrixProperties2ChecksSubgroupSize) {
+  PhysicalDeviceInfo Info = computePhysicalDeviceInfo();
+  for (uint32_t Bad : {3u, 2u, 256u, 0x80000000u})
+    EXPECT_TRUE(getCooperativeMatrixProperties2(
+                    coopMatInfo2(VK_SCOPE_SUBGROUP_KHR, Bad, false))
+                    .empty())
+        << Bad;
+  size_t All = getCooperativeMatrixProperties2(
+                   coopMatInfo2(VK_SCOPE_SUBGROUP_KHR, 0, false))
+                   .size();
+  EXPECT_GT(All, 0u);
+  EXPECT_EQ(getCooperativeMatrixProperties2(
+                coopMatInfo2(VK_SCOPE_SUBGROUP_KHR, Info.SubgroupSize, false))
+                .size(),
+            All);
+}
+
+// The flag selects exactly the saturating (or non-saturating) half of the
+// VK_KHR_cooperative_matrix list. Each combination is reported first at the
+// KHR 16x16x16 shape and then at the extra exact shapes, all with K = 16.
+TEST(PhysicalDeviceInfo, CooperativeMatrixProperties2MatchesKHRList) {
+  const std::pair<uint32_t, uint32_t> Shapes[] = {
+      {16, 16}, {32, 32}, {48, 16}, {16, 48}, {48, 48}};
+  constexpr size_t NumShapes = std::size(Shapes);
+  for (bool Saturating : {false, true}) {
+    std::vector<VkCooperativeMatrixProperties2EXT> P2 =
+        getCooperativeMatrixProperties2(
+            coopMatInfo2(VK_SCOPE_SUBGROUP_KHR, 0, Saturating));
+    std::vector<const VkCooperativeMatrixPropertiesKHR *> P;
+    for (const VkCooperativeMatrixPropertiesKHR &KHR :
+         getCooperativeMatrixProperties())
+      if ((KHR.saturatingAccumulation == VK_TRUE) == Saturating)
+        P.push_back(&KHR);
+    ASSERT_EQ(P2.size(), P.size() * NumShapes) << Saturating;
+    for (size_t I = 0; I != P.size(); ++I) {
+      for (size_t S = 0; S != NumShapes; ++S) {
+        const VkCooperativeMatrixProperties2EXT &E = P2[I * NumShapes + S];
+        EXPECT_EQ(E.sType,
+                  VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_2_EXT);
+        EXPECT_EQ(E.MGranularity, Shapes[S].first);
+        EXPECT_EQ(E.NGranularity, Shapes[S].second);
+        EXPECT_EQ(E.KGranularity, 16u);
+        EXPECT_EQ(E.AType, P[I]->AType);
+        EXPECT_EQ(E.BType, P[I]->BType);
+        EXPECT_EQ(E.CType, P[I]->CType);
+        EXPECT_EQ(E.ResultType, P[I]->ResultType);
+      }
+    }
+  }
+}
+
+// A cooperative matrix is distributed across up to 128 lanes as a flat
+// vector, so every A (MxK), B (KxN) and C (MxN) element count reported must
+// be a multiple of 128.
+TEST(PhysicalDeviceInfo, CooperativeMatrixProperties2ShapesFillTheWave) {
+  for (const VkCooperativeMatrixProperties2EXT &P :
+       getCooperativeMatrixProperties2(
+           coopMatInfo2(VK_SCOPE_SUBGROUP_KHR, 0, false))) {
+    EXPECT_EQ(P.MGranularity * P.KGranularity % 128, 0u);
+    EXPECT_EQ(P.KGranularity * P.NGranularity % 128, 0u);
+    EXPECT_EQ(P.MGranularity * P.NGranularity % 128, 0u);
+  }
+}
+
+// VK_EXT_cooperative_matrix_maintenance1 requires these combinations for
+// subgroupSize 0 and the default subgroup size (the CTS's
+// maintenance1.required_type_combinations).
+TEST(PhysicalDeviceInfo, CooperativeMatrixProperties2HasRequiredCombinations) {
+  PhysicalDeviceInfo Info = computePhysicalDeviceInfo();
+  const VkComponentTypeKHR Required[][3] = {
+      {VK_COMPONENT_TYPE_FLOAT16_KHR, VK_COMPONENT_TYPE_FLOAT16_KHR,
+       VK_COMPONENT_TYPE_FLOAT16_KHR},
+      {VK_COMPONENT_TYPE_FLOAT16_KHR, VK_COMPONENT_TYPE_FLOAT32_KHR,
+       VK_COMPONENT_TYPE_FLOAT32_KHR},
+      {VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_UINT32_KHR,
+       VK_COMPONENT_TYPE_UINT32_KHR},
+      {VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR,
+       VK_COMPONENT_TYPE_SINT32_KHR},
+      {VK_COMPONENT_TYPE_SINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR,
+       VK_COMPONENT_TYPE_SINT32_KHR},
+  };
+  for (uint32_t Size : {0u, Info.SubgroupSize}) {
+    std::vector<VkCooperativeMatrixProperties2EXT> P2 =
+        getCooperativeMatrixProperties2(
+            coopMatInfo2(VK_SCOPE_SUBGROUP_KHR, Size, false));
+    for (const auto &R : Required) {
+      bool Found = false;
+      for (const VkCooperativeMatrixProperties2EXT &P : P2)
+        Found |= P.AType == R[0] && P.BType == R[0] && P.CType == R[1] &&
+                 P.ResultType == R[2];
+      EXPECT_TRUE(Found) << Size << " " << R[0] << " " << R[1];
+    }
+  }
+}
+
+TEST(PhysicalDeviceInfo, CooperativeMatrixPropertiesCombinations) {
+  auto Has = [](VkComponentTypeKHR AB, VkComponentTypeKHR CR, bool Sat) {
+    for (const VkCooperativeMatrixPropertiesKHR &P :
+         getCooperativeMatrixProperties())
+      if (P.AType == AB && P.CType == CR && P.ResultType == CR &&
+          (P.saturatingAccumulation == VK_TRUE) == Sat)
+        return true;
+    return false;
+  };
+  for (bool Sat : {false, true}) {
+    EXPECT_TRUE(
+        Has(VK_COMPONENT_TYPE_SINT16_KHR, VK_COMPONENT_TYPE_SINT16_KHR, Sat));
+    EXPECT_TRUE(
+        Has(VK_COMPONENT_TYPE_UINT16_KHR, VK_COMPONENT_TYPE_UINT32_KHR, Sat));
+    EXPECT_TRUE(
+        Has(VK_COMPONENT_TYPE_SINT32_KHR, VK_COMPONENT_TYPE_SINT8_KHR, Sat));
+    EXPECT_TRUE(
+        Has(VK_COMPONENT_TYPE_UINT32_KHR, VK_COMPONENT_TYPE_UINT8_KHR, Sat));
+  }
+  // float8 accumulators are deliberately not reported (see
+  // getCooperativeMatrixProperties).
+  for (const VkCooperativeMatrixPropertiesKHR &P :
+       getCooperativeMatrixProperties()) {
+    EXPECT_NE(P.ResultType, VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT);
+    EXPECT_NE(P.ResultType, VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT);
+  }
 }
 
 TEST(PhysicalDeviceInfo, IsDeterministic) {
@@ -2269,6 +2417,72 @@ TEST_F(PhysicalDeviceProperties2Test,
       FoundExtension = true;
   }
   EXPECT_TRUE(FoundExtension);
+}
+
+// (roadmap SM-D4) The cooperative matrix extensions and their narrow float
+// types are advertised unconditionally, with every feature implemented
+// except robust buffer access for cooperative matrix loads and stores.
+TEST_F(PhysicalDeviceProperties2Test,
+       CooperativeMatrixExtensionsAreAdvertised) {
+  VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT Maint1{};
+  Maint1.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT;
+  VkPhysicalDeviceShaderFloat8FeaturesEXT Float8{};
+  Float8.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT;
+  Float8.pNext = &Maint1;
+  VkPhysicalDeviceShaderBfloat16FeaturesKHR BFloat16{};
+  BFloat16.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_BFLOAT16_FEATURES_KHR;
+  BFloat16.pNext = &Float8;
+  VkPhysicalDeviceCooperativeMatrixFeaturesKHR CoopMat{};
+  CoopMat.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+  CoopMat.pNext = &BFloat16;
+  VkPhysicalDeviceFeatures2 Features2{};
+  Features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+  Features2.pNext = &CoopMat;
+  vkGetPhysicalDeviceFeatures2(Physical, &Features2);
+  EXPECT_EQ(CoopMat.cooperativeMatrix, VK_TRUE);
+  EXPECT_EQ(CoopMat.cooperativeMatrixRobustBufferAccess, VK_FALSE);
+  EXPECT_EQ(BFloat16.shaderBFloat16Type, VK_TRUE);
+  EXPECT_EQ(BFloat16.shaderBFloat16DotProduct, VK_TRUE);
+  EXPECT_EQ(BFloat16.shaderBFloat16CooperativeMatrix, VK_TRUE);
+  EXPECT_EQ(Float8.shaderFloat8, VK_TRUE);
+  EXPECT_EQ(Float8.shaderFloat8CooperativeMatrix, VK_TRUE);
+  EXPECT_EQ(Maint1.cooperativeMatrixProperties2, VK_TRUE);
+  EXPECT_EQ(Maint1.cooperativeMatrixReductions, VK_TRUE);
+  EXPECT_EQ(Maint1.cooperativeMatrixConversions, VK_TRUE);
+  EXPECT_EQ(Maint1.cooperativeMatrixPerElementOperations, VK_TRUE);
+  EXPECT_EQ(Maint1.cooperativeMatrixGetCoordinate, VK_TRUE);
+
+  VkPhysicalDeviceCooperativeMatrixPropertiesKHR CoopMatProps{};
+  CoopMatProps.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR;
+  VkPhysicalDeviceProperties2 Props2{};
+  Props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+  Props2.pNext = &CoopMatProps;
+  vkGetPhysicalDeviceProperties2(Physical, &Props2);
+  EXPECT_EQ(CoopMatProps.cooperativeMatrixSupportedStages,
+            VkShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT));
+
+  uint32_t Count = 0;
+  EXPECT_EQ(feme::vulkan::vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(
+                Physical, &Count, nullptr),
+            VK_SUCCESS);
+  EXPECT_EQ(Count, feme::vulkan::getCooperativeMatrixProperties().size());
+  EXPECT_GT(Count, 0u);
+
+  for (const char *Name :
+       {VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME,
+        VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME,
+        VK_KHR_SHADER_BFLOAT16_EXTENSION_NAME,
+        VK_EXT_SHADER_FLOAT8_EXTENSION_NAME}) {
+    bool Found = false;
+    for (const VkExtensionProperties &Extension :
+         feme::vulkan::getSupportedDeviceExtensions())
+      Found |= std::strcmp(Extension.extensionName, Name) == 0;
+    EXPECT_TRUE(Found) << Name;
+  }
 }
 
 TEST_F(PhysicalDeviceProperties2Test,

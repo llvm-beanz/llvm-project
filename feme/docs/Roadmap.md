@@ -560,8 +560,13 @@ transcripts or new copies of the same shared-engine milestone.
 - DXIL-to-DXBC and SPIR-V-to-DXBC retargeting.
 - Vulkan video: a permanently excluded codec/session backend.
 - Optional Vulkan multi-device execution, external-handle import/export,
-  cross-driver sharing and cooperative matrix/vector capabilities: deferred,
+  cross-driver sharing and cooperative vector capabilities: deferred,
   not implied by mandatory core query completion or labeled impossible.
+  Cooperative matrices (`VK_KHR_cooperative_matrix`, maintenance1, bf16 and
+  float8) are implemented (SM-D4; see "Cooperative matrices" in
+  FeMeVulkanDesign.md). Their remaining optional breadth is not scheduled:
+  workgroup scope, float8 accumulator combinations (blocked on a CTS
+  tolerance), `VK_NV_cooperative_matrix2`, and robust buffer access.
 - Work graphs: a separate persistent-node/backing-memory design, not mesh
   fanout or bounded ray continuations.
 - A native Direct3D 11 DDI before evaluating D3D11-on-12.

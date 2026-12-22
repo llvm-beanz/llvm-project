@@ -1,5 +1,6 @@
 add_feme_library(FeMeConversionSPIRVToLLVM
   ConvertSPIRVToLLVMPass.cpp
+  CooperativeMatrix.cpp
   SPIRVToLLVMPatterns.cpp
   StageIODecorations.cpp
 

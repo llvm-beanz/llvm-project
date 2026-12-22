@@ -7,9 +7,10 @@
 //===----------------------------------------------------------------------===//
 //
 // This is the op definition spec of cooperative matrix multiply extension ops.
-// We support both cooperative matrix extensions:
+// We support these cooperative matrix extensions:
 //  - SPV_NV_cooperative_matrix
 //  - SPV_KHR_cooperative_matrix
+//  - SPV_EXT_cooperative_matrix_maintenance1
 //
 //===----------------------------------------------------------------------===//
 
@@ -344,6 +345,230 @@ def SPIRV_KHRCooperativeMatrixMulAddOp : SPIRV_KhrVendorOp<"CooperativeMatrixMul
             spirv::CooperativeMatrixOperandsKHRAttr{});
     }]>
   ];
+}
+
+// -----
+
+//===----------------------------------------------------------------------===//
+// SPV_EXT_cooperative_matrix_maintenance1 extension ops.
+//===----------------------------------------------------------------------===//
+
+// -----
+
+def SPIRV_EXTCooperativeMatrixConvertUseOp :
+      SPIRV_ExtVendorOp<"CooperativeMatrixConvertUse", [Pure]> {
+  let summary = [{
+    Converts a cooperative matrix to another cooperative matrix with different
+    Use
+  }];
+
+  let description = [{
+    Result Type must be an OpTypeCooperativeMatrixKHR.
+
+    The type of Matrix must be an OpTypeCooperativeMatrixKHR with the same
+    Scope as Result Type. The Component Type of Matrix and Result Type must
+    either be the same or be scalar integer types that differ only in
+    Signedness.
+
+    If the instruction is not decorated with CooperativeMatrixTransposeEXT,
+    Matrix must have the same Rows and Columns as Result Type. If it is,
+    Matrix must have the same Rows as Result Type has Columns, and vice versa.
+
+    If the Use of Matrix is MatrixAccumulatorKHR, then the Use of Result Type
+    must be MatrixAKHR or MatrixBKHR. If the Use of Matrix is MatrixAKHR or
+    MatrixBKHR, then the Use of Result Type must be MatrixAccumulatorKHR.
+
+    #### Example:
+
+    ```
+    %1 = spirv.EXT.CooperativeMatrixConvertUse %0 :
+      !spirv.coopmatrix<16x8xf16, Subgroup, MatrixAcc> to
+        !spirv.coopmatrix<16x8xf16, Subgroup, MatrixA>
+    ```
+  }];
+
+  let assemblyFormat = [{
+    $matrix attr-dict `:` type($matrix) `to` type($result)
+  }];
+
+  let availability = [
+    MinVersion<SPIRV_V_1_6>,
+    MaxVersion<SPIRV_V_1_6>,
+    Extension<[SPV_EXT_cooperative_matrix_maintenance1]>,
+    Capability<[SPIRV_C_CooperativeMatrixConversionsEXT]>
+  ];
+
+  let arguments = (ins
+    SPIRV_AnyCooperativeMatrix:$matrix
+  );
+
+  let results = (outs
+    SPIRV_AnyCooperativeMatrix:$result
+  );
+}
+
+// -----
+
+def SPIRV_EXTCooperativeMatrixGetCoordinateOp :
+      SPIRV_ExtVendorOp<"CooperativeMatrixGetCoordinate", [Pure]> {
+  let summary = [{
+    Converts a cooperative matrix element index to a (row, column) coordinate
+  }];
+
+  let description = [{
+    Converts an index in range [0, OpCooperativeMatrixLengthKHR - 1] to a
+    (row, column) coordinate. The element of the matrix at that index (when
+    treated as a composite) is the element located at (row, column) in the
+    matrix. If Index is out of bounds, the resulting value is undefined.
+
+    Result Type must be a vector type with two 32-bit integer components.
+
+    Matrix must have an OpTypeCooperativeMatrixKHR type.
+
+    Index must have a 32-bit integer type.
+
+    #### Example:
+
+    ```
+    %1 = spirv.EXT.CooperativeMatrixGetCoordinate %m, %i :
+      !spirv.coopmatrix<16x16xf32, Subgroup, MatrixAcc>, i32 -> vector<2xi32>
+    ```
+  }];
+
+  let assemblyFormat = [{
+    $matrix `,` $index attr-dict `:` type($matrix) `,` type($index) `->`
+      type($result)
+  }];
+
+  let availability = [
+    MinVersion<SPIRV_V_1_6>,
+    MaxVersion<SPIRV_V_1_6>,
+    Extension<[SPV_EXT_cooperative_matrix_maintenance1]>,
+    Capability<[SPIRV_C_CooperativeMatrixGetCoordinateEXT]>
+  ];
+
+  let arguments = (ins
+    SPIRV_AnyCooperativeMatrix:$matrix,
+    SPIRV_Int32:$index
+  );
+
+  let results = (outs
+    VectorOfLengthAndType<[2], [SPIRV_Int32]>:$result
+  );
+
+  let hasVerifier = false;
+}
+
+// -----
+
+def SPIRV_EXTCooperativeMatrixReduceOp :
+      SPIRV_ExtVendorOp<"CooperativeMatrixReduce",
+                        [DeclareOpInterfaceMethods<SymbolUserOpInterface>]> {
+  let summary = [{
+    Reduces the rows, columns or 2x2 neighborhoods of a cooperative matrix
+  }];
+
+  let description = [{
+    Computes a matrix where each element of the result matrix is computed
+    from a row, column, or neighborhood of the source matrix.
+
+    Result Type must be an OpTypeCooperativeMatrixKHR type. The type of Matrix
+    must be an OpTypeCooperativeMatrixKHR with the same Component Type as
+    Result Type. Both must have Use MatrixAccumulatorKHR and the same Scope.
+
+    Reduce must be Row, Column, Reduce2x2, or the combination of Row and
+    Column. With Reduce2x2, the dimensions of Result Type must be half of the
+    dimensions of Matrix. With Row, Result Type must have the same number of
+    rows as Matrix; with Column, the same number of columns.
+
+    CombineFunc must be a function with two parameters whose types and result
+    type all match the component type of Matrix.
+
+    #### Example:
+
+    ```
+    %1 = spirv.EXT.CooperativeMatrixReduce %0, <Row>, @combine :
+      !spirv.coopmatrix<16x16xf32, Subgroup, MatrixAcc> ->
+        !spirv.coopmatrix<16x16xf32, Subgroup, MatrixAcc>
+    ```
+  }];
+
+  let assemblyFormat = [{
+    $matrix `,` $reduce `,` $combine_func attr-dict `:` type($matrix) `->`
+      type($result)
+  }];
+
+  let availability = [
+    MinVersion<SPIRV_V_1_6>,
+    MaxVersion<SPIRV_V_1_6>,
+    Extension<[SPV_EXT_cooperative_matrix_maintenance1]>,
+    Capability<[SPIRV_C_CooperativeMatrixReductionsEXT]>
+  ];
+
+  let arguments = (ins
+    SPIRV_AnyCooperativeMatrix:$matrix,
+    SPIRV_EXT_CooperativeMatrixReduceAttr:$reduce,
+    FlatSymbolRefAttr:$combine_func
+  );
+
+  let results = (outs
+    SPIRV_AnyCooperativeMatrix:$result
+  );
+
+  let autogenSerialization = 0;
+}
+
+// -----
+
+def SPIRV_EXTCooperativeMatrixPerElementOpOp :
+      SPIRV_ExtVendorOp<"CooperativeMatrixPerElementOp",
+                        [AllTypesMatch<["matrix", "result"]>,
+                         DeclareOpInterfaceMethods<SymbolUserOpInterface>]> {
+  let summary = "Applies a function to each element of a cooperative matrix";
+
+  let description = [{
+    Result Type must match the type of Matrix, which must be an
+    OpTypeCooperativeMatrixKHR.
+
+    Func must be a function whose return type matches the component type of
+    Matrix, whose first two parameters are 32-bit integers, whose third
+    parameter type matches the component type of Matrix, and which may have
+    additional parameters. It is called for each element with the row,
+    column and element, followed by the optional operands. For each optional
+    operand with the type of Matrix, the corresponding element is passed.
+
+    #### Example:
+
+    ```
+    %1 = spirv.EXT.CooperativeMatrixPerElementOp %0, @func(%s) :
+      !spirv.coopmatrix<16x16xf32, Subgroup, MatrixAcc>, f32
+    ```
+  }];
+
+  let assemblyFormat = [{
+    $matrix `,` $func `(` $arguments `)` attr-dict `:` type($matrix)
+      (`,` type($arguments)^)?
+  }];
+
+  let availability = [
+    MinVersion<SPIRV_V_1_6>,
+    MaxVersion<SPIRV_V_1_6>,
+    Extension<[SPV_EXT_cooperative_matrix_maintenance1]>,
+    Capability<[SPIRV_C_CooperativeMatrixPerElementOperationsEXT]>
+  ];
+
+  let arguments = (ins
+    SPIRV_AnyCooperativeMatrix:$matrix,
+    FlatSymbolRefAttr:$func,
+    Variadic<SPIRV_Type>:$arguments
+  );
+
+  let results = (outs
+    SPIRV_AnyCooperativeMatrix:$result
+  );
+
+  let hasVerifier = 0;
+  let autogenSerialization = 0;
 }
 
 // -----

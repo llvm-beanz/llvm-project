@@ -74,6 +74,11 @@ llvm::UniformityInfo computeWaveUniformity(llvm::Function &F,
                                            llvm::DominatorTree &DT,
                                            llvm::CycleInfo &CI);
 
+/// Returns true if \p Ptr addresses (through `getelementptr`s) a
+/// cooperative-matrix variable: the result of a `feme.coopmat.var` call (see
+/// "Cooperative matrices" in feme/docs/FeMeCPUDesign.md).
+bool isCoopMatVariablePointer(const llvm::Value *Ptr);
+
 /// A `FunctionAnalysisManager` pass computing `computeWaveUniformity`'s
 /// result for a function, so it can be queried by later CPU-pipeline passes
 /// (and printed by `WaveUniformityPrinterPass` below) the same way any other

@@ -13,6 +13,7 @@
 #include "Icd.h"
 #include "Objects.h"
 #include "PhaseTiming.h"
+#include "Pipeline.h"
 #include "PipelineCache.h"
 #include "SpecializationPatch.h"
 
@@ -128,7 +129,10 @@ compileRayStage(const VkPipelineShaderStageCreateInfo &StageInfo,
   Opts.Stage = *Stage;
   Opts.EntryPoint = EntryPoint;
   Expected<std::unique_ptr<feme::cpu::CompiledStage>> Compiled =
-      feme::cpu::CompiledStage::create(*Ctx, std::move(*AsLLVMIR), Opts);
+      runOnCompileStack([&] {
+        return feme::cpu::CompiledStage::create(*Ctx, std::move(*AsLLVMIR),
+                                                Opts);
+      });
   if (!Compiled)
     return Compiled.takeError();
 

@@ -28,6 +28,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
+#include "llvm/Support/thread.h"
 
 #include <vulkan/vulkan_core.h>
 
@@ -268,6 +269,24 @@ private:
 /// feme/docs/FeMeVulkanDesign.md).
 llvm::Expected<feme::Module> importShaderModule(feme::Context &Ctx,
                                                 llvm::ArrayRef<uint32_t> Words);
+
+/// Stack reserved for compiling one shader stage. LLVM's optimizer and code
+/// generator recurse along long def-use chains (e.g. the thousand-element
+/// vectors of a 32x32 cooperative matrix) and can need several MB, but
+/// `vkCreate*Pipelines` may be called on an application thread with only
+/// the platform default (1MB on Windows).
+constexpr unsigned CompileStackSize = 16 * 1024 * 1024;
+
+/// Runs \p Compile (a `feme::cpu::CompiledStage::create` call) on a fresh
+/// thread with `CompileStackSize` of stack, blocking until it returns.
+template <typename Fn>
+auto runOnCompileStack(Fn &&Compile) -> decltype(Compile()) {
+  std::optional<decltype(Compile())> Result;
+  llvm::thread Compiler(std::optional<unsigned>(CompileStackSize),
+                        [&] { Result.emplace(Compile()); });
+  Compiler.join();
+  return std::move(*Result);
+}
 
 /// (roadmap L12c) Resolves every unbounded (SPIR-V `RuntimeDescriptorArray`,
 /// i.e. `spirv.rtarray`-shaped) resource-handle declaration in \p M against

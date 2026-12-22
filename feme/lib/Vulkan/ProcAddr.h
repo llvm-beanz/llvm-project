@@ -30,11 +30,11 @@ namespace feme::vulkan {
 /// allowance for `vkGetInstanceProcAddr`.
 PFN_vkVoidFunction getInstanceProcAddr(VkInstance instance, const char *pName);
 
-/// Resolves \p pName for `vk_icdGetPhysicalDeviceProcAddr`: this milestone
-/// implements every physical-device command it advertises directly, so
-/// there is no *unknown* physical-device extension command to resolve here
-/// (see loader-driver interface version 4's own description of this
-/// function's purpose); it always returns null.
+/// Resolves \p pName for `vk_icdGetPhysicalDeviceProcAddr`: only the
+/// physical-device commands of extensions newer than the SDK's vk.xml (and
+/// thus unknown to the loader) resolve here, currently
+/// `vkGetPhysicalDeviceCooperativeMatrixProperties2EXT` when cooperative
+/// matrices are exposed. `getInstanceProcAddr` resolves them too.
 PFN_vkVoidFunction getPhysicalDeviceProcAddr(VkInstance instance,
                                              const char *pName);
 

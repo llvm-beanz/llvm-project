@@ -25,6 +25,7 @@
 #endif
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
@@ -1749,6 +1750,118 @@ feme::vulkan::getSupportedDeviceExtensions() {
        VK_KHR_RAY_TRACING_PIPELINE_SPEC_VERSION},
       {VK_KHR_RAY_TRACING_MAINTENANCE_1_EXTENSION_NAME,
        VK_KHR_RAY_TRACING_MAINTENANCE_1_SPEC_VERSION},
+      // (roadmap SM-D4) Cooperative matrices and the narrow float types they
+      // use: see "Cooperative matrices" in FeMeVulkanDesign.md.
+      {VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME,
+       VK_KHR_COOPERATIVE_MATRIX_SPEC_VERSION},
+      {VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME,
+       VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_SPEC_VERSION},
+      {VK_KHR_SHADER_BFLOAT16_EXTENSION_NAME,
+       VK_KHR_SHADER_BFLOAT16_SPEC_VERSION},
+      {VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, VK_EXT_SHADER_FLOAT8_SPEC_VERSION},
   };
   return Extensions;
+}
+
+
+llvm::ArrayRef<VkCooperativeMatrixPropertiesKHR>
+feme::vulkan::getCooperativeMatrixProperties() {
+  static const std::vector<VkCooperativeMatrixPropertiesKHR> Properties = [] {
+    std::vector<VkCooperativeMatrixPropertiesKHR> Result;
+    auto Add = [&](VkComponentTypeKHR AB, VkComponentTypeKHR CR,
+                   bool Saturating) {
+      VkCooperativeMatrixPropertiesKHR P{};
+      P.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR;
+      // Every matrix is 16x16: 256 elements divide evenly across every
+      // subgroup size in [MinWaveSize, MaxWaveSize] (see "Cooperative
+      // matrices" in FeMeCPUDesign.md for the lane distribution).
+      P.MSize = P.NSize = P.KSize = 16;
+      P.AType = P.BType = AB;
+      P.CType = P.ResultType = CR;
+      P.saturatingAccumulation = Saturating ? VK_TRUE : VK_FALSE;
+      P.scope = VK_SCOPE_SUBGROUP_KHR;
+      Result.push_back(P);
+    };
+    const std::pair<VkComponentTypeKHR, VkComponentTypeKHR> FloatPairs[] = {
+        {VK_COMPONENT_TYPE_FLOAT16_KHR, VK_COMPONENT_TYPE_FLOAT16_KHR},
+        {VK_COMPONENT_TYPE_FLOAT16_KHR, VK_COMPONENT_TYPE_FLOAT32_KHR},
+        {VK_COMPONENT_TYPE_FLOAT32_KHR, VK_COMPONENT_TYPE_FLOAT32_KHR},
+        {VK_COMPONENT_TYPE_BFLOAT16_KHR, VK_COMPONENT_TYPE_BFLOAT16_KHR},
+        {VK_COMPONENT_TYPE_BFLOAT16_KHR, VK_COMPONENT_TYPE_FLOAT32_KHR},
+        {VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT, VK_COMPONENT_TYPE_FLOAT16_KHR},
+        {VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT, VK_COMPONENT_TYPE_FLOAT32_KHR},
+        {VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT, VK_COMPONENT_TYPE_FLOAT16_KHR},
+        {VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT, VK_COMPONENT_TYPE_FLOAT32_KHR},
+    };
+    // float8 C/Result combinations are deliberately absent although the
+    // helper implements them: CTS checks a float8 `reduce_sum` result
+    // against the unrounded float sum with a 3/1024 relative tolerance,
+    // which a float8 value cannot meet.
+    for (auto [AB, CR] : FloatPairs)
+      Add(AB, CR, false);
+    const std::pair<VkComponentTypeKHR, VkComponentTypeKHR> IntPairs[] = {
+        {VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_UINT8_KHR},
+        {VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_UINT32_KHR},
+        {VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR},
+        {VK_COMPONENT_TYPE_SINT8_KHR, VK_COMPONENT_TYPE_SINT8_KHR},
+        {VK_COMPONENT_TYPE_SINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR},
+        {VK_COMPONENT_TYPE_UINT16_KHR, VK_COMPONENT_TYPE_UINT16_KHR},
+        {VK_COMPONENT_TYPE_UINT16_KHR, VK_COMPONENT_TYPE_UINT32_KHR},
+        {VK_COMPONENT_TYPE_SINT16_KHR, VK_COMPONENT_TYPE_SINT16_KHR},
+        {VK_COMPONENT_TYPE_SINT16_KHR, VK_COMPONENT_TYPE_SINT32_KHR},
+        {VK_COMPONENT_TYPE_UINT32_KHR, VK_COMPONENT_TYPE_UINT8_KHR},
+        {VK_COMPONENT_TYPE_UINT32_KHR, VK_COMPONENT_TYPE_UINT32_KHR},
+        {VK_COMPONENT_TYPE_SINT32_KHR, VK_COMPONENT_TYPE_SINT8_KHR},
+        {VK_COMPONENT_TYPE_SINT32_KHR, VK_COMPONENT_TYPE_SINT32_KHR},
+    };
+    for (bool Saturating : {false, true})
+      for (auto [AB, CR] : IntPairs)
+        Add(AB, CR, Saturating);
+    return Result;
+  }();
+  return Properties;
+}
+
+/// The M x N shapes the Properties2 query reports for each KHR combination,
+/// preferred (the KHR 16x16) first. Without NV flexible dimensions these are
+/// exact sizes, so the extra shapes give maintenance1's 2x2 reduction a
+/// 32x32 source and its dimension-changing reductions 48-wide results.
+/// Every R*C is a multiple of MaxWaveSize, as the lane distribution needs.
+static constexpr std::pair<uint32_t, uint32_t>
+    CooperativeMatrixProperties2Shapes[] = {
+        {16, 16}, {32, 32}, {48, 16}, {16, 48}, {48, 48}};
+
+std::vector<VkCooperativeMatrixProperties2EXT>
+feme::vulkan::getCooperativeMatrixProperties2(
+    const VkPhysicalDeviceCooperativeMatrixInfo2EXT &Info) {
+  std::vector<VkCooperativeMatrixProperties2EXT> Result;
+  if (Info.scope != VK_SCOPE_SUBGROUP_KHR)
+    return Result;
+  // Zero means "any subgroup size the pipeline may run with"; every
+  // combination is valid for every supported size.
+  if (Info.subgroupSize != 0 &&
+      (Info.subgroupSize < feme::cpu::MinWaveSize ||
+       Info.subgroupSize > feme::cpu::MaxWaveSize ||
+       (Info.subgroupSize & (Info.subgroupSize - 1)) != 0))
+    return Result;
+  bool Saturating =
+      (Info.flags & VK_COOPERATIVE_MATRIX_SATURATING_ACCUMULATION_BIT_EXT) != 0;
+  for (const VkCooperativeMatrixPropertiesKHR &P :
+       getCooperativeMatrixProperties()) {
+    if ((P.saturatingAccumulation == VK_TRUE) != Saturating)
+      continue;
+    for (auto [M, N] : CooperativeMatrixProperties2Shapes) {
+      VkCooperativeMatrixProperties2EXT P2{};
+      P2.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_2_EXT;
+      P2.MGranularity = M;
+      P2.NGranularity = N;
+      P2.KGranularity = P.KSize;
+      P2.AType = P.AType;
+      P2.BType = P.BType;
+      P2.CType = P.CType;
+      P2.ResultType = P.ResultType;
+      Result.push_back(P2);
+    }
+  }
+  return Result;
 }
