@@ -32,37 +32,64 @@
 // CHECK: llvm.insertelement %[[R]]
 // CHECK: llvm.insertelement %[[COL]]
 
-// Row reduction: each row folds left to right and is broadcast along its row.
+// Reductions combine pairwise in place in an entry-block copy of the matrix,
+// one loop nest per tree level: level s loops over the groups, and within a
+// group over members k = 0, 2s, 4s, ... while k < K - s, combining member k
+// with member k + s. A last loop copies each group's first member into the
+// result's elements of a second copy, which is loaded whole.
+// Row reduction of 2x3: 2 groups of 3; level 1 combines (0, 1), level 2
+// combines (0, 2).
 // CHECK-LABEL: llvm.func @reduce_row
-// CHECK-DAG: %[[E0:.*]] = llvm.extractelement %arg0[%{{.*}} : i32] : vector<6xf32>
-// CHECK: %[[S0:.*]] = llvm.call @add(%[[E0]], %{{.*}})
-// CHECK: %[[S1:.*]] = llvm.call @add(%[[S0]], %{{.*}})
-// CHECK: %[[S2:.*]] = llvm.call @add(%{{.*}}, %{{.*}})
-// CHECK: %[[S3:.*]] = llvm.call @add(%[[S2]], %{{.*}})
+// CHECK: %[[WORK:.*]] = llvm.alloca %{{.*}} x vector<6xf32>
+// CHECK: %[[OUT:.*]] = llvm.alloca %{{.*}} x vector<6xf32>
+// CHECK: llvm.store %arg0, %[[WORK]] : vector<6xf32>
+// CHECK: ^bb1(%[[G1:.*]]: i32):
+// CHECK: %[[NG1:.*]] = llvm.mlir.constant(2 : i32)
+// CHECK: llvm.icmp "ult" %[[G1]], %[[NG1]]
+// CHECK: ^bb3(%[[K1:.*]]: i32):
+// CHECK: %[[NK1:.*]] = llvm.mlir.constant(2 : i32)
+// CHECK: llvm.icmp "ult" %[[K1]], %[[NK1]]
+// CHECK: %[[TO1:.*]] = llvm.getelementptr %[[WORK]][%{{.*}}] : (!llvm.ptr, i32) -> !llvm.ptr, f32
+// CHECK: %[[FROM1:.*]] = llvm.getelementptr %[[WORK]][%{{.*}}] : (!llvm.ptr, i32) -> !llvm.ptr, f32
+// CHECK: %[[A1:.*]] = llvm.load %[[TO1]] : !llvm.ptr -> f32
+// CHECK: %[[B1:.*]] = llvm.load %[[FROM1]] : !llvm.ptr -> f32
+// CHECK: %[[S1:.*]] = llvm.call @add(%[[A1]], %[[B1]])
+// CHECK: llvm.store %[[S1]], %[[TO1]] : f32, !llvm.ptr
+// CHECK: %[[STEP1:.*]] = llvm.mlir.constant(2 : i32)
+// CHECK: llvm.add %[[K1]], %[[STEP1]]
+// CHECK: ^bb9(%[[K2:.*]]: i32):
+// CHECK: %[[NK2:.*]] = llvm.mlir.constant(1 : i32)
+// CHECK: llvm.icmp "ult" %[[K2]], %[[NK2]]
+// CHECK: llvm.call @add
+// CHECK: %[[STEP2:.*]] = llvm.mlir.constant(4 : i32)
+// CHECK: llvm.add %[[K2]], %[[STEP2]]
+// CHECK: ^bb13(%[[J:.*]]: i32):
+// CHECK: %[[NJ:.*]] = llvm.mlir.constant(6 : i32)
+// CHECK: llvm.icmp "ult" %[[J]], %[[NJ]]
+// CHECK: %[[SRC:.*]] = llvm.getelementptr %[[WORK]]
+// CHECK: %[[E:.*]] = llvm.load %[[SRC]] : !llvm.ptr -> f32
+// CHECK: %[[DST:.*]] = llvm.getelementptr %[[OUT]][%[[J]]]
+// CHECK: llvm.store %[[E]], %[[DST]]
+// CHECK: %[[R:.*]] = llvm.load %[[OUT]] : !llvm.ptr -> vector<6xf32>
+// CHECK: llvm.return %[[R]]
 // CHECK-NOT: llvm.call @add
-// CHECK: llvm.insertelement %[[S1]]
-// CHECK: llvm.insertelement %[[S1]]
-// CHECK: llvm.insertelement %[[S1]]
-// CHECK: llvm.insertelement %[[S3]]
-// CHECK: llvm.insertelement %[[S3]]
-// CHECK: llvm.insertelement %[[S3]]
 
-// Column reduction of 2 rows is one combine per column.
+// Column reduction of 2 rows is a single level.
 // CHECK-LABEL: llvm.func @reduce_col
+// CHECK-COUNT-1: llvm.call @add
+// CHECK-NOT: llvm.call @add
+// CHECK: llvm.return
+
+// Row|Column reduces all 6 elements as one group: levels 1, 2 and 4.
+// CHECK-LABEL: llvm.func @reduce_all
 // CHECK-COUNT-3: llvm.call @add
 // CHECK-NOT: llvm.call @add
 // CHECK: llvm.return
 
-// Row|Column reduces all 6 elements once (5 combines).
-// CHECK-LABEL: llvm.func @reduce_all
-// CHECK-COUNT-5: llvm.call @add
-// CHECK-NOT: llvm.call @add
-// CHECK: llvm.return
-
-// 2x2 reduction of a 2x4 matrix: result (0, c) combines source elements
-// (0, 2c), (0, 2c+1), (1, 2c), (1, 2c+1).
+// 2x2 reduction of a 2x4 matrix: 2 groups of 4 members; group g starts at
+// element 2g and member k is at (k / 2) * 4 + k % 2. Two levels.
 // CHECK-LABEL: llvm.func @reduce_2x2
-// CHECK-COUNT-6: llvm.call @add
+// CHECK-COUNT-2: llvm.call @add
 // CHECK-NOT: llvm.call @add
 // CHECK: llvm.return %{{.*}} : vector<2xf32>
 

@@ -1348,8 +1348,25 @@ public:
 };
 
 /// `OpCooperativeMatrixReduceEXT`: the whole matrix is a uniform value, so
-/// the reduction is unrolled into calls of the combine function on its
-/// elements (inlined later, like every non-entry function).
+/// the reduction runs uniformly over its elements, calling the combine
+/// function (inlined later, like every non-entry function).
+///
+/// Every mode reduces G groups of K source elements, where member k of group
+/// g is element Base(g) + Offset(k), with
+///   Base(g) = (g / GroupDiv) * GroupRowStride + (g % GroupDiv) *
+///   GroupColStride Offset(k) = (k / MemberDiv) * Columns + (k % MemberDiv)
+/// (a row is 1 x Columns members; a column Rows x 1; 2x2 a 2 x 2 block; the
+/// whole matrix Rows x Columns). Groups are combined pairwise, in place: level
+/// s (1, 2, 4, ...) combines member k with member k + s for every k that is a
+/// multiple of 2s. A tree keeps the rounding error of narrow float sums (bf16
+/// over a 48x48 matrix) growing with log2 K instead of linearly, and the order
+/// is implementation-defined. Each level is a loop rather than unrolled: a
+/// 48x48 matrix has thousands of elements, and the optimizer turns unrolled
+/// extracts into whole-vector shuffles that X86 instruction selection cannot
+/// finish. The loops work on scalar elements of an entry-block copy of the
+/// matrix and write the result to a second one, loaded whole at the end:
+/// X86 lowers each dynamic extract or insert of a vector this wide through
+/// its own stack temporary of the whole vector, which overflowed the stack.
 class CoopMatReducePattern : public mlir::SPIRVToLLVMConversion<
                                  mlir::spirv::EXTCooperativeMatrixReduceOp> {
 public:
@@ -1370,69 +1387,148 @@ public:
     mlir::Type I32 = Rewriter.getI32Type();
     mlir::Type ElemTy = ResTy.getElementType();
     mlir::Value Mat = Adaptor.getMatrix();
-    unsigned SrcColumns = Src.getColumns();
-
-    llvm::DenseMap<unsigned, mlir::Value> Elements;
-    auto Element = [&](unsigned Row, unsigned Column) {
-      mlir::Value &E = Elements[Row * SrcColumns + Column];
-      if (!E)
-        E = mlir::LLVM::ExtractElementOp::create(
-            Rewriter, Loc, Mat,
-            intConst(Rewriter, Loc, I32, Row * SrcColumns + Column));
-      return E;
-    };
-    auto Combine = [&](mlir::Value L, mlir::Value R) -> mlir::Value {
-      if (!L)
-        return R;
-      return mlir::LLVM::CallOp::create(Rewriter, Loc, mlir::TypeRange{ElemTy},
-                                        Op.getCombineFuncAttr(),
-                                        mlir::ValueRange{L, R})
-          .getResult();
-    };
-    auto ReduceRange = [&](unsigned Row0, unsigned Rows, unsigned Column0,
-                           unsigned Columns) {
-      mlir::Value Acc;
-      for (unsigned R = Row0; R != Row0 + Rows; ++R)
-        for (unsigned C = Column0; C != Column0 + Columns; ++C)
-          Acc = Combine(Acc, Element(R, C));
-      return Acc;
-    };
+    mlir::Type MatTy = Mat.getType();
+    unsigned Rows = Src.getRows();
+    unsigned Columns = Src.getColumns();
+    unsigned DstRows = Dst.getRows();
+    unsigned DstColumns = Dst.getColumns();
 
     mlir::spirv::CooperativeMatrixReduceEXT Mode = Op.getReduce();
     using Reduce = mlir::spirv::CooperativeMatrixReduceEXT;
     bool Row = mlir::spirv::bitEnumContainsAll(Mode, Reduce::Row);
     bool Column = mlir::spirv::bitEnumContainsAll(Mode, Reduce::Column);
     bool TwoByTwo = mlir::spirv::bitEnumContainsAll(Mode, Reduce::Reduce2x2);
-    unsigned DstRows = Dst.getRows();
-    unsigned DstColumns = Dst.getColumns();
 
-    llvm::SmallVector<mlir::Value> Results(DstRows * DstColumns);
+    // Groups, members per group, the Base/Offset strides above, and which
+    // group destination element (r, c) holds: r * DstGroupRow + c *
+    // DstGroupCol.
+    unsigned Groups, Members, GroupDiv, GroupRowStride, GroupColStride,
+        MemberDiv, DstGroupRow, DstGroupCol;
     if (TwoByTwo) {
-      for (unsigned R = 0; R != DstRows; ++R)
-        for (unsigned C = 0; C != DstColumns; ++C)
-          Results[R * DstColumns + C] = ReduceRange(2 * R, 2, 2 * C, 2);
+      Groups = DstRows * DstColumns;
+      Members = 4;
+      GroupDiv = DstColumns;
+      GroupRowStride = 2 * Columns;
+      GroupColStride = 2;
+      MemberDiv = 2;
+      DstGroupRow = DstColumns;
+      DstGroupCol = 1;
     } else if (Row && Column) {
-      mlir::Value Total = ReduceRange(0, Src.getRows(), 0, SrcColumns);
-      std::fill(Results.begin(), Results.end(), Total);
+      Groups = 1;
+      Members = Rows * Columns;
+      GroupDiv = 1;
+      GroupRowStride = GroupColStride = 0;
+      MemberDiv = Columns;
+      DstGroupRow = DstGroupCol = 0;
     } else if (Row) {
-      for (unsigned R = 0; R != DstRows; ++R) {
-        mlir::Value Sum = ReduceRange(R, 1, 0, SrcColumns);
-        for (unsigned C = 0; C != DstColumns; ++C)
-          Results[R * DstColumns + C] = Sum;
-      }
+      Groups = Rows;
+      Members = Columns;
+      GroupDiv = 1;
+      GroupRowStride = Columns;
+      GroupColStride = 0;
+      MemberDiv = Columns;
+      DstGroupRow = 1;
+      DstGroupCol = 0;
     } else {
-      for (unsigned C = 0; C != DstColumns; ++C) {
-        mlir::Value Sum = ReduceRange(0, Src.getRows(), C, 1);
-        for (unsigned R = 0; R != DstRows; ++R)
-          Results[R * DstColumns + C] = Sum;
-      }
+      Groups = Columns;
+      Members = Rows;
+      GroupDiv = Columns;
+      GroupRowStride = 0;
+      GroupColStride = 1;
+      MemberDiv = 1;
+      DstGroupRow = 0;
+      DstGroupCol = 1;
     }
 
-    mlir::Value Result = mlir::LLVM::PoisonOp::create(Rewriter, Loc, ResTy);
-    for (auto [I, V] : llvm::enumerate(Results))
-      Result = mlir::LLVM::InsertElementOp::create(
-          Rewriter, Loc, Result, V, intConst(Rewriter, Loc, I32, I));
-    Rewriter.replaceOp(Op, Result);
+    auto Const = [&](unsigned V) { return intConst(Rewriter, Loc, I32, V); };
+    auto Add = [&](mlir::Value L, mlir::Value R) -> mlir::Value {
+      return mlir::LLVM::AddOp::create(Rewriter, Loc, L, R);
+    };
+    auto MulC = [&](mlir::Value L, unsigned R) -> mlir::Value {
+      return mlir::LLVM::MulOp::create(Rewriter, Loc, L, Const(R));
+    };
+    auto DivC = [&](mlir::Value L, unsigned R) -> mlir::Value {
+      return mlir::LLVM::UDivOp::create(Rewriter, Loc, L, Const(R));
+    };
+    auto RemC = [&](mlir::Value L, unsigned R) -> mlir::Value {
+      return mlir::LLVM::URemOp::create(Rewriter, Loc, L, Const(R));
+    };
+    auto Base = [&](mlir::Value G) {
+      return Add(MulC(DivC(G, GroupDiv), GroupRowStride),
+                 MulC(RemC(G, GroupDiv), GroupColStride));
+    };
+    auto Offset = [&](mlir::Value K) {
+      return Add(MulC(DivC(K, MemberDiv), Columns), RemC(K, MemberDiv));
+    };
+
+    // Emits `for (I = 0; I < End; I += Step)` with the body built (possibly
+    // with nested loops) by `Body`, and leaves the rewriter after the loop.
+    auto Loop = [&](unsigned End, unsigned Step,
+                    llvm::function_ref<void(mlir::Value)> Body) {
+      mlir::Block *Entry = Rewriter.getInsertionBlock();
+      mlir::Block *Exit =
+          Rewriter.splitBlock(Entry, Rewriter.getInsertionPoint());
+      mlir::Block *Header = Rewriter.createBlock(Exit, {I32}, {Loc});
+      mlir::Block *BodyBlock = Rewriter.createBlock(Exit);
+      Rewriter.setInsertionPointToEnd(Entry);
+      mlir::LLVM::BrOp::create(Rewriter, Loc, mlir::ValueRange{Const(0)},
+                               Header);
+      Rewriter.setInsertionPointToEnd(Header);
+      mlir::Value I = Header->getArgument(0);
+      mlir::Value InRange = mlir::LLVM::ICmpOp::create(
+          Rewriter, Loc, mlir::LLVM::ICmpPredicate::ult, I, Const(End));
+      mlir::LLVM::CondBrOp::create(Rewriter, Loc, InRange, BodyBlock, Exit);
+      Rewriter.setInsertionPointToEnd(BodyBlock);
+      Body(I);
+      mlir::LLVM::BrOp::create(Rewriter, Loc,
+                               mlir::ValueRange{Add(I, Const(Step))}, Header);
+      Rewriter.setInsertionPointToStart(Exit);
+    };
+
+    auto PtrTy = mlir::LLVM::LLVMPointerType::get(Rewriter.getContext());
+    mlir::Value Work, Out;
+    {
+      mlir::OpBuilder::InsertionGuard Guard(Rewriter);
+      auto Func = Op->getParentOfType<mlir::FunctionOpInterface>();
+      Rewriter.setInsertionPointToStart(&Func.getFunctionBody().front());
+      mlir::Value One = Const(1);
+      Work = mlir::LLVM::AllocaOp::create(Rewriter, Loc, PtrTy, MatTy, One);
+      Out = mlir::LLVM::AllocaOp::create(Rewriter, Loc, PtrTy, ResTy, One);
+    }
+    mlir::LLVM::StoreOp::create(Rewriter, Loc, Mat, Work);
+    auto ElementPtr = [&](mlir::Value Base, mlir::Value Index) -> mlir::Value {
+      return mlir::LLVM::GEPOp::create(Rewriter, Loc, PtrTy, ElemTy, Base,
+                                       mlir::ValueRange{Index});
+    };
+    for (unsigned Stride = 1; Stride < Members; Stride *= 2) {
+      Loop(Groups, 1, [&](mlir::Value G) {
+        mlir::Value GroupBase = Base(G);
+        Loop(Members - Stride, 2 * Stride, [&](mlir::Value K) {
+          mlir::Value To = ElementPtr(Work, Add(GroupBase, Offset(K)));
+          mlir::Value From =
+              ElementPtr(Work, Add(GroupBase, Offset(Add(K, Const(Stride)))));
+          mlir::Value L = mlir::LLVM::LoadOp::create(Rewriter, Loc, ElemTy, To);
+          mlir::Value R =
+              mlir::LLVM::LoadOp::create(Rewriter, Loc, ElemTy, From);
+          mlir::Value Combined =
+              mlir::LLVM::CallOp::create(Rewriter, Loc, mlir::TypeRange{ElemTy},
+                                         Op.getCombineFuncAttr(),
+                                         mlir::ValueRange{L, R})
+                  .getResult();
+          mlir::LLVM::StoreOp::create(Rewriter, Loc, Combined, To);
+        });
+      });
+    }
+
+    Loop(DstRows * DstColumns, 1, [&](mlir::Value J) {
+      mlir::Value G = Add(MulC(DivC(J, DstColumns), DstGroupRow),
+                          MulC(RemC(J, DstColumns), DstGroupCol));
+      mlir::Value E = mlir::LLVM::LoadOp::create(Rewriter, Loc, ElemTy,
+                                                 ElementPtr(Work, Base(G)));
+      mlir::LLVM::StoreOp::create(Rewriter, Loc, E, ElementPtr(Out, J));
+    });
+    Rewriter.replaceOp(Op,
+                       mlir::LLVM::LoadOp::create(Rewriter, Loc, ResTy, Out));
     return mlir::success();
   }
 };
