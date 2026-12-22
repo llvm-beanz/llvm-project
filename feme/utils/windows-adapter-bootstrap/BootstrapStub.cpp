@@ -1492,12 +1492,20 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
       Options52->Deterministic64KBUndefinedSwizzle = TRUE;
       Options52->SRVOnlyTiledResourceTier3 = TRUE;
     }
-    // DXR tier 1.1, as stock reports.
+    // DXR tier 1.1; with the SM 6.9/6.10 opt-in, tier 1.2 (opacity
+    // micromaps and shader execution reordering), as the preview stock
+    // reports.
     static_assert(offsetof(D3D12DDI_D3D12_OPTIONS_DATA_0054, RaytracingTier) ==
                   offsetof(D3D12DDI_D3D12_OPTIONS_DATA_0089, RaytracingTier));
-    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0054))
+    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0054)) {
+      D3D12DDI_RAYTRACING_TIER Tier = D3D12DDI_RAYTRACING_TIER_1_1;
+#ifdef FEME_WARP_DDI_0122
+      if (feme::probe::warpExperimentalSM610())
+        Tier = D3D12DDI_RAYTRACING_TIER_1_2;
+#endif
       static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0054 *>(Args->pData)
-          ->RaytracingTier = D3D12DDI_RAYTRACING_TIER_1_1;
+          ->RaytracingTier = Tier;
+    }
     // Per-draw coarse shading at every rate, as stock WARP does.
     if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0062)) {
       auto *Options62 =

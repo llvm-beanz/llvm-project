@@ -3897,6 +3897,7 @@ struct feme::warp::RayPipelineState {
   std::vector<Group> Groups;
   feme::raytracing::RayPipelineLimits Limits;
   std::uint32_t RayFlags = 0;
+  bool AllowOpacityMicromaps = false;
 };
 
 namespace {
@@ -3954,7 +3955,8 @@ std::int32_t FeMeWarpCreateRayPipeline(const FeMeWarpRayPipelineDesc *Desc,
   if (!Desc || !Pipeline || Desc->Size != sizeof(*Desc) ||
       Desc->Version != FeMeWarpCompilerBridgeVersion || !Desc->GroupCount ||
       !Desc->Groups || !Desc->MaxAttributeSize || Desc->MaxAttributeSize > 32 ||
-      Desc->MaxRecursionDepth > 31) {
+      Desc->MaxRecursionDepth > 31 ||
+      (Desc->Flags & ~FeMeWarpRayPipelineAllowOpacityMicromaps)) {
     llvm::errs() << "FeMe WARP ray pipeline: invalid descriptor or ABI\n";
     return InvalidArgument;
   }
@@ -3962,6 +3964,8 @@ std::int32_t FeMeWarpCreateRayPipeline(const FeMeWarpRayPipelineDesc *Desc,
   State->Limits.MaxRecursionDepth = Desc->MaxRecursionDepth;
   State->Limits.MaxAttributeSize = Desc->MaxAttributeSize;
   State->RayFlags = Desc->RayFlags;
+  State->AllowOpacityMicromaps =
+      Desc->Flags & FeMeWarpRayPipelineAllowOpacityMicromaps;
   bool UsesNativeHeap = false;
   auto AddExport =
       [&](void *Shader,
@@ -4132,6 +4136,7 @@ static std::int32_t dispatchRays(const RayPipelineState &State,
   feme::raytracing::RayPipeline Pipeline;
   Pipeline.Limits = State.Limits;
   Pipeline.RayFlags = State.RayFlags;
+  Pipeline.AllowOpacityMicromaps = State.AllowOpacityMicromaps;
   auto Link = [&](const RayPipelineState::Group &Group,
                   const FeMeWarpDispatchDesc *Local) -> std::int32_t {
     feme::raytracing::RayShaderGroup Linked;

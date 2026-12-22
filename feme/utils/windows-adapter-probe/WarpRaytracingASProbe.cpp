@@ -3980,6 +3980,179 @@ void exerciseCorpus(Probe &P) {
   P.ok("Device health", P.Device->GetDeviceRemovedReason());
 }
 
+//===----------------------------------------------------------------------===//
+// sm610-rt-omm: opacity micromaps (W8 row D3).
+//===----------------------------------------------------------------------===//
+
+// The OMM scene: the triangle (0,0,0) (1,0,0) (0,1,0), not opaque, links a
+// level 1 4-state OMM whose micro-triangles 0-3 are transparent, opaque,
+// unknown-transparent and unknown-opaque. The BLAS allows DISABLE_OMMS and
+// the TLAS holds it three times: mask 1 without flags, mask 2 with
+// FORCE_OMM_2_STATE and mask 4 with DISABLE_OMMS.
+struct OmmScene {
+  AS Array, BLAS, TLAS;
+};
+
+OmmScene buildOmmScene(Probe &P) {
+  OmmScene S;
+  P.Case = "omm array build";
+  D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY Histogram{
+      1, 1, D3D12_RAYTRACING_OPACITY_MICROMAP_FORMAT_OC1_4_STATE};
+  const std::uint8_t States[4] = {0xe4};
+  D3D12_RAYTRACING_OPACITY_MICROMAP_DESC Desc{
+      0, 1, D3D12_RAYTRACING_OPACITY_MICROMAP_FORMAT_OC1_4_STATE};
+  D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC Array{};
+  Array.NumOmmHistogramEntries = 1;
+  Array.pOmmHistogram = &Histogram;
+  Array.InputBuffer = P.upload(States, sizeof(States));
+  Array.PerOmmDescs = {P.upload(&Desc, sizeof(Desc)), sizeof(Desc)};
+  D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS In{};
+  In.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY;
+  In.NumDescs = 1;
+  In.pOpacityMicromapArrayDesc = &Array;
+  S.Array = P.build(In, 0);
+  P.expect(!S.Array.Prebuild.ScratchDataSizeInBytes,
+           "an OMM array build needs no scratch");
+
+  P.Case = "omm blas build";
+  const float Vertices[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+  const std::uint16_t Index = 0;
+  D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC Triangles{};
+  Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+  Triangles.VertexCount = 3;
+  Triangles.VertexBuffer = {P.upload(Vertices, sizeof(Vertices)), 12};
+  D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC Linkage{};
+  Linkage.OpacityMicromapIndexBuffer = {P.upload(&Index, sizeof(Index)), 2};
+  Linkage.OpacityMicromapIndexFormat = DXGI_FORMAT_R16_UINT;
+  Linkage.OpacityMicromapArray = S.Array.VA;
+  D3D12_RAYTRACING_GEOMETRY_DESC Geometry{};
+  Geometry.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_OMM_TRIANGLES;
+  Geometry.OmmTriangles = {&Triangles, &Linkage};
+  // The serialization postbuild info counts the one OMM block.
+  S.BLAS = P.build(
+      bottom(
+          &Geometry, 1,
+          D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_DISABLE_OMMS),
+      1);
+
+  P.Case = "omm tlas build";
+  D3D12_RAYTRACING_INSTANCE_DESC Instances[3];
+  for (UINT I = 0; I < 3; ++I)
+    Instances[I] = instance(S.BLAS.VA, I, 0, 1u << I);
+  Instances[1].Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OMM_2_STATE;
+  Instances[2].Flags = D3D12_RAYTRACING_INSTANCE_FLAG_DISABLE_OMMS;
+  S.TLAS = P.build(top(P.upload(Instances, sizeof(Instances)), 3), 3);
+  report("omm", {&S.Array, &S.BLAS, &S.TLAS});
+  return S;
+}
+
+// Trace each micro-triangle's centroid through each configuration: TriGroup
+// counts any-hit invocations and tags a closest hit 1, Miss tags 100.
+void traceOmmScene(Probe &P, PipelineTracer &T, ID3D12StateObject *Object,
+                   bool Allow, UINT Configs) {
+  static const float Points[4][2] = {{1.0f / 6, 1.0f / 6},
+                                     {1.0f / 3, 1.0f / 3},
+                                     {2.0f / 3, 1.0f / 6},
+                                     {1.0f / 6, 2.0f / 3}};
+  auto Tables = PipelineTracer::standardTables(Object);
+  for (UINT Config = 0; Config < Configs; ++Config)
+    for (UINT Point = 0; Point < 4; ++Point) {
+      char Case[64];
+      std::snprintf(Case, sizeof(Case), "omm %s config %u point %u",
+                    Allow ? "allow" : "plain", Config, Point);
+      P.Case = Case;
+      RayParams C;
+      C.X = Points[Point][0];
+      C.Y = Points[Point][1];
+      C.Mask = Config < 2 ? 1 : 1u << (Config - 1);
+      // RAY_FLAG_FORCE_OPACITY_MICROMAP_2_STATE.
+      C.Flags = Config == 1 ? 0x400 : 0;
+      C.Contribution = 2;
+      auto R = T.run(Object, Tables, C);
+      // Without the pipeline flag or with DISABLE_OMMS every point is an
+      // any-hit candidate; a 2-state OMM drops the unknown states' low bit.
+      bool Omm = Allow && Config != 3;
+      bool TwoState = Config == 1 || Config == 2;
+      UINT State = Omm ? (TwoState ? Point & 1 : Point) : 2;
+      expectWord(P, "tag", R, RTag, State == 0 ? 100 : 1);
+      expectWord(P, "any-hit count", R, RAnyHits, State >= 2);
+    }
+}
+
+void exerciseOpacityMicromaps(Probe &P) {
+  P.Case = "omm caps";
+  D3D12_FEATURE_DATA_D3D12_OPTIONS5 Options{};
+  if (!P.ok("OPTIONS5",
+            P.Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5,
+                                          &Options, sizeof(Options))))
+    return;
+  if (Options.RaytracingTier < D3D12_RAYTRACING_TIER_1_2) {
+    std::printf("Opacity micromaps SKIP: ray tracing tier 0x%x is below 1.2\n",
+                unsigned(Options.RaytracingTier));
+    return;
+  }
+  OmmScene S = buildOmmScene(P);
+  if (FAILED(P.Result))
+    return;
+
+  P.Case = "omm serialization";
+  Bytes Data = serialize(P, S.BLAS);
+  // HEADER_0110: one block of one OMM array pointer after the header.
+  struct {
+    std::uint32_t Blocks, Postamble, Type, Reserved;
+    UINT64 Count, Pointer;
+  } Tail{};
+  if (P.expect(Data.size() >= 48 + sizeof(Tail), "serialized BLAS size")) {
+    std::memcpy(&Tail, Data.data() + 48, sizeof(Tail));
+    P.expect(Tail.Blocks == 1 && Tail.Postamble == 0xffffffffu &&
+                 Tail.Type ==
+                     D3D12_RAYTRACING_SERIALIZED_BLOCK_TYPE_OPACITY_MICROMAPS &&
+                 Tail.Count == 1 && Tail.Pointer == S.Array.VA,
+             "serialized BLAS has one OMM block naming its array");
+  }
+  SerializedHeader Header{};
+  if (Data.size() >= sizeof(Header))
+    std::memcpy(&Header, Data.data(), sizeof(Header));
+  AS Restored = deserialize(P, Data, Header);
+  P.expect(Restored.Info.Current == S.BLAS.Info.Current,
+           "deserialized BLAS size differs");
+  Bytes ArrayData = serialize(P, S.Array);
+  if (ArrayData.size() >= sizeof(Header))
+    std::memcpy(&Header, ArrayData.data(), sizeof(Header));
+  AS ArrayCopy = deserialize(P, ArrayData, Header);
+  P.expect(ArrayCopy.Info.Current == S.Array.Info.Current,
+           "deserialized OMM array size differs");
+  UINT64 Address = 0;
+  Bytes Visual = visualize(P, S.Array, Address);
+  std::uint32_t Head[2] = {};
+  if (Visual.size() >= sizeof(Head))
+    std::memcpy(Head, Visual.data(), sizeof(Head));
+  P.expect(
+      Head[0] ==
+              D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY &&
+          Head[1] == 1,
+      "OMM array visualization header");
+
+  PipelineTracer T(P);
+  if (!T.Ready)
+    return;
+  T.TLAS = S.TLAS;
+  P.Case = "omm pipeline create";
+  auto Allow = T.standardPipeline(
+      T.Lib63, D3D12_RAYTRACING_PIPELINE_FLAG_ALLOW_OPACITY_MICROMAPS, true);
+  auto Plain = T.standardPipeline(T.Lib63);
+  if (!Allow || !Plain)
+    return;
+  traceOmmScene(P, T, Allow.Get(), true, 4);
+  traceOmmScene(P, T, Plain.Get(), false, 4);
+
+  // The deserialized BLAS traces the same through the original array.
+  P.Case = "omm deserialized tlas";
+  D3D12_RAYTRACING_INSTANCE_DESC Instance = instance(Restored.VA, 0, 0, 1);
+  T.TLAS = P.build(top(P.upload(&Instance, sizeof(Instance)), 1), 1);
+  traceOmmScene(P, T, Allow.Get(), true, 1);
+}
+
 using Exercise = void (*)(Probe &);
 struct ModeEntry {
   const wchar_t *Name;
@@ -3997,6 +4170,7 @@ const ModeEntry Modes[] = {
     {L"rt-pipeline-trace", exercisePipelineTrace, false},
     {L"rt-pipeline-objects", exercisePipelineObjects, false},
     {L"rt-corpus", exerciseCorpus, false},
+    {L"sm610-rt-omm", exerciseOpacityMicromaps, false},
 };
 } // namespace
 

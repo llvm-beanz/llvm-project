@@ -1925,6 +1925,11 @@ constexpr uint32_t FemeRayQueryStateAlign = 16;
 /// (`queries * wave size * FemeRayQueryStateSize`), which compiled code
 /// keeps on the native stack.
 constexpr uint32_t FemeRayQueryStorageLimit = 256 * 1024;
+/// FeMe-private bit of a query's constant ray flags (above every API ray
+/// flag) set when `AllocateRayQuery2` passes
+/// `RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS`. The host strips it from the
+/// ray flags the query reports.
+constexpr uint32_t FemeRayQueryFlagAllowOpacityMicromaps = 0x8000;
 
 /// Operand of `feme.ray.query.get.{i32,f32}`. Values below `0x10` are
 /// query-wide; values in `[0x10, 0x20)` read the committed hit, or the

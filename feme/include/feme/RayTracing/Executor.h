@@ -120,6 +120,10 @@ struct RayPipeline {
   /// `RayFlags()` reports the pipeline config1 flags; Vulkan's
   /// `IncomingRayFlagsKHR` reports only the flags passed to the trace.
   bool IncomingRayFlagsIncludePipelineFlags = true;
+  /// Whether `TraceRay` honors opacity micromaps (D3D12 pipeline config1
+  /// ALLOW_OPACITY_MICROMAPS); without it OMM-linked triangles keep their
+  /// geometry opacity.
+  bool AllowOpacityMicromaps = false;
 };
 
 /// A host view of one shader binding table region: records of `Stride`

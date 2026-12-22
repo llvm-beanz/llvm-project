@@ -1966,6 +1966,13 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         set(graphics_pipeline_${sm_mode}_source GraphicsSM610.hlsl)
         set(graphics_pipeline_${sm_mode}_dxc "${sm610_dxc}")
       endforeach()
+      # sm610-rt-omm (W8 row D3) traces opacity micromaps through
+      # RayTracingPipeline.hlsl's lib_6_3 library and the pipeline's
+      # ALLOW_OPACITY_MICROMAPS flag.
+      list(APPEND graphics_sm610_modes sm610-rt-omm)
+      set(graphics_pipeline_sm610-rt-omm_source RayTracingPipeline.hlsl)
+      set(graphics_pipeline_sm610-rt-omm_entries Pipeline65LIB Pipeline63LIB
+        Paq67LIB)
     else()
       message(STATUS "No dxc compiles Shader Model 6.10; skipping the "
         "sm610 graphics modes (set FEME_DXC_SM610)")

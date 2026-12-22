@@ -141,8 +141,10 @@ void queryInitialize(const FemeRayContext *Ctx, void *State, uint32_t Active,
   R.TMin = TMin;
   R.Direction = {DirectionX, DirectionY, DirectionZ};
   R.TMax = TMax;
-  S->Query.initialize(resolveAS(Resolver, AS), Resolver, RayFlags,
-                      CullMask & 0xFF, R);
+  S->Query.initialize(resolveAS(Resolver, AS), Resolver,
+                      RayFlags & ~FemeRayQueryFlagAllowOpacityMicromaps,
+                      CullMask & 0xFF, R,
+                      RayFlags & FemeRayQueryFlagAllowOpacityMicromaps);
 }
 
 uint32_t queryProceed(const FemeRayContext *, void *State, uint32_t Active) {
@@ -542,7 +544,8 @@ bool traceToHitObject(FemeRayStageArgs *Caller, FemeHitObject &Out, uint64_t AS,
   FemeRaySystemValues Launch = makeLaunch(S, *Caller, RayFlags);
   RayQuery Query;
   Query.initialize(resolveAS(S.Resolver, AS), S.Resolver,
-                   RayFlags | S.Pipeline.RayFlags, CullMask & 0xFF, R);
+                   RayFlags | S.Pipeline.RayFlags, CullMask & 0xFF, R,
+                   S.Pipeline.AllowOpacityMicromaps);
   Callbacks CB(F, Launch, Payload, SbtOffset, SbtStride);
   traceRay(Query, CB);
 

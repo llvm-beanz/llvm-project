@@ -4078,15 +4078,20 @@ bool raiseRayCall(CallInst &CI, uint64_t Opcode) {
       return false;
     return Replace("feme.ray.query.allocate", B.getInt32Ty(),
                    {CI.getArgOperand(1)});
-  case 258: // AllocateRayQuery2(constRayFlags, constRayQueryFlags)
-    // FeMe's acceleration structures hold neither opacity micromaps nor
-    // clustered geometry, so the query flags that opt into them
-    // (ALLOW_OPACITY_MICROMAPS, ALLOW_CLUSTERED_GEOMETRY) change nothing.
+  case 258: { // AllocateRayQuery2(constRayFlags, constRayQueryFlags)
+    // RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS (1) travels as a FeMe-private
+    // ray flag bit. FeMe has no clustered geometry, so
+    // ALLOW_CLUSTERED_GEOMETRY (2) changes nothing.
     if (CI.arg_size() != 3 || !IsI32(1) || !IsI32(2) ||
         !CI.getType()->isIntegerTy(32))
       return false;
-    return Replace("feme.ray.query.allocate", B.getInt32Ty(),
-                   {CI.getArgOperand(1)});
+    Value *Flags = CI.getArgOperand(1);
+    auto *QueryFlags = dyn_cast<ConstantInt>(CI.getArgOperand(2));
+    if (QueryFlags && (QueryFlags->getZExtValue() & 1))
+      Flags =
+          B.CreateOr(Flags, feme::cpu::FemeRayQueryFlagAllowOpacityMicromaps);
+    return Replace("feme.ray.query.allocate", B.getInt32Ty(), {Flags});
+  }
   case 314: // ClusterID()
   case 315: // RayQuery_CandidateClusterID(q)
   case 316: // RayQuery_CommittedClusterID(q)

@@ -698,7 +698,13 @@ struct FeMeWarpRayPipelineDesc {
   std::uint32_t MaxAttributeSize = 32;
   /// Ray flags added to every TraceRay: the pipeline config1 skip flags.
   std::uint32_t RayFlags = 0;
+  /// FeMeWarpRayPipeline* bits.
+  std::uint32_t Flags = 0;
 };
+
+/// TraceRay honors opacity micromaps (pipeline config1
+/// ALLOW_OPACITY_MICROMAPS).
+constexpr std::uint32_t FeMeWarpRayPipelineAllowOpacityMicromaps = 0x1;
 
 /// A host view of one shader table: records of Stride bytes from Base, Size
 /// bytes in total. Ray generation uses its first record.

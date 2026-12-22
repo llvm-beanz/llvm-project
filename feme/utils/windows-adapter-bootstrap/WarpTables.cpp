@@ -3815,6 +3815,9 @@ HRESULT linkRayPipeline(StateObject &Object) {
       Object.PipelineFlags &
       (D3D12DDI_RAYTRACING_PIPELINE_FLAG_SKIP_TRIANGLES |
        D3D12DDI_RAYTRACING_PIPELINE_FLAG_SKIP_PROCEDURAL_PRIMITIVES);
+  if (Object.PipelineFlags &
+      D3D12DDI_RAYTRACING_PIPELINE_FLAG_ALLOW_OPACITY_MICROMAPS_0110)
+    Desc.Flags |= FeMeWarpRayPipelineAllowOpacityMicromaps;
   return HRESULT(FeMeWarpCreateRayPipeline(&Desc, &Object.Pipeline));
 }
 
@@ -5629,12 +5632,24 @@ struct RecordedCommandData {
   } Feedback;
 };
 
+// An OMM-linked geometry's triangles and linkage, which its desc borrows.
+struct OmmTrianglesInput {
+  D3D12DDI_RAYTRACING_GEOMETRY_TRIANGLES_DESC_0054 Triangles;
+  D3D12DDI_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC_0110 Linkage;
+};
+
 // Acceleration-structure work: the DDI arguments with the CPU arrays they
-// borrow copied into owned storage (geometry descs, postbuild descs and
+// borrow copied into owned storage (geometry descs with their OMM triangle
+// and linkage descs, the OMM array desc and histogram, postbuild descs and
 // emitted source addresses).
 struct AccelerationStructureCommand {
   D3D12DDIARG_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_0054 Build{};
   D3D12DDIARG_COPY_RAYTRACING_ACCELERATION_STRUCTURE_0054 Copy{};
+  D3D12DDI_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC_0110 OmmArray{};
+  FeMeWarpBindingStorage<
+      D3D12DDI_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY_0110>
+      Histogram;
+  FeMeWarpBindingStorage<OmmTrianglesInput> OmmTriangles;
   FeMeWarpBindingStorage<D3D12DDI_RAYTRACING_GEOMETRY_DESC_0054> Geometries;
   FeMeWarpBindingStorage<
       D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC_0054>
@@ -10786,9 +10801,27 @@ HRESULT indirectArguments(feme::probe::WarpBufferAccess &Access,
 // Device DDIs size and identify blobs; list DDIs record their arguments with
 // borrowed CPU arrays copied, and the queue runs them in submission order
 // like copies, resolving every GPU address through the live buffer registry.
+// Serialized structures use the 0110 header, whose count and postamble
+// words overlay the 0054 header's 64-bit pointer count: a BLAS with OMMs is
+// followed by one OPACITY_MICROMAPS block of its OMM array addresses.
 constexpr UINT64 SerializedASHeaderSize =
-    sizeof(D3D12DDI_SERIALIZED_RAYTRACING_ACCELERATION_STRUCTURE_HEADER_0054);
-static_assert(SerializedASHeaderSize == 56);
+    sizeof(D3D12DDI_SERIALIZED_RAYTRACING_ACCELERATION_STRUCTURE_HEADER_0110);
+static_assert(
+    SerializedASHeaderSize == 56 &&
+    sizeof(D3D12DDI_SERIALIZED_RAYTRACING_ACCELERATION_STRUCTURE_HEADER_0054) ==
+        SerializedASHeaderSize);
+constexpr UINT64 SerializedASBlockSize =
+    sizeof(D3D12DDI_RAYTRACING_SERIALIZED_BLOCK_0110);
+static_assert(SerializedASBlockSize == 16);
+// The D3D layouts FeMeWarpRTVisualize writes and FeMeWarpRTOmmHistogramEntry
+// mirrors.
+static_assert(
+    sizeof(D3D12DDI_RAYTRACING_GEOMETRY_TRIANGLES_DESC_0054) == 48 &&
+    sizeof(D3D12DDI_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC_0110) == 32 &&
+    sizeof(D3D12DDI_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC_0110) == 40 &&
+    sizeof(D3D12DDI_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY_0110) ==
+        sizeof(FeMeWarpRTOmmHistogramEntry) &&
+    sizeof(D3D12DDI_RAYTRACING_OPACITY_MICROMAP_DESC_0110) == 8);
 constexpr UINT ASBuildFlagMask =
     D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE |
     D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_COMPACTION |
@@ -10796,9 +10829,16 @@ constexpr UINT ASBuildFlagMask =
     D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD |
     D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_MINIMIZE_MEMORY |
     D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE |
+    D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_OMM_UPDATE_0110 |
+    D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_DISABLE_OMMS_0110 |
     D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_DATA_ACCESS_0110;
-// The engine's BuildAllowDataAccess.
+// The engine's BuildAllowDataAccess; its AllowOmmLinkageUpdate and
+// AllowDisableOmms share the D3D bits.
 constexpr UINT EngineAllowDataAccess = 0x20;
+constexpr UINT EngineOmmFlags =
+    D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_OMM_UPDATE_0110 |
+    D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_DISABLE_OMMS_0110;
+static_assert(EngineOmmFlags == 0xC0);
 
 // The engine VertexFormat enumerator and vertex bytes of a tier 1.1 format.
 bool asVertexFormat(DXGI_FORMAT Format, UINT &Engine, UINT &Bytes) {
@@ -11283,10 +11323,52 @@ HRESULT translateASInputs(
       Inputs.DescsLayout > D3D12DDI_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS)
     return E_INVALIDARG;
   Out.Flags =
-      (Flags & 0x1F) |
+      (Flags & (0x1F | EngineOmmFlags)) |
       (Flags & D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_DATA_ACCESS_0110
            ? EngineAllowDataAccess
            : 0);
+  if (Inputs.Type ==
+      D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY_0110) {
+    const auto *Desc = Inputs.pOpacityMicromapArrayDesc;
+    // OMM arrays are never updated.
+    if (Inputs.NumDescs != 1 || !Desc ||
+        (Desc->NumOmmHistogramEntries && !Desc->pOmmHistogram) ||
+        (Flags &
+         D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE))
+      return E_INVALIDARG;
+    Out.Kind = 3;
+    Out.Flags = 0;
+    Out.OmmHistogram = reinterpret_cast<const FeMeWarpRTOmmHistogramEntry *>(
+        Desc->pOmmHistogram);
+    Out.OmmHistogramCount = Desc->NumOmmHistogramEntries;
+    Out.OmmDescStride = Desc->PerOmmDescs.StrideInBytes;
+    if (!Access)
+      return S_OK;
+    // The descriptors and bits the histogram names, saturated; the builder
+    // checks every descriptor against the bytes resolved.
+    UINT64 Count = 0, Bits = 0;
+    for (UINT I = 0; I < Desc->NumOmmHistogramEntries; ++I) {
+      const auto &Entry = Desc->pOmmHistogram[I];
+      Count = std::min<UINT64>(Count + Entry.Count, UINT64_MAX / 2);
+      UINT Format = static_cast<UINT>(Entry.Format);
+      if (Format < 1 || Format > 2 || Entry.SubdivisionLevel > 12)
+        continue;
+      UINT64 Bytes =
+          ((UINT64(1) << (2 * Entry.SubdivisionLevel)) * Format + 7) / 8;
+      Bits = Entry.Count > (UINT64_MAX / 2 - Bits) / Bytes
+                 ? UINT64_MAX / 2
+                 : Bits + Entry.Count * Bytes;
+    }
+    HRESULT Result = asInput(
+        *Access, Desc->PerOmmDescs.StartAddress,
+        stridedExtent(Count, Out.OmmDescStride,
+                      sizeof(D3D12DDI_RAYTRACING_OPACITY_MICROMAP_DESC_0110)),
+        Out.OmmDescs, Out.OmmDescsSize);
+    if (SUCCEEDED(Result))
+      Result = asInput(*Access, Desc->InputBuffer, Bits, Out.OmmInputData,
+                       Out.OmmInputDataSize);
+    return Result;
+  }
   if (Inputs.Type ==
       D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL) {
     Out.Kind = 2;
@@ -11318,8 +11400,39 @@ HRESULT translateASInputs(
     G = {};
     G.Type = static_cast<std::uint32_t>(In.Type);
     G.Flags = static_cast<std::uint32_t>(In.Flags);
-    if (In.Type == D3D12DDI_RAYTRACING_GEOMETRY_TYPE_TRIANGLES) {
-      const auto &T = In.Triangles;
+    const D3D12DDI_RAYTRACING_GEOMETRY_TRIANGLES_DESC_0054 *Triangles = nullptr;
+    const D3D12DDI_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC_0110 *Linkage = nullptr;
+    if (In.Type == D3D12DDI_RAYTRACING_GEOMETRY_TYPE_TRIANGLES)
+      Triangles = &In.Triangles;
+    else if (In.Type == D3D12DDI_RAYTRACING_GEOMETRY_TYPE_OMM_TRIANGLES_0110) {
+      Triangles = In.OMMTriangles.pTriangles;
+      Linkage = In.OMMTriangles.pOmmLinkage;
+      if (!Triangles || !Linkage)
+        return E_INVALIDARG;
+      G.Type = 0;
+      G.HasOmm = 1;
+      G.OmmArrayAddress = Linkage->OpacityMicromapArray;
+      G.OmmIndexStride = Linkage->OpacityMicromapIndexBuffer.StrideInBytes;
+      G.OmmBaseLocation = Linkage->OpacityMicromapBaseLocation;
+      switch (Linkage->OpacityMicromapIndexFormat) {
+      case DXGI_FORMAT_UNKNOWN:
+        G.OmmIndexFormat = 0;
+        break;
+      case DXGI_FORMAT_R8_UINT:
+        G.OmmIndexFormat = 1;
+        break;
+      case DXGI_FORMAT_R16_UINT:
+        G.OmmIndexFormat = 2;
+        break;
+      case DXGI_FORMAT_R32_UINT:
+        G.OmmIndexFormat = 3;
+        break;
+      default:
+        return E_INVALIDARG;
+      }
+    }
+    if (Triangles) {
+      const auto &T = *Triangles;
       UINT VertexBytes = 0;
       if (!asVertexFormat(T.VertexFormat, G.VertexFormat, VertexBytes))
         return E_INVALIDARG;
@@ -11357,6 +11470,14 @@ HRESULT translateASInputs(
         if (SUCCEEDED(Result))
           std::memcpy(G.Transform, Transform, sizeof(G.Transform));
       }
+      if (SUCCEEDED(Result) && G.OmmIndexFormat) {
+        UINT64 Bytes = UINT64(1) << (G.OmmIndexFormat - 1);
+        Result = asInput(
+            *Access, Linkage->OpacityMicromapIndexBuffer.StartAddress,
+            stridedExtent(G.TriangleCount,
+                          G.OmmIndexStride ? G.OmmIndexStride : Bytes, Bytes),
+            G.OmmIndexData, G.OmmIndexDataSize);
+      }
       if (FAILED(Result))
         return Result;
     } else if (In.Type ==
@@ -11375,7 +11496,6 @@ HRESULT translateASInputs(
       if (FAILED(Result))
         return Result;
     } else
-      // Opacity-micromap triangles are tier 1.2 (W5-D1).
       return E_INVALIDARG;
   }
   return S_OK;
@@ -11463,9 +11583,7 @@ asCheckDriverMatchingIdentifier(
   if (std::memcmp(&Identifier->DriverOpaqueGUID, FeMeWarpRTDriverMatchingGUID,
                   sizeof(FeMeWarpRTDriverMatchingGUID)))
     return D3D12DDI_DRIVER_MATCHING_IDENTIFIER_UNRECOGNIZED;
-  if (std::memcmp(Identifier->DriverOpaqueVersioningData,
-                  FeMeWarpRTDriverMatchingVersion,
-                  sizeof(FeMeWarpRTDriverMatchingVersion)))
+  if (!FeMeWarpRTIsCompatibleVersion(Identifier->DriverOpaqueVersioningData))
     return D3D12DDI_DRIVER_MATCHING_IDENTIFIER_INCOMPATIBLE_VERSION;
   return D3D12DDI_DRIVER_MATCHING_IDENTIFIER_COMPATIBLE_WITH_DEVICE;
 }
@@ -11483,7 +11601,8 @@ HRESULT validatePostbuildDesc(
 HRESULT allocateASCommand(CommandList *State,
                           std::unique_ptr<RecordedCommand> &Command,
                           RecordedCommand::Kind Type, UINT64 Geometries,
-                          UINT64 Postbuild, UINT64 Sources) {
+                          UINT64 Postbuild, UINT64 Sources,
+                          UINT64 OmmTriangles = 0, UINT64 Histogram = 0) {
   UINT64 Extra = sizeof(AccelerationStructureCommand);
   auto Add = [&](UINT64 Count, UINT64 Size) {
     if (Count > (UINT64_MAX - Extra) / Size)
@@ -11496,7 +11615,10 @@ HRESULT allocateASCommand(CommandList *State,
           Postbuild,
           sizeof(
               D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC_0054)) ||
-      !Add(Sources, sizeof(D3D12DDI_GPU_VIRTUAL_ADDRESS)))
+      !Add(Sources, sizeof(D3D12DDI_GPU_VIRTUAL_ADDRESS)) ||
+      !Add(OmmTriangles, sizeof(OmmTrianglesInput)) ||
+      !Add(Histogram,
+           sizeof(D3D12DDI_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY_0110)))
     return E_OUTOFMEMORY;
   HRESULT Result = allocateRecordedCommand(Command, Extra);
   if (FAILED(Result))
@@ -11507,7 +11629,9 @@ HRESULT allocateASCommand(CommandList *State,
   if (!Payload ||
       !Payload->Geometries.allocate(static_cast<SIZE_T>(Geometries)) ||
       !Payload->Postbuild.allocate(static_cast<SIZE_T>(Postbuild)) ||
-      !Payload->Sources.allocate(static_cast<SIZE_T>(Sources)))
+      !Payload->Sources.allocate(static_cast<SIZE_T>(Sources)) ||
+      !Payload->OmmTriangles.allocate(static_cast<SIZE_T>(OmmTriangles)) ||
+      !Payload->Histogram.allocate(static_cast<SIZE_T>(Histogram)))
     return E_OUTOFMEMORY;
   (void)State;
   return S_OK;
@@ -11524,6 +11648,10 @@ asBuild(D3D12DDI_HCOMMANDLIST List,
   bool Bottom =
       Args && Args->Inputs.Type ==
                   D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+  bool OmmArray =
+      Args &&
+      Args->Inputs.Type ==
+          D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY_0110;
   bool Update =
       Args &&
       (Args->Inputs.Flags &
@@ -11533,7 +11661,13 @@ asBuild(D3D12DDI_HCOMMANDLIST List,
               Args->DestAccelerationStructureData % Alignment ||
               (Update && Args->SourceAccelerationStructureData % Alignment) ||
               (Args->NumPostbuildInfoDescs && !Args->pPostbuildInfoDescs) ||
-              (Bottom && Args->Inputs.NumDescs && !Args->Inputs.pGeometryDescs)
+              (Bottom && Args->Inputs.NumDescs &&
+               !Args->Inputs.pGeometryDescs) ||
+              (OmmArray &&
+               (!Args->Inputs.pOpacityMicromapArrayDesc ||
+                (Args->Inputs.pOpacityMicromapArrayDesc
+                     ->NumOmmHistogramEntries &&
+                 !Args->Inputs.pOpacityMicromapArrayDesc->pOmmHistogram)))
           ? E_INVALIDARG
           : S_OK;
   for (UINT I = 0; SUCCEEDED(Result) && I < Args->NumPostbuildInfoDescs; ++I)
@@ -11549,23 +11683,51 @@ asBuild(D3D12DDI_HCOMMANDLIST List,
     return;
   }
   UINT Geometries = Bottom ? Args->Inputs.NumDescs : 0;
-  std::unique_ptr<RecordedCommand> Command;
-  Result = allocateASCommand(State, Command,
-                             RecordedCommand::Kind::AccelerationStructureBuild,
-                             Geometries, Args->NumPostbuildInfoDescs, 0);
-  if (FAILED(Result)) {
-    reportRecordingError(State, Result);
-    return;
-  }
-  auto &Payload = *Command->RayTracing;
-  Payload.Build = *Args;
+  UINT OmmTriangles = 0;
   for (UINT I = 0; I < Geometries; ++I) {
     const auto *Desc = asGeometry(Args->Inputs, I);
     if (!Desc) {
       reportObjectError(List, E_INVALIDARG);
       return;
     }
-    Payload.Geometries[I] = *Desc;
+    OmmTriangles +=
+        Desc->Type == D3D12DDI_RAYTRACING_GEOMETRY_TYPE_OMM_TRIANGLES_0110;
+  }
+  UINT Histogram =
+      OmmArray ? Args->Inputs.pOpacityMicromapArrayDesc->NumOmmHistogramEntries
+               : 0;
+  std::unique_ptr<RecordedCommand> Command;
+  Result = allocateASCommand(
+      State, Command, RecordedCommand::Kind::AccelerationStructureBuild,
+      Geometries, Args->NumPostbuildInfoDescs, 0, OmmTriangles, Histogram);
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
+    return;
+  }
+  auto &Payload = *Command->RayTracing;
+  Payload.Build = *Args;
+  for (UINT I = 0, Omm = 0; I < Geometries; ++I) {
+    const auto *Desc = asGeometry(Args->Inputs, I);
+    auto &Copy = Payload.Geometries[I];
+    Copy = *Desc;
+    if (Desc->Type != D3D12DDI_RAYTRACING_GEOMETRY_TYPE_OMM_TRIANGLES_0110)
+      continue;
+    if (!Desc->OMMTriangles.pTriangles || !Desc->OMMTriangles.pOmmLinkage) {
+      reportObjectError(List, E_INVALIDARG);
+      return;
+    }
+    auto &Owned = Payload.OmmTriangles[Omm++];
+    Owned.Triangles = *Desc->OMMTriangles.pTriangles;
+    Owned.Linkage = *Desc->OMMTriangles.pOmmLinkage;
+    Copy.OMMTriangles.pTriangles = &Owned.Triangles;
+    Copy.OMMTriangles.pOmmLinkage = &Owned.Linkage;
+  }
+  if (OmmArray) {
+    Payload.OmmArray = *Args->Inputs.pOpacityMicromapArrayDesc;
+    std::copy_n(Payload.OmmArray.pOmmHistogram, Histogram,
+                Payload.Histogram.data());
+    Payload.OmmArray.pOmmHistogram = Payload.Histogram.data();
+    Payload.Build.Inputs.pOpacityMicromapArrayDesc = &Payload.OmmArray;
   }
   for (UINT I = 0; I < Args->NumPostbuildInfoDescs; ++I)
     Payload.Postbuild[I] = Args->pPostbuildInfoDescs[I];
@@ -11651,6 +11813,15 @@ bool rangesOverlap(UINT64 A, UINT64 ASize, UINT64 B, UINT64 BSize) {
   return A < B + BSize && B < A + ASize;
 }
 
+// The serialized size of a described blob: the header, an OMM block header
+// for a BLAS with OMMs, its pointers and the engine payload.
+UINT64 serializedASSize(const FeMeWarpRTBlobInfo &Info) {
+  return SerializedASHeaderSize +
+         (Info.PointerKind == 2 ? SerializedASBlockSize : 0) +
+         Info.PointerCount * sizeof(D3D12DDI_GPU_VIRTUAL_ADDRESS) +
+         Info.PayloadSize;
+}
+
 // Write one postbuild record for a validated blob at Desc.DestBuffer, entry
 // Index of an emit array.
 HRESULT writeASPostbuild(
@@ -11669,10 +11840,9 @@ HRESULT writeASPostbuild(
     Values[0] = Info.VisualizationSize;
     break;
   case D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_SERIALIZATION:
-    Values[0] = SerializedASHeaderSize +
-                Info.PointerCount * sizeof(D3D12DDI_GPU_VIRTUAL_ADDRESS) +
-                Info.PayloadSize;
-    Values[1] = Info.PointerCount;
+    Values[0] = serializedASSize(Info);
+    // Like stock WARP, a BLAS with OMMs reports its block count here.
+    Values[1] = Info.PointerKind == 2 ? 1 : Info.PointerCount;
     Bytes = 2 * sizeof(UINT64);
     break;
   default:
@@ -11796,29 +11966,55 @@ HRESULT executeASCopy(feme::probe::WarpBufferAccess &Access,
   if (Args.Mode ==
       D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_DESERIALIZE) {
     // The serialized form: the D3D header with FeMe's identifier, the BLAS
-    // address list and the engine payload.
+    // address list or an OPACITY_MICROMAPS block, and the engine payload.
     HRESULT Result = asRange(Access, SourceAddress,
                              D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                              Source, SourceSize, false);
     if (FAILED(Result))
       return Result;
-    D3D12DDI_SERIALIZED_RAYTRACING_ACCELERATION_STRUCTURE_HEADER_0054 Header;
+    D3D12DDI_SERIALIZED_RAYTRACING_ACCELERATION_STRUCTURE_HEADER_0110 Header;
     if (SourceSize < sizeof(Header))
       return E_INVALIDARG;
     std::memcpy(&Header, Source, sizeof(Header));
-    UINT64 Count =
-        Header.NumBottomLevelAccelerationStructurePointersAfterHeader;
     if (std::memcmp(&Header.DriverMatchingIdentifier.DriverOpaqueGUID,
                     FeMeWarpRTDriverMatchingGUID,
                     sizeof(FeMeWarpRTDriverMatchingGUID)) ||
-        std::memcmp(Header.DriverMatchingIdentifier.DriverOpaqueVersioningData,
-                    FeMeWarpRTDriverMatchingVersion,
-                    sizeof(FeMeWarpRTDriverMatchingVersion)) ||
+        !FeMeWarpRTIsCompatibleVersion(
+            Header.DriverMatchingIdentifier.DriverOpaqueVersioningData) ||
         Header.SerializedSizeInBytesIncludingHeader > SourceSize ||
-        Count > (Header.SerializedSizeInBytesIncludingHeader - sizeof(Header)) /
-                    sizeof(UINT64))
+        Header.SerializedSizeInBytesIncludingHeader < sizeof(Header))
       return E_INVALIDARG;
-    UINT64 PayloadOffset = sizeof(Header) + Count * sizeof(UINT64);
+    UINT64 Total = Header.SerializedSizeInBytesIncludingHeader;
+    UINT64 Count = 0, PointerOffset = sizeof(Header),
+           PayloadOffset = sizeof(Header);
+    if (Header.HeaderPostambleType ==
+        D3D12DDI_SERIALIZED_RAYTRACING_ACCELERATION_STRUCTURE_HEADER_POSTAMBLE_TYPE_BLOCKS) {
+      // FeMe writes at most one block, of OMM array addresses.
+      for (UINT B = 0; B < Header.NumBlocks; ++B) {
+        D3D12DDI_RAYTRACING_SERIALIZED_BLOCK_0110 Block;
+        if (Total - PayloadOffset < sizeof(Block))
+          return E_INVALIDARG;
+        std::memcpy(&Block, Source + PayloadOffset, sizeof(Block));
+        PayloadOffset += sizeof(Block);
+        if (Block.Type !=
+                D3D12DDI_RAYTRACING_SERIALIZED_BLOCK_TYPE_OPACITY_MICROMAPS ||
+            Count ||
+            Block.NumBlockPointersAfterHeader >
+                (Total - PayloadOffset) / sizeof(UINT64))
+          return E_INVALIDARG;
+        Count = Block.NumBlockPointersAfterHeader;
+        PointerOffset = PayloadOffset;
+        PayloadOffset += Count * sizeof(UINT64);
+      }
+    } else if (
+        Header.HeaderPostambleType ==
+        D3D12DDI_SERIALIZED_RAYTRACING_ACCELERATION_STRUCTURE_HEADER_POSTAMBLE_TYPE_BOTTOM_LEVEL_POINTERS) {
+      Count = Header.NumBottomLevelAccelerationStructurePointersAfterHeader;
+      if (Count > (Total - PayloadOffset) / sizeof(UINT64))
+        return E_INVALIDARG;
+      PayloadOffset += Count * sizeof(UINT64);
+    } else
+      return E_INVALIDARG;
     UINT64 PayloadSize =
         Header.SerializedSizeInBytesIncludingHeader - PayloadOffset;
     Result = asRange(Access, DestAddress,
@@ -11845,7 +12041,7 @@ HRESULT executeASCopy(feme::probe::WarpBufferAccess &Access,
     if (FAILED(Result))
       return Result;
     if (Count)
-      std::memcpy(Pointers.data(), Source + sizeof(Header),
+      std::memcpy(Pointers.data(), Source + PointerOffset,
                   static_cast<SIZE_T>(Count) * sizeof(UINT64));
     std::uint64_t Written = 0;
     return FeMeWarpRTDeserialize(Source + PayloadOffset, PayloadSize,
@@ -11866,8 +12062,7 @@ HRESULT executeASCopy(feme::probe::WarpBufferAccess &Access,
       Dest, DestSize);
   if (FAILED(Result))
     return Result;
-  UINT64 Serialized = SerializedASHeaderSize +
-                      Info.PointerCount * sizeof(UINT64) + Info.PayloadSize;
+  UINT64 Serialized = serializedASSize(Info);
   UINT64 Written =
       ToStructure ? Info.UsedSize
       : Args.Mode ==
@@ -11888,7 +12083,7 @@ HRESULT executeASCopy(feme::probe::WarpBufferAccess &Access,
   case D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_SERIALIZE: {
     if (DestSize < Serialized)
       return E_INVALIDARG;
-    D3D12DDI_SERIALIZED_RAYTRACING_ACCELERATION_STRUCTURE_HEADER_0054 Header{};
+    D3D12DDI_SERIALIZED_RAYTRACING_ACCELERATION_STRUCTURE_HEADER_0110 Header{};
     std::memcpy(&Header.DriverMatchingIdentifier.DriverOpaqueGUID,
                 FeMeWarpRTDriverMatchingGUID,
                 sizeof(FeMeWarpRTDriverMatchingGUID));
@@ -11897,13 +12092,27 @@ HRESULT executeASCopy(feme::probe::WarpBufferAccess &Access,
                 sizeof(FeMeWarpRTDriverMatchingVersion));
     Header.SerializedSizeInBytesIncludingHeader = Serialized;
     Header.DeserializedSizeInBytes = Info.DeserializedSize;
-    Header.NumBottomLevelAccelerationStructurePointersAfterHeader =
-        Info.PointerCount;
+    UINT64 PointerOffset = sizeof(Header);
+    if (Info.PointerKind == 2) {
+      Header.NumBlocks = 1;
+      Header.HeaderPostambleType =
+          D3D12DDI_SERIALIZED_RAYTRACING_ACCELERATION_STRUCTURE_HEADER_POSTAMBLE_TYPE_BLOCKS;
+      D3D12DDI_RAYTRACING_SERIALIZED_BLOCK_0110 Block{};
+      Block.Type = D3D12DDI_RAYTRACING_SERIALIZED_BLOCK_TYPE_OPACITY_MICROMAPS;
+      Block.NumBlockPointersAfterHeader = Info.PointerCount;
+      std::memcpy(Dest + PointerOffset, &Block, sizeof(Block));
+      PointerOffset += sizeof(Block);
+    } else {
+      Header.NumBottomLevelAccelerationStructurePointersAfterHeader =
+          static_cast<UINT>(Info.PointerCount);
+      Header.HeaderPostambleType =
+          D3D12DDI_SERIALIZED_RAYTRACING_ACCELERATION_STRUCTURE_HEADER_POSTAMBLE_TYPE_BOTTOM_LEVEL_POINTERS;
+    }
     Result = FeMeWarpRTSerialize(
         Source, SourceSize,
-        reinterpret_cast<std::uint64_t *>(Dest + sizeof(Header)),
+        reinterpret_cast<std::uint64_t *>(Dest + PointerOffset),
         Info.PointerCount,
-        Dest + sizeof(Header) + Info.PointerCount * sizeof(UINT64),
+        Dest + PointerOffset + Info.PointerCount * sizeof(UINT64),
         Info.PayloadSize);
     if (SUCCEEDED(Result))
       std::memcpy(Dest, &Header, sizeof(Header));

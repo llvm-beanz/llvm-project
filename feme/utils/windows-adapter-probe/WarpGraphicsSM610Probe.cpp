@@ -120,6 +120,55 @@ struct Checker {
 // sm610-caps
 //===----------------------------------------------------------------------===//
 
+// The owned driver reports ray tracing tier 1.2 under the opt-in (W8 row D3).
+// Through a runtime that passes it on, an opacity micromap array's prebuild
+// info is the FeMe blob size for one level 1 4-state OMM: no scratch, and a
+// result that holds the header, the descriptor and its byte of states.
+HRESULT exerciseOpacityMicromapCaps(ID3D12Device *Device, UINT Build) {
+  D3D12_FEATURE_DATA_D3D12_OPTIONS5 Options{};
+  if (FAILED(check("OPTIONS5",
+                   Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5,
+                                               &Options, sizeof(Options)))))
+    return E_FAIL;
+  std::printf("SM 6.10 caps: ray tracing tier 0x%x\n",
+              unsigned(Options.RaytracingTier));
+  if (Options.RaytracingTier < D3D12_RAYTRACING_TIER_1_2) {
+    std::printf("SM 6.10 caps: the DDI 0%u runtime reports ray tracing tier "
+                "0x%x; opacity micromaps need tier 1.2\n",
+                Build, unsigned(Options.RaytracingTier));
+    return S_OK;
+  }
+  ComPtr<ID3D12Device5> Device5;
+  if (FAILED(check("ID3D12Device5",
+                   Device->QueryInterface(IID_PPV_ARGS(&Device5)))))
+    return E_FAIL;
+  D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY Histogram{
+      1, 1, D3D12_RAYTRACING_OPACITY_MICROMAP_FORMAT_OC1_4_STATE};
+  D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC Array{};
+  Array.NumOmmHistogramEntries = 1;
+  Array.pOmmHistogram = &Histogram;
+  Array.PerOmmDescs.StrideInBytes = 8;
+  D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS Inputs{};
+  Inputs.Type =
+      D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY;
+  Inputs.NumDescs = 1;
+  Inputs.pOpacityMicromapArrayDesc = &Array;
+  D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO Info{};
+  Device5->GetRaytracingAccelerationStructurePrebuildInfo(&Inputs, &Info);
+  std::printf(
+      "SM 6.10 caps: opacity micromap array prebuild result %llu "
+      "scratch %llu update %llu\n",
+      static_cast<unsigned long long>(Info.ResultDataMaxSizeInBytes),
+      static_cast<unsigned long long>(Info.ScratchDataSizeInBytes),
+      static_cast<unsigned long long>(Info.UpdateScratchDataSizeInBytes));
+  if (!Info.ResultDataMaxSizeInBytes || Info.ScratchDataSizeInBytes ||
+      Info.UpdateScratchDataSizeInBytes) {
+    std::fprintf(stderr, "Unexpected opacity micromap prebuild info\n");
+    return E_FAIL;
+  }
+  return S_OK;
+}
+
 HRESULT exerciseCaps(ID3D12Device *Device, ID3D12CommandQueue *,
                      const wchar_t *) {
   const char *Name = "sm610-caps";
@@ -189,6 +238,8 @@ HRESULT exerciseCaps(ID3D12Device *Device, ID3D12CommandQueue *,
                  unsigned(Model), unsigned(Wanted));
     Result = E_FAIL;
   }
+  if (FAILED(exerciseOpacityMicromapCaps(Device, Build)))
+    Result = E_FAIL;
   return pass(Name, Result);
 }
 

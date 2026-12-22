@@ -53,8 +53,9 @@
 // CHECK: ret void
 
 // CHECK-LABEL: define void @Rays()
-// AllocateRayQuery2 drops its opacity-micromap query flag.
-// CHECK: %[[Q:.*]] = call i32 @feme.ray.query.allocate(i32 0)
+// AllocateRayQuery2 carries its opacity-micromap query flag as the FeMe-private
+// ray flag bit 0x8000.
+// CHECK: %[[Q:.*]] = call i32 @feme.ray.query.allocate(i32 32768)
 // Candidate positions read the candidate-flagged (0x100) TrianglePositions
 // field (0x1C), element vertex * 3 + component; committed ones the unflagged
 // field.

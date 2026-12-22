@@ -1223,7 +1223,16 @@ static bool testMeshDraw(const std::vector<std::uint32_t> &Mesh,
 // instance 0 (InstanceID 6, mask 0xff) at identity, and instance 1
 // (InstanceID 9, mask 0x02, hit group contribution 1) scaled by 2 in x and
 // moved 10 along x, beyond every ray of the first.
-static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
+//
+// With Omm the triangle links a 4-state opacity micromap of subdivision
+// level 1 through a UInt16 index buffer holding 0; its micro-triangles 0-3
+// are transparent, opaque, unknown-transparent and unknown-opaque. The BLAS
+// allows DISABLE_OMMS, and the TLAS holds it three times at identity: mask 1
+// without flags, mask 2 with FORCE_OMM_2_STATE and mask 4 with
+// DISABLE_OMMS. Each ray writes two uint4s, and the grid runs twice: with
+// the pipeline's ALLOW_OPACITY_MICROMAPS and without it.
+static bool testRayDispatch(const std::vector<std::uint32_t> &Library,
+                            bool Omm = false) {
   std::vector<void *> Exports;
   std::vector<std::string> Names;
   std::vector<std::uint32_t> Stages;
@@ -1274,6 +1283,7 @@ static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
   PipelineDesc.GroupCount = static_cast<std::uint32_t>(Groups.size());
   PipelineDesc.Groups = Groups.data();
   void *Pipeline = nullptr;
+  void *PlainPipeline = nullptr;
   bool Passed = true;
   // A hit shader in a general slot, a duplicate identifier and a zero
   // identifier are refused.
@@ -1288,6 +1298,15 @@ static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
   Bad[3].Identifier = 0;
   Passed &= FeMeWarpCreateRayPipeline(&PipelineDesc, &Pipeline) < 0;
   PipelineDesc.Groups = Groups.data();
+  // So is an unknown pipeline flag.
+  PipelineDesc.Flags = 0x80000000u;
+  Passed &= FeMeWarpCreateRayPipeline(&PipelineDesc, &Pipeline) < 0;
+  PipelineDesc.Flags = 0;
+  if (Omm && (FeMeWarpCreateRayPipeline(&PipelineDesc, &PlainPipeline) ||
+              !PlainPipeline))
+    Passed = false;
+  if (Omm)
+    PipelineDesc.Flags = FeMeWarpRayPipelineAllowOpacityMicromaps;
   if (!Passed || FeMeWarpCreateRayPipeline(&PipelineDesc, &Pipeline) ||
       !Pipeline) {
     std::fprintf(stderr, "ray pipeline validation failure\n");
@@ -1309,6 +1328,38 @@ static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
   Bottom.GeometryCount = 1;
   Bottom.Geometries = &Triangle;
   std::uint64_t Sizes[3] = {};
+  constexpr std::uint64_t BLASAddress = 0x10000, TLASAddress = 0x20000,
+                          OMMAddress = 0x30000;
+  std::vector<std::uint8_t> OMMArray;
+  const std::uint16_t OmmIndex = 0;
+  if (Omm) {
+    // States 0-3 at 2 bits each, micro-triangle 0 in the low bits.
+    const std::uint8_t Bits[1] = {0xe4};
+    const std::uint32_t Desc[2] = {0, 1u | (2u << 16)}; // level 1, OC1_4_STATE
+    FeMeWarpRTOmmHistogramEntry Histogram{1, 1, 2};
+    FeMeWarpRTBuildInputs Array;
+    Array.Kind = 3;
+    Array.OmmHistogram = &Histogram;
+    Array.OmmHistogramCount = 1;
+    Array.OmmInputData = Bits;
+    Array.OmmInputDataSize = sizeof(Bits);
+    Array.OmmDescs = reinterpret_cast<const std::uint8_t *>(Desc);
+    Array.OmmDescsSize = sizeof(Desc);
+    Array.OmmDescStride = sizeof(Desc);
+    std::uint64_t Built = 0;
+    if (FeMeWarpRTGetPrebuildInfo(&Array, Sizes) || Sizes[1] || Sizes[2])
+      return false;
+    OMMArray.resize(Sizes[0]);
+    if (FeMeWarpRTBuild(&Array, nullptr, 0, OMMArray.data(), OMMArray.size(),
+                        nullptr, &Built))
+      return false;
+    Triangle.HasOmm = 1;
+    Triangle.OmmArrayAddress = OMMAddress;
+    Triangle.OmmIndexFormat = 2; // UInt16
+    Triangle.OmmIndexData = reinterpret_cast<const std::uint8_t *>(&OmmIndex);
+    Triangle.OmmIndexDataSize = sizeof(OmmIndex);
+    Bottom.Flags = 0x80; // ALLOW_DISABLE_OMMS
+  }
   if (FeMeWarpRTGetPrebuildInfo(&Bottom, Sizes))
     return false;
   std::vector<std::uint8_t> BLAS(Sizes[0]);
@@ -1317,11 +1368,10 @@ static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
                       &Used))
     return false;
   struct Scene {
-    std::vector<std::uint8_t> *BLAS, *TLAS;
+    std::vector<std::uint8_t> *BLAS, *TLAS, *OMM;
   };
-  constexpr std::uint64_t BLASAddress = 0x10000, TLASAddress = 0x20000;
   std::vector<std::uint8_t> TLAS;
-  Scene Memory{&BLAS, &TLAS};
+  Scene Memory{&BLAS, &TLAS, &OMMArray};
   FeMeWarpRTResolver Resolver;
   Resolver.Context = &Memory;
   Resolver.ResolveAccelerationStructure =
@@ -1330,6 +1380,7 @@ static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
     auto &S = *static_cast<Scene *>(Context);
     auto *Blob = Address == BLASAddress   ? S.BLAS
                  : Address == TLASAddress ? S.TLAS
+                 : Address == OMMAddress  ? S.OMM
                                           : nullptr;
     if (!Blob)
       return 0;
@@ -1349,11 +1400,18 @@ static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
   Instances[1].InstanceID = 9;
   Instances[1].InstanceMask = 0x02;
   Instances[1].InstanceContributionToHitGroupIndex = 1;
+  D3D12_RAYTRACING_INSTANCE_DESC OmmInstances[3] = {Instance, Instance,
+                                                    Instance};
+  for (unsigned I = 0; I < 3; ++I)
+    OmmInstances[I].InstanceMask = 1u << I;
+  OmmInstances[1].Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OMM_2_STATE;
+  OmmInstances[2].Flags = D3D12_RAYTRACING_INSTANCE_FLAG_DISABLE_OMMS;
   FeMeWarpRTBuildInputs Top;
   Top.Kind = 2;
-  Top.InstanceData = reinterpret_cast<const std::uint8_t *>(Instances);
-  Top.InstanceDataSize = sizeof(Instances);
-  Top.InstanceCount = 2;
+  Top.InstanceData =
+      reinterpret_cast<const std::uint8_t *>(Omm ? OmmInstances : Instances);
+  Top.InstanceDataSize = Omm ? sizeof(OmmInstances) : sizeof(Instances);
+  Top.InstanceCount = Omm ? 3 : 2;
   if (FeMeWarpRTGetPrebuildInfo(&Top, Sizes))
     return false;
   TLAS.resize(Sizes[0]);
@@ -1392,13 +1450,13 @@ static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
   Rays.Width = Rays.Height = 4;
   Rays.Depth = 1;
   std::uint64_t SceneAddress = TLASAddress;
-  std::array<std::array<std::uint32_t, 4>, 16> Output{};
+  std::array<std::array<std::uint32_t, 4>, 32> Output{};
   std::array<FeMeWarpBufferBinding, 2> Buffers{};
   Buffers[0].Data = &SceneAddress;
   Buffers[0].SizeInBytes = sizeof(SceneAddress);
   Buffers[0].Namespace = 1;
   Buffers[1].Data = Output.data();
-  Buffers[1].SizeInBytes = sizeof(Output);
+  Buffers[1].SizeInBytes = Omm ? sizeof(Output) : sizeof(Output) / 2;
   Buffers[1].Kind = 1;
   Buffers[1].Stride = 16;
   FeMeWarpDispatchDesc Desc;
@@ -1413,21 +1471,31 @@ static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
                                                     &Workspace) &&
             !Workspace;
   Desc.Rays = &Rays;
-  if (!Passed ||
-      FeMeWarpDispatchComputeWithWorkspace(Pipeline, nullptr, &Desc)) {
-    std::fprintf(stderr, "ray dispatch failed\n");
-    FeMeWarpDestroyComputePipeline(Pipeline);
-    return false;
-  }
-  for (unsigned Y = 0; Y < 4; ++Y) {
-    std::printf("row %u:", Y);
-    for (unsigned X = 0; X < 4; ++X) {
-      const auto &V = Output[Y * 4 + X];
-      std::printf(" %x,%x,%x,%x", V[0], V[1], V[2], V[3]);
+  for (void *Run : {Pipeline, PlainPipeline}) {
+    if (!Run)
+      continue;
+    if (!Passed || FeMeWarpDispatchComputeWithWorkspace(Run, nullptr, &Desc)) {
+      std::fprintf(stderr, "ray dispatch failed\n");
+      Passed = false;
+      break;
     }
-    std::printf("\n");
+    for (unsigned Y = 0; Y < 4; ++Y) {
+      std::printf("%srow %u:",
+                  !Omm              ? ""
+                  : Run == Pipeline ? "allow "
+                                    : "plain ",
+                  Y);
+      for (unsigned X = 0; X < 4; ++X)
+        for (unsigned Half = 0; Half < (Omm ? 2u : 1u); ++Half) {
+          const auto &V = Output[Half * 16 + Y * 4 + X];
+          std::printf(" %x,%x,%x,%x", V[0], V[1], V[2], V[3]);
+        }
+      std::printf("\n");
+    }
   }
   FeMeWarpDestroyComputePipeline(Pipeline);
+  if (PlainPipeline)
+    FeMeWarpDestroyComputePipeline(PlainPipeline);
   return Passed;
 }
 
@@ -1638,9 +1706,11 @@ int main(int Argc, char **Argv) {
     std::puts("ray dispatch passed");
     return 0;
   }
-  if (Argc == 3 && std::strcmp(Argv[2], "--dxil-raytracing") == 0) {
+  if (Argc == 3 && (std::strcmp(Argv[2], "--dxil-raytracing") == 0 ||
+                    std::strcmp(Argv[2], "--dxil-raytracing-omm") == 0)) {
     std::vector<std::uint32_t> Library;
-    if (!readDXILProgram(Argv[1], Library) || !testRayDispatch(Library))
+    if (!readDXILProgram(Argv[1], Library) ||
+        !testRayDispatch(Library, Argv[2][17] == '-'))
       return 1;
     std::puts("ray dispatch passed");
     return 0;
