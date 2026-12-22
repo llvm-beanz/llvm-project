@@ -320,7 +320,11 @@ HRESULT exerciseCaps(Context &Ctx) {
   }
   Ctx.line("%s", Formats.c_str());
   Ctx.line("TILED count=%d", Count);
-  return finish("caps", Ctx.Report, CapsReport);
+  // Tier 4 (from DDI 0117) is the only answer above stock's DDI 0110 tier 3.
+  std::string Want = CapsReport;
+  if (O.TiledResourcesTier == D3D12_TILED_RESOURCES_TIER_4)
+    Want.replace(Want.find("Tier=3"), 6, "Tier=4");
+  return finish("caps", Ctx.Report, Want.c_str());
 }
 
 //===----------------------------------------------------------------------===//
@@ -441,6 +445,82 @@ void allocation(Context &Ctx, const char *Name, D3D12_RESOURCE_DESC Desc) {
   Ctx.line("%s: size=%llu align=%llu", Name, Info.SizeInBytes, Info.Alignment);
 }
 
+// Uploads a distinct pattern to every subresource of a fully mapped reserved
+// RGBA8 256x256 array of three with all mips, copies it back and counts
+// differing bytes.
+HRESULT arrayMipsRoundTrip(Context &Ctx) {
+  auto Desc =
+      textureDesc(T2, DXGI_FORMAT_R8G8B8A8_UINT, 256, 256, 3, 0, Undefined);
+  constexpr UINT Subresources = 27;
+  ComPtr<ID3D12Resource> Texture;
+  ComPtr<ID3D12Heap> Heap;
+  HRESULT Result =
+      check("Reserved array with mips",
+            Ctx.reserved(Desc, D3D12_RESOURCE_STATE_COPY_DEST, Texture));
+  if (SUCCEEDED(Result))
+    Result = Ctx.heap(36 * Tile, Heap);
+  if (FAILED(Result))
+    return Result;
+  Desc = Texture->GetDesc();
+  D3D12_PLACED_SUBRESOURCE_FOOTPRINT Footprints[Subresources];
+  UINT Rows[Subresources];
+  UINT64 RowBytes[Subresources], Total = 0;
+  Ctx.Device->GetCopyableFootprints(&Desc, 0, Subresources, 0, Footprints, Rows,
+                                    RowBytes, &Total);
+  std::vector<unsigned char> Data(size_t(Total), 0);
+  for (UINT S = 0; S < Subresources; ++S)
+    for (UINT Y = 0; Y < Rows[S]; ++Y)
+      for (UINT64 X = 0; X < RowBytes[S]; ++X)
+        Data[size_t(Footprints[S].Offset +
+                    UINT64(Y) * Footprints[S].Footprint.RowPitch + X)] =
+            static_cast<unsigned char>(S * 37 + Y * 11 + X * 3 + 1);
+  ComPtr<ID3D12Resource> Upload, Back;
+  Result = Ctx.upload(Data.data(), Data.size(), Upload);
+  if (SUCCEEDED(Result))
+    Result = Ctx.readback(Total, Back);
+  if (FAILED(Result))
+    return Result;
+  Ctx.map(Texture.Get(), 0, 36, Heap.Get(), 0);
+  Result = Ctx.run([&](ID3D12GraphicsCommandList *List) {
+    for (UINT S = 0; S < Subresources; ++S) {
+      D3D12_TEXTURE_COPY_LOCATION Dst{
+          Texture.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+      Dst.SubresourceIndex = S;
+      D3D12_TEXTURE_COPY_LOCATION Src{Upload.Get(),
+                                      D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+      Src.PlacedFootprint = Footprints[S];
+      List->CopyTextureRegion(&Dst, 0, 0, 0, &Src, nullptr);
+    }
+    transition(List, Texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+    for (UINT S = 0; S < Subresources; ++S) {
+      D3D12_TEXTURE_COPY_LOCATION Dst{Back.Get(),
+                                      D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+      Dst.PlacedFootprint = Footprints[S];
+      D3D12_TEXTURE_COPY_LOCATION Src{
+          Texture.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+      Src.SubresourceIndex = S;
+      List->CopyTextureRegion(&Dst, 0, 0, 0, &Src, nullptr);
+    }
+  });
+  std::vector<unsigned char> Got;
+  if (SUCCEEDED(Result))
+    Result = Ctx.read(Back.Get(), Total, Got);
+  if (FAILED(Result))
+    return Result;
+  UINT64 Mismatches = 0;
+  for (UINT S = 0; S < Subresources; ++S)
+    for (UINT Y = 0; Y < Rows[S]; ++Y)
+      for (UINT64 X = 0; X < RowBytes[S]; ++X) {
+        size_t At = size_t(Footprints[S].Offset +
+                           UINT64(Y) * Footprints[S].Footprint.RowPitch + X);
+        Mismatches += Got[At] != Data[At];
+      }
+  Ctx.line("rgba8 256 array3 mips round trip: subresources=%u mismatches=%llu",
+           Subresources, Mismatches);
+  return S_OK;
+}
+
 HRESULT exerciseResources(Context &Ctx) {
   auto RGBA8 = DXGI_FORMAT_R8G8B8A8_UNORM;
   tiling(Ctx, "buffer 1MB", bufferDesc(1 << 20));
@@ -547,7 +627,35 @@ HRESULT exerciseResources(Context &Ctx) {
     Ctx.line("placed msaa4 64KB layout=%d: 0x%08lx", Layout,
              static_cast<unsigned long>(Result));
   }
-  return finish("resources", Ctx.Report, ResourcesReport);
+  D3D12_FEATURE_DATA_D3D12_OPTIONS O{};
+  Result = check("CheckFeatureSupport",
+                 Ctx.Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS,
+                                                 &O, sizeof(O)));
+  if (FAILED(Result))
+    return Result;
+  std::string Want = ResourcesReport;
+  if (O.TiledResourcesTier >= D3D12_TILED_RESOURCES_TIER_4) {
+    // Tier 4 admits arrays whose mips are smaller than a tile; each mip of
+    // each slice owns whole tiles.
+    const std::string Undefined2 =
+        "2d r8 1000x3 array2 layout=2: size=18446744073709551615 "
+        "align=65536\n";
+    Want.replace(Want.find(Undefined2), Undefined2.size(),
+                 "2d r8 1000x3 array2 layout=2: size=1835008 align=65536\n");
+    const std::string Refused = "rgba8 256 array3 mips: reserved=0x80070057 "
+                                "size=18446744073709551615 align=65536\n";
+    Want.replace(
+        Want.find(Refused), Refused.size(),
+        "rgba8 256 array3 mips: reserved=0x00000000 size=2359296 align=65536 "
+        "tiles=36 packed=9/0/0/0 shape=128x128x1 subresources=27 [2x2x1@0] "
+        "[1x1x1@4] [1x1x1@5] [1x1x1@6] [1x1x1@7] [1x1x1@8] [1x1x1@9] "
+        "[1x1x1@10] [1x1x1@11] [2x2x1@12] [1x1x1@16] [1x1x1@17]\n");
+    Result = arrayMipsRoundTrip(Ctx);
+    if (FAILED(Result))
+      return Result;
+    Want += "rgba8 256 array3 mips round trip: subresources=27 mismatches=0\n";
+  }
+  return finish("resources", Ctx.Report, Want.c_str());
 }
 
 //===----------------------------------------------------------------------===//
@@ -1516,7 +1624,42 @@ HRESULT exerciseMsaa(Context &Ctx) {
   Result = msaaLayouts(Ctx);
   if (FAILED(Result))
     return Result;
-  return finish("msaa", Ctx.Report, MsaaReport);
+  D3D12_FEATURE_DATA_D3D12_OPTIONS O{};
+  Result = check("CheckFeatureSupport",
+                 Ctx.Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS,
+                                                 &O, sizeof(O)));
+  if (FAILED(Result))
+    return Result;
+  std::string Want = MsaaReport;
+  if (O.TiledResourcesTier >= D3D12_TILED_RESOURCES_TIER_4) {
+    // Tier 4 admits 4x multisample arrays in the undefined swizzle. Each
+    // slice takes its single-slice size, and the element maps are those of
+    // the unknown layout.
+    const std::pair<const char *, const char *> Arrays[] = {
+        {"msaa layout r8 x4 undefined: 64,-,64,-,64,-,64,- "
+         "hash=c3d961c8a794c668",
+         "msaa layout r8 x4 undefined: 64,192,64,192,64,192,64,192 "
+         "hash=dcb769d2e35d7328"},
+        {"msaa layout r16 x4 undefined: 64,-,64,-,64,-,64,- "
+         "hash=dc5b17be072e0ff8",
+         "msaa layout r16 x4 undefined: 64,192,64,192,64,192,64,192 "
+         "hash=a055ae2e8ad7df68"},
+        {"msaa layout r32 x4 undefined: 64,-,64,-,64,-,128,- "
+         "hash=dc5b17be072e0ff8",
+         "msaa layout r32 x4 undefined: 64,192,64,192,64,192,128,384 "
+         "hash=a055ae2e8ad7df68"},
+        {"msaa layout rg32 x4 undefined: 64,-,64,-,64,-,128,- "
+         "hash=dc5b17be072e0ff8",
+         "msaa layout rg32 x4 undefined: 64,192,64,192,64,192,128,384 "
+         "hash=a055ae2e8ad7df68"},
+        {"msaa layout rgba32 x4 undefined: 64,-,64,-,128,-,256,- "
+         "hash=dc5b17be072e0ff8",
+         "msaa layout rgba32 x4 undefined: 64,192,64,192,128,384,256,768 "
+         "hash=a055ae2e8ad7df68"}};
+    for (auto [Refused, Admitted] : Arrays)
+      Want.replace(Want.find(Refused), std::strlen(Refused), Admitted);
+  }
+  return finish("msaa", Ctx.Report, Want.c_str());
 }
 
 //===----------------------------------------------------------------------===//

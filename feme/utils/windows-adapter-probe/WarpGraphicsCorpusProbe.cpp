@@ -320,6 +320,8 @@ struct PreviewCap {
 const PreviewCap PreviewCaps[] = {
     {"OPTIONS5.RaytracingTier", D3D12_RAYTRACING_TIER_1_2,
      D3D12_RAYTRACING_TIER_1_1, "W8 D3"},
+    {"OPTIONS.TiledResourcesTier", D3D12_TILED_RESOURCES_TIER_4,
+     D3D12_TILED_RESOURCES_TIER_3, "W8 A3"},
 };
 
 /// For the owned preview DDI driver, checks each preview answer in \p Caps and

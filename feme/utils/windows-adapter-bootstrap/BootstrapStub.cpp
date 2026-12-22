@@ -1449,6 +1449,12 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     // Match stock WARP: placement does not depend on heap attribution.
     Options->ResourceHeapTier = D3D12DDI_RESOURCE_HEAP_TIER_2;
     Options->TiledResourcesTier = D3D12DDI_TILED_RESOURCES_TIER_3;
+#ifdef FEME_WARP_DDI_0122
+    // As stock: tier 4 (reserved arrays with mips smaller than a tile) once
+    // the runtime negotiates DDI 0117.
+    if (GNegotiatedVersion >= D3D12DDI_SUPPORTED_0117)
+      Options->TiledResourcesTier = D3D12DDI_TILED_RESOURCES_TIER(4);
+#endif
     Options->ResourceBindingTier = D3D12DDI_RESOURCE_BINDING_TIER_3;
     Options->OutputMergerLogicOp = TRUE;
     // The vertex shader writes SV_ViewportArrayIndex and

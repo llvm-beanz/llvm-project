@@ -825,7 +825,8 @@ UINT64 countTiles(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
 
 /// Refuse tiled textures stock refuses: tiled resources need a stock TILED
 /// format, the standard swizzle is single-sample, and reserved textures use
-/// the undefined swizzle with at most one array-or-mip dimension.
+/// the undefined swizzle. Every mip owns whole tiles, so reserved arrays may
+/// have mips; the runtime refuses them below tiled resources tier 4.
 HRESULT validateTiledDesc(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
                           bool Reserved) {
   if (Desc.ResourceType == D3D12DDI_RT_TEXTURE1D ||
@@ -834,9 +835,7 @@ HRESULT validateTiledDesc(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
        Desc.SampleDesc.Count > 1))
     return E_INVALIDARG;
   if (Reserved && (Desc.Layout != D3D12DDI_TL_64KB_TILE_UNDEFINED_SWIZZLE ||
-                   (Desc.SampleDesc.Count > 1 && Desc.SampleDesc.Count != 4) ||
-                   (Desc.ResourceType == D3D12DDI_RT_TEXTURE2D &&
-                    Desc.DepthOrArraySize > 1 && Desc.MipLevels > 1)))
+                   (Desc.SampleDesc.Count > 1 && Desc.SampleDesc.Count != 4)))
     return E_INVALIDARG;
   return S_OK;
 }

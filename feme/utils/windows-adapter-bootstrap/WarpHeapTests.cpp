@@ -2791,10 +2791,10 @@ bool testWarpHeapMeshNodeGraph(const std::vector<std::uint32_t> &Library) {
     return false;
   auto &Owner = BackingBuffer.State;
   LogBuffer.Errors.AllocationHandle = 43;
-  LogBuffer.ResourceArgs.Width = 32;
+  LogBuffer.ResourceArgs.Width = 48;
   LogBuffer.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
   PaletteBuffer.Errors.AllocationHandle = 44;
-  PaletteBuffer.ResourceArgs.Width = 64;
+  PaletteBuffer.ResourceArgs.Width = 80;
   PaletteBuffer.ResourceArgs.Flags =
       D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE;
   Target.Errors.AllocationHandle = 45;
@@ -2811,9 +2811,17 @@ bool testWarpHeapMeshNodeGraph(const std::vector<std::uint32_t> &Library) {
                  Target.create(&Owner) == S_OK,
              "create mesh node log, palette and target"))
     return false;
-  auto *Log = static_cast<std::uint32_t *>(LogBuffer.Errors.Memory);
+  // The DDI test views both buffers from byte 16; the leading words are
+  // sentinels the views must not reach.
+  constexpr std::uint32_t Sentinel = 0x5E5E5E5Eu;
+  auto *LogWords = static_cast<std::uint32_t *>(LogBuffer.Errors.Memory);
+  std::fill_n(LogWords, 4, Sentinel);
+  auto *Log = LogWords + 4;
   std::fill_n(Log, 8, 0);
-  auto *Palette = static_cast<std::uint32_t *>(PaletteBuffer.Errors.Memory);
+  auto *PaletteWords =
+      static_cast<std::uint32_t *>(PaletteBuffer.Errors.Memory);
+  std::fill_n(PaletteWords, 4, Sentinel);
+  auto *Palette = PaletteWords + 4;
   for (std::uint32_t I = 0; I < 16; ++I)
     Palette[I] = 0xC0DE0000u + I * 0x101u;
   D3D12DDI_SUBRESOURCE_INFO Info{};
@@ -2867,7 +2875,9 @@ bool testWarpHeapMeshNodeGraph(const std::vector<std::uint32_t> &Library) {
     }
   std::printf("ddi pixels %u mismatches %u\n", Covered, Mismatches);
   Valid &= !Mismatches && Log[0] == 4 && Log[1] == 0 && Log[2] == 10 &&
-           Log[3] == 20 && Log[4] == 30;
+           Log[3] == 20 && Log[4] == 30 &&
+           std::all_of(LogWords, LogWords + 4,
+                       [&](std::uint32_t W) { return W == Sentinel; });
   for (auto *F : {&Target, &PaletteBuffer, &LogBuffer})
     F->destroy();
   BackingBuffer.destroy();

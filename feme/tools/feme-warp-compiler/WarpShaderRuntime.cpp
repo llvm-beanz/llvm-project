@@ -5040,9 +5040,12 @@ static std::int32_t dispatchCompute(void *Pipeline,
   Plan.GroupCount = {Desc->GroupCount[0], Desc->GroupCount[1],
                      Desc->GroupCount[2]};
   Plan.WaveSize = Stage.getWaveSize();
+  // Each dimension holds at most 65535 groups, but a one-dimensional grid
+  // may reach Max1DDispatchSize (UINT32_MAX).
+  bool OneDimensional = Plan.GroupCount[1] == 1 && Plan.GroupCount[2] == 1;
   bool Empty = false;
   for (auto Count : Plan.GroupCount) {
-    if (Count > 65535) {
+    if (Count > 65535 && !OneDimensional) {
       llvm::errs() << "FeMe WARP dispatch: group count exceeds D3D12 limit\n";
       return InvalidArgument;
     }

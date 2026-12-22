@@ -2899,22 +2899,32 @@ bool testWarpCompilerMeshNodeGraphDDIs(
   auto GPU = Core.pfnGetGPUDescriptorHandleForHeapStart(Device, Heap);
   UINT Stride = Core.pfnGetDescriptorSizeInBytes(
       Device, D3D12DDI_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+  // The palette and log are byte-offset views (DDI 0121) past four leading
+  // words their buffers carry, so the pixels and log prove the offsets.
+  D3D12DDI_DEVICE_FUNCS_CORE_0121 Core0121{};
+  if (!Expect(feme::probe::fillWarpPrototypeTable(
+                  D3D12DDI_TABLE_TYPE_DEVICE_CORE, &Core0121, sizeof(Core0121),
+                  0, D3D12DDI_SUPPORTED_0122) == S_OK,
+              "0121 device table"))
+    return false;
   D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 PaletteView{};
   PaletteView.hDrvResource = Palette;
-  PaletteView.ResourceDimension = D3D12DDI_RD_BUFFER;
+  PaletteView.ResourceDimension = D3D12DDI_RD_BUFFER_BYTE_OFFSET_0121;
   PaletteView.Format = DXGI_FORMAT_UNKNOWN;
   PaletteView.Shader4ComponentMapping =
       D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-  PaletteView.Buffer.NumElements = 16;
-  PaletteView.Buffer.StructureByteStride = 4;
-  Core.pfnCreateShaderResourceView(Device, &PaletteView, CPU);
-  D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 LogView{};
+  PaletteView.BufferByteOffset.Offset = 16;
+  PaletteView.BufferByteOffset.Size = 64;
+  PaletteView.BufferByteOffset.StructureByteStride = 4;
+  Core0121.pfnCreateShaderResourceView(Device, &PaletteView, CPU);
+  D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0121 LogView{};
   LogView.hDrvResource = Log;
-  LogView.ResourceDimension = D3D12DDI_RD_BUFFER;
+  LogView.ResourceDimension = D3D12DDI_RD_BUFFER_BYTE_OFFSET_0121;
   LogView.Format = DXGI_FORMAT_UNKNOWN;
-  LogView.Buffer.NumElements = 8;
-  LogView.Buffer.StructureByteStride = 4;
-  Core.pfnCreateUnorderedAccessView(Device, &LogView, {CPU.ptr + Stride});
+  LogView.BufferByteOffset.Offset = 16;
+  LogView.BufferByteOffset.Size = 32;
+  LogView.BufferByteOffset.StructureByteStride = 4;
+  Core0121.pfnCreateUnorderedAccessView(Device, &LogView, {CPU.ptr + Stride});
   D3D12DDIARG_CREATE_RENDER_TARGET_VIEW_0002 TargetView{};
   TargetView.hDrvResource = Target;
   TargetView.Format = DXGI_FORMAT_R32_UINT;
@@ -3933,17 +3943,22 @@ bool testDDIRevisions(D3D12DDI_HDEVICE Device,
         __LINE__);
   LastError = S_OK;
 
-  // Views at a byte offset are not reported, so they are not implemented.
+  // Views at a byte offset validate as element views do; the mesh node graph
+  // test executes them.
   D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0121 UAV{};
   UAV.ResourceDimension = D3D12DDI_RD_BUFFER_BYTE_OFFSET_0121;
+  UAV.Format = DXGI_FORMAT_UNKNOWN;
+  UAV.BufferByteOffset.StructureByteStride = 6;
   Core0121.pfnCreateUnorderedAccessView(Device, &UAV, {});
-  Check(LastError == E_NOTIMPL, __LINE__);
+  Check(LastError == E_INVALIDARG, __LINE__);
   LastError = S_OK;
   D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 SRV{};
   SRV.ResourceDimension = D3D12DDI_RD_BUFFER_BYTE_OFFSET_0121;
+  SRV.Format = DXGI_FORMAT_R32_TYPELESS;
+  SRV.BufferByteOffset.Flags = D3D12DDI_BUFFER_SRV_FLAGS(2);
   SRV.Shader4ComponentMapping = FeMeWarpDefaultComponentMapping;
   Core0121.pfnCreateShaderResourceView(Device, &SRV, {});
-  Check(LastError == E_NOTIMPL, __LINE__);
+  Check(LastError == E_INVALIDARG, __LINE__);
   LastError = S_OK;
 
   UINT64 Versions[16]{};
@@ -3991,9 +4006,9 @@ bool testDDIRevisions(D3D12DDI_HDEVICE Device,
   D3D12DDICAPS_NATIVE_FENCE_SUPPORT_DATA_0112 NativeFence{TRUE};
   D3D12DDI_TIGHT_ALIGNMENT_TIER_DATA_0111 Tight{};
   Check(Query(D3D12DDICAPS_TYPE_OPTIONS_0122, Options) == S_OK &&
-            Options.Max1DDispatchSize == 65535 &&
-            Options.Max1DDispatchMeshSize == 65535 &&
-            !Options.ViewCreationByteOffsetSupported,
+            Options.Max1DDispatchSize == UINT32_MAX &&
+            Options.Max1DDispatchMeshSize == UINT32_MAX &&
+            Options.ViewCreationByteOffsetSupported,
         __LINE__);
   Check(Query(D3D12DDICAPS_TYPE_OPTIONS_0122, Options, 1) == E_UNEXPECTED,
         __LINE__);
@@ -4011,7 +4026,9 @@ bool testDDIRevisions(D3D12DDI_HDEVICE Device,
         __LINE__);
   Good &= testLinearAlgebraDDIs(Device);
   Check(Query(D3D12DDICAPS_TYPE_VARIABLE_GROUPSHARED_LIMITS, Shared) == S_OK &&
-            Shared.MaxGroupSharedMemoryPerGroupCS == 32768,
+            Shared.MaxGroupSharedMemoryPerGroupCS == 65536 &&
+            Shared.MaxGroupSharedMemoryPerGroupAS == 65536 &&
+            Shared.MaxGroupSharedMemoryPerGroupMS == 65536,
         __LINE__);
   Check(Query(D3D12DDICAPS_TYPE_0112_NATIVE_FENCE_SUPPORT, NativeFence) ==
                 S_OK &&
@@ -5382,6 +5399,17 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     LastError = S_OK;
     Lists.pfnDispatch(List, 2, 1, 1);
     Good &= LastError == S_OK;
+    // A one-dimensional grid may pass more than 65535 groups
+    // (Max1DDispatchSize); no other grid may.
+    Lists.pfnDispatch(List, 70000, 1, 1);
+    Good &= LastError == S_OK;
+    for (std::array<UINT, 3> Grid :
+         {std::array<UINT, 3>{65536, 2, 1}, std::array<UINT, 3>{1, 65536, 1},
+          std::array<UINT, 3>{65536, 1, 2}}) {
+      Lists.pfnDispatch(List, Grid[0], Grid[1], Grid[2]);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+    }
     Core.pfnResetCommandPool(Device, Pool);
     Good &= LastError == E_INVALIDARG;
     LastError = S_OK;

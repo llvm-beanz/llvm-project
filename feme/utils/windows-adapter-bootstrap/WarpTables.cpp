@@ -2359,9 +2359,11 @@ void APIENTRY createCBV(D3D12DDI_HDEVICE Device,
 HRESULT makeBufferView(feme::probe::WarpDeviceState *Owner,
                        D3D12DDI_HRESOURCE Resource, DXGI_FORMAT Format,
                        UINT64 First, UINT Count, UINT Stride, UINT Flags,
-                       UINT Namespace, DescriptorSlot &Value) {
-  // Stock accepts zero-element views of a null resource.
-  if ((!Count && Resource.pDrvPrivate) || Flags > 1 ||
+                       UINT Namespace, DescriptorSlot &Value,
+                       const UINT64 *Bytes = nullptr) {
+  // Stock accepts zero-element views of a null resource. A byte-offset view
+  // (DDI 0121) passes its byte offset in First and byte size in *Bytes.
+  if (((Bytes ? !*Bytes : !Count) && Resource.pDrvPrivate) || Flags > 1 ||
       (Flags && (Format != DXGI_FORMAT_R32_TYPELESS || Stride)) ||
       (Stride &&
        (Format != DXGI_FORMAT_UNKNOWN || Stride % 4 || Stride > 2048 || Flags)))
@@ -2374,13 +2376,17 @@ HRESULT makeBufferView(feme::probe::WarpDeviceState *Owner,
       return E_NOTIMPL;
     Value.Format = Format;
   }
-  if (First > std::numeric_limits<UINT64>::max() / ElementSize)
+  if (!Bytes && First > std::numeric_limits<UINT64>::max() / ElementSize)
     return E_INVALIDARG;
   Value.Namespace = Namespace;
   Value.Stride = Stride;
   Value.Resource = Resource;
-  Value.ByteOffset = First * ElementSize;
-  Value.ByteSize = UINT64(Count) * ElementSize;
+  Value.ByteOffset = Bytes ? First : First * ElementSize;
+  // As stock, a typed or raw byte-offset view holds the whole elements its
+  // size covers, and a structured one its byte size.
+  Value.ByteSize = !Bytes   ? UINT64(Count) * ElementSize
+                   : Stride ? *Bytes
+                            : *Bytes / ElementSize * ElementSize;
   if (Value.ByteSize > std::numeric_limits<UINT64>::max() - Value.ByteOffset)
     return E_INVALIDARG;
   if (!Resource.pDrvPrivate)
@@ -2388,6 +2394,32 @@ HRESULT makeBufferView(feme::probe::WarpDeviceState *Owner,
   void *Data = nullptr;
   return feme::probe::getWarpBufferRange(Owner, Resource, Value.ByteOffset,
                                          Value.ByteSize, Data, Namespace == 2);
+}
+
+// Buffer views count elements, or (DDI 0121) bytes from a byte offset.
+bool isBufferViewDimension(D3D12DDI_RESOURCE_DIMENSION Dimension) {
+#ifdef FEME_WARP_PREVIEW_DDI
+  if (Dimension == D3D12DDI_RD_BUFFER_BYTE_OFFSET_0121)
+    return true;
+#endif
+  return Dimension == D3D12DDI_RD_BUFFER;
+}
+
+HRESULT makeBufferSRV(feme::probe::WarpDeviceState *Owner,
+                      const D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 &Desc,
+                      DescriptorSlot &Value) {
+#ifdef FEME_WARP_PREVIEW_DDI
+  if (Desc.ResourceDimension == D3D12DDI_RD_BUFFER_BYTE_OFFSET_0121) {
+    const auto &View = Desc.BufferByteOffset;
+    return makeBufferView(Owner, Desc.hDrvResource, Desc.Format, View.Offset, 0,
+                          View.StructureByteStride, View.Flags, 1, Value,
+                          &View.Size);
+  }
+#endif
+  return makeBufferView(Owner, Desc.hDrvResource, Desc.Format,
+                        Desc.Buffer.FirstElement, Desc.Buffer.NumElements,
+                        Desc.Buffer.StructureByteStride, Desc.Buffer.Flags, 1,
+                        Value);
 }
 
 void APIENTRY
@@ -2403,20 +2435,10 @@ createSRV(D3D12DDI_HDEVICE Device,
     reportError(Device, E_INVALIDARG);
     return;
   }
-#ifdef FEME_WARP_PREVIEW_DDI
-  // 0121 byte-offset buffer views are not implemented yet.
-  if (Desc->ResourceDimension == D3D12DDI_RD_BUFFER_BYTE_OFFSET_0121) {
-    reportError(Device, E_NOTIMPL);
-    return;
-  }
-#endif
   DescriptorSlot Value;
   HRESULT Result;
-  if (Desc->ResourceDimension == D3D12DDI_RD_BUFFER) {
-    Result = makeBufferView(Owner, Desc->hDrvResource, Desc->Format,
-                            Desc->Buffer.FirstElement, Desc->Buffer.NumElements,
-                            Desc->Buffer.StructureByteStride,
-                            Desc->Buffer.Flags, 1, Value);
+  if (isBufferViewDimension(Desc->ResourceDimension)) {
+    Result = makeBufferSRV(Owner, *Desc, Value);
   } else if (Desc->ResourceDimension ==
              D3D12DDI_RD_RAYTRACING_ACCELERATION_STRUCTURE_0042) {
     // The view is its GPU address, like stock; the resource handle is null.
@@ -2462,6 +2484,11 @@ createSRV(D3D12DDI_HDEVICE Device,
   *Slot = Value;
 }
 
+void storeUAV(D3D12DDI_HDEVICE Device, feme::probe::WarpDeviceState *Owner,
+              DescriptorSlot &Value, HRESULT Result,
+              D3D12DDI_HRESOURCE Resource, D3D12DDI_HRESOURCE CounterResource,
+              UINT64 CounterOffset, D3D12DDI_CPU_DESCRIPTOR_HANDLE Destination);
+
 void APIENTRY
 createUAV(D3D12DDI_HDEVICE Device,
           const D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 *Desc,
@@ -2488,27 +2515,35 @@ createUAV(D3D12DDI_HDEVICE Device,
     Value.Namespace = 2;
     Value.TargetSamples = Image.SampleCount;
   }
+  storeUAV(Device, Owner, Value, Result, Desc->hDrvResource,
+           Desc->Buffer.hDrvCounterResource, Desc->Buffer.CounterOffsetInBytes,
+           Destination);
+}
+
+void storeUAV(D3D12DDI_HDEVICE Device, feme::probe::WarpDeviceState *Owner,
+              DescriptorSlot &Value, HRESULT Result,
+              D3D12DDI_HRESOURCE Resource, D3D12DDI_HRESOURCE CounterResource,
+              UINT64 CounterOffset,
+              D3D12DDI_CPU_DESCRIPTOR_HANDLE Destination) {
   if (FAILED(Result)) {
     reportError(Device, Result);
     return;
   }
-  if (!Value.Image && Desc->Buffer.hDrvCounterResource.pDrvPrivate) {
-    if (!Desc->hDrvResource.pDrvPrivate || !Value.Stride ||
-        Desc->Buffer.CounterOffsetInBytes % 4096) {
+  if (!Value.Image && CounterResource.pDrvPrivate) {
+    if (!Resource.pDrvPrivate || !Value.Stride || CounterOffset % 4096) {
       reportError(Device, E_INVALIDARG);
       return;
     }
     void *Counter = nullptr;
     Result = feme::probe::getWarpBufferRange(
-        Owner, Desc->Buffer.hDrvCounterResource,
-        Desc->Buffer.CounterOffsetInBytes, sizeof(UINT), Counter, true);
+        Owner, CounterResource, CounterOffset, sizeof(UINT), Counter, true);
     if (FAILED(Result)) {
       reportError(Device, Result);
       return;
     }
-    Value.CounterResource = Desc->Buffer.hDrvCounterResource;
-    Value.CounterOffset = Desc->Buffer.CounterOffsetInBytes;
-  } else if (!Value.Image && Desc->Buffer.CounterOffsetInBytes) {
+    Value.CounterResource = CounterResource;
+    Value.CounterOffset = CounterOffset;
+  } else if (!Value.Image && CounterOffset) {
     reportError(Device, E_INVALIDARG);
     return;
   }
@@ -7789,6 +7824,12 @@ HRESULT prepareBindings(const CommandList &List, const RootBindingState &Root,
                          Root, Command, Indirect);
 }
 
+// Each dimension holds at most 65535 groups, but a one-dimensional grid may
+// reach Max1DDispatchSize (UINT32_MAX), as stock reports.
+bool dispatchInRange(UINT X, UINT Y, UINT Z) {
+  return (Y == 1 && Z == 1) || (X <= 65535 && Y <= 65535 && Z <= 65535);
+}
+
 HRESULT prepareDispatch(CommandList *State,
                         std::unique_ptr<RecordedCommand> &Command,
                         const IndirectDispatchLayout *Indirect = nullptr,
@@ -7834,9 +7875,8 @@ void APIENTRY dispatch(D3D12DDI_HCOMMANDLIST List, UINT X, UINT Y, UINT Z) {
   if (!State)
     return;
   std::unique_ptr<RecordedCommand> Command;
-  HRESULT Result = X > 65535 || Y > 65535 || Z > 65535
-                       ? E_INVALIDARG
-                       : prepareDispatch(State, Command);
+  HRESULT Result =
+      dispatchInRange(X, Y, Z) ? prepareDispatch(State, Command) : E_INVALIDARG;
   if (FAILED(Result)) {
     reportRecordingError(State, Result);
     return;
@@ -12803,9 +12843,10 @@ HRESULT executeRecording(CommandQueue *State,
           std::memcpy(Prepared.Dispatch.GroupCount,
                       Argument + Command->IndirectLayout.DispatchOffset,
                       sizeof(Prepared.Dispatch.GroupCount));
-          for (UINT Dimension : Prepared.Dispatch.GroupCount)
-            if (Dimension > 65535)
-              Result = E_INVALIDARG;
+          if (!dispatchInRange(Prepared.Dispatch.GroupCount[0],
+                               Prepared.Dispatch.GroupCount[1],
+                               Prepared.Dispatch.GroupCount[2]))
+            Result = E_INVALIDARG;
         }
         FeMeWarpDispatchRaysDesc RayDesc;
         RayRecordBindings Records;
@@ -14322,7 +14363,19 @@ createUAV(D3D12DDI_HDEVICE Device,
           const D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0121 *Desc,
           D3D12DDI_CPU_DESCRIPTOR_HANDLE Destination) {
   if (Desc && Desc->ResourceDimension == D3D12DDI_RD_BUFFER_BYTE_OFFSET_0121) {
-    reportError(Device, E_NOTIMPL);
+    auto *Owner =
+        static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+    if (!Owner) {
+      reportError(Device, E_INVALIDARG);
+      return;
+    }
+    const auto &View = Desc->BufferByteOffset;
+    DescriptorSlot Value;
+    HRESULT Result = makeBufferView(Owner, Desc->hDrvResource, Desc->Format,
+                                    View.Offset, 0, View.StructureByteStride,
+                                    View.Flags, 2, Value, &View.Size);
+    storeUAV(Device, Owner, Value, Result, Desc->hDrvResource,
+             View.hDrvCounterResource, View.CounterOffsetInBytes, Destination);
     return;
   }
   createUAV(
@@ -14992,14 +15045,14 @@ bool feme::probe::warpPreviewCaps(const D3D12DDIARG_GETCAPS &Args,
     return Answer(D3D12DDI_FEATURE_DATA_DUMP_FILE_0121{
         D3D12DDI_DUMP_FILE_TIER_NOT_SUPPORTED, 0});
   case D3D12DDICAPS_TYPE_VARIABLE_GROUPSHARED_LIMITS:
-    // Stock reports 64 KiB. FeMe's CPU lowering is validated to the 32 KiB
-    // fixed limit it already reports, so the variable limit stays there.
+    // As stock reports. Groupshared memory is sized per shader from its
+    // declared use, so nothing caps it below this.
     return Answer(
-        D3D12DDI_VARIABLE_GROUPSHARED_LIMITS_DATA{32768, 32768, 32768});
+        D3D12DDI_VARIABLE_GROUPSHARED_LIMITS_DATA{65536, 65536, 65536});
   case D3D12DDICAPS_TYPE_OPTIONS_0122:
-    // Dispatch enforces the 65535 group limit per dimension, and views at a
-    // byte offset are not implemented.
-    return Answer(D3D12DDI_OPTIONS_DATA_0122{65535, 65535, FALSE});
+    // One-dimensional dispatches reach UINT32_MAX groups (dispatchInRange)
+    // and buffer views take byte offsets (makeBufferView), as stock reports.
+    return Answer(D3D12DDI_OPTIONS_DATA_0122{UINT32_MAX, UINT32_MAX, TRUE});
   case D3D12DDICAPS_TYPE_DEBUG_BREAK:
     // Stock reports CPU breakpoints. FeMe lowers DebugBreak to a no-op, so
     // no break mode is supported.

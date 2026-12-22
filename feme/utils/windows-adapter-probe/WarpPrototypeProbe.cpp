@@ -3053,7 +3053,9 @@ HRESULT exerciseReservedResourceRejection(ID3D12Device *Device, bool Texture) {
                                          sizeof(Options)));
   if (FAILED(Result))
     return Result;
-  if (Options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_3)
+  // Tier 4 from DDI 0117; the installed stock driver is at DDI 0110.
+  if (Options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_3 &&
+      Options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_4)
     return report("Unexpected tiled resource tier", E_FAIL);
   // Invalid reserved descriptions: a texture whose format lacks TILED
   // support, and a buffer with a swizzled layout.
