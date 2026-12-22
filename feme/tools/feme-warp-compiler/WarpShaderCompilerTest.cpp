@@ -48,6 +48,7 @@ bool testWarpHeapPendingShaderAccess(void *Pipeline);
 bool testWarpHeapPendingImageShaderAccess(void *Pipeline);
 bool testWarpHeapMeshNodeGraph(const std::vector<std::uint32_t> &Library);
 bool testWarpHeapLinearAlgebraConversion();
+bool testWarpGapReportW8(const char *Path);
 
 struct BufferAccessPolicy {
   unsigned BlockedIndex = ~0u;
@@ -2036,6 +2037,8 @@ int main(int Argc, char **Argv) {
     std::puts("linear algebra conversion DDIs passed");
     return 0;
   }
+  if (Argc == 3 && std::strcmp(Argv[1], "--ddi-gap-report-w8") == 0)
+    return testWarpGapReportW8(Argv[2]) ? 0 : 1;
   if (Argc == 3 && std::strcmp(Argv[2], "--dxil-work-graph") == 0) {
     std::vector<std::uint32_t> Library;
     if (!readDXILProgram(Argv[1], Library) || !testWorkGraph(Library))

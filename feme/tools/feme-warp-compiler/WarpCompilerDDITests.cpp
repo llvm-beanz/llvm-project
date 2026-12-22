@@ -23,6 +23,7 @@
 #include <initializer_list>
 #include <limits>
 #include <memory>
+#include <string>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -4172,6 +4173,258 @@ bool testDDIRevisions(D3D12DDI_HDEVICE Device,
         __LINE__);
   Check(Query(D3D12DDICAPS_TYPE_D3D12_OPTIONS, Options) == E_FAIL, __LINE__);
   return Good;
+}
+
+namespace {
+// One W8 capability: the preview stock's answer from its source, FeMe's live
+// DDI answer, the acceptance-list row, and for a deviation the accepted
+// reason recorded in the report's deviations.
+struct W8Cap {
+  const char *Name;
+  std::uint64_t Stock, FeMe;
+  const char *Row;
+  bool Accepted;
+};
+
+struct W8Row {
+  const char *Row, *Status;
+};
+
+// Every W8 acceptance-list row and its closing status. F3 is blocked on the
+// preview runtime (W8-D3).
+constexpr W8Row W8Rows[] = {
+    {"A1", "covered"}, {"A2", "covered"},  {"A3", "covered"},
+    {"A4", "covered"}, {"B1", "covered"},  {"B2", "covered"},
+    {"B3", "covered"}, {"B4", "covered"},  {"B5", "covered"},
+    {"B6", "covered"}, {"B7", "covered"},  {"B8", "covered"},
+    {"B9", "covered"}, {"B10", "covered"}, {"C1", "covered"},
+    {"C2", "covered"}, {"C3", "covered"},  {"D1", "covered"},
+    {"D2", "covered"}, {"D3", "covered"},  {"E1", "covered"},
+    {"F1", "covered"}, {"F2", "covered"},  {"F3", "blocked W8-D3"},
+};
+
+// Observable differences from the preview stock that the W8 rows accept.
+constexpr W8Row W8AcceptedDeviations[] = {
+    {"A1", "DDI 0123 to 0129 (user-mode submission, fence barriers, tile "
+           "mapping execution, driver-reported messages) carry no shader "
+           "model 6.9 or 6.10 feature; FeMe advertises up to 0122 and the "
+           "runtime negotiates within it"},
+    {"A3", "tight alignment: stock tier 1, FeMe not supported; resources "
+           "keep their standard alignment"},
+    {"A3", "GUID texture layouts: stock tier 1, FeMe not supported; "
+           "textures keep FeMe's own layouts"},
+    {"A3", "dump files: stock tier 2, FeMe not supported"},
+    {"A3", "DEBUG_BREAK: stock reports CPU breaks outside its SoftGPU mode; "
+           "FeMe lowers DebugBreak to a no-op (B6) and reports no mode"},
+    {"A3", "native fences: stock follows the kernel driver's native fence "
+           "cap; FeMe reports not supported and refuses native fences"},
+    {"A3", "the 0119 MLIR compute-graph caps of stock's experiment are not "
+           "answered"},
+    {"C2", "conversion sizes saturate where stock wraps at 32 bits; FeMe also "
+           "bounds-checks ranges and refuses invalid enums at record time"},
+    {"C3", "the thread-scope 0115_3 and 0115_4 structures are missing from "
+           "the preview headers and are not answered"},
+    {"D2", "ShaderExecutionReorderingActuallyReorders: stock TRUE, FeMe "
+           "FALSE; MaybeReorderThread does not reorder, which the "
+           "specification allows, so FeMe reports it honestly"},
+    {"D3", "opacity micromaps: FeMe applies the OMM state, then the "
+           "force-opacity flags and opacity culls in specification order; "
+           "stock tests the OMM after its opacity culls, which differs only "
+           "for cull flags combined with OMMs"},
+    {"D3", "the pre-6.9 ray query OMM flags: stock bakes them into each "
+           "collection's shaders at compile time; FeMe applies the flags of "
+           "the merged state object or pipeline at dispatch"},
+    {"W8-D3", "no stock twin and no public-API 6.9/6.10 execution: the "
+              "preview runtime needs Developer Mode (F3)"},
+};
+
+std::string w8Hex(std::uint64_t Value) {
+  char Text[32];
+  std::snprintf(Text, sizeof(Text), "\"0x%llx\"",
+                static_cast<unsigned long long>(Value));
+  return Text;
+}
+} // namespace
+
+// Generates the W8 gap report from FeMe's live DDI answers and the preview
+// stock's source answers, checks that every deviation is accepted and every
+// row but F3 covered, and compares the report with the checked-in JSON at
+// Path. FEME_GAP_REPORT_WRITE names a file to write the generated report to.
+bool testWarpGapReportW8(const char *Path) {
+  auto Query = [](D3D12DDICAPS_TYPE Type, auto &Data) {
+    D3D12DDIARG_GETCAPS Args{};
+    Args.Type = Type;
+    Args.pData = &Data;
+    Args.DataSize = UINT(sizeof(Data));
+    HRESULT Answer = E_FAIL;
+    return feme::probe::warpPreviewCaps(Args, Answer) && Answer == S_OK;
+  };
+  constexpr std::uint64_t NoAnswer = ~0ull;
+  UINT64 Versions[32]{};
+  UINT32 NumVersions = feme::probe::warpSupportedDDIVersions(Versions, 32);
+  std::uint64_t Highest =
+      NumVersions ? (Versions[NumVersions - 1] >> 16) & 0xffff : NoAnswer;
+  D3D12DDI_SHADER_MODEL Models[16]{};
+  UINT NumModels = 16;
+  D3D12DDI_D3D12_SHADER_MODELS_DATA_0011 ModelData{&NumModels, Models};
+  bool HaveModels = Query(D3D12DDICAPS_TYPE_0011_SHADER_MODELS, ModelData);
+  D3D12DDI_OPTIONS_DATA_0122 Options{};
+  bool HaveOptions = Query(D3D12DDICAPS_TYPE_OPTIONS_0122, Options);
+  D3D12DDI_VARIABLE_GROUPSHARED_LIMITS_DATA Shared{};
+  bool HaveShared =
+      Query(D3D12DDICAPS_TYPE_VARIABLE_GROUPSHARED_LIMITS, Shared);
+  D3D12DDI_OPTIONS_DATA_0118 Reorder{};
+  bool HaveReorder = Query(D3D12DDICAPS_TYPE_OPTIONS_0118, Reorder);
+  D3D12DDI_LINEAR_ALGEBRA_TIER_0115 LinAlg{};
+  bool HaveLinAlg = Query(D3D12DDICAPS_TYPE_LINEAR_ALGEBRA_TIER, LinAlg);
+  D3D12DDI_TIGHT_ALIGNMENT_TIER_DATA_0111 Tight{};
+  bool HaveTight = Query(D3D12DDICAPS_TYPE_TIGHT_ALIGNMENT_TIER_0111, Tight);
+  D3D12DDI_GUID_TEXTURE_LAYOUT_TIER_DATA_0111 Guid{};
+  bool HaveGuid = Query(D3D12DDICAPS_TYPE_GUID_TEXTURE_LAYOUT_TIER_0111, Guid);
+  D3D12DDI_FEATURE_DATA_DUMP_FILE_0121 Dump{};
+  bool HaveDump = Query(D3D12DDI_CAPS_TYPE_DUMP_FILE, Dump);
+  D3D12DDI_FEATURE_DATA_DEBUG_BREAK_0122 Break{};
+  bool HaveBreak = Query(D3D12DDICAPS_TYPE_DEBUG_BREAK, Break);
+  D3D12DDI_FEATURE_DATA_APPLICATION_SPECIFIC_DRIVER_STATE_113 AppState{};
+  bool HaveAppState =
+      Query(D3D12DDI_APPLICATION_SPECIFIC_DRIVER_STATE_113, AppState);
+  auto Live = [&](bool Have, std::uint64_t Value) {
+    return Have ? Value : NoAnswer;
+  };
+  const W8Cap Caps[] = {
+      {"DDI.HighestSupportedVersion", 129, Highest, "A1", true},
+      {"SHADER_MODELS.Highest", D3D12DDI_SHADER_MODEL_6_10_RELEASE_0120,
+       Live(HaveModels && NumModels, Models[NumModels ? NumModels - 1 : 0]),
+       "A2", false},
+      {"OPTIONS_0122.Max1DDispatchSize", UINT32_MAX,
+       Live(HaveOptions, Options.Max1DDispatchSize), "A3", false},
+      {"OPTIONS_0122.Max1DDispatchMeshSize", UINT32_MAX,
+       Live(HaveOptions, Options.Max1DDispatchMeshSize), "A3", false},
+      {"OPTIONS_0122.ViewCreationByteOffsetSupported", 1,
+       Live(HaveOptions, Options.ViewCreationByteOffsetSupported), "A3", false},
+      {"VARIABLE_GROUPSHARED_LIMITS.MaxGroupSharedMemoryPerGroupCS", 65536,
+       Live(HaveShared, Shared.MaxGroupSharedMemoryPerGroupCS), "A3", false},
+      {"VARIABLE_GROUPSHARED_LIMITS.MaxGroupSharedMemoryPerGroupAS", 65536,
+       Live(HaveShared, Shared.MaxGroupSharedMemoryPerGroupAS), "A3", false},
+      {"VARIABLE_GROUPSHARED_LIMITS.MaxGroupSharedMemoryPerGroupMS", 65536,
+       Live(HaveShared, Shared.MaxGroupSharedMemoryPerGroupMS), "A3", false},
+      {"APPLICATION_SPECIFIC_DRIVER_STATE.Supported", 0,
+       Live(HaveAppState, AppState.Supported), "A3", false},
+      {"TIGHT_ALIGNMENT_TIER.SupportTier", D3D12DDI_TIGHT_ALIGNMENT_TIER_1,
+       Live(HaveTight, Tight.SupportTier), "A3", true},
+      {"GUID_TEXTURE_LAYOUT_TIER.GuidTextureLayoutTier",
+       D3D12DDI_GUID_TEXTURE_LAYOUT_TIER_1,
+       Live(HaveGuid, Guid.GuidTextureLayoutTier), "A3", true},
+      {"DUMP_FILE.DumpFileTier", D3D12DDI_DUMP_FILE_TIER_2,
+       Live(HaveDump, Dump.DumpFileTier), "A3", true},
+      {"DEBUG_BREAK.CpuSupported", 1, Live(HaveBreak, Break.CpuSupported), "A3",
+       true},
+      {"DEBUG_BREAK.HaltSupported", 0, Live(HaveBreak, Break.HaltSupported),
+       "A3", false},
+      {"DEBUG_BREAK.LiveDebuggingSupported", 0,
+       Live(HaveBreak, Break.LiveDebuggingSupported), "A3", false},
+      {"LINEAR_ALGEBRA_TIER", D3D12DDI_LINEAR_ALGEBRA_TIER_1_0,
+       Live(HaveLinAlg, LinAlg), "C3", false},
+      {"OPTIONS_0118.ShaderExecutionReorderingActuallyReorders", 1,
+       Live(HaveReorder, Reorder.ShaderExecutionReorderingActuallyReorders),
+       "D2", true},
+      {"OPTIONS1.WorkGraphsTier", 11, feme::probe::warpWorkGraphsTier(), "E1",
+       false},
+  };
+  bool Good = true;
+  std::string Report =
+      "{\n"
+      "  \"schema\": \"feme-warp-w8-gap-report/1\",\n"
+      "  \"generator\": \"feme-warp-compiler-test --ddi-gap-report-w8; set "
+      "FEME_GAP_REPORT_WRITE to a path to regenerate\",\n"
+      "  \"stock\": \"preview d3d10warp.dll 1.65535.20-preview, answers from "
+      "its source (UMDriver/Adapter.cpp)\",\n"
+      "  \"capabilities\": [\n";
+  for (size_t I = 0; I < std::size(Caps); ++I) {
+    const W8Cap &C = Caps[I];
+    bool Deviates = C.FeMe != C.Stock;
+    const char *Status = Deviates ? "accepted-deviation" : "matches-stock";
+    if (Deviates != C.Accepted || C.FeMe == NoAnswer) {
+      std::fprintf(stderr, "W8 gap report %s: FeMe 0x%llx, stock 0x%llx, %s\n",
+                   C.Name, static_cast<unsigned long long>(C.FeMe),
+                   static_cast<unsigned long long>(C.Stock),
+                   Deviates ? "deviation not accepted"
+                            : "accepted deviation now matches stock");
+      Good = false;
+    }
+    Report += std::string("    {\"name\": \"") + C.Name +
+              "\", \"feme\": " + w8Hex(C.FeMe) +
+              ", \"stock\": " + w8Hex(C.Stock) + ", \"status\": \"" + Status +
+              "\", \"row\": \"" + C.Row + "\"}";
+    Report += I + 1 < std::size(Caps) ? ",\n" : "\n";
+  }
+  Report += "  ],\n  \"rows\": [\n";
+  for (size_t I = 0; I < std::size(W8Rows); ++I) {
+    const W8Row &R = W8Rows[I];
+    bool Expected = std::strcmp(R.Row, "F3") == 0
+                        ? std::strcmp(R.Status, "blocked W8-D3") == 0
+                        : std::strcmp(R.Status, "covered") == 0;
+    if (!Expected) {
+      std::fprintf(stderr, "W8 gap report: row %s is %s\n", R.Row, R.Status);
+      Good = false;
+    }
+    Report += std::string("    {\"row\": \"") + R.Row + "\", \"status\": \"" +
+              R.Status + "\"}";
+    Report += I + 1 < std::size(W8Rows) ? ",\n" : "\n";
+  }
+  Report += "  ],\n  \"acceptedDeviations\": [\n";
+  for (size_t I = 0; I < std::size(W8AcceptedDeviations); ++I) {
+    const W8Row &D = W8AcceptedDeviations[I];
+    Report += std::string("    {\"row\": \"") + D.Row +
+              "\", \"deviation\": \"" + D.Status + "\"}";
+    Report += I + 1 < std::size(W8AcceptedDeviations) ? ",\n" : "\n";
+  }
+  Report += "  ]\n}\n";
+
+  char Write[MAX_PATH];
+  DWORD WriteLength =
+      GetEnvironmentVariableA("FEME_GAP_REPORT_WRITE", Write, MAX_PATH);
+  if (WriteLength && WriteLength < MAX_PATH) {
+    std::FILE *File = nullptr;
+    if (fopen_s(&File, Write, "wb") || !File) {
+      std::fprintf(stderr, "Write %s failed\n", Write);
+      return false;
+    }
+    std::fwrite(Report.data(), 1, Report.size(), File);
+    std::fclose(File);
+    std::printf("W8 gap report written to %s\n", Write);
+  }
+  std::string Checked;
+  std::FILE *Input = nullptr;
+  if (fopen_s(&Input, Path, "rb") || !Input) {
+    std::fprintf(stderr, "Open %s failed\n", Path);
+    return false;
+  }
+  char Chunk[4096];
+  size_t Read;
+  while ((Read = std::fread(Chunk, 1, sizeof(Chunk), Input)) != 0)
+    Checked.append(Chunk, Read);
+  std::fclose(Input);
+  Checked.erase(std::remove(Checked.begin(), Checked.end(), '\r'),
+                Checked.end());
+  if (Checked != Report) {
+    std::fprintf(stderr,
+                 "W8 gap report: %s differs from the generated "
+                 "report:\n%s",
+                 Path, Report.c_str());
+    Good = false;
+  }
+  if (Good)
+    std::printf("W8 gap report: %zu capabilities, %zu rows, %zu accepted "
+                "deviations match %s\n",
+                std::size(Caps), std::size(W8Rows),
+                std::size(W8AcceptedDeviations), Path);
+  return Good;
+}
+#else
+bool testWarpGapReportW8(const char *) {
+  std::fprintf(stderr, "the W8 gap report needs the preview DDI headers\n");
+  return false;
 }
 #endif
 

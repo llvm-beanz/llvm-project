@@ -15109,7 +15109,8 @@ bool feme::probe::warpPreviewCaps(const D3D12DDIARG_GETCAPS &Args,
       Result = S_OK;
     }
     return true;
-  // Shader execution reordering is not implemented yet: nothing reorders.
+  // MaybeReorderThread does not reorder, which the specification allows, so
+  // FeMe reports FALSE where stock reports TRUE (W8 D2, accepted deviation).
   case D3D12DDICAPS_TYPE_OPTIONS_0118:
     return Answer(D3D12DDI_OPTIONS_DATA_0118{FALSE});
   case D3D12DDICAPS_TYPE_LINEAR_ALGEBRA_TIER:

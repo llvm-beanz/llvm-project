@@ -1,0 +1,10 @@
+# Regenerates the W8 gap report from FeMe's live DDI answers and the preview
+# stock's source answers, and requires a byte match with the checked-in
+# report. Every deviation must be accepted, an accepted deviation that now
+# matches stock fails, and every row but F3 (blocked on the preview runtime,
+# W8-D3) must be covered. Set FEME_GAP_REPORT_WRITE to regenerate the JSON.
+
+# REQUIRES: feme-warp-compiler, feme-warp-preview-ddi
+# RUN: feme-warp-compiler-test --ddi-gap-report-w8 %S/../../docs/WARPW8GapReport.json | FileCheck %s
+
+# CHECK: W8 gap report: 18 capabilities, 24 rows, 13 accepted deviations match
