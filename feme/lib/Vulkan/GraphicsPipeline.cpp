@@ -647,7 +647,10 @@ Expected<std::shared_ptr<feme::cpu::CompiledStage>> compileGraphicsStage(
   Opts.Stage = Stage;
   Opts.EntryPoint = EntryPoint;
   Expected<std::unique_ptr<feme::cpu::CompiledStage>> Compiled =
-      feme::cpu::CompiledStage::create(Ctx, std::move(*AsLLVMIR), Opts);
+      runOnCompileStack([&] {
+        return feme::cpu::CompiledStage::create(Ctx, std::move(*AsLLVMIR),
+                                                Opts);
+      });
   if (!Compiled)
     return Compiled.takeError();
   return std::shared_ptr<feme::cpu::CompiledStage>(std::move(*Compiled));

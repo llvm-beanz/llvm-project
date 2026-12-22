@@ -762,7 +762,10 @@ compileComputePipeline(const VkComputePipelineCreateInfo &CreateInfo,
   // here.
   Opts.WaveSize = findRequiredSubgroupSize(CreateInfo.stage.pNext);
   Expected<std::unique_ptr<feme::cpu::CompiledStage>> Stage =
-      feme::cpu::CompiledStage::create(*Ctx, std::move(*AsLLVMIR), Opts);
+      runOnCompileStack([&] {
+        return feme::cpu::CompiledStage::create(*Ctx, std::move(*AsLLVMIR),
+                                                Opts);
+      });
   if (!Stage)
     return Stage.takeError();
 
