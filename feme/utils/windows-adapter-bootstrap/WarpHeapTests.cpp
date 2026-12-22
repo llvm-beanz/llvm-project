@@ -2889,6 +2889,161 @@ bool testWarpHeapMeshNodeGraph(const std::vector<std::uint32_t> &Library) {
                         "mesh node resources released");
 }
 
+#ifdef FEME_WARP_DDI_0122
+bool testWarpCompilerLinearAlgebraConversionDDIs(
+    feme::probe::WarpDeviceState &Owner,
+    const D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115 *Descs,
+    UINT Count);
+
+// Runs five ConvertLinearAlgebraMatrix commands on a compute queue between
+// two real buffers and checks every destination byte against hand-computed
+// values. A 3x5 FP32 row-major source (24-byte stride) goes to FP16
+// MUL_OPTIMAL, that result back to FP32 column-major (16-byte stride), the
+// source to SINT8 row-major (round to nearest even, saturated), the source to
+// E4M3 MUL_OPTIMAL (stored as FP16) and that to E4M3 row-major (saturated to
+// 448). The second and fifth read what earlier commands wrote, so list order
+// matters. Bytes no command writes keep their fill; the optimal layouts' row
+// padding is not checked.
+bool testWarpHeapLinearAlgebraConversion() {
+  constexpr UINT Rows = 3, Columns = 5;
+  Fixture Source, Destination;
+  Source.ResourceArgs.Width = 256;
+  Source.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
+  if (!check(Source.create() == S_OK, "create conversion source"))
+    return false;
+  auto &Owner = Source.State;
+  Destination.Errors.AllocationHandle = 43;
+  Destination.ResourceArgs.Width = 512;
+  Destination.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
+  if (!check(Destination.create(&Owner) == S_OK,
+             "create conversion destination"))
+    return false;
+  const float Values[Rows][Columns] = {
+      {0.5f, -1.25f, 3.0f, 1024.0f, -300.0f},
+      {2.5f, 3.5f, -2.5f, 300.0f, 0.0f},
+      {127.0f, -128.0f, 448.0f, 0.125f, -0.0625f}};
+  const std::uint16_t Half[Rows][Columns] = {
+      {0x3800, 0xBD00, 0x4200, 0x6400, 0xDCB0},
+      {0x4100, 0x4300, 0xC100, 0x5CB0, 0x0000},
+      {0x57F0, 0xD800, 0x5F00, 0x3000, 0xAC00}};
+  const std::int8_t Int8[Rows][Columns] = {
+      {0, -1, 3, 127, -128}, {2, 4, -2, 127, 0}, {127, -128, 127, 0, 0}};
+  const std::uint8_t E4M3[Rows][Columns] = {{0x30, 0xBA, 0x44, 0x7E, 0xF9},
+                                            {0x42, 0x46, 0xC2, 0x79, 0x00},
+                                            {0x70, 0xF0, 0x7E, 0x20, 0x98}};
+  constexpr UINT SourceStride = 24, OptimalStride = 12, ColumnStride = 16,
+                 Int8Stride = 8;
+  constexpr UINT HalfAt = 0, FloatAt = 64, Int8At = 160, E4M3OptimalAt = 192,
+                 E4M3At = 240;
+  auto *In = static_cast<unsigned char *>(Source.Errors.Memory);
+  auto *Out = static_cast<unsigned char *>(Destination.Errors.Memory);
+  constexpr unsigned char Fill = 0xA5;
+  std::memset(In, Fill, 256);
+  std::memset(Out, Fill, 512);
+  for (UINT R = 0; R < Rows; ++R)
+    for (UINT C = 0; C < Columns; ++C)
+      std::memcpy(In + R * SourceStride + C * 4, &Values[R][C], 4);
+
+  auto Base = [](Fixture &F) {
+    return F.Table.pfnCheckResourceVirtualAddress(F.Device, F.Resource);
+  };
+  const D3D12DDI_GPU_VIRTUAL_ADDRESS SourceVA = Base(Source),
+                                     DestinationVA = Base(Destination);
+  auto Conversion = [&](D3D12DDI_LINEAR_ALGEBRA_DATATYPE_0115 SourceType,
+                        D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_0115 SourceLayout,
+                        D3D12DDI_GPU_VIRTUAL_ADDRESS SourceAt, UINT SrcStride,
+                        D3D12DDI_LINEAR_ALGEBRA_DATATYPE_0115 DestType,
+                        D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_0115 DestLayout,
+                        UINT DestAt, UINT DestStride) {
+    D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115 Info{};
+    Info.DestInfo.DestSize = 0;
+    Info.DestInfo.DestLayout = DestLayout;
+    Info.DestInfo.DestStride = DestStride;
+    Info.DestInfo.NumRows = Rows;
+    Info.DestInfo.NumColumns = Columns;
+    Info.DestInfo.DestDataType = DestType;
+    Info.SrcInfo.SrcSize = 0;
+    Info.SrcInfo.SrcDataType = SourceType;
+    Info.SrcInfo.SrcLayout = SourceLayout;
+    Info.SrcInfo.SrcStride = SrcStride;
+    Info.DataDesc.SrcVA = SourceAt;
+    Info.DataDesc.DestVA = DestinationVA + DestAt;
+    return Info;
+  };
+  constexpr auto F32 = D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT32,
+                 F16 = D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT16,
+                 S8 = D3D12DDI_LINEAR_ALGEBRA_DATATYPE_SINT8,
+                 F8 = D3D12DDI_LINEAR_ALGEBRA_DATATYPE_FLOAT8_E4M3FN;
+  constexpr auto RowMajor = D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_ROW_MAJOR,
+                 ColumnMajor =
+                     D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_COLUMN_MAJOR,
+                 Optimal = D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_MUL_OPTIMAL;
+  const D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115 Descs[] = {
+      Conversion(F32, RowMajor, SourceVA, SourceStride, F16, Optimal, HalfAt,
+                 0),
+      Conversion(F16, Optimal, DestinationVA + HalfAt, 0, F32, ColumnMajor,
+                 FloatAt, ColumnStride),
+      Conversion(F32, RowMajor, SourceVA, SourceStride, S8, RowMajor, Int8At,
+                 Int8Stride),
+      Conversion(F32, RowMajor, SourceVA, SourceStride, F8, Optimal,
+                 E4M3OptimalAt, 0),
+      Conversion(F8, Optimal, DestinationVA + E4M3OptimalAt, 0, F8, RowMajor,
+                 E4M3At, Int8Stride)};
+  bool Valid = testWarpCompilerLinearAlgebraConversionDDIs(
+      Owner, Descs, UINT(std::size(Descs)));
+
+  // The expected image: Fill except the components the commands write.
+  std::vector<unsigned char> Expected(512, Fill);
+  std::vector<bool> Padding(512, false);
+  for (UINT At : {HalfAt, E4M3OptimalAt})
+    for (UINT R = 0; R < Rows; ++R)
+      for (UINT B = Columns * 2; B < OptimalStride; ++B)
+        Padding[At + R * OptimalStride + B] = true;
+  for (UINT R = 0; R < Rows; ++R)
+    for (UINT C = 0; C < Columns; ++C) {
+      std::memcpy(&Expected[HalfAt + R * OptimalStride + C * 2], &Half[R][C],
+                  2);
+      std::memcpy(&Expected[FloatAt + C * ColumnStride + R * 4], &Values[R][C],
+                  4);
+      std::memcpy(&Expected[Int8At + R * Int8Stride + C], &Int8[R][C], 1);
+      // FP8 in an optimal layout is stored as FP16, without FP8 rounding.
+      std::memcpy(&Expected[E4M3OptimalAt + R * OptimalStride + C * 2],
+                  &Half[R][C], 2);
+      Expected[E4M3At + R * Int8Stride + C] = E4M3[R][C];
+    }
+  unsigned Mismatches = 0, Checked = 0;
+  for (UINT I = 0; I < 512; ++I) {
+    if (Padding[I])
+      continue;
+    ++Checked;
+    if (Out[I] != Expected[I] && Mismatches++ < 8)
+      std::fprintf(stderr, "conversion byte %u = 0x%02x, expected 0x%02x\n", I,
+                   Out[I], Expected[I]);
+  }
+  bool SourceKept = true;
+  for (UINT R = 0; R < Rows; ++R)
+    SourceKept &=
+        std::memcmp(In + R * SourceStride, Values[R], 4 * Columns) == 0;
+  std::printf("ddi conversion bytes %u mismatches %u source %s\n", Checked,
+              Mismatches, SourceKept ? "kept" : "changed");
+  Valid &= !Mismatches && SourceKept;
+  Destination.destroy();
+  Source.destroy();
+  for (auto *F : {&Destination, &Source})
+    Valid &= check(F->Errors.ValidCallbacks && F->Errors.Allocations == 1 &&
+                       F->Errors.Deallocations == 1,
+                   "conversion buffers have balanced lifetime");
+  return Valid && check(!Owner.LiveResources && !Owner.LiveHeaps,
+                        "conversion buffers released");
+}
+#else
+bool testWarpHeapLinearAlgebraConversion() {
+  std::fprintf(stderr, "linear algebra conversions need the preview DDI "
+                       "headers\n");
+  return false;
+}
+#endif
+
 bool testWarpHeapPendingImageShaderAccess(void *Pipeline) {
   Fixture F;
   F.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;

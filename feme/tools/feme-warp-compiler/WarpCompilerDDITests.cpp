@@ -3212,6 +3212,139 @@ bool testWarpCompilerMeshNodeGraphDDIs(const std::vector<std::uint32_t> &,
 #endif
 
 #ifdef FEME_WARP_DDI_0122
+// Records \p Count ConvertLinearAlgebraMatrix descriptions on a compute list,
+// split across two calls, and executes it on a compute queue. The caller
+// owns the buffers the descriptions address and checks their bytes.
+bool testWarpCompilerLinearAlgebraConversionDDIs(
+    feme::probe::WarpDeviceState &Owner,
+    const D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115 *Descs,
+    UINT Count) {
+  if (LiveFences || LiveContexts || Count < 2)
+    return false;
+  NextFence = 0;
+  for (auto &Value : FenceValues)
+    Value = 0;
+  LastError = S_OK;
+  LastRecordingError = S_OK;
+  struct Restore {
+    feme::probe::WarpDeviceState &Owner;
+    const D3D12DDI_CORELAYER_DEVICECALLBACKS_0022 *UM;
+    const D3DDDI_DEVICECALLBACKS *KT;
+    const D3D12DDI_HRTTABLE *Tables;
+    ~Restore() {
+      Owner.UMCallbacks = UM;
+      Owner.KTCallbacks = KT;
+      Owner.CommandListTables = Tables;
+    }
+  } Restore{Owner, Owner.UMCallbacks, Owner.KTCallbacks,
+            Owner.CommandListTables};
+  D3D12DDI_CORELAYER_DEVICECALLBACKS_0022 Callbacks = *Owner.UMCallbacks;
+  Callbacks.pfnSetErrorCb = setError;
+  Callbacks.pfnSetCommandListDDITableCb = setListTable;
+  Callbacks.pfnSetCommandListErrorCb = setListError;
+  Callbacks.pfnCreateContextVirtualCb = createQueueContext;
+  Callbacks.pfnDestroyContextCb = destroyQueueContext;
+  Owner.UMCallbacks = &Callbacks;
+  D3D12DDI_HRTTABLE RuntimeTables[] = {{&Owner}};
+  Owner.CommandListTables = RuntimeTables;
+  D3DDDI_DEVICECALLBACKS KTCallbacks = *Owner.KTCallbacks;
+  KTCallbacks.pfnCreateSynchronizationObject2Cb = createSync;
+  KTCallbacks.pfnDestroySynchronizationObjectCb = destroySync;
+  KTCallbacks.pfnSignalSynchronizationObjectFromGpuCb = signalGPU;
+  KTCallbacks.pfnWaitForSynchronizationObjectFromGpuCb = waitGPU;
+  KTCallbacks.pfnSignalSynchronizationObjectFromCpuCb = signalCPU;
+  KTCallbacks.pfnWaitForSynchronizationObjectFromCpuCb = waitCPU;
+  Owner.KTCallbacks = &KTCallbacks;
+  D3D12DDI_HDEVICE Device{&Owner};
+  D3D12DDI_DEVICE_FUNCS_CORE_0109 Core{};
+  D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Lists{};
+  D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001 Queues{};
+  D3D12DDI_LINEAR_ALGEBRA_FUNCS_0115 LinAlg{};
+  if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
+                                          &Core, sizeof(Core), 0) != S_OK ||
+      feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D,
+                                          &Lists, sizeof(Lists), 0) != S_OK ||
+      feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_QUEUE_3D,
+                                          &Queues, sizeof(Queues), 0) != S_OK ||
+      feme::probe::fillWarpPrototypeTable(
+          D3D12DDI_TABLE_TYPE_0115_LINEAR_ALGEBRA, &LinAlg, sizeof(LinAlg), 0,
+          D3D12DDI_SUPPORTED_0122) != S_OK)
+    return false;
+  std::vector<std::unique_ptr<Storage>> Keep;
+  auto Allocate = [&](SIZE_T Size) {
+    Keep.push_back(std::make_unique<Storage>(Size));
+    return Keep.back()->data();
+  };
+  bool Good = true;
+  auto Expect = [&](bool Condition, const char *What) {
+    if (!Condition) {
+      std::fprintf(
+          stderr,
+          "linear algebra conversion DDIs: %s (error 0x%08lx, recording "
+          "0x%08lx)\n",
+          What, LastError.load(), LastRecordingError.load());
+      Good = false;
+    }
+    return Condition;
+  };
+  const auto Flags = static_cast<D3D12DDI_COMMAND_QUEUE_FLAGS>(
+      D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE | D3D12DDI_COMMAND_QUEUE_FLAG_COPY);
+  D3D12DDIARG_CREATE_COMMAND_POOL_0040 PoolArgs{};
+  D3D12DDI_HCOMMANDPOOL_0040 Pool{
+      Allocate(Core.pfnCalcPrivateCommandPoolSize(Device, &PoolArgs))};
+  Expect(Core.pfnCreateCommandPool(Device, &PoolArgs, Pool) == S_OK, "pool");
+  D3D12DDIARG_CREATE_COMMAND_RECORDER_0040 RecorderArgs{};
+  RecorderArgs.QueueFlags = Flags;
+  D3D12DDI_HCOMMANDRECORDER_0040 Recorder{
+      Allocate(Core.pfnCalcPrivateCommandRecorderSize(Device, &RecorderArgs))};
+  Expect(Core.pfnCreateCommandRecorder(Device, &RecorderArgs, Recorder) == S_OK,
+         "recorder");
+  Core.pfnCommandRecorderSetCommandPoolAsTarget(Device, Recorder, Pool);
+  D3D12DDIARG_CREATE_COMMAND_LIST_0040 ListArgs{};
+  ListArgs.NodeMask = 1;
+  ListArgs.QueueFlags = Flags;
+  D3D12DDI_HCOMMANDLIST List{
+      Allocate(Core.pfnCalcPrivateCommandListSize(Device, &ListArgs))};
+  Expect(Core.pfnCreateCommandList(Device, &ListArgs, List,
+                                   {Device.pDrvPrivate}) == S_OK,
+         "list");
+  D3D12DDIARG_RESETCOMMANDLIST_0040 Reset{};
+  Reset.hDrvCommandRecorder = Recorder;
+  Lists.pfnResetCommandList(List, &Reset);
+  // Like stock, conversions need no particular resource states, so the
+  // buffers stay in COMMON. The split proves recording order across calls.
+  LinAlg.pfnConvertLinearAlgebraMatrix(List, Descs, 1);
+  LinAlg.pfnConvertLinearAlgebraMatrix(List, Descs + 1, Count - 1);
+  Lists.pfnCloseCommandList(List);
+  Expect(LastError == S_OK && LastRecordingError == S_OK, "recording");
+
+  D3D12DDIARG_CREATECOMMANDQUEUE_0050 QueueArgs{};
+  QueueArgs.NodeMask = 1;
+  QueueArgs.QueueFlags = Flags;
+  D3D12DDI_HCOMMANDQUEUE Queue{
+      Allocate(Core.pfnCalcPrivateCommandQueueSize(Device, &QueueArgs))};
+  D3D12DDI_HRTCOMMANDQUEUE RTQueue{};
+  RTQueue.handle = Owner.RTDevice;
+  if (Expect(Core.pfnCreateCommandQueue(Device, &QueueArgs, Queue, RTQueue) ==
+                 S_OK,
+             "queue")) {
+    Queues.pfnExecuteCommandLists(Queue, 1, &List);
+    Core.pfnResetCommandPool(Device, Pool);
+    Core.pfnDestroyCommandQueue(Device, Queue);
+    Expect(LastError == S_OK && Owner.QueueRemovalResult == S_OK, "execution");
+  }
+  Core.pfnDestroyCommandList(Device, List);
+  Core.pfnDestroyCommandRecorder(Device, Recorder);
+  Core.pfnDestroyCommandPool(Device, Pool);
+  return Expect(!Owner.LiveCommandQueues && !Owner.LiveCommandPools &&
+                    !Owner.LiveCommandRecorders && !Owner.LiveCommandLists &&
+                    !LiveContexts && !LiveFences,
+                "objects released") &&
+         Good;
+}
+#endif
+
+#ifdef FEME_WARP_DDI_0122
 // The linear algebra DDIs: the feature
 // version, capability answers, the function table and the matrix
 // conversion.

@@ -1,0 +1,14 @@
+# Executes ConvertLinearAlgebraMatrix through the D3D12 DDIs on a compute
+# queue between two real buffers (W8 C2). Five conversions of a 3x5 FP32
+# row-major matrix, recorded across two calls: to FP16 MUL_OPTIMAL, that back
+# to FP32 column-major, to SINT8 row-major (round to nearest even and
+# saturation), to E4M3 MUL_OPTIMAL (stored as FP16) and that to E4M3
+# row-major (saturation to 448). The heap test checks every destination byte
+# outside the optimal layouts' row padding against hand-computed values and
+# that the source is unchanged.
+
+# REQUIRES: feme-warp-compiler, feme-warp-preview-ddi
+# RUN: feme-warp-compiler-test --ddi-linalg-conversion | FileCheck %s
+
+# CHECK: ddi conversion bytes 500 mismatches 0 source kept
+# CHECK: linear algebra conversion DDIs passed

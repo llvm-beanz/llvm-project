@@ -47,6 +47,7 @@ bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
 bool testWarpHeapPendingShaderAccess(void *Pipeline);
 bool testWarpHeapPendingImageShaderAccess(void *Pipeline);
 bool testWarpHeapMeshNodeGraph(const std::vector<std::uint32_t> &Library);
+bool testWarpHeapLinearAlgebraConversion();
 
 struct BufferAccessPolicy {
   unsigned BlockedIndex = ~0u;
@@ -2029,6 +2030,12 @@ static bool testRayQueryPreSM69(const std::vector<std::uint32_t> &Pre,
 }
 
 int main(int Argc, char **Argv) {
+  if (Argc == 2 && std::strcmp(Argv[1], "--ddi-linalg-conversion") == 0) {
+    if (!testWarpHeapLinearAlgebraConversion())
+      return 1;
+    std::puts("linear algebra conversion DDIs passed");
+    return 0;
+  }
   if (Argc == 3 && std::strcmp(Argv[2], "--dxil-work-graph") == 0) {
     std::vector<std::uint32_t> Library;
     if (!readDXILProgram(Argv[1], Library) || !testWorkGraph(Library))
