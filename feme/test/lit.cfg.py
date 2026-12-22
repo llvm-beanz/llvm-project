@@ -164,6 +164,8 @@ if os.name == "nt":
     tools.append("feme-warp-runtime-test")
     tools.append("feme-warp-native-service-test")
     config.available_features.add("feme-warp-compiler")
+    if config.feme_warp_preview_ddi == "1":
+        config.available_features.add("feme-warp-preview-ddi")
 llvm_config.add_tool_substitutions(tools, tool_dirs)
 
 # FXC supplies real tokenized SM5 bytecode, unlike DXC's SM6 DXIL output.

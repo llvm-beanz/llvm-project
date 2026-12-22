@@ -24,6 +24,7 @@
 #include <limits>
 #include <memory>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -2773,6 +2774,445 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
                                   EmptySentinel, BufferInput, ImageInput,
                                   BufferKind, Comparison);
 }
+
+#ifdef FEME_WARP_DDI_0122
+// Runs warp-compiler-mesh-node-graph.hlsl's tier 1.1 work graph through the
+// DDIs with the SM 6.10 opt-in set. The executable state object holds the
+// library, generic programs QuadsProgram {Quads, PS} and TilesProgram
+// {Tiles, PS} with the R32_UINT target format, and a graph whose mesh nodes
+// are PROGRAM nodes naming them. A direct list binds Palette (t0), Log (u0)
+// and Target, sets the program with Backing and dispatches Entry's record
+// and Tiles' two records; the caller checks the pixels. Creation is refused
+// without the opt-in, for a node naming no program, a compute export in a
+// generic program, nine render targets, render targets without a pixel
+// shader, a generic program in a collection and a grid field past the
+// record; dispatching the graph on a list without the 3D flag is refused.
+bool testWarpCompilerMeshNodeGraphDDIs(
+    const std::vector<std::uint32_t> &Library,
+    feme::probe::WarpDeviceState &Owner, D3D12DDI_HRESOURCE Target,
+    D3D12DDI_HRESOURCE Palette, D3D12DDI_HRESOURCE Log,
+    D3D12DDI_GPU_VIRTUAL_ADDRESS Backing, UINT64 BackingSize) {
+  if (LiveFences || LiveContexts)
+    return false;
+  NextFence = 0;
+  for (auto &Value : FenceValues)
+    Value = 0;
+  LastError = S_OK;
+  LastRecordingError = S_OK;
+  constexpr const char *OptIn = "FEME_WARP_EXPERIMENTAL_SM610";
+  struct Restore {
+    feme::probe::WarpDeviceState &Owner;
+    const D3D12DDI_CORELAYER_DEVICECALLBACKS_0022 *UM;
+    const D3DDDI_DEVICECALLBACKS *KT;
+    const D3D12DDI_HRTTABLE *Tables;
+    char Saved[16];
+    bool HadOptIn;
+    ~Restore() {
+      Owner.UMCallbacks = UM;
+      Owner.KTCallbacks = KT;
+      Owner.CommandListTables = Tables;
+      SetEnvironmentVariableA("FEME_WARP_EXPERIMENTAL_SM610",
+                              HadOptIn ? Saved : nullptr);
+    }
+  } Restore{
+      Owner, Owner.UMCallbacks, Owner.KTCallbacks, Owner.CommandListTables, {},
+      false};
+  Restore.HadOptIn =
+      GetEnvironmentVariableA(OptIn, Restore.Saved, sizeof(Restore.Saved)) - 1 <
+      sizeof(Restore.Saved) - 1;
+  SetEnvironmentVariableA(OptIn, "1");
+  D3D12DDI_CORELAYER_DEVICECALLBACKS_0022 Callbacks = *Owner.UMCallbacks;
+  Callbacks.pfnSetErrorCb = setError;
+  Callbacks.pfnSetCommandListDDITableCb = setListTable;
+  Callbacks.pfnSetCommandListErrorCb = setListError;
+  Callbacks.pfnCreateContextVirtualCb = createQueueContext;
+  Callbacks.pfnDestroyContextCb = destroyQueueContext;
+  Owner.UMCallbacks = &Callbacks;
+  D3D12DDI_HRTTABLE RuntimeTables[] = {{&Owner}};
+  Owner.CommandListTables = RuntimeTables;
+  D3DDDI_DEVICECALLBACKS KTCallbacks = *Owner.KTCallbacks;
+  KTCallbacks.pfnCreateSynchronizationObject2Cb = createSync;
+  KTCallbacks.pfnDestroySynchronizationObjectCb = destroySync;
+  KTCallbacks.pfnSignalSynchronizationObjectFromGpuCb = signalGPU;
+  KTCallbacks.pfnWaitForSynchronizationObjectFromGpuCb = waitGPU;
+  KTCallbacks.pfnSignalSynchronizationObjectFromCpuCb = signalCPU;
+  KTCallbacks.pfnWaitForSynchronizationObjectFromCpuCb = waitCPU;
+  Owner.KTCallbacks = &KTCallbacks;
+  D3D12DDI_HDEVICE Device{&Owner};
+  D3D12DDI_DEVICE_FUNCS_CORE_0109 Core{};
+  D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Lists{};
+  D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001 Queues{};
+  if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
+                                          &Core, sizeof(Core), 0) != S_OK ||
+      feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D,
+                                          &Lists, sizeof(Lists), 0) != S_OK ||
+      feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_QUEUE_3D,
+                                          &Queues, sizeof(Queues), 0) != S_OK)
+    return false;
+  std::vector<std::unique_ptr<Storage>> Keep;
+  auto Allocate = [&](SIZE_T Size) {
+    Keep.push_back(std::make_unique<Storage>(Size));
+    return Keep.back()->data();
+  };
+  bool Good = true;
+  auto Expect = [&](bool Condition, const char *What) {
+    if (!Condition) {
+      std::fprintf(stderr,
+                   "mesh node DDIs: %s (error 0x%08lx, recording 0x%08lx)\n",
+                   What, LastError.load(), LastRecordingError.load());
+      Good = false;
+    }
+    return Condition;
+  };
+
+  // One table: the palette (t0) then the log (u0).
+  const D3D12DDI_DESCRIPTOR_RANGE_0013 Ranges[] = {
+      {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0,
+       D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE, 0},
+      {D3D12DDI_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0,
+       D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE, 1}};
+  D3D12DDI_ROOT_PARAMETER_0013 Parameter{};
+  Parameter.ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Parameter.DescriptorTable = {2, Ranges};
+  Parameter.ShaderVisibility = D3D12DDI_SHADER_VISIBILITY_ALL;
+  D3D12DDI_ROOT_SIGNATURE_0100 RootDesc{};
+  RootDesc.NumParameters = 1;
+  RootDesc.pRootParameters = &Parameter;
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 RootArgs{};
+  RootArgs.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_2;
+  RootArgs.pRootSignature_1_2 = &RootDesc;
+  RootArgs.NodeMask = 1;
+  D3D12DDI_HROOTSIGNATURE Root{
+      Allocate(Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs))};
+  if (!Expect(Core.pfnCreateRootSignature(Device, &RootArgs, Root) == S_OK,
+              "root signature"))
+    return false;
+
+  D3D12DDIARG_CREATE_DESCRIPTOR_HEAP_0001 HeapArgs{};
+  HeapArgs.Type = D3D12DDI_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+  HeapArgs.NodeMask = 1;
+  HeapArgs.NumDescriptors = 2;
+  HeapArgs.Flags = D3D12DDI_DESCRIPTOR_HEAP_FLAG_CPU_VISIBLE |
+                   D3D12DDI_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+  D3D12DDI_HDESCRIPTORHEAP Heap{
+      Allocate(Core.pfnCalcPrivateDescriptorHeapSize(Device, &HeapArgs))};
+  Expect(Core.pfnCreateDescriptorHeap(Device, &HeapArgs, Heap) == S_OK,
+         "view heap");
+  HeapArgs.Type = D3D12DDI_DESCRIPTOR_HEAP_TYPE_RTV;
+  HeapArgs.NumDescriptors = 1;
+  HeapArgs.Flags = D3D12DDI_DESCRIPTOR_HEAP_FLAG_CPU_VISIBLE;
+  D3D12DDI_HDESCRIPTORHEAP TargetHeap{
+      Allocate(Core.pfnCalcPrivateDescriptorHeapSize(Device, &HeapArgs))};
+  Expect(Core.pfnCreateDescriptorHeap(Device, &HeapArgs, TargetHeap) == S_OK,
+         "target heap");
+  auto CPU = Core.pfnGetCPUDescriptorHandleForHeapStart(Device, Heap);
+  auto GPU = Core.pfnGetGPUDescriptorHandleForHeapStart(Device, Heap);
+  UINT Stride = Core.pfnGetDescriptorSizeInBytes(
+      Device, D3D12DDI_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+  D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 PaletteView{};
+  PaletteView.hDrvResource = Palette;
+  PaletteView.ResourceDimension = D3D12DDI_RD_BUFFER;
+  PaletteView.Format = DXGI_FORMAT_UNKNOWN;
+  PaletteView.Shader4ComponentMapping =
+      D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  PaletteView.Buffer.NumElements = 16;
+  PaletteView.Buffer.StructureByteStride = 4;
+  Core.pfnCreateShaderResourceView(Device, &PaletteView, CPU);
+  D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 LogView{};
+  LogView.hDrvResource = Log;
+  LogView.ResourceDimension = D3D12DDI_RD_BUFFER;
+  LogView.Format = DXGI_FORMAT_UNKNOWN;
+  LogView.Buffer.NumElements = 8;
+  LogView.Buffer.StructureByteStride = 4;
+  Core.pfnCreateUnorderedAccessView(Device, &LogView, {CPU.ptr + Stride});
+  D3D12DDIARG_CREATE_RENDER_TARGET_VIEW_0002 TargetView{};
+  TargetView.hDrvResource = Target;
+  TargetView.Format = DXGI_FORMAT_R32_UINT;
+  TargetView.ResourceDimension = D3D12DDI_RD_TEXTURE2D;
+  TargetView.Tex2D.ArraySize = 1;
+  auto RTV = Core.pfnGetCPUDescriptorHandleForHeapStart(Device, TargetHeap);
+  Core.pfnCreateRenderTargetView(Device, &TargetView, RTV);
+  Expect(LastError == S_OK, "views");
+
+  // The state object.
+  D3D12DDI_DXIL_LIBRARY_DESC_0054 LibraryDesc{Library.data(), 0, nullptr};
+  D3D12DDI_RT_FORMAT_ARRAY Formats{};
+  Formats.RTFormats[0] = DXGI_FORMAT_R32_UINT;
+  Formats.NumRenderTargets = 1;
+  const D3D12DDI_STATE_SUBOBJECT_0054 FormatsSubobject{
+      D3D12DDI_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS, &Formats};
+  const D3D12DDI_STATE_SUBOBJECT_0054 *ProgramState[] = {&FormatsSubobject};
+  LPCWSTR QuadsExports[] = {L"Quads", L"PS"};
+  LPCWSTR TilesExports[] = {L"Tiles", L"PS"};
+  LPCWSTR ComputeExports[] = {L"Quads", L"Entry"};
+  D3D12DDI_GENERIC_PROGRAM_DESC_0108 QuadsProgram{
+      L"QuadsProgram", 2, QuadsExports, 1, ProgramState};
+  D3D12DDI_GENERIC_PROGRAM_DESC_0108 TilesProgram{
+      L"TilesProgram", 2, TilesExports, 1, ProgramState};
+  const UINT EntryGrid[3] = {1, 1, 1}, TilesGrid[3] = {2, 1, 1},
+             QuadsMaxGrid[3] = {4, 1, 1}, QuadsMaxRecords = 4;
+  D3D12DDI_RECORD_DISPATCH_GRID_0108 QuadsRecordGrid{0, 1, FALSE};
+  std::array<D3D12DDI_NODE_0108, 3> Nodes{};
+  enum : UINT { Entry, Quads, Tiles };
+  feme::probe::WarpMeshLaunchNodeProperties QuadsProperties{},
+      TilesProperties{};
+  QuadsProperties.FinalName = {L"Quads", 0};
+  QuadsProperties.InputNodeIOKind =
+      D3D12DDI_NODE_IO_KIND_DISPATCH_NODE_INPUT_RECORD_0108;
+  QuadsProperties.InputRecordSizeInBytes = 16;
+  QuadsProperties.MaxDispatchGrid = QuadsMaxGrid;
+  QuadsProperties.RecordDispatchGrid = &QuadsRecordGrid;
+  TilesProperties.FinalName = {L"Tiles", 0};
+  TilesProperties.ProgramEntry = TRUE;
+  TilesProperties.InputNodeIOKind =
+      D3D12DDI_NODE_IO_KIND_DISPATCH_NODE_INPUT_RECORD_0108;
+  TilesProperties.InputRecordSizeInBytes = 16;
+  TilesProperties.DispatchGrid = TilesGrid;
+  auto MeshNode = [](D3D12DDI_NODE_0108 &Node, LPCWSTR Program,
+                     const feme::probe::WarpMeshLaunchNodeProperties &Mesh) {
+    Node.NodeType =
+        static_cast<D3D12DDI_NODE_TYPE_0108>(feme::probe::WarpNodeTypeProgram);
+    Node.Shader.Shader = Program;
+    Node.Shader.PropertiesType =
+        static_cast<D3D12DDI_NODE_PROPERTIES_TYPE_0108>(
+            feme::probe::WarpProgramNodeMeshLaunch);
+    Node.Shader.pBroadcastingLaunchNodeProperties = reinterpret_cast<
+        const D3D12DDI_BROADCASTING_LAUNCH_NODE_PROPERTIES_0108 *>(&Mesh);
+  };
+  MeshNode(Nodes[Quads], L"QuadsProgram", QuadsProperties);
+  MeshNode(Nodes[Tiles], L"TilesProgram", TilesProperties);
+  D3D12DDI_NODE_LIST_ENTRY_0108 QuadsTarget{&Nodes[Quads], nullptr};
+  D3D12DDI_NODE_OUTPUT_0108 EntryOutput{};
+  EntryOutput.FinalName = {L"Quads", 0};
+  EntryOutput.NodeIOKind = D3D12DDI_NODE_IO_KIND_NODE_OUTPUT_0108;
+  EntryOutput.RecordSizeInBytes = 16;
+  EntryOutput.pMaxRecords = &QuadsMaxRecords;
+  EntryOutput.ArraySize = 1;
+  EntryOutput.pOutputs = &QuadsTarget;
+  D3D12DDI_BROADCASTING_LAUNCH_NODE_PROPERTIES_0108 EntryProperties{};
+  EntryProperties.FinalName = {L"Entry", 0};
+  EntryProperties.bProgramEntry = TRUE;
+  EntryProperties.InputNodeIOKind =
+      D3D12DDI_NODE_IO_KIND_DISPATCH_NODE_INPUT_RECORD_0108;
+  EntryProperties.InputRecordSizeInBytes = 16;
+  EntryProperties.pDispatchGrid = EntryGrid;
+  EntryProperties.NumOutputs = 1;
+  EntryProperties.pOutputs = &EntryOutput;
+  Nodes[Entry].NodeType = D3D12DDI_NODE_TYPE_SHADER_0108;
+  Nodes[Entry].Shader.Shader = L"Entry";
+  Nodes[Entry].Shader.PropertiesType =
+      D3D12DDI_NODE_PROPERTIES_TYPE_BROADCASTING_LAUNCH_0108;
+  Nodes[Entry].Shader.pBroadcastingLaunchNodeProperties = &EntryProperties;
+  D3D12DDI_NODE_LIST_ENTRY_0108 NodeList[3], Entrypoints[2];
+  for (UINT I = 0; I < 3; ++I)
+    NodeList[I] = {&Nodes[I], I < 2 ? &NodeList[I + 1] : nullptr};
+  Entrypoints[0] = {&Nodes[Entry], &Entrypoints[1]};
+  Entrypoints[1] = {&Nodes[Tiles], nullptr};
+  D3D12DDI_WORK_GRAPH_DESC_0108 Graph{};
+  Graph.ProgramName = L"MeshGraph";
+  Graph.NumNodes = 3;
+  Graph.pNodes = NodeList;
+  Graph.NumEntrypoints = 2;
+  Graph.pEntrypoints = Entrypoints;
+  const D3D12DDI_STATE_SUBOBJECT_0054 Subobjects[] = {
+      {D3D12DDI_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY, &LibraryDesc},
+      {D3D12DDI_STATE_SUBOBJECT_TYPE_GENERIC_PROGRAM, &QuadsProgram},
+      {D3D12DDI_STATE_SUBOBJECT_TYPE_GENERIC_PROGRAM, &TilesProgram},
+      {D3D12DDI_STATE_SUBOBJECT_TYPE_WORK_GRAPH, &Graph}};
+  auto Create = [&](D3D12DDI_STATE_OBJECT_TYPE Type, UINT Count,
+                    D3D12DDI_HSTATEOBJECT_0054 &Object) {
+    D3D12DDIARG_CREATE_STATE_OBJECT_0054 Args{Type, Count, Subobjects};
+    Object = {Allocate(Core.pfnCalcPrivateStateObjectSize(Device, &Args))};
+    return Core.pfnCreateStateObject(Device, &Args, Object, {});
+  };
+  UINT Refused = 0;
+  auto Refuse = [&](const char *What, HRESULT Expected, auto Break) {
+    auto Saved = std::make_tuple(QuadsProgram, Formats, Nodes, QuadsRecordGrid);
+    D3D12DDI_STATE_OBJECT_TYPE Type = D3D12DDI_STATE_OBJECT_TYPE_EXECUTABLE;
+    UINT Count = 4;
+    Break(Type, Count);
+    D3D12DDI_HSTATEOBJECT_0054 Object;
+    HRESULT Result = Create(Type, Count, Object);
+    std::tie(QuadsProgram, Formats, Nodes, QuadsRecordGrid) = Saved;
+    SetEnvironmentVariableA(OptIn, "1");
+    if (SUCCEEDED(Result))
+      Core.pfnDestroyStateObject(Device, Object);
+    if (Expect(Result == Expected, What))
+      ++Refused;
+    else
+      std::fprintf(stderr, "  result 0x%08lx\n", Result);
+  };
+  UINT Pipelines = Owner.LivePipelines;
+  Refuse("refused without the opt-in", E_NOTIMPL,
+         [&](auto &, auto &) { SetEnvironmentVariableA(OptIn, "0"); });
+  Refuse("refused a missing program", E_INVALIDARG,
+         [&](auto &, auto &) { Nodes[Quads].Shader.Shader = L"Missing"; });
+  Refuse("refused a compute export", E_NOTIMPL,
+         [&](auto &, auto &) { QuadsProgram.pExports = ComputeExports; });
+  Refuse("refused nine targets", E_INVALIDARG,
+         [&](auto &, auto &) { Formats.NumRenderTargets = 9; });
+  Refuse("refused targets without a pixel shader", E_NOTIMPL,
+         [&](auto &, auto &) { QuadsProgram.NumExports = 1; });
+  Refuse("refused a collection", E_INVALIDARG, [&](auto &Type, auto &Count) {
+    Type = D3D12DDI_STATE_OBJECT_TYPE_COLLECTION;
+    Count = 3;
+  });
+  Refuse("refused a grid past the record", E_INVALIDARG,
+         [&](auto &, auto &) { QuadsRecordGrid.ByteOffset = 16; });
+  Expect(Owner.LivePipelines == Pipelines, "refusals leave no objects");
+  std::printf("ddi refused %u\n", Refused);
+
+  D3D12DDI_HSTATEOBJECT_0054 Object;
+  if (!Expect(Create(D3D12DDI_STATE_OBJECT_TYPE_EXECUTABLE, 4, Object) == S_OK,
+              "state object")) {
+    Core.pfnDestroyDescriptorHeap(Device, TargetHeap);
+    Core.pfnDestroyDescriptorHeap(Device, Heap);
+    Core.pfnDestroyRootSignature(Device, Root);
+    return false;
+  }
+  auto Identifier = Core.pfnGetProgramIdentifier(Object, L"MeshGraph");
+  D3D12DDI_WORK_GRAPH_MEMORY_REQUIREMENTS_0108 Memory{};
+  Core.pfnGetWorkGraphMemoryRequirements(Object, L"MeshGraph", &Memory);
+  std::printf("ddi memory min=%llu granularity=%u\n",
+              static_cast<unsigned long long>(Memory.MinSizeInBytes),
+              Memory.SizeGranularityInBytes);
+  Expect((Identifier.OpaqueData[0] || Identifier.OpaqueData[1] ||
+          Identifier.OpaqueData[2] || Identifier.OpaqueData[3]) &&
+             Memory.MinSizeInBytes && Memory.MinSizeInBytes <= BackingSize,
+         "program identifier and memory");
+
+  D3D12DDIARG_CREATE_COMMAND_POOL_0040 PoolArgs{};
+  D3D12DDI_HCOMMANDPOOL_0040 Pool{
+      Allocate(Core.pfnCalcPrivateCommandPoolSize(Device, &PoolArgs))};
+  Expect(Core.pfnCreateCommandPool(Device, &PoolArgs, Pool) == S_OK, "pool");
+  struct RecordedList {
+    D3D12DDI_HCOMMANDRECORDER_0040 Recorder;
+    D3D12DDI_HCOMMANDLIST List;
+  };
+  auto MakeList = [&](UINT Flags) {
+    D3D12DDIARG_CREATE_COMMAND_RECORDER_0040 RecorderArgs{};
+    RecorderArgs.QueueFlags = static_cast<D3D12DDI_COMMAND_QUEUE_FLAGS>(Flags);
+    RecordedList Out{{Allocate(Core.pfnCalcPrivateCommandRecorderSize(
+                         Device, &RecorderArgs))},
+                     {}};
+    Expect(Core.pfnCreateCommandRecorder(Device, &RecorderArgs, Out.Recorder) ==
+               S_OK,
+           "recorder");
+    Core.pfnCommandRecorderSetCommandPoolAsTarget(Device, Out.Recorder, Pool);
+    D3D12DDIARG_CREATE_COMMAND_LIST_0040 ListArgs{};
+    ListArgs.NodeMask = 1;
+    ListArgs.QueueFlags = RecorderArgs.QueueFlags;
+    Out.List = {
+        Allocate(Core.pfnCalcPrivateCommandListSize(Device, &ListArgs))};
+    Expect(Core.pfnCreateCommandList(Device, &ListArgs, Out.List,
+                                     {Device.pDrvPrivate}) == S_OK,
+           "list");
+    D3D12DDIARG_RESETCOMMANDLIST_0040 Reset{};
+    Reset.hDrvCommandRecorder = Out.Recorder;
+    Lists.pfnResetCommandList(Out.List, &Reset);
+    return Out;
+  };
+  D3D12DDI_SET_PROGRAM_DESC_0108 Program{};
+  Program.Type = D3D12DDI_PROGRAM_TYPE_WORK_GRAPH_0108;
+  Program.WorkGraph.ProgramIdentifier = Identifier;
+  Program.WorkGraph.Flags = D3D12DDI_SET_WORK_GRAPH_FLAG_INITIALIZE_0108;
+  Program.WorkGraph.BackingMemory = {Backing, BackingSize};
+  struct Record {
+    UINT X, Y, Size, Color;
+  };
+  const Record EntryRecord{0, 0, 0, 0};
+  const Record TileRecords[2] = {{0, 10, 2, 5}, {8, 12, 3, 6}};
+  const D3D12DDI_NODE_CPU_INPUT_0108 Inputs[] = {
+      {0, 1, &EntryRecord, sizeof(Record)},
+      {1, 2, TileRecords, sizeof(Record)}};
+  D3D12DDI_DISPATCH_GRAPH_DESC_0108 Dispatch{};
+  Dispatch.Mode = D3D12DDI_DISPATCH_MODE_MULTI_NODE_CPU_INPUT_0108;
+  Dispatch.MultiNodeCPUInput = {2, Inputs, sizeof(Inputs[0])};
+
+  // Mesh nodes rasterize, so a list without the 3D flag refuses the graph.
+  auto Compute = MakeList(D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE |
+                          D3D12DDI_COMMAND_QUEUE_FLAG_COPY);
+  Lists.pfnSetComputeRootSignature(Compute.List, Root);
+  Lists.pfnSetProgram(Compute.List, &Program);
+  Expect(LastError == S_OK, "compute list program");
+  UINT RecordingErrors = RecordingErrorCalls;
+  Lists.pfnDispatchGraph(Compute.List, &Dispatch);
+  if (Expect(RecordingErrorCalls == RecordingErrors &&
+                 LastError == E_INVALIDARG,
+             "refused a list without the 3D flag"))
+    ++Refused;
+  Lists.pfnCloseCommandList(Compute.List);
+  LastRecordingError = S_OK;
+  LastError = S_OK;
+
+  auto Direct = MakeList(D3D12DDI_COMMAND_QUEUE_FLAG_3D |
+                         D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE |
+                         D3D12DDI_COMMAND_QUEUE_FLAG_COPY);
+  auto List = Direct.List;
+  D3D12DDIARG_RESOURCE_BARRIER_0022 ToTarget{};
+  ToTarget.Type = D3D12DDI_RESOURCE_BARRIER_TYPE_TRANSITION;
+  ToTarget.Transition.hResource = Target;
+  ToTarget.Transition.Subresource = std::numeric_limits<UINT>::max();
+  ToTarget.Transition.StateBefore = D3D12DDI_RESOURCE_STATE_COMMON;
+  ToTarget.Transition.StateAfter = D3D12DDI_RESOURCE_STATE_RENDER_TARGET;
+  Lists.pfnResourceBarrier(List, 1, &ToTarget);
+  Lists.pfnSetDescriptorHeaps(List, 1, &Heap);
+  Lists.pfnSetComputeRootSignature(List, Root);
+  Lists.pfnSetComputeRootDescriptorTable(List, 0, GPU);
+  Lists.pfnOMSetRenderTargets(List, 1, &RTV, FALSE, nullptr);
+  const D3D12DDI_VIEWPORT Viewport{0, 0, 16, 16, 0, 1};
+  Lists.pfnRsSetViewports(List, 1, &Viewport);
+  const D3D12DDI_RECT Scissor{0, 0, 16, 16};
+  Lists.pfnRsSetScissorRects(List, 1, &Scissor);
+  Lists.pfnSetProgram(List, &Program);
+  Lists.pfnDispatchGraph(List, &Dispatch);
+  Lists.pfnCloseCommandList(List);
+  Expect(LastError == S_OK && LastRecordingError == S_OK, "recording");
+  std::printf("ddi refused total %u\n", Refused);
+
+  D3D12DDIARG_CREATECOMMANDQUEUE_0050 QueueArgs{};
+  QueueArgs.NodeMask = 1;
+  QueueArgs.QueueFlags = static_cast<D3D12DDI_COMMAND_QUEUE_FLAGS>(
+      D3D12DDI_COMMAND_QUEUE_FLAG_3D | D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE |
+      D3D12DDI_COMMAND_QUEUE_FLAG_COPY);
+  D3D12DDI_HCOMMANDQUEUE Queue{
+      Allocate(Core.pfnCalcPrivateCommandQueueSize(Device, &QueueArgs))};
+  D3D12DDI_HRTCOMMANDQUEUE RTQueue{};
+  RTQueue.handle = Owner.RTDevice;
+  if (Expect(Core.pfnCreateCommandQueue(Device, &QueueArgs, Queue, RTQueue) ==
+                 S_OK,
+             "queue")) {
+    Queues.pfnExecuteCommandLists(Queue, 1, &List);
+    Core.pfnResetCommandPool(Device, Pool);
+    Core.pfnDestroyCommandQueue(Device, Queue);
+    Expect(LastError == S_OK && Owner.QueueRemovalResult == S_OK, "execution");
+  }
+  for (const auto &Recorded : {Compute, Direct}) {
+    Core.pfnDestroyCommandList(Device, Recorded.List);
+    Core.pfnDestroyCommandRecorder(Device, Recorded.Recorder);
+  }
+  Core.pfnDestroyCommandPool(Device, Pool);
+  Core.pfnDestroyStateObject(Device, Object);
+  Core.pfnDestroyDescriptorHeap(Device, TargetHeap);
+  Core.pfnDestroyDescriptorHeap(Device, Heap);
+  Core.pfnDestroyRootSignature(Device, Root);
+  return Expect(Owner.LivePipelines == Pipelines && !Owner.LiveCommandQueues &&
+                    !Owner.LiveCommandPools && !Owner.LiveCommandRecorders &&
+                    !Owner.LiveCommandLists && !Owner.LiveRootSignatures &&
+                    !LiveContexts && !LiveFences,
+                "objects released") &&
+         Good;
+}
+#else
+bool testWarpCompilerMeshNodeGraphDDIs(const std::vector<std::uint32_t> &,
+                                       feme::probe::WarpDeviceState &,
+                                       D3D12DDI_HRESOURCE, D3D12DDI_HRESOURCE,
+                                       D3D12DDI_HRESOURCE,
+                                       D3D12DDI_GPU_VIRTUAL_ADDRESS, UINT64) {
+  std::fprintf(stderr, "mesh node DDIs need the preview DDI headers\n");
+  return false;
+}
+#endif
 
 #ifdef FEME_WARP_DDI_0122
 // The linear algebra DDIs, with the SM 6.9/6.10 opt-in set: the feature

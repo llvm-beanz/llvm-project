@@ -1,0 +1,22 @@
+# Drives warp-compiler-mesh-node-graph.hlsl's tier 1.1 work graph through the
+# D3D12 DDIs with FEME_WARP_EXPERIMENTAL_SM610=1: an executable state object
+# with generic programs {Quads, PS} and {Tiles, PS} carrying the R32_UINT
+# render target format, a work graph whose mesh nodes are PROGRAM nodes, its
+# program identifier and backing memory requirements, then SetProgram and a
+# two-entrypoint DispatchGraph on a direct list with the render target,
+# viewport and scissor bound. The heap test checks the log and every pixel of
+# the 16x16 target. Creation refusals: no opt-in, a node naming no program, a
+# compute export in a generic program, nine render targets, render targets
+# without a pixel shader, a generic program in a collection and a grid field
+# past the record; DispatchGraph on a list without the 3D flag is refused.
+
+# REQUIRES: feme-warp-compiler, feme-warp-preview-ddi, dxc-mesh-nodes
+# RUN: %dxc_mesh_nodes -T lib_6_8 -Vd -Fo %t.lib.dxil %S/warp-compiler-mesh-node-graph.hlsl
+# RUN: feme-warp-compiler-test %t.lib.dxil --dxil-ddi-mesh-node-graph | FileCheck %s
+
+# CHECK: ddi refused 7
+# CHECK: ddi memory min={{[1-9][0-9]*}} granularity=
+# CHECK: ddi refused total 8
+# CHECK: ddi log 4 0 10 20 30
+# CHECK: ddi pixels 138 mismatches 0
+# CHECK: mesh node graph DDIs passed

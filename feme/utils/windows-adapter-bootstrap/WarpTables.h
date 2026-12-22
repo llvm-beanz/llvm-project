@@ -64,6 +64,33 @@ HRESULT convertWarpLinearAlgebraMatrix(
     UINT64 DestinationBytes);
 #endif
 
+/// The work graphs tier 1.1 DDI's PROGRAM node, which the preview headers
+/// omit: D3D12DDI_NODE_TYPE_PROGRAM_0110 nodes hold a
+/// D3D12DDI_PROGRAM_NODE_0110, which shares D3D12DDI_SHADER_NODE_0108's
+/// layout (a name, a properties type and a properties pointer). Its name is
+/// a generic program's and its only properties type,
+/// D3D12DDI_PROGRAM_NODE_PROPERTIES_TYPE_MESH_LAUNCH_0110, points at a
+/// D3D12DDI_MESH_LAUNCH_NODE_PROPERTIES_0110, laid out as below.
+constexpr UINT WarpNodeTypeProgram = 1;
+constexpr UINT WarpProgramNodeMeshLaunch = 3;
+
+struct WarpMeshLaunchNodeProperties {
+  D3D12DDI_NODE_ID_0108 FinalName;
+  BOOL ProgramEntry;
+  D3D12DDI_NODE_IO_KIND_0108 InputNodeIOKind;
+  UINT InputNodeIOFlags;
+  UINT InputRecordSizeInBytes;
+  UINT GroupSharedUsageInBytes;
+  const UINT *LocalRootArgumentsTableIndex;
+  const D3D12DDI_NODE_0108 *ShareInputOfNode;
+  const UINT *DispatchGrid;
+  const UINT *MaxDispatchGrid;
+  const D3D12DDI_RECORD_DISPATCH_GRID_0108 *RecordDispatchGrid;
+  const D3D12DDI_NODE_LIST_ENTRY_0108 *InputNodes;
+  const D3D12DDI_NODE_LIST_ENTRY_0108 *NodesSharingInputWithThisNode;
+  const void *MaxInputRecordsPerGraphEntryRecord;
+};
+
 } // namespace probe
 } // namespace feme
 

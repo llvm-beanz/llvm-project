@@ -46,6 +46,7 @@ bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
                                      bool Comparison = false);
 bool testWarpHeapPendingShaderAccess(void *Pipeline);
 bool testWarpHeapPendingImageShaderAccess(void *Pipeline);
+bool testWarpHeapMeshNodeGraph(const std::vector<std::uint32_t> &Library);
 
 struct BufferAccessPolicy {
   unsigned BlockedIndex = ~0u;
@@ -1917,6 +1918,14 @@ int main(int Argc, char **Argv) {
     if (!readDXILProgram(Argv[1], Library) || !testMeshNodeGraph(Library))
       return 1;
     std::puts("mesh node graph passed");
+    return 0;
+  }
+  if (Argc == 3 && std::strcmp(Argv[2], "--dxil-ddi-mesh-node-graph") == 0) {
+    std::vector<std::uint32_t> Library;
+    if (!readDXILProgram(Argv[1], Library) ||
+        !testWarpHeapMeshNodeGraph(Library))
+      return 1;
+    std::puts("mesh node graph DDIs passed");
     return 0;
   }
   if (Argc == 4 && std::strcmp(Argv[2], "--dxil-raytracing-linked") == 0) {

@@ -17,6 +17,7 @@ config.feme_vulkan_icd_manifest = r"@FEME_VULKAN_ICD_MANIFEST@"
 config.feme_have_xcb = "@FEME_HAVE_XCB@"
 config.feme_dxc_sm610 = r"@FEME_DXC_SM610@"
 config.feme_dxc_mesh_nodes = r"@FEME_DXC_MESH_NODES@"
+config.feme_warp_preview_ddi = "@FEME_WARP_PREVIEW_DDI@"
 
 import lit.llvm
 

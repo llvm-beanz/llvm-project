@@ -2772,6 +2772,113 @@ bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
   return Valid;
 }
 
+bool testWarpCompilerMeshNodeGraphDDIs(
+    const std::vector<std::uint32_t> &Library,
+    feme::probe::WarpDeviceState &Owner, D3D12DDI_HRESOURCE Target,
+    D3D12DDI_HRESOURCE Palette, D3D12DDI_HRESOURCE Log,
+    D3D12DDI_GPU_VIRTUAL_ADDRESS Backing, UINT64 BackingSize);
+
+// Owns the resources of warp-compiler-mesh-node-graph.hlsl's work graph run
+// through the DDIs: a 16x16 R32_UINT render target, the t0 palette, the u0
+// log and the backing memory. It checks the log and every pixel against the
+// rectangles the records describe, as the harness's mesh node test does.
+bool testWarpHeapMeshNodeGraph(const std::vector<std::uint32_t> &Library) {
+  Fixture BackingBuffer, LogBuffer, PaletteBuffer, Target;
+  BackingBuffer.ResourceArgs.Width = 32768;
+  BackingBuffer.ResourceArgs.Flags =
+      D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
+  if (!check(BackingBuffer.create() == S_OK, "create mesh node backing"))
+    return false;
+  auto &Owner = BackingBuffer.State;
+  LogBuffer.Errors.AllocationHandle = 43;
+  LogBuffer.ResourceArgs.Width = 32;
+  LogBuffer.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
+  PaletteBuffer.Errors.AllocationHandle = 44;
+  PaletteBuffer.ResourceArgs.Width = 64;
+  PaletteBuffer.ResourceArgs.Flags =
+      D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE;
+  Target.Errors.AllocationHandle = 45;
+  Target.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_RT_DS_TEXTURES;
+  Target.ResourceArgs.ResourceType = D3D12DDI_RT_TEXTURE2D;
+  Target.ResourceArgs.Width = Target.ResourceArgs.Height = 16;
+  Target.ResourceArgs.Format = DXGI_FORMAT_R32_UINT;
+  Target.ResourceArgs.Layout = D3D12DDI_TL_UNDEFINED;
+  Target.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET;
+  Target.Errors.ExpectedDimension = D3D10DDIRESOURCE_TEXTURE2D;
+  Target.Errors.ExpectedHeight = 16;
+  if (!check(LogBuffer.create(&Owner) == S_OK &&
+                 PaletteBuffer.create(&Owner) == S_OK &&
+                 Target.create(&Owner) == S_OK,
+             "create mesh node log, palette and target"))
+    return false;
+  auto *Log = static_cast<std::uint32_t *>(LogBuffer.Errors.Memory);
+  std::fill_n(Log, 8, 0);
+  auto *Palette = static_cast<std::uint32_t *>(PaletteBuffer.Errors.Memory);
+  for (std::uint32_t I = 0; I < 16; ++I)
+    Palette[I] = 0xC0DE0000u + I * 0x101u;
+  D3D12DDI_SUBRESOURCE_INFO Info{};
+  if (!check(feme::probe::WarpBufferAccess(&Owner).subresource(Target.Resource,
+                                                               0, Info) == S_OK,
+             "mesh node target layout"))
+    return false;
+  constexpr std::uint32_t Clear = 0xDEADBEEFu;
+  auto Texel = [&](std::uint32_t X, std::uint32_t Y) -> std::uint32_t & {
+    return reinterpret_cast<std::uint32_t *>(
+        static_cast<unsigned char *>(Target.Errors.Memory) + Info.Offset +
+        Y * Info.RowStride)[X];
+  };
+  for (std::uint32_t Y = 0; Y < 16; ++Y)
+    for (std::uint32_t X = 0; X < 16; ++X)
+      Texel(X, Y) = Clear;
+  bool Valid = testWarpCompilerMeshNodeGraphDDIs(
+      Library, Owner, Target.Resource, PaletteBuffer.Resource,
+      LogBuffer.Resource,
+      BackingBuffer.Table.pfnCheckResourceVirtualAddress(
+          BackingBuffer.Device, BackingBuffer.Resource),
+      BackingBuffer.ResourceArgs.Width);
+  std::printf("ddi log %u %u %u %u %u\n", Log[0], Log[1], Log[2], Log[3],
+              Log[4]);
+  // Entry's records: grid 1 at (0, 0), grid 2 at (8, 0), grid 9 clamped to
+  // 4 at (0, 4) and grid 0, dropped; each group draws 4x4 pixels 4 apart.
+  // Tiles' records each launch two groups of their own size.
+  struct Rect {
+    std::uint32_t X, Y, Size, Color;
+  };
+  std::vector<Rect> Rects;
+  const Rect Quads[] = {{0, 0, 1, 1}, {8, 0, 2, 2}, {0, 4, 4, 3}};
+  const Rect Tiles[] = {{0, 10, 2, 5}, {8, 12, 3, 6}};
+  for (const auto &R : Quads)
+    for (std::uint32_t G = 0; G < R.Size; ++G)
+      Rects.push_back({R.X + G * 4, R.Y, 4, R.Color});
+  for (const auto &R : Tiles)
+    for (std::uint32_t G = 0; G < 2; ++G)
+      Rects.push_back({R.X + G * 4, R.Y, R.Size, R.Color});
+  unsigned Covered = 0, Mismatches = 0;
+  for (std::uint32_t Y = 0; Y < 16; ++Y)
+    for (std::uint32_t X = 0; X < 16; ++X) {
+      std::uint32_t Expected = Clear;
+      for (const auto &R : Rects)
+        if (X >= R.X && X < R.X + R.Size && Y >= R.Y && Y < R.Y + R.Size)
+          Expected = 0xC0DE0000u + R.Color * 0x101u;
+      Covered += Expected != Clear;
+      if (Texel(X, Y) != Expected && Mismatches++ < 8)
+        std::fprintf(stderr, "ddi pixel %u,%u = 0x%08x, expected 0x%08x\n", X,
+                     Y, Texel(X, Y), Expected);
+    }
+  std::printf("ddi pixels %u mismatches %u\n", Covered, Mismatches);
+  Valid &= !Mismatches && Log[0] == 4 && Log[1] == 0 && Log[2] == 10 &&
+           Log[3] == 20 && Log[4] == 30;
+  for (auto *F : {&Target, &PaletteBuffer, &LogBuffer})
+    F->destroy();
+  BackingBuffer.destroy();
+  for (auto *F : {&Target, &PaletteBuffer, &LogBuffer, &BackingBuffer})
+    Valid &= check(F->Errors.ValidCallbacks && F->Errors.Allocations == 1 &&
+                       F->Errors.Deallocations == 1,
+                   "mesh node resources have balanced lifetime");
+  return Valid && check(!Owner.LiveResources && !Owner.LiveHeaps,
+                        "mesh node resources released");
+}
+
 bool testWarpHeapPendingImageShaderAccess(void *Pipeline) {
   Fixture F;
   F.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;

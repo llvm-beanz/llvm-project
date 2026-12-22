@@ -3006,6 +3006,116 @@ struct GraphicsPipelineRequest {
   std::array<FeMeWarpInputElement, FeMeWarpMaxInputElements> Elements{};
 };
 
+// The rasterizer state of a pipeline or generic program.
+HRESULT rasterizerState(const D3D12DDI_RASTERIZER_DESC_0102 &Raster,
+                        FeMeWarpVertexPipelineDesc &Desc) {
+  if (Raster.ConservativeRasterizationMode !=
+          D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_OFF &&
+      Raster.ConservativeRasterizationMode !=
+          D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_ON)
+    return E_INVALIDARG;
+  switch (Raster.CullMode) {
+  case D3D12DDI_CULL_MODE_NONE:
+    Desc.Cull = 0;
+    break;
+  case D3D12DDI_CULL_MODE_FRONT:
+    Desc.Cull = 1;
+    break;
+  case D3D12DDI_CULL_MODE_BACK:
+    Desc.Cull = 2;
+    break;
+  default:
+    return E_INVALIDARG;
+  }
+  if (Raster.FillMode != D3D12DDI_FILL_MODE_WIREFRAME &&
+      Raster.FillMode != D3D12DDI_FILL_MODE_SOLID)
+    return E_INVALIDARG;
+  Desc.Wireframe = Raster.FillMode == D3D12DDI_FILL_MODE_WIREFRAME;
+  Desc.FrontCounterClockwise = Raster.FrontCounterClockwise != FALSE;
+  Desc.DepthClamp = Raster.DepthClipEnable == FALSE;
+  // Wide quadrilateral lines are the legacy multisample-enabled lines.
+  switch (Raster.LineRasterizationMode) {
+  case D3D12DDI_LINE_RASTERIZATION_MODE_ALIASED:
+    Desc.LineMode = 0;
+    break;
+  case D3D12DDI_LINE_RASTERIZATION_MODE_ALPHA_ANTIALIASED:
+    Desc.LineMode = 1;
+    break;
+  case D3D12DDI_LINE_RASTERIZATION_MODE_QUADRILATERAL_WIDE:
+    Desc.LineMode = 2;
+    break;
+  case D3D12DDI_LINE_RASTERIZATION_MODE_QUADRILATERAL_NARROW:
+    Desc.LineMode = 3;
+    break;
+  default:
+    return E_INVALIDARG;
+  }
+  if (!isOneOf(Raster.ForcedSampleCount, {0u, 1u, 2u, 4u, 8u, 16u}))
+    return E_INVALIDARG;
+  Desc.ForcedSampleCount = Raster.ForcedSampleCount;
+  Desc.Conservative = Raster.ConservativeRasterizationMode ==
+                      D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_ON;
+  return S_OK;
+}
+
+// The targets' formats and blend state; without independent blending every
+// target uses the first target's state. Blend is a D3D12DDI_BLEND_DESC or
+// its _0010 extension.
+template <typename BlendDesc>
+void blendTargets(const BlendDesc &Blend, UINT Count,
+                  const DXGI_FORMAT *Formats,
+                  FeMeWarpGraphicsPipelineDesc &Desc) {
+  for (UINT I = 0; I < Count; ++I) {
+    const auto &Source =
+        Blend.RenderTarget[Blend.IndependentBlendEnable ? I : 0];
+    auto &Out = Desc.Blend[I];
+    Desc.RenderTargetFormats[I] = Formats[I];
+    Out.BlendEnable = Source.BlendEnable != FALSE;
+    Out.SrcBlend = Source.SrcBlend;
+    Out.DestBlend = Source.DestBlend;
+    Out.BlendOp = Source.BlendOp;
+    Out.SrcBlendAlpha = Source.SrcBlendAlpha;
+    Out.DestBlendAlpha = Source.DestBlendAlpha;
+    Out.BlendOpAlpha = Source.BlendOpAlpha;
+    Out.LogicOpEnable = Source.LogicOpEnable != FALSE;
+    Out.LogicOp = Source.LogicOp;
+    Out.WriteMask = Source.RenderTargetWriteMask & 0xf;
+  }
+  Desc.AlphaToCoverage = Blend.AlphaToCoverageEnable != FALSE;
+}
+
+// The depth-stencil state and depth bias with a depth-stencil target.
+void depthStencilState(const D3D12DDI_DEPTH_STENCIL_DESC_0095 &State,
+                       const D3D12DDI_RASTERIZER_DESC_0102 &Raster,
+                       DXGI_FORMAT Format, FeMeWarpGraphicsPipelineDesc &Out) {
+  Out.DepthStencilFormat = Format;
+  Out.DepthEnable = State.DepthEnable != FALSE;
+  Out.DepthWrite =
+      State.DepthWriteMask == D3D12DDI_DEPTH_WRITE_MASK_ALL ? 1 : 0;
+  Out.DepthFunc = State.DepthFunc;
+  Out.DepthBoundsTestEnable = State.DepthBoundsTestEnable != FALSE;
+  Out.StencilEnable = State.StencilEnable != FALSE;
+  Out.StencilReadMask = State.FrontFaceStencilReadMask;
+  Out.StencilWriteMask = State.FrontFaceStencilWriteMask;
+  Out.BackStencilReadMask = State.BackFaceStencilReadMask;
+  Out.BackStencilWriteMask = State.BackFaceStencilWriteMask;
+  // A disabled face keeps its stencil value and always passes.
+  auto Face = [&](BOOL Enable, const D3D12DDI_DEPTH_STENCILOP_DESC &Op) {
+    FeMeWarpStencilFace Result;
+    if (Enable)
+      Result = {static_cast<std::uint32_t>(Op.StencilFailOp),
+                static_cast<std::uint32_t>(Op.StencilDepthFailOp),
+                static_cast<std::uint32_t>(Op.StencilPassOp),
+                static_cast<std::uint32_t>(Op.StencilFunc)};
+    return Result;
+  };
+  Out.FrontFace = Face(State.FrontEnable, State.FrontFace);
+  Out.BackFace = Face(State.BackEnable, State.BackFace);
+  Out.DepthBias = Raster.DepthBias;
+  Out.DepthBiasClamp = Raster.DepthBiasClamp;
+  Out.SlopeScaledDepthBias = Raster.SlopeScaledDepthBias;
+}
+
 // The caller holds ShaderLock through validation and pipeline acquisition.
 HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
                      const D3D12DDIARG_CREATE_PIPELINE_STATE_0099 *Args,
@@ -3124,11 +3234,6 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
                      Raster->Desc.DepthBias || Raster->Desc.DepthBiasClamp ||
                      Raster->Desc.SlopeScaledDepthBias)))
     return E_NOTIMPL;
-  if (Raster->Desc.ConservativeRasterizationMode !=
-          D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_OFF &&
-      Raster->Desc.ConservativeRasterizationMode !=
-          D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_ON)
-    return E_INVALIDARG;
   // A mesh pipeline's topology comes from the mesh shader.
   switch (Mesh ? D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE
                : Args->PrimitiveTopologyType) {
@@ -3151,52 +3256,12 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   if (Hull &&
       Args->PrimitiveTopologyType != D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_PATCH)
     return E_INVALIDARG;
-  if (Raster->Desc.CullMode < D3D12DDI_CULL_MODE_NONE ||
-      Raster->Desc.CullMode > D3D12DDI_CULL_MODE_BACK)
-    return E_INVALIDARG;
-  switch (Raster->Desc.CullMode) {
-  case D3D12DDI_CULL_MODE_NONE:
-    Desc.Cull = 0;
-    break;
-  case D3D12DDI_CULL_MODE_FRONT:
-    Desc.Cull = 1;
-    break;
-  case D3D12DDI_CULL_MODE_BACK:
-    Desc.Cull = 2;
-    break;
-  }
-  if (Raster->Desc.FillMode != D3D12DDI_FILL_MODE_WIREFRAME &&
-      Raster->Desc.FillMode != D3D12DDI_FILL_MODE_SOLID)
-    return E_INVALIDARG;
-  Desc.Wireframe = Raster->Desc.FillMode == D3D12DDI_FILL_MODE_WIREFRAME;
-  Desc.FrontCounterClockwise = Raster->Desc.FrontCounterClockwise != FALSE;
-  Desc.DepthClamp = Raster->Desc.DepthClipEnable == FALSE;
-  // Wide quadrilateral lines are the legacy multisample-enabled lines.
-  switch (Raster->Desc.LineRasterizationMode) {
-  case D3D12DDI_LINE_RASTERIZATION_MODE_ALIASED:
-    Desc.LineMode = 0;
-    break;
-  case D3D12DDI_LINE_RASTERIZATION_MODE_ALPHA_ANTIALIASED:
-    Desc.LineMode = 1;
-    break;
-  case D3D12DDI_LINE_RASTERIZATION_MODE_QUADRILATERAL_WIDE:
-    Desc.LineMode = 2;
-    break;
-  case D3D12DDI_LINE_RASTERIZATION_MODE_QUADRILATERAL_NARROW:
-    Desc.LineMode = 3;
-    break;
-  default:
-    return E_INVALIDARG;
-  }
+  if (HRESULT Result = rasterizerState(Raster->Desc, Desc); FAILED(Result))
+    return Result;
   Desc.SampleMask = Args->SampleMask;
-  if (!isOneOf(Raster->Desc.ForcedSampleCount, {0u, 1u, 2u, 4u, 8u, 16u}))
-    return E_INVALIDARG;
   Desc.SampleCount = Args->SampleDesc.Count;
   Desc.CenterPattern =
       Args->SampleDesc.Quality == feme::probe::WarpCenterSamplePattern;
-  Desc.ForcedSampleCount = Raster->Desc.ForcedSampleCount;
-  Desc.Conservative = Raster->Desc.ConservativeRasterizationMode ==
-                      D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_ON;
   Stage = Mesh ? Mesh : Vertex;
   // Each stage must find its bindings among the parameters visible to it.
   auto View = rootView(*Root);
@@ -3249,25 +3314,8 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       Graphics->VertexOnly = true;
       Graphics->HasLayout = Layout && Layout->Count;
     }
-    // Without independent blending every target uses the first target's
-    // state.
-    for (UINT I = 0; I < Args->NumRenderTargets; ++I) {
-      const auto &Source =
-          Blend->Desc.RenderTarget[Blend->Desc.IndependentBlendEnable ? I : 0];
-      auto &Out = Graphics->Desc.Blend[I];
-      Graphics->Desc.RenderTargetFormats[I] = Args->RTVFormats[I];
-      Out.BlendEnable = Source.BlendEnable != FALSE;
-      Out.SrcBlend = Source.SrcBlend;
-      Out.DestBlend = Source.DestBlend;
-      Out.BlendOp = Source.BlendOp;
-      Out.SrcBlendAlpha = Source.SrcBlendAlpha;
-      Out.DestBlendAlpha = Source.DestBlendAlpha;
-      Out.BlendOpAlpha = Source.BlendOpAlpha;
-      Out.LogicOpEnable = Source.LogicOpEnable != FALSE;
-      Out.LogicOp = Source.LogicOp;
-      Out.WriteMask = Source.RenderTargetWriteMask & 0xf;
-    }
-    Graphics->Desc.AlphaToCoverage = Blend->Desc.AlphaToCoverageEnable != FALSE;
+    blendTargets(Blend->Desc, Args->NumRenderTargets, Args->RTVFormats,
+                 Graphics->Desc);
     Graphics->Desc.StripCut = Args->IBStripCutValue;
     Graphics->Desc.ViewInstanceCount = Views.ViewInstanceCount;
     for (UINT I = 0; I < Views.ViewInstanceCount; ++I) {
@@ -3287,36 +3335,9 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
     if (Layout)
       Graphics->Elements = Layout->Elements;
     Graphics->Desc.Elements = Graphics->Elements.data();
-    if (HasDepth) {
-      const auto &State = Depth->Desc;
-      auto &Out = Graphics->Desc;
-      Out.DepthStencilFormat = Args->DSVFormat;
-      Out.DepthEnable = State.DepthEnable != FALSE;
-      Out.DepthWrite =
-          State.DepthWriteMask == D3D12DDI_DEPTH_WRITE_MASK_ALL ? 1 : 0;
-      Out.DepthFunc = State.DepthFunc;
-      Out.DepthBoundsTestEnable = State.DepthBoundsTestEnable != FALSE;
-      Out.StencilEnable = State.StencilEnable != FALSE;
-      Out.StencilReadMask = State.FrontFaceStencilReadMask;
-      Out.StencilWriteMask = State.FrontFaceStencilWriteMask;
-      Out.BackStencilReadMask = State.BackFaceStencilReadMask;
-      Out.BackStencilWriteMask = State.BackFaceStencilWriteMask;
-      // A disabled face keeps its stencil value and always passes.
-      auto Face = [&](BOOL Enable, const D3D12DDI_DEPTH_STENCILOP_DESC &Op) {
-        FeMeWarpStencilFace Result;
-        if (Enable)
-          Result = {static_cast<std::uint32_t>(Op.StencilFailOp),
-                    static_cast<std::uint32_t>(Op.StencilDepthFailOp),
-                    static_cast<std::uint32_t>(Op.StencilPassOp),
-                    static_cast<std::uint32_t>(Op.StencilFunc)};
-        return Result;
-      };
-      Out.FrontFace = Face(State.FrontEnable, State.FrontFace);
-      Out.BackFace = Face(State.BackEnable, State.BackFace);
-      Out.DepthBias = Raster->Desc.DepthBias;
-      Out.DepthBiasClamp = Raster->Desc.DepthBiasClamp;
-      Out.SlopeScaledDepthBias = Raster->Desc.SlopeScaledDepthBias;
-    }
+    if (HasDepth)
+      depthStencilState(Depth->Desc, Raster->Desc, Args->DSVFormat,
+                        Graphics->Desc);
   }
   return S_OK;
 }
@@ -3558,6 +3579,8 @@ struct WorkGraphProgram {
   UINT NodeCount = 0;
   std::vector<std::pair<UINT, UINT>> Entrypoints;
   std::vector<std::pair<std::wstring, UINT>> EntrypointIDs;
+  // DispatchGraph draws mesh nodes with the list's render state.
+  bool HasMeshNodes = false;
   struct LocalNode {
     UINT Node = 0;
     UINT TableIndex = 0;
@@ -3571,6 +3594,23 @@ struct WorkGraphProgram {
   ~WorkGraphProgram() {
     if (Pipeline)
       FeMeWarpDestroyComputePipeline(Pipeline);
+  }
+};
+
+// A GENERIC_PROGRAM of an EXECUTABLE: a mesh export, an optional pixel
+// export and the graphics subobjects they draw with, linked into a mesh
+// pipeline that work graph mesh nodes naming the program launch.
+struct GenericProgram {
+  std::wstring Name;
+  std::wstring MeshExport;
+  void *Pipeline = nullptr;
+
+  GenericProgram() = default;
+  GenericProgram(const GenericProgram &) = delete;
+  GenericProgram &operator=(const GenericProgram &) = delete;
+  ~GenericProgram() {
+    if (Pipeline)
+      FeMeWarpDestroyGraphicsPipeline(Pipeline);
   }
 };
 
@@ -3601,6 +3641,7 @@ struct StateObject {
   std::shared_ptr<const RayLocalRoots> LocalRoots;
   // The work graphs of an EXECUTABLE.
   std::vector<std::shared_ptr<const WorkGraphProgram>> Programs;
+  std::vector<std::shared_ptr<const GenericProgram>> GenericPrograms;
   // Every DXIL library of the object, its collections and its parent; a
   // library links the functions it calls from them.
   std::vector<std::shared_ptr<const std::vector<UINT>>> Libraries;
@@ -3832,8 +3873,46 @@ struct WorkGraphNodeCommon {
   const D3D12DDI_NODE_OUTPUT_0108 *Outputs = nullptr;
 };
 
+// Work graphs tier 1.1 (mesh nodes) is part of the SM 6.10 opt-in.
+bool meshNodesEnabled() {
+#ifdef FEME_WARP_DDI_0122
+  return feme::probe::warpExperimentalSM610();
+#else
+  return false;
+#endif
+}
+
+// Mesh nodes are PROGRAM nodes (feme::probe::WarpMeshLaunchNodeProperties).
+// The graph flag D3D12DDI_WORK_GRAPH_FLAG_ENTRYPOINT_GRAPHICS_NODES_RASTERIZE
+// _IN_ORDER (0x2) needs nothing: each mesh launch rasterizes to completion
+// before the scheduler runs another.
+using MeshLaunchNodeProperties = feme::probe::WarpMeshLaunchNodeProperties;
+constexpr UINT NodeTypeProgram = feme::probe::WarpNodeTypeProgram;
+constexpr UINT ProgramNodeMeshLaunch = feme::probe::WarpProgramNodeMeshLaunch;
+
+const MeshLaunchNodeProperties *
+meshLaunchProperties(const D3D12DDI_NODE_0108 &Node) {
+  if (UINT(Node.NodeType) != NodeTypeProgram ||
+      UINT(Node.Shader.PropertiesType) != ProgramNodeMeshLaunch)
+    return nullptr;
+  return reinterpret_cast<const MeshLaunchNodeProperties *>(
+      Node.Shader.pBroadcastingLaunchNodeProperties);
+}
+
 bool workGraphNodeCommon(const D3D12DDI_NODE_0108 &Node,
                          WorkGraphNodeCommon &Out) {
+  // A mesh node has no outputs and no recursion.
+  if (UINT(Node.NodeType) == NodeTypeProgram) {
+    const auto *Mesh =
+        meshNodesEnabled() ? meshLaunchProperties(Node) : nullptr;
+    if (!Mesh)
+      return false;
+    Out.FinalName = &Mesh->FinalName;
+    Out.InputRecordSize = Mesh->InputRecordSizeInBytes;
+    Out.LocalRootIndex = Mesh->LocalRootArgumentsTableIndex;
+    Out.ShareInputOf = Mesh->ShareInputOfNode;
+    return true;
+  }
   if (Node.NodeType != D3D12DDI_NODE_TYPE_SHADER_0108)
     return false;
   auto Copy = [&](const auto *Properties) {
@@ -3895,8 +3974,23 @@ HRESULT linkWorkGraph(const StateObject &Object,
     const auto &Node = Nodes[I]->Shader;
     const auto &Properties = Common[I];
     auto &Graph = Descs[I];
+    // A mesh node launches its generic program's mesh export.
+    const auto *Mesh = meshLaunchProperties(*Nodes[I]);
+    const GenericProgram *MeshProgram = nullptr;
+    if (Mesh) {
+      for (const auto &Candidate : Object.GenericPrograms)
+        if (Node.Shader && Candidate->Name == Node.Shader)
+          MeshProgram = Candidate.get();
+      if (!MeshProgram) {
+        std::fprintf(stderr,
+                     "FeMe WARP work graph %ls: node program %ls is missing\n",
+                     Desc.ProgramName, Node.Shader ? Node.Shader : L"");
+        return E_INVALIDARG;
+      }
+    }
     const auto *Export =
-        findRayShader(Object, unmangledExportName(Node.Shader));
+        findRayShader(Object, MeshProgram ? MeshProgram->MeshExport
+                                          : unmangledExportName(Node.Shader));
     if (!Export || !Export->Code || !Export->Code->Compiled) {
       std::fprintf(stderr,
                    "FeMe WARP work graph %ls: node shader %ls is missing\n",
@@ -3912,18 +4006,29 @@ HRESULT linkWorkGraph(const StateObject &Object,
       if (Graph.ShareInputOf == UINT32_MAX)
         return E_INVALIDARG;
     }
-    if (Node.PropertiesType ==
-        D3D12DDI_NODE_PROPERTIES_TYPE_BROADCASTING_LAUNCH_0108) {
-      const auto &Broadcasting = *Node.pBroadcastingLaunchNodeProperties;
-      if (Broadcasting.pDispatchGrid)
-        std::copy_n(Broadcasting.pDispatchGrid, 3, Graph.DispatchGrid);
-      if (Broadcasting.pMaxDispatchGrid)
-        std::copy_n(Broadcasting.pMaxDispatchGrid, 3, Graph.MaxDispatchGrid);
-      if (const auto *Grid = Broadcasting.pRecordDispatchGrid) {
-        Graph.GridOffset = Grid->ByteOffset;
-        Graph.GridComponents = Grid->NumComponents;
-        Graph.GridBits = Grid->b16BitsPerComponent ? 16 : 32;
+    // Mesh and broadcasting nodes read their grids alike.
+    auto Grid = [&](const UINT *Fixed, const UINT *Max,
+                    const D3D12DDI_RECORD_DISPATCH_GRID_0108 *Record) {
+      if (Fixed)
+        std::copy_n(Fixed, 3, Graph.DispatchGrid);
+      if (Max)
+        std::copy_n(Max, 3, Graph.MaxDispatchGrid);
+      if (Record) {
+        Graph.GridOffset = Record->ByteOffset;
+        Graph.GridComponents = Record->NumComponents;
+        Graph.GridBits = Record->b16BitsPerComponent ? 16 : 32;
       }
+    };
+    if (Mesh) {
+      Graph.Launch = FeMeWarpNodeLaunch::Mesh;
+      Graph.GraphicsPipeline = MeshProgram->Pipeline;
+      Grid(Mesh->DispatchGrid, Mesh->MaxDispatchGrid, Mesh->RecordDispatchGrid);
+      Program->HasMeshNodes = true;
+    } else if (Node.PropertiesType ==
+               D3D12DDI_NODE_PROPERTIES_TYPE_BROADCASTING_LAUNCH_0108) {
+      const auto &Broadcasting = *Node.pBroadcastingLaunchNodeProperties;
+      Grid(Broadcasting.pDispatchGrid, Broadcasting.pMaxDispatchGrid,
+           Broadcasting.pRecordDispatchGrid);
     } else if (Node.PropertiesType ==
                D3D12DDI_NODE_PROPERTIES_TYPE_COALESCING_LAUNCH_0108) {
       Graph.InputMaxRecords =
@@ -4047,6 +4152,186 @@ snapshotLocalRoot(const RootSignature &Root) {
   return Local;
 }
 
+bool isGraphicsSubobject(D3D12DDI_STATE_SUBOBJECT_TYPE Type) {
+  switch (Type) {
+  case D3D12DDI_STATE_SUBOBJECT_TYPE_STREAM_OUTPUT:
+  case D3D12DDI_STATE_SUBOBJECT_TYPE_BLEND:
+  case D3D12DDI_STATE_SUBOBJECT_TYPE_SAMPLE_MASK:
+  case D3D12DDI_STATE_SUBOBJECT_TYPE_RASTERIZER:
+  case D3D12DDI_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL:
+  case D3D12DDI_STATE_SUBOBJECT_TYPE_INPUT_LAYOUT:
+  case D3D12DDI_STATE_SUBOBJECT_TYPE_IB_STRIP_CUT_VALUE:
+  case D3D12DDI_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY:
+  case D3D12DDI_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS:
+  case D3D12DDI_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT:
+  case D3D12DDI_STATE_SUBOBJECT_TYPE_SAMPLE_DESC:
+  case D3D12DDI_STATE_SUBOBJECT_TYPE_FLAGS:
+  case D3D12DDI_STATE_SUBOBJECT_TYPE_VIEW_INSTANCING:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// Links a GENERIC_PROGRAM into a mesh pipeline. Like stock, its exports
+// name the stages and its subobjects the graphics state, and a missing
+// subobject takes the API's default. Only mesh programs (for work graph mesh
+// nodes) are supported.
+HRESULT buildGenericProgram(const StateObject &Object,
+                            const D3D12DDI_GENERIC_PROGRAM_DESC_0108 &Desc,
+                            std::shared_ptr<const GenericProgram> &Out) {
+  if (!Desc.ProgramName || (Desc.NumExports && !Desc.pExports) ||
+      (Desc.NumSubobjects && !Desc.pSubobjects))
+    return E_INVALIDARG;
+  const StateObjectShader *Mesh = nullptr, *Pixel = nullptr;
+  for (UINT I = 0; I < Desc.NumExports; ++I) {
+    const auto *Export =
+        findRayShader(Object, unmangledExportName(Desc.pExports[I]));
+    if (!Export || !Export->Code || !Export->Code->Compiled)
+      return E_INVALIDARG;
+    if (Export->Code->Stage != 7 && Export->Code->Stage != 4) {
+      std::fprintf(stderr,
+                   "FeMe WARP generic program %ls: export %ls of stage %u is "
+                   "not supported\n",
+                   Desc.ProgramName, Desc.pExports[I], Export->Code->Stage);
+      return E_NOTIMPL;
+    }
+    auto *&Slot = Export->Code->Stage == 7 ? Mesh : Pixel;
+    if (Slot)
+      return E_INVALIDARG;
+    Slot = Export;
+  }
+  if (!Mesh)
+    return E_NOTIMPL;
+  D3D12DDI_BLEND_DESC Blend{};
+  for (auto &Target : Blend.RenderTarget) {
+    Target.SrcBlend = Target.SrcBlendAlpha = D3D12DDI_BLEND_ONE;
+    Target.DestBlend = Target.DestBlendAlpha = D3D12DDI_BLEND_ZERO;
+    Target.BlendOp = Target.BlendOpAlpha = D3D12DDI_BLEND_OP_ADD;
+    Target.LogicOp = D3D12DDI_LOGIC_OP_NOOP;
+    Target.RenderTargetWriteMask = D3D12DDI_COLOR_WRITE_ENABLE_ALL;
+  }
+  D3D12DDI_DEPTH_STENCIL_DESC_0095 Depth{};
+  Depth.DepthEnable = TRUE;
+  Depth.DepthWriteMask = D3D12DDI_DEPTH_WRITE_MASK_ALL;
+  Depth.DepthFunc = D3D12DDI_COMPARISON_FUNC_LESS;
+  Depth.FrontFaceStencilReadMask = Depth.FrontFaceStencilWriteMask = 0xff;
+  Depth.BackFaceStencilReadMask = Depth.BackFaceStencilWriteMask = 0xff;
+  for (auto *Face : {&Depth.FrontFace, &Depth.BackFace})
+    *Face = {D3D12DDI_STENCIL_OP_KEEP, D3D12DDI_STENCIL_OP_KEEP,
+             D3D12DDI_STENCIL_OP_KEEP, D3D12DDI_COMPARISON_FUNC_ALWAYS};
+  D3D12DDI_RASTERIZER_DESC_0102 Raster{};
+  Raster.FillMode = D3D12DDI_FILL_MODE_SOLID;
+  Raster.CullMode = D3D12DDI_CULL_MODE_BACK;
+  Raster.DepthClipEnable = TRUE;
+  UINT SampleMask = UINT_MAX;
+  DXGI_SAMPLE_DESC Samples{1, 0};
+  D3D12DDI_RT_FORMAT_ARRAY Targets{};
+  DXGI_FORMAT DepthFormat = DXGI_FORMAT_UNKNOWN;
+  for (UINT I = 0; I < Desc.NumSubobjects; ++I) {
+    const auto *Subobject = Desc.pSubobjects[I];
+    if (!Subobject || !Subobject->pDesc)
+      return E_INVALIDARG;
+    const void *State = Subobject->pDesc;
+    switch (Subobject->Type) {
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_BLEND:
+      Blend = *static_cast<const D3D12DDI_BLEND_DESC *>(State);
+      break;
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_SAMPLE_MASK:
+      SampleMask =
+          static_cast<const D3D12DDI_SAMPLE_MASK_0084 *>(State)->SampleMask;
+      break;
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_RASTERIZER:
+      Raster = *static_cast<const D3D12DDI_RASTERIZER_DESC_0102 *>(State);
+      break;
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL:
+      Depth = *static_cast<const D3D12DDI_DEPTH_STENCIL_DESC_0095 *>(State);
+      break;
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS:
+      Targets = *static_cast<const D3D12DDI_RT_FORMAT_ARRAY *>(State);
+      break;
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT:
+      DepthFormat =
+          static_cast<const D3D12DDI_DEPTH_STENCIL_FORMAT_0084 *>(State)
+              ->DepthStencilFormat;
+      break;
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_SAMPLE_DESC:
+      Samples = *static_cast<const DXGI_SAMPLE_DESC *>(State);
+      break;
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_FLAGS:
+      if (static_cast<UINT>(
+              *static_cast<const D3D12DDI_PIPELINE_STATE_FLAGS *>(State)) &
+          ~UINT(D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS |
+                D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_INDEX_BUFFER_STRIP_CUT))
+        return E_INVALIDARG;
+      break;
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_VIEW_INSTANCING:
+      if (static_cast<const D3D12DDI_VIEW_INSTANCING_DESC *>(State)
+              ->ViewInstanceCount)
+        return E_NOTIMPL;
+      break;
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_STREAM_OUTPUT:
+      // A mesh pipeline has no stream output.
+      if (static_cast<const D3D12DDI_STREAM_OUTPUT_DESC_0108 *>(State)
+              ->NumEntries)
+        return E_INVALIDARG;
+      break;
+    // A mesh pipeline ignores the input assembler, and the mesh shader
+    // selects the topology.
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_INPUT_LAYOUT:
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_IB_STRIP_CUT_VALUE:
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY:
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_NODE_MASK:
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE:
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_LOCAL_ROOT_SIGNATURE:
+      break;
+    default:
+      return E_NOTIMPL;
+    }
+  }
+  bool HasDepth = DepthFormat != DXGI_FORMAT_UNKNOWN;
+  if (Targets.NumRenderTargets > FeMeWarpMaxRenderTargets ||
+      !isOneOf(Samples.Count, {1u, 2u, 4u, 8u, 16u}) ||
+      (Samples.Quality &&
+       Samples.Quality != feme::probe::WarpStandardSamplePattern &&
+       Samples.Quality != feme::probe::WarpCenterSamplePattern))
+    return E_INVALIDARG;
+  if ((HasDepth && !depthStencilFormat(DepthFormat)) ||
+      (Targets.NumRenderTargets && !Pixel))
+    return E_NOTIMPL;
+  for (UINT I = 0; I < Targets.NumRenderTargets; ++I)
+    if (Targets.RTFormats[I] != DXGI_FORMAT_UNKNOWN &&
+        !renderTargetFormat(Targets.RTFormats[I]))
+      return E_NOTIMPL;
+  FeMeWarpGraphicsPipelineDesc Pipeline;
+  if (HRESULT Result = rasterizerState(Raster, Pipeline.Raster); FAILED(Result))
+    return Result;
+  Pipeline.Raster.SampleMask = SampleMask;
+  Pipeline.Raster.SampleCount = Samples.Count;
+  Pipeline.Raster.CenterPattern =
+      Samples.Quality == feme::probe::WarpCenterSamplePattern;
+  blendTargets(Blend, Targets.NumRenderTargets, Targets.RTFormats, Pipeline);
+  // Depth state and bias only matter with a depth-stencil target.
+  if (HasDepth)
+    depthStencilState(Depth, Raster, DepthFormat, Pipeline);
+  Pipeline.Raster.Topology = 2;
+  Pipeline.MeshShader = Mesh->Code->Compiled;
+  auto Program = std::make_shared<GenericProgram>();
+  Program->Name = Desc.ProgramName;
+  Program->MeshExport = Mesh->Name;
+  HRESULT Result = HRESULT(FeMeWarpCreateGraphicsPipeline(
+      nullptr, Pixel ? Pixel->Code->Compiled : nullptr, &Pipeline,
+      &Program->Pipeline));
+  if (FAILED(Result)) {
+    std::fprintf(stderr,
+                 "FeMe WARP generic program %ls failed to link: 0x%08x\n",
+                 Desc.ProgramName, unsigned(Result));
+    return Result;
+  }
+  Out = std::move(Program);
+  return S_OK;
+}
+
 HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
                          const D3D12DDI_STATE_SUBOBJECT_0054 *Subobjects,
                          const StateObject *Parent, StateObject &Out) {
@@ -4060,11 +4345,13 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
   std::vector<std::pair<std::wstring, std::shared_ptr<const RayLocalRoot>>>
       LocalRoots;
   std::vector<const D3D12DDI_WORK_GRAPH_DESC_0108 *> WorkGraphs;
+  std::vector<const D3D12DDI_GENERIC_PROGRAM_DESC_0108 *> Generic;
   if (Parent) {
     Out.Shaders = Parent->Shaders;
     Out.HitGroups = Parent->HitGroups;
     Out.Libraries = Parent->Libraries;
     Out.Programs = Parent->Programs;
+    Out.GenericPrograms = Parent->GenericPrograms;
     mergeConfig(Out, *Parent);
   }
   // Library copies are indexed by subobject, so each library can link with
@@ -4229,7 +4516,22 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
       WorkGraphs.push_back(
           static_cast<const D3D12DDI_WORK_GRAPH_DESC_0108 *>(Subobject.pDesc));
       break;
+    // Generic programs (and the graphics state their subobjects reference)
+    // link mesh pipelines for work graph mesh nodes, which are part of the
+    // SM 6.10 opt-in; only executables hold them.
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_GENERIC_PROGRAM:
+      if (meshNodesEnabled()) {
+        if (Type != D3D12DDI_STATE_OBJECT_TYPE_EXECUTABLE)
+          return E_INVALIDARG;
+        Generic.push_back(
+            static_cast<const D3D12DDI_GENERIC_PROGRAM_DESC_0108 *>(
+                Subobject.pDesc));
+        break;
+      }
+      [[fallthrough]];
     default:
+      if (meshNodesEnabled() && isGraphicsSubobject(Subobject.Type))
+        break;
       std::fprintf(stderr,
                    "FeMe WARP state object: unsupported subobject type %u\n",
                    unsigned(Subobject.Type));
@@ -4274,6 +4576,16 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
               Import.empty() ? nullptr : findRayShader(Out, Import);
           Shader && Shader->LocalRoot && !Group.LocalRoot)
         Group.LocalRoot = Shader->LocalRoot;
+  }
+  for (const auto *Desc : Generic) {
+    std::shared_ptr<const GenericProgram> Program;
+    if (HRESULT Result = buildGenericProgram(Out, *Desc, Program);
+        FAILED(Result))
+      return Result;
+    for (const auto &Other : Out.GenericPrograms)
+      if (Other->Name == Program->Name)
+        return E_INVALIDARG;
+    Out.GenericPrograms.push_back(std::move(Program));
   }
   for (const auto *Desc : WorkGraphs) {
     if (!Desc->ProgramName)
@@ -4361,6 +4673,7 @@ HRESULT createStateObjectFrom(D3D12DDI_HDEVICE Device,
     Object->Type = Pending->Type;
     Object->Flags = Pending->Flags;
     Object->Shaders = std::move(Pending->Shaders);
+    Object->GenericPrograms = std::move(Pending->GenericPrograms);
     Object->HitGroups = std::move(Pending->HitGroups);
     Object->HasShaderConfig = Pending->HasShaderConfig;
     Object->HasPipelineConfig = Pending->HasPipelineConfig;
@@ -5673,6 +5986,8 @@ struct GraphCommand {
   };
   std::vector<Input> Inputs;
   std::vector<std::uint8_t> Records;
+  // A graph with mesh nodes draws to the list's render targets.
+  std::unique_ptr<GraphicsBindings> Graphics;
   feme::probe::WarpMemoryReservation Charge{};
 };
 
@@ -7717,6 +8032,17 @@ void APIENTRY dispatchGraph(D3D12DDI_HCOMMANDLIST List,
     Graph->Backing = State->ProgramDesc.BackingMemory;
     Graph->LocalTable = State->ProgramDesc.NodeLocalRootArgumentsTable;
     Result = recordGraphInputs(*Desc, *Graph);
+  }
+  // Mesh nodes rasterize, so their graphs need a direct list.
+  if (SUCCEEDED(Result) && Graph->Program->HasMeshNodes) {
+    if (State->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
+        !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D))
+      Result = E_INVALIDARG;
+    else
+      Graph->Graphics.reset(new (std::nothrow)
+                                GraphicsBindings(State->Graphics));
+    if (SUCCEEDED(Result) && !Graph->Graphics)
+      Result = E_OUTOFMEMORY;
   }
   if (SUCCEEDED(Result) && !Graph->Records.empty())
     Result = Graph->Charge.reserve(Graph->Records.size());
@@ -10445,88 +10771,41 @@ void applyIndirectConstants(std::uint32_t *RootConstants,
   }
 }
 
-HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
-                    const RecordedCommand &Command,
-                    const char *Argument = nullptr, UINT CommandIndex = 0) {
-  const auto &Draw = *Command.Graphics;
-  const auto &Layout = Command.IndirectLayout;
-  UINT MeshGroups[3] = {Draw.MeshGroups[0], Draw.MeshGroups[1],
-                        Draw.MeshGroups[2]};
-  // Indirect commands patch the recorded views and draw parameters.
-  std::optional<GraphicsBindings> Patched;
-  UINT DrawArguments[5] = {Draw.CountPerInstance, Draw.InstanceCount,
-                           Draw.StartVertexOrIndex, UINT(Draw.BaseVertex),
-                           Draw.StartInstance};
-  if (Argument) {
-    Patched.emplace(Draw.Bindings);
-    for (UINT I = 0; I < Layout.VertexBufferArgumentCount; ++I)
-      std::memcpy(&Patched->VertexBuffers[Layout.VertexBuffers[I].Slot],
-                  Argument + Layout.VertexBuffers[I].SourceOffset,
-                  sizeof(D3D12DDI_VERTEX_BUFFER_VIEW));
-    if (Layout.HasIndexBuffer)
-      std::memcpy(&Patched->IndexBuffer, Argument + Layout.IndexBufferOffset,
-                  sizeof(D3D12DDI_INDEX_BUFFER_VIEW));
-    if (Draw.Mesh) {
-      // Stock skips a mesh command with any empty dimension.
-      std::memcpy(MeshGroups, Argument + Layout.DispatchOffset,
-                  sizeof(MeshGroups));
-      if (!MeshGroups[0] || !MeshGroups[1] || !MeshGroups[2])
-        return S_OK;
-    } else if (Draw.Indexed) {
-      std::memcpy(DrawArguments, Argument + Layout.DispatchOffset,
-                  5 * sizeof(UINT));
-    } else {
-      std::memcpy(DrawArguments, Argument + Layout.DispatchOffset,
-                  2 * sizeof(UINT));
-      std::memcpy(DrawArguments + 2, Argument + Layout.DispatchOffset + 8,
-                  sizeof(UINT));
-      DrawArguments[3] = 0;
-      std::memcpy(DrawArguments + 4, Argument + Layout.DispatchOffset + 12,
-                  sizeof(UINT));
+// The executor writes tightly pitched, consecutive slices; rows padded to
+// the 4-byte texture alignment and array slices in separate subresources
+// draw through a tight copy that writeBack returns to them.
+struct StagedTargets {
+  struct Target {
+    std::vector<unsigned char *> Slices;
+    std::vector<unsigned char> Tight;
+    UINT RowPitch = 0, RowBytes = 0, Height = 0;
+  };
+  std::array<Target, FeMeWarpMaxRenderTargets> Targets;
+
+  void writeBack() const {
+    for (const auto &Stage : Targets) {
+      size_t SliceBytes = size_t(Stage.RowBytes) * Stage.Height;
+      for (size_t Slice = 0; Slice < Stage.Slices.size(); ++Slice)
+        for (UINT Y = 0; Y < Stage.Height; ++Y)
+          std::memcpy(Stage.Slices[Slice] + size_t(Y) * Stage.RowPitch,
+                      Stage.Tight.data() + Slice * SliceBytes +
+                          size_t(Y) * Stage.RowBytes,
+                      Stage.RowBytes);
     }
-    // Empty commands are skipped, as are index views without an index
-    // format, which no direct draw can bind.
-    if (!Draw.Mesh && (!DrawArguments[0] || !DrawArguments[1]))
-      return S_OK;
-    if (Draw.Indexed && Patched->IndexBuffer.BufferLocation &&
-        Patched->IndexBuffer.Format != DXGI_FORMAT_R16_UINT &&
-        Patched->IndexBuffer.Format != DXGI_FORMAT_R32_UINT)
-      return S_OK;
   }
-  const auto &Bindings = Patched ? *Patched : Draw.Bindings;
-  // Drawing with no viewport rasterizes nothing, but stock still assembles,
-  // shades and clips the primitives and streams them out. Without render
-  // targets or a depth-stencil target, the runtime still runs a target-less
-  // pipeline's pixel shader for its UAV writes.
+};
+
+// The render state of a draw or of a work graph's mesh node launches:
+// viewports, scissors, render and depth-stencil targets, the output-merger
+// and rasterizer values the list sets, and the pipeline statistics.
+HRESULT drawTargets(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
+                    const GraphicsBindings &Bindings, FeMeWarpDrawDesc &Desc,
+                    StagedTargets &Staged) {
+  // Drawing with no viewport rasterizes nothing. Without render targets or
+  // a depth-stencil target, the runtime still runs a target-less pipeline's
+  // pixel shader for its UAV writes.
   bool HasDepth =
       Bindings.HasDepth && Bindings.Depth.Resource.pDrvPrivate != nullptr;
-  FeMeWarpDrawDesc Desc;
-  std::array<FeMeWarpVertexBufferView, FeMeWarpMaxVertexBuffers> Views{};
-  // A mesh draw reads no vertex buffers.
-  for (UINT I = 0; I < (Draw.Mesh ? 0u : FeMeWarpMaxVertexBuffers); ++I) {
-    const auto &View = Bindings.VertexBuffers[I];
-    UINT64 Size = 0;
-    HRESULT Result =
-        vertexInputRange(Access, View.BufferLocation, View.SizeInBytes,
-                         D3D12DDI_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
-                         Views[I].Data, Size);
-    if (FAILED(Result))
-      return Result;
-    Views[I].SizeInBytes = Size;
-    Views[I].Stride = View.StrideInBytes;
-  }
-  Desc.Topology = Bindings.Topology;
-  Desc.VertexBufferCount = FeMeWarpMaxVertexBuffers;
-  Desc.VertexBuffers = Views.data();
-  if (Draw.Indexed) {
-    HRESULT Result = vertexInputRange(
-        Access, Bindings.IndexBuffer.BufferLocation,
-        Bindings.IndexBuffer.SizeInBytes, D3D12DDI_RESOURCE_STATE_INDEX_BUFFER,
-        Desc.IndexData, Desc.IndexSizeInBytes);
-    if (FAILED(Result))
-      return Result;
-    Desc.IndexFormat = Bindings.IndexBuffer.Format;
-  }
   Desc.ViewportCount = Bindings.ViewportCount;
   for (UINT I = 0; I < Bindings.ViewportCount; ++I) {
     const auto &Viewport = Bindings.Viewports[I];
@@ -10547,15 +10826,6 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     Desc.Scissors[I][3] = Scissor.bottom;
   }
   HRESULT Result = S_OK;
-  // The executor writes tightly pitched, consecutive slices; rows padded to
-  // the 4-byte texture alignment and array slices in separate subresources
-  // draw through a tight copy.
-  struct StagedTarget {
-    std::vector<unsigned char *> Slices;
-    std::vector<unsigned char> Tight;
-    UINT RowPitch = 0, RowBytes = 0, Height = 0;
-  };
-  std::array<StagedTarget, FeMeWarpMaxRenderTargets> Staged;
   for (UINT I = 0; I < Bindings.TargetCount; ++I) {
     const auto &Target = Bindings.Targets[I];
     if (!Target.Resource.pDrvPrivate)
@@ -10568,7 +10838,7 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
         Target.Width * warpTextureElementSize(Target.Format) * Target.Samples;
     UINT SliceCount = std::max(Target.Slices, 1u);
     if (Target.RowPitch != RowBytes || SliceCount > 1) {
-      auto &Stage = Staged[I];
+      auto &Stage = Staged.Targets[I];
       Stage.RowPitch = Target.RowPitch;
       Stage.RowBytes = RowBytes;
       Stage.Height = Target.Height;
@@ -10642,14 +10912,101 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
   }
   Desc.ViewInstanceMask = Queue->ViewInstanceMask;
   Desc.ShadingRate = Bindings.ShadingRate;
-  Desc.OverrideDepthBias = 1;
-  std::copy(std::begin(Bindings.DepthBias), std::end(Bindings.DepthBias),
-            Desc.DepthBias);
-  Desc.StripCut = Bindings.StripCut;
   Desc.SamplePositionCount = Bindings.SamplePositionCount;
   Desc.SamplePositionPixels = Bindings.SamplePositionPixels;
   std::memcpy(Desc.SamplePositions, Bindings.SamplePositions,
               sizeof(Desc.SamplePositions));
+  if (Queue->ActiveGraphicsQueries)
+    Desc.Statistics = &Queue->GraphicsStatistics;
+  return S_OK;
+}
+
+HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
+                    const RecordedCommand &Command,
+                    const char *Argument = nullptr, UINT CommandIndex = 0) {
+  const auto &Draw = *Command.Graphics;
+  const auto &Layout = Command.IndirectLayout;
+  UINT MeshGroups[3] = {Draw.MeshGroups[0], Draw.MeshGroups[1],
+                        Draw.MeshGroups[2]};
+  // Indirect commands patch the recorded views and draw parameters.
+  std::optional<GraphicsBindings> Patched;
+  UINT DrawArguments[5] = {Draw.CountPerInstance, Draw.InstanceCount,
+                           Draw.StartVertexOrIndex, UINT(Draw.BaseVertex),
+                           Draw.StartInstance};
+  if (Argument) {
+    Patched.emplace(Draw.Bindings);
+    for (UINT I = 0; I < Layout.VertexBufferArgumentCount; ++I)
+      std::memcpy(&Patched->VertexBuffers[Layout.VertexBuffers[I].Slot],
+                  Argument + Layout.VertexBuffers[I].SourceOffset,
+                  sizeof(D3D12DDI_VERTEX_BUFFER_VIEW));
+    if (Layout.HasIndexBuffer)
+      std::memcpy(&Patched->IndexBuffer, Argument + Layout.IndexBufferOffset,
+                  sizeof(D3D12DDI_INDEX_BUFFER_VIEW));
+    if (Draw.Mesh) {
+      // Stock skips a mesh command with any empty dimension.
+      std::memcpy(MeshGroups, Argument + Layout.DispatchOffset,
+                  sizeof(MeshGroups));
+      if (!MeshGroups[0] || !MeshGroups[1] || !MeshGroups[2])
+        return S_OK;
+    } else if (Draw.Indexed) {
+      std::memcpy(DrawArguments, Argument + Layout.DispatchOffset,
+                  5 * sizeof(UINT));
+    } else {
+      std::memcpy(DrawArguments, Argument + Layout.DispatchOffset,
+                  2 * sizeof(UINT));
+      std::memcpy(DrawArguments + 2, Argument + Layout.DispatchOffset + 8,
+                  sizeof(UINT));
+      DrawArguments[3] = 0;
+      std::memcpy(DrawArguments + 4, Argument + Layout.DispatchOffset + 12,
+                  sizeof(UINT));
+    }
+    // Empty commands are skipped, as are index views without an index
+    // format, which no direct draw can bind.
+    if (!Draw.Mesh && (!DrawArguments[0] || !DrawArguments[1]))
+      return S_OK;
+    if (Draw.Indexed && Patched->IndexBuffer.BufferLocation &&
+        Patched->IndexBuffer.Format != DXGI_FORMAT_R16_UINT &&
+        Patched->IndexBuffer.Format != DXGI_FORMAT_R32_UINT)
+      return S_OK;
+  }
+  const auto &Bindings = Patched ? *Patched : Draw.Bindings;
+  // Drawing with no viewport rasterizes nothing, but stock still assembles,
+  // shades and clips the primitives and streams them out.
+  FeMeWarpDrawDesc Desc;
+  std::array<FeMeWarpVertexBufferView, FeMeWarpMaxVertexBuffers> Views{};
+  // A mesh draw reads no vertex buffers.
+  for (UINT I = 0; I < (Draw.Mesh ? 0u : FeMeWarpMaxVertexBuffers); ++I) {
+    const auto &View = Bindings.VertexBuffers[I];
+    UINT64 Size = 0;
+    HRESULT Result =
+        vertexInputRange(Access, View.BufferLocation, View.SizeInBytes,
+                         D3D12DDI_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                         Views[I].Data, Size);
+    if (FAILED(Result))
+      return Result;
+    Views[I].SizeInBytes = Size;
+    Views[I].Stride = View.StrideInBytes;
+  }
+  Desc.Topology = Bindings.Topology;
+  Desc.VertexBufferCount = FeMeWarpMaxVertexBuffers;
+  Desc.VertexBuffers = Views.data();
+  if (Draw.Indexed) {
+    HRESULT Result = vertexInputRange(
+        Access, Bindings.IndexBuffer.BufferLocation,
+        Bindings.IndexBuffer.SizeInBytes, D3D12DDI_RESOURCE_STATE_INDEX_BUFFER,
+        Desc.IndexData, Desc.IndexSizeInBytes);
+    if (FAILED(Result))
+      return Result;
+    Desc.IndexFormat = Bindings.IndexBuffer.Format;
+  }
+  StagedTargets Staged;
+  HRESULT Result = drawTargets(Queue, Access, Bindings, Desc, Staged);
+  if (FAILED(Result))
+    return Result;
+  Desc.OverrideDepthBias = 1;
+  std::copy(std::begin(Bindings.DepthBias), std::end(Bindings.DepthBias),
+            Desc.DepthBias);
+  Desc.StripCut = Bindings.StripCut;
   Desc.Indexed = Draw.Indexed;
   Desc.CountPerInstance = DrawArguments[0];
   Desc.InstanceCount = DrawArguments[1];
@@ -10691,8 +11048,6 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     }
     Desc.StreamOutputStatistics = Queue->StreamOutputStatistics.data();
   }
-  if (Queue->ActiveGraphicsQueries)
-    Desc.Statistics = &Queue->GraphicsStatistics;
   const auto *Vertex = Command.StageBindings[0].get();
   const auto *Pixel = Command.StageBindings[1].get();
   const auto *Geometry = Command.StageBindings[2].get();
@@ -10749,15 +11104,7 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     Desc.MeshBindings = Stages[7];
   }
   Result = FeMeWarpDrawGraphics(Draw.Pipeline, &Desc);
-  for (const auto &Stage : Staged) {
-    size_t SliceBytes = size_t(Stage.RowBytes) * Stage.Height;
-    for (size_t Slice = 0; Slice < Stage.Slices.size(); ++Slice)
-      for (UINT Y = 0; Y < Stage.Height; ++Y)
-        std::memcpy(Stage.Slices[Slice] + size_t(Y) * Stage.RowPitch,
-                    Stage.Tight.data() + Slice * SliceBytes +
-                        size_t(Y) * Stage.RowBytes,
-                    Stage.RowBytes);
-  }
+  Staged.writeBack();
   return Result;
 }
 
@@ -11282,12 +11629,24 @@ HRESULT executeDispatchGraph(CommandQueue *State,
     Desc.NodeBindings = NodeBindings.data();
   }
 
+  // Mesh nodes draw to the targets bound when the graph was dispatched.
+  FeMeWarpDrawDesc Draw;
+  StagedTargets Staged;
+  if (Graph.Graphics) {
+    Result = drawTargets(State, Access, *Graph.Graphics, Draw, Staged);
+    if (FAILED(Result))
+      return Result;
+    Desc.Draw = &Draw;
+  }
+
   Prepared.Dispatch.Graph = &Desc;
   Result = FeMeWarpDispatchComputeWithWorkspace(
       Command->Pipeline,
       Command->Workspace ? Command->Workspace->CompilerWorkspace : nullptr,
       &Prepared.Dispatch);
   Prepared.Dispatch.Graph = nullptr;
+  if (Graph.Graphics)
+    Staged.writeBack();
   return Result;
 }
 

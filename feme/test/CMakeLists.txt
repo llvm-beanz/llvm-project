@@ -1,4 +1,7 @@
-llvm_canonicalize_cmake_booleans()
+include(FeMePreviewDDI)
+# Tests driving the 0110+ DDIs through the preview headers use
+# `REQUIRES: feme-warp-preview-ddi`.
+llvm_canonicalize_cmake_booleans(FEME_WARP_PREVIEW_DDI)
 
 # The system dxc predates Shader Model 6.10. SM 6.9/6.10 DXIL raising tests use
 # `REQUIRES: dxc-sm610` and `%dxc_sm610`; the FEME_DXC_SM610 environment
