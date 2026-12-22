@@ -5878,8 +5878,33 @@ Phase DX-A built the DDI, caps and compiler foundation:
 - **Caps.** `warpPreviewCaps` answers the caps types new in 0111-0122 before
   the 0110 handler runs, and the shader-model list with 6.9 and 6.10. Every
   answer requires stock's exact data size. Features of later phases answer
-  not supported: OPTIONS_0118 reorders FALSE, `LINEAR_ALGEBRA_TIER`
-  NOT_SUPPORTED, and matrix operation support fails with `E_UNEXPECTED`.
+  not supported: OPTIONS_0118 reorders FALSE.
+- **Linear algebra (DX-B).** With the opt-in and a negotiated 0115 or later
+  DDI:
+  - `warpPreviewCaps` reports `LINEAR_ALGEBRA_TIER` 1.0. Matrix operation
+    support, query forms and operation enumeration answer from stock's
+    datatype lists and combination tables at wave size 4. Matrix operation
+    support uses the 0115 or 0115_2 structure by size. Query forms and
+    enumeration need feature version 3 or later and fail with
+    `E_INVALIDARG` below it.
+  - The extended features table advertises
+    `D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA`, versions 0115_1 and 0115_2.
+    Enabling a version records it for the process.
+  - `D3D12DDI_TABLE_TYPE_0115_LINEAR_ALGEBRA` holds
+    `GetLinearAlgebraMatrixConversionDestinationInfo` and
+    `ConvertLinearAlgebraMatrix`. The destination size follows stock's
+    layouts: row and column major use the destination stride, and the
+    optimal layouts use `align4(bytes * N)` rows. Conversions are recorded
+    as commands and run on the queue. They convert between all four layouts
+    with stock's rounding, saturation and f8 rules.
+  - Deviations from stock: sizes saturate instead of wrapping at 32 bits,
+    conversions check their source and destination ranges, invalid enums
+    are refused when the command is recorded, and a null description passed
+    to the destination info query is ignored. The preview headers lack
+    stock's thread-scope 0115_3 and 0115_4 structures, so FeMe does not
+    answer them.
+  - Shader execution is the CPU target's; see "Linear algebra" in
+    FeMeCPUDesign.md.
 - **Runtime limits.** The inbox runtime negotiates 0118 with the opt-in. It
   does not know the `RELEASE_0120` shader-model tokens, so applications see
   6.8. SM 6.9/6.10 through the public API needs a 0120 or later runtime,
@@ -5889,9 +5914,6 @@ Phase DX-A built the DDI, caps and compiler foundation:
 
 Later phases add their pieces in the same places:
 
-- **DX-B (linear algebra).** Advertise the LinAlg extended feature and fill
-  `D3D12DDI_TABLE_TYPE_0115_LINEAR_ALGEBRA`. Report `LINEAR_ALGEBRA_TIER`
-  1.0 and the operation queries in `warpPreviewCaps`.
 - **DX-C (SER and micromaps).** Set OPTIONS_0118 and `RaytracingTier` 1.2.
 - **DX-D (mesh nodes).** Set `WorkGraphsTier` 1.1.
 

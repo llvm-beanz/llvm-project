@@ -1937,11 +1937,72 @@ vocabulary, so the CPU passes see no new operation kinds:
   and `false`. Stock WARP's default conditional mode breaks only when a
   debugger is attached, and no debugger is attached to FeMe's JIT code.
 - **Ray tracing additions.** See [DXIL mapping](#dxil-mapping).
+- **Linear algebra (322-342).** These raise to `feme.linalg.*` calls. See
+  [Linear algebra](#linear-algebra).
 
 Operations that need later phases are left unraised and fail with a
-diagnostic that names the op. These are `HitObject_*` (262-289, 317, 321)
-and the linear algebra ops (322-342). Ops 305-308 are reserved, and stock
-leaves them unimplemented, so they also fail this way.
+diagnostic that names the op. These are `HitObject_*` (262-289, 317, 321).
+Ops 305-308 are reserved, and stock leaves them unimplemented, so they also
+fail this way.
+
+#### Linear algebra
+
+The SM 6.10 linear algebra ops follow the preview stock WARP's semantics.
+Its handlers (`Implement_DXIL_LinAlg*`) are the reference; FeMe derives the
+behavior from them and does not share code.
+
+- **Raising.** `OpRaising.cpp` turns ops 322-342 into `feme.linalg.*` calls
+  (`feme/Transforms/DXIL/LinAlgOps.h`). A matrix stays an opaque
+  `%dx.types.LinAlgMatrix*` value whose type name encodes the component
+  type, M, N, use and scope.
+- **Storage.** `feme-cpu-linalg-lowering` (`LinAlgLowering.cpp`) runs before
+  the linearizer. It gives every matrix value its own entry-block `alloca`
+  of W lanes x S 32-bit slots, with no aliasing between values. A float
+  element (f32, f16 or f8) holds its f32 value. An integer element holds its
+  sign- or zero-extended value. In memory, f8 matrices use f16 elements, as
+  stock's do.
+  - A thread-scope matrix keeps all M x N elements, row-major, in each lane.
+  - Wave and threadgroup scope use stock's wave layout. Use A spreads rows
+    over the lanes and use B and accumulators spread columns, each lane
+    holding `ceil(dim / W)` rows or columns. Rows or columns past M or N are
+    padding slots. Like stock, loads and stores still address padding
+    slots, so a wave wider than a dimension stores its padding elements
+    past the matrix's last row or column. Threadgroup scope computes the
+    whole matrix in every wave, as stock does.
+  - A shader whose matrices need more than 1 MiB of storage per wave is
+    rejected at compile time.
+- **Control flow.** A matrix `phi` becomes copies at the end of each
+  incoming edge, after splitting critical edges. A backedge copy on an empty
+  relay block moves into the relay's exiting predecessor, so the linearizer
+  can still promote the relay as the loop latch. `MatrixLength` lowers to
+  the constant S, and its users and the branches they feed are folded, so a
+  `Length() != 0` loop guard is not a divergent exit.
+- **Masks.** Each lowered `feme.cpu.linalg.*` call carries a mask operand
+  that the linearizer narrows. Stores and accumulations run under the side
+  effect mask. `SIMDizePass` spills per-lane operands to W-element arrays
+  and calls the `feme.cpu.rt.linalg.*` runtime entry points with the mask
+  and the wave width. Thread-scope operations run only the masked lanes.
+  Wave- and group-scope operations are collective: they compute for every
+  lane when any lane executes them, but stores and accumulations write only
+  the executing lanes' elements.
+- **Runtime.** `FeMeRuntimeCPU.c` holds the entry points, which are
+  `noinline`. The scalar conversion, f8 and matrix multiply helpers take a
+  generic matrix description, so other matrix front ends (for example
+  SPIR-V cooperative matrices) can share them. Their rules, from stock:
+  - float narrowing rounds to nearest even, and float to integer behaves
+    like `cvtps2dq` (NaN and out-of-range values become `INT32_MIN`);
+  - f8 is e4m3fn, which saturates to 448 and has no infinity, or e5m2;
+  - a NaN narrowed to f16 or e5m2 keeps a payload folded from its fraction,
+    and one narrowed to e4m3fn becomes its only NaN, `0x7F`;
+  - products accumulate in order and unfused in f32, and integer results
+    wrap;
+  - the optimal layouts use stock's `align4(bytes * N)` row stride, and only
+    thread-scope matrices accept them.
+- **Bounds.** Descriptor offsets and strides use stock's wrapping 32-bit
+  arithmetic, then a 64-bit bounds check. Out-of-bounds loads read zero and
+  out-of-bounds stores and accumulations are dropped. Groupshared indices
+  wrap to the array's size. 8-bit elements are not accumulated, as stock
+  requires 16-bit or wider accumulation.
 
 ## Format-Agnostic Operation
 

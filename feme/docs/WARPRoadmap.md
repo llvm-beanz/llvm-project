@@ -517,7 +517,7 @@ exceptions.
 | ~~W5 — DXR 1.1~~ | **Complete** | Closed 2026-12-18 against the [finite acceptance list](#w5-finite-acceptance-list-from-stock-warp) derived from stock WARP: ray tracing tier 1.1 reported by default like stock, acceleration structures (builds, updates, postbuild info, copies, serialization and visualization), inline `RayQuery` in compute, pixel, vertex, mesh and amplification shaders, state objects with collections, local root arguments and `AddToStateObject`, `DispatchRays` direct, in bundles and through `ExecuteIndirect`, every ray shader stage and DXIL ray op of tier 1.1, the W5 gap report and an off-screen ray tracing corpus are Covered with owned and stock-reference controls ([W5 caps, corpus, gap report and close](#w5-caps-corpus-gap-report-and-close)). The development gate is removed. Opacity micromaps and shader execution reordering are excluded because the installed stock does not expose them (W5-D1); stock bugs and invalid-usage differences are accepted deviations in the gap report. |
 | ~~W6 — Presentation and modern options~~ | **Complete** | Closed 2026-12-17 against the [finite acceptance list](#w6-finite-acceptance-list-from-stock-warp) derived from stock WARP: enhanced barriers with layouts, queues and relaxed casting, DXGI presentation, shader models 6.6 to 6.8 without DXR, the W6 gap report and an off-screen W6 corpus are Covered with owned and stock-reference controls ([W6 caps, corpus, gap report and close](#w6-caps-corpus-gap-report-and-close)). Work graphs (E6) followed W5 (W6-D2) and closed 2026-12-19 against the [E6 finite acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp): tier 1.0 reported by default like stock, every launch type, dispatch mode and node op, limits and invalid input, and an off-screen work-graph corpus that matches stock ([W6 E6 work graphs](#w6-e6-work-graphs)); generic programs are refused by released runtimes before the driver. DXR operations stay W5; feature level 12_x reporting, the OPTIONS13 fields and the 0102 heap sizes stay W7. |
 | W7 — Product/conformance evidence | **Open** | No complete capability profile, applicable Direct3D conformance result, or release evidence. |
-| W8 — Shader models 6.9 and 6.10 | **Open** | Opened against the [W8 finite acceptance list](#w8-finite-acceptance-list-from-stock-warp), derived from the preview stock WARP. DX-A is Covered behind `FEME_WARP_EXPERIMENTAL_SM610=1`: DDI 0111-0122 with the optional preview-WDK headers, the new caps types, SM 6.9/6.10 reporting, long vectors and the DXIL 1.9/1.10 ops that need no new object model. Linear algebra (DX-B), SER and opacity micromaps (DX-C), mesh nodes (DX-D) and the close (DX-E) remain. Stock twins and public-API execution wait for a runtime that knows 6.9 (W8-D3). |
+| W8 — Shader models 6.9 and 6.10 | **Open** | Opened against the [W8 finite acceptance list](#w8-finite-acceptance-list-from-stock-warp), derived from the preview stock WARP. DX-A is Covered behind `FEME_WARP_EXPERIMENTAL_SM610=1`: DDI 0111-0122 with the optional preview-WDK headers, the new caps types, SM 6.9/6.10 reporting, long vectors and the DXIL 1.9/1.10 ops that need no new object model. DX-B (linear algebra) is Covered behind the same opt-in, except that no test runs a DDI matrix conversion on a queue (C2). SER and opacity micromaps (DX-C), mesh nodes (DX-D) and the close (DX-E) remain. Stock twins and public-API execution wait for a runtime that knows 6.9 (W8-D3). |
 
 Shared extractions WS0-WS3 (image mechanics, task execution, and regression
 gates) are recorded as complete in the implementation log. They are
@@ -9376,9 +9376,9 @@ The preview stock binary is built without them.
 | B8 | `ClusterID`, `RayQuery_CandidateClusterID` and `RayQuery_CommittedClusterID` (314-316; ShaderInstructions.cpp:5723-5725) | DX-A | Covered. Each returns `CLUSTER_ID_INVALID`, as on a device without clustered geometry. `warp-compiler-sm610-raytracing.hlsl` |
 | B9 | `TriangleObjectPosition` and the two `RayQuery_*TriangleObjectPosition` variants (318-320; ShaderInstructions.cpp:5727-5729) | DX-A | Covered. They reuse the ray engine's position fetch. `warp-compiler-sm610-raytracing.hlsl` |
 | B10 | Ops that stock leaves null (305-308) and the ops of later phases | DX-A | Covered. These ops stay unraised, so the CPU target refuses them with a diagnostic that names the op. HitObject ops and ops 305-308 take this path. DX-B raised the linear algebra ops (C1) |
-| C1 | Linear algebra ops 322-342 (ShaderInstructions.cpp:5731-5758) | DX-B | Gap |
-| C2 | The LinAlg DDI table `D3D12DDI_TABLE_TYPE_0115_LINEAR_ALGEBRA` (Adapter.cpp:1358) and its extended feature | DX-B | Gap. FeMe does not advertise the feature |
-| C3 | `LINEAR_ALGEBRA_TIER` 1.0, matrix operation support, query forms and operation enumeration (Adapter.cpp:4736-5028) | DX-B | Gap. FeMe reports the tier as not supported, and fails matrix operation support with `E_UNEXPECTED` |
+| C1 | Linear algebra ops 322-342 (ShaderInstructions.cpp:5731-5758) | DX-B | Covered. All 21 ops raise to `feme.linalg.*` and run on the CPU target with stock's storage layout, conversions, f8 rules and bounds behavior, for every scope, use, layout and component type (see "Linear algebra" in FeMeCPUDesign.md). Wave and group scope match stock at wave sizes that divide the matrix dimensions; wider waves store padding elements past the matrix, as stock would. Execution evidence is `feme-run`; public-API execution waits for W8-D3 (F3) |
+| C2 | The LinAlg DDI table `D3D12DDI_TABLE_TYPE_0115_LINEAR_ALGEBRA` (Adapter.cpp:1358) and its extended feature | DX-B | Partial. The extended feature (versions 0115_1 and 0115_2) and the table are published behind the opt-in. The destination-info query and the conversion kernel are tested directly; no test runs a recorded conversion on a queue with real buffers. Deviations: sizes saturate instead of wrapping, ranges are bounds-checked and invalid enums are refused at record time (FeMeWARPDesign.md) |
+| C3 | `LINEAR_ALGEBRA_TIER` 1.0, matrix operation support, query forms and operation enumeration (Adapter.cpp:4736-5028) | DX-B | Covered. Stock's datatype lists and combination tables at wave size 4. The thread-scope 0115_3 and 0115_4 structures are missing from the preview headers and are not answered |
 | D1 | HitObject ops 262-289, `HitObject_ClusterID` (317) and `HitObject_TriangleObjectPosition` (321) (ShaderInstructions.cpp:5671-5698, 5726, 5730) | DX-C | Gap. These ops are refused (B10) |
 | D2 | OPTIONS_0118 `ShaderExecutionReorderingActuallyReorders` TRUE (Adapter.cpp:5064-5097) | DX-C | Gap. FeMe reports FALSE |
 | D3 | `RaytracingTier` 1.2: opacity micromaps in acceleration structure inputs and traversal (Adapter.cpp:3756, 3836, 3880), and the 0118 ray tracing table (Adapter.cpp:1253) | DX-C | Gap. FeMe reports 1.1 |
@@ -9406,6 +9406,30 @@ The preview stock binary is built without them.
   ... is not past 0110"). Advertising the revised versions without the
   opt-in, or reporting byte-offset views in OPTIONS_0122, fails
   `testDDIRevisions`.
+
+The DX-B tests are:
+
+- `dxil-raise-sm610-linalg.hlsl`, which raises all 21 ops.
+- The `feme-run/HLSL/sm610-linalg-*.hlsl` execution tests, with analytic
+  oracles:
+  - `-thread`, `-wave-float` and `-wave-int` cover the scopes, uses,
+    layouts and component types;
+  - `-convert` covers the f16 and f8 conversion edge cases;
+  - `-bounds` covers out-of-bounds descriptor and groupshared accesses;
+  - `-storage-limit` covers the storage budget;
+  - `-xor-network` runs the linalg-examples XOR network at wave and
+    threadgroup scope.
+- `testLinearAlgebraDDIs`, run from `testDDIRevisions`, checks:
+  - the tier and the matrix operation support answers;
+  - query forms and the enumeration totals;
+  - the extended feature;
+  - the table, the destination info and conversion edge cases.
+
+  Answering a threadgroup `MaxThreadGroupSize` of 512 instead of 1024
+  fails it ("Linear algebra check at line 2924 failed").
+
+There are no DX-B package probes. Public-API execution would skip for the
+same reason as the DX-A probes (W8-D3).
 
 ```text
 WS0 -> WS1 --------------------------> W2
