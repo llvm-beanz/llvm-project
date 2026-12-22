@@ -2566,6 +2566,18 @@ void fillFeatures2Chain(void *pNext) {
       Features->shaderFloat8CooperativeMatrix = VK_TRUE;
       break;
     }
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT: {
+      if (!isCooperativeMatrixExposed())
+        break;
+      auto *Features = reinterpret_cast<
+          VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT *>(Base);
+      Features->cooperativeMatrixProperties2 = VK_TRUE;
+      Features->cooperativeMatrixReductions = VK_TRUE;
+      Features->cooperativeMatrixConversions = VK_TRUE;
+      Features->cooperativeMatrixPerElementOperations = VK_TRUE;
+      Features->cooperativeMatrixGetCoordinate = VK_TRUE;
+      break;
+    }
     default:
       break;
     }
@@ -2688,6 +2700,9 @@ bool hasUnsupportedEnabledFeature(const PhysicalDeviceInfo &Info,
       FEME_VALIDATE_FEATURE_STRUCT(
           VkPhysicalDeviceShaderFloat8FeaturesEXT,
           VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT)
+      FEME_VALIDATE_FEATURE_STRUCT(
+          VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT,
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT)
 #undef FEME_VALIDATE_FEATURE_STRUCT
           default : break;
     }
@@ -3221,6 +3236,32 @@ feme::vulkan::vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(
   uint32_t Written = std::min(*pPropertyCount, Count);
   for (uint32_t I = 0; I != Written; ++I) {
     // Preserve the caller's own `pNext` chain.
+    void *Next = pProperties[I].pNext;
+    pProperties[I] = Properties[I];
+    pProperties[I].pNext = Next;
+  }
+  *pPropertyCount = Written;
+  return Written < Count ? VK_INCOMPLETE : VK_SUCCESS;
+}
+
+// (roadmap SM-D4) `VK_EXT_cooperative_matrix_maintenance1`. Not in the SDK's
+// vk.xml, so it's resolved by `getPhysicalDeviceProcAddr` (ProcAddr.cpp)
+// rather than the generated entrypoint table.
+VKAPI_ATTR VkResult VKAPI_CALL
+feme::vulkan::vkGetPhysicalDeviceCooperativeMatrixProperties2EXT(
+    VkPhysicalDevice,
+    const VkPhysicalDeviceCooperativeMatrixInfo2EXT *pCooperativeMatrixInfo,
+    uint32_t *pPropertyCount, VkCooperativeMatrixProperties2EXT *pProperties) {
+  std::vector<VkCooperativeMatrixProperties2EXT> Properties;
+  if (isCooperativeMatrixExposed())
+    Properties = getCooperativeMatrixProperties2(*pCooperativeMatrixInfo);
+  uint32_t Count = static_cast<uint32_t>(Properties.size());
+  if (!pProperties) {
+    *pPropertyCount = Count;
+    return VK_SUCCESS;
+  }
+  uint32_t Written = std::min(*pPropertyCount, Count);
+  for (uint32_t I = 0; I != Written; ++I) {
     void *Next = pProperties[I].pNext;
     pProperties[I] = Properties[I];
     pProperties[I].pNext = Next;

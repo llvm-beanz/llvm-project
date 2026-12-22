@@ -1756,6 +1756,8 @@ feme::vulkan::getSupportedDeviceExtensions() {
   static const VkExtensionProperties CooperativeMatrixExtensions[] = {
       {VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME,
        VK_KHR_COOPERATIVE_MATRIX_SPEC_VERSION},
+      {VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME,
+       VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_SPEC_VERSION},
       {VK_KHR_SHADER_BFLOAT16_EXTENSION_NAME,
        VK_KHR_SHADER_BFLOAT16_SPEC_VERSION},
       {VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, VK_EXT_SHADER_FLOAT8_SPEC_VERSION},
@@ -1826,4 +1828,37 @@ feme::vulkan::getCooperativeMatrixProperties() {
     return Result;
   }();
   return Properties;
+}
+
+std::vector<VkCooperativeMatrixProperties2EXT>
+feme::vulkan::getCooperativeMatrixProperties2(
+    const VkPhysicalDeviceCooperativeMatrixInfo2EXT &Info) {
+  std::vector<VkCooperativeMatrixProperties2EXT> Result;
+  if (Info.scope != VK_SCOPE_SUBGROUP_KHR)
+    return Result;
+  // Zero means "any subgroup size the pipeline may run with"; every
+  // combination is valid for every supported size.
+  if (Info.subgroupSize != 0 &&
+      (Info.subgroupSize < feme::cpu::MinWaveSize ||
+       Info.subgroupSize > feme::cpu::MaxWaveSize ||
+       (Info.subgroupSize & (Info.subgroupSize - 1)) != 0))
+    return Result;
+  bool Saturating =
+      (Info.flags & VK_COOPERATIVE_MATRIX_SATURATING_ACCUMULATION_BIT_EXT) != 0;
+  for (const VkCooperativeMatrixPropertiesKHR &P :
+       getCooperativeMatrixProperties()) {
+    if ((P.saturatingAccumulation == VK_TRUE) != Saturating)
+      continue;
+    VkCooperativeMatrixProperties2EXT P2{};
+    P2.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_2_EXT;
+    P2.MGranularity = P.MSize;
+    P2.NGranularity = P.NSize;
+    P2.KGranularity = P.KSize;
+    P2.AType = P.AType;
+    P2.BType = P.BType;
+    P2.CType = P.CType;
+    P2.ResultType = P.ResultType;
+    Result.push_back(P2);
+  }
+  return Result;
 }

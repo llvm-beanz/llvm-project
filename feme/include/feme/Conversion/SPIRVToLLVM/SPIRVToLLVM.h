@@ -281,6 +281,13 @@ void populateCooperativeMatrixPatterns(
     const mlir::LLVMTypeConverter &TypeConverter,
     mlir::RewritePatternSet &Patterns);
 
+/// Splits every conversion carrying SPV_EXT_cooperative_matrix_maintenance1's
+/// `CooperativeMatrixTransposeEXT` decoration (other than
+/// `OpCooperativeMatrixConvertUseEXT` itself) into the undecorated conversion
+/// followed by a transposing `OpCooperativeMatrixConvertUseEXT`, so the
+/// conversion patterns only see the transpose in one place.
+void splitCooperativeMatrixTransposes(mlir::spirv::ModuleOp Module);
+
 /// Creates the pass converting every `spirv.module` nested in a builtin
 /// module into the `llvm` dialect, targeting LLVM's in-tree `SPIRV` backend.
 /// This is a superset of MLIR's own `convert-spirv-to-llvm` -- see this

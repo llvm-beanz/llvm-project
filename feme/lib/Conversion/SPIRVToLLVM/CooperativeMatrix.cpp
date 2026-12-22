@@ -22,6 +22,11 @@
 //   rounding to nearest even, so no `bfloat` libcall is ever needed.
 // - `OpCooperativeMatrixMulAddKHR` calls the `feme.cpu.rt.coopmat.muladd`
 //   runtime helper (feme/runtime/CPU/FeMeRuntimeCPU.c).
+// - SPV_EXT_cooperative_matrix_maintenance1's use conversions and
+//   transposes are shuffles of the uniform vector, and its reductions are
+//   unrolled calls of the combine function on uniform values. Its
+//   per-element operations loop over the invocation's own elements, since
+//   the function may take per-invocation operands.
 //
 //===----------------------------------------------------------------------===//
 
@@ -318,6 +323,16 @@ mlir::Value getSubgroupSize(mlir::ConversionPatternRewriter &Rewriter,
   return mlir::LLVM::CallIntrinsicOp::create(
              Rewriter, Loc, Rewriter.getI32Type(),
              Rewriter.getStringAttr("llvm.spv.subgroup.size"),
+             mlir::ValueRange{})
+      .getResults();
+}
+
+/// Returns this invocation's index within its subgroup (an `i32`).
+mlir::Value getSubgroupLocalId(mlir::ConversionPatternRewriter &Rewriter,
+                               mlir::Location Loc) {
+  return mlir::LLVM::CallIntrinsicOp::create(
+             Rewriter, Loc, Rewriter.getI32Type(),
+             Rewriter.getStringAttr("llvm.spv.subgroup.local.invocation.id"),
              mlir::ValueRange{})
       .getResults();
 }
@@ -1238,6 +1253,291 @@ public:
 
 } // namespace
 
+//===----------------------------------------------------------------------===//
+// SPV_EXT_cooperative_matrix_maintenance1 patterns
+//===----------------------------------------------------------------------===//
+
+namespace {
+
+/// The name of the `CooperativeMatrixTransposeEXT` decoration's attribute.
+constexpr llvm::StringLiteral TransposeAttrName =
+    "cooperative_matrix_transpose_ext";
+
+/// `OpCooperativeMatrixConvertUseEXT`: the identity on the row-major
+/// vector, or a transposing shuffle with `CooperativeMatrixTransposeEXT`.
+class CoopMatConvertUsePattern
+    : public mlir::SPIRVToLLVMConversion<
+          mlir::spirv::EXTCooperativeMatrixConvertUseOp> {
+public:
+  using SPIRVToLLVMConversion::SPIRVToLLVMConversion;
+
+  mlir::LogicalResult
+  matchAndRewrite(mlir::spirv::EXTCooperativeMatrixConvertUseOp Op,
+                  OpAdaptor Adaptor,
+                  mlir::ConversionPatternRewriter &Rewriter) const override {
+    mlir::Value Mat = Adaptor.getMatrix();
+    if (!Op->hasAttr(TransposeAttrName)) {
+      Rewriter.replaceOp(Op, Mat);
+      return mlir::success();
+    }
+    auto Src = mlir::cast<mlir::spirv::CooperativeMatrixType>(
+        Op.getMatrix().getType());
+    unsigned Rows = Src.getRows();
+    unsigned Columns = Src.getColumns();
+    // Result element (R, C) is source element (C, R); the result has `Rows`
+    // columns.
+    llvm::SmallVector<int32_t> Mask(Rows * Columns);
+    for (unsigned R = 0; R != Columns; ++R)
+      for (unsigned C = 0; C != Rows; ++C)
+        Mask[R * Rows + C] = C * Columns + R;
+    Rewriter.replaceOpWithNewOp<mlir::LLVM::ShuffleVectorOp>(Op, Mat, Mat,
+                                                             Mask);
+    return mlir::success();
+  }
+};
+
+/// `OpCooperativeMatrixGetCoordinateEXT`: the (row, column) of this
+/// invocation's element `Index`, i.e. of vector element
+/// `Index * SubgroupSize + SubgroupLocalInvocationId`.
+class CoopMatGetCoordinatePattern
+    : public mlir::SPIRVToLLVMConversion<
+          mlir::spirv::EXTCooperativeMatrixGetCoordinateOp> {
+public:
+  using SPIRVToLLVMConversion::SPIRVToLLVMConversion;
+
+  mlir::LogicalResult
+  matchAndRewrite(mlir::spirv::EXTCooperativeMatrixGetCoordinateOp Op,
+                  OpAdaptor Adaptor,
+                  mlir::ConversionPatternRewriter &Rewriter) const override {
+    auto Mat = mlir::cast<mlir::spirv::CooperativeMatrixType>(
+        Op.getMatrix().getType());
+    mlir::Location Loc = Op.getLoc();
+    mlir::Type I32 = Rewriter.getI32Type();
+    mlir::Value Index = toI32(Rewriter, Loc, Adaptor.getIndex());
+    mlir::Value Width = getSubgroupSize(Rewriter, Loc);
+    mlir::Value Lane = getSubgroupLocalId(Rewriter, Loc);
+    mlir::Value Flat = mlir::LLVM::AddOp::create(
+        Rewriter, Loc, mlir::LLVM::MulOp::create(Rewriter, Loc, Index, Width),
+        Lane);
+    mlir::Value Columns = intConst(Rewriter, Loc, I32, Mat.getColumns());
+    mlir::Value Row = mlir::LLVM::UDivOp::create(Rewriter, Loc, Flat, Columns);
+    mlir::Value Column =
+        mlir::LLVM::URemOp::create(Rewriter, Loc, Flat, Columns);
+    mlir::Type ResTy = mlir::VectorType::get({2}, I32);
+    mlir::Value Result = mlir::LLVM::PoisonOp::create(Rewriter, Loc, ResTy);
+    Result = mlir::LLVM::InsertElementOp::create(
+        Rewriter, Loc, Result, Row, intConst(Rewriter, Loc, I32, 0));
+    Result = mlir::LLVM::InsertElementOp::create(
+        Rewriter, Loc, Result, Column, intConst(Rewriter, Loc, I32, 1));
+    Rewriter.replaceOp(Op, Result);
+    return mlir::success();
+  }
+};
+
+/// `OpCooperativeMatrixReduceEXT`: the whole matrix is a uniform value, so
+/// the reduction is unrolled into calls of the combine function on its
+/// elements (inlined later, like every non-entry function).
+class CoopMatReducePattern : public mlir::SPIRVToLLVMConversion<
+                                 mlir::spirv::EXTCooperativeMatrixReduceOp> {
+public:
+  using SPIRVToLLVMConversion::SPIRVToLLVMConversion;
+
+  mlir::LogicalResult
+  matchAndRewrite(mlir::spirv::EXTCooperativeMatrixReduceOp Op,
+                  OpAdaptor Adaptor,
+                  mlir::ConversionPatternRewriter &Rewriter) const override {
+    auto Src = mlir::cast<mlir::spirv::CooperativeMatrixType>(
+        Op.getMatrix().getType());
+    auto Dst = mlir::cast<mlir::spirv::CooperativeMatrixType>(Op.getType());
+    auto ResTy = mlir::dyn_cast_or_null<mlir::VectorType>(
+        getTypeConverter()->convertType(Dst));
+    if (!ResTy)
+      return mlir::failure();
+    mlir::Location Loc = Op.getLoc();
+    mlir::Type I32 = Rewriter.getI32Type();
+    mlir::Type ElemTy = ResTy.getElementType();
+    mlir::Value Mat = Adaptor.getMatrix();
+    unsigned SrcColumns = Src.getColumns();
+
+    llvm::DenseMap<unsigned, mlir::Value> Elements;
+    auto Element = [&](unsigned Row, unsigned Column) {
+      mlir::Value &E = Elements[Row * SrcColumns + Column];
+      if (!E)
+        E = mlir::LLVM::ExtractElementOp::create(
+            Rewriter, Loc, Mat,
+            intConst(Rewriter, Loc, I32, Row * SrcColumns + Column));
+      return E;
+    };
+    auto Combine = [&](mlir::Value L, mlir::Value R) -> mlir::Value {
+      if (!L)
+        return R;
+      return mlir::LLVM::CallOp::create(Rewriter, Loc, mlir::TypeRange{ElemTy},
+                                        Op.getCombineFuncAttr(),
+                                        mlir::ValueRange{L, R})
+          .getResult();
+    };
+    auto ReduceRange = [&](unsigned Row0, unsigned Rows, unsigned Column0,
+                           unsigned Columns) {
+      mlir::Value Acc;
+      for (unsigned R = Row0; R != Row0 + Rows; ++R)
+        for (unsigned C = Column0; C != Column0 + Columns; ++C)
+          Acc = Combine(Acc, Element(R, C));
+      return Acc;
+    };
+
+    mlir::spirv::CooperativeMatrixReduceEXT Mode = Op.getReduce();
+    using Reduce = mlir::spirv::CooperativeMatrixReduceEXT;
+    bool Row = mlir::spirv::bitEnumContainsAll(Mode, Reduce::Row);
+    bool Column = mlir::spirv::bitEnumContainsAll(Mode, Reduce::Column);
+    bool TwoByTwo = mlir::spirv::bitEnumContainsAll(Mode, Reduce::Reduce2x2);
+    unsigned DstRows = Dst.getRows();
+    unsigned DstColumns = Dst.getColumns();
+
+    llvm::SmallVector<mlir::Value> Results(DstRows * DstColumns);
+    if (TwoByTwo) {
+      for (unsigned R = 0; R != DstRows; ++R)
+        for (unsigned C = 0; C != DstColumns; ++C)
+          Results[R * DstColumns + C] = ReduceRange(2 * R, 2, 2 * C, 2);
+    } else if (Row && Column) {
+      mlir::Value Total = ReduceRange(0, Src.getRows(), 0, SrcColumns);
+      std::fill(Results.begin(), Results.end(), Total);
+    } else if (Row) {
+      for (unsigned R = 0; R != DstRows; ++R) {
+        mlir::Value Sum = ReduceRange(R, 1, 0, SrcColumns);
+        for (unsigned C = 0; C != DstColumns; ++C)
+          Results[R * DstColumns + C] = Sum;
+      }
+    } else {
+      for (unsigned C = 0; C != DstColumns; ++C) {
+        mlir::Value Sum = ReduceRange(0, Src.getRows(), C, 1);
+        for (unsigned R = 0; R != DstRows; ++R)
+          Results[R * DstColumns + C] = Sum;
+      }
+    }
+
+    mlir::Value Result = mlir::LLVM::PoisonOp::create(Rewriter, Loc, ResTy);
+    for (auto [I, V] : llvm::enumerate(Results))
+      Result = mlir::LLVM::InsertElementOp::create(
+          Rewriter, Loc, Result, V, intConst(Rewriter, Loc, I32, I));
+    Rewriter.replaceOp(Op, Result);
+    return mlir::success();
+  }
+};
+
+/// `OpCooperativeMatrixPerElementOpEXT`: a loop over this invocation's
+/// `Length` elements, calling the function with each element's row, column
+/// and value (and the matching element of every cooperative-matrix operand)
+/// and inserting the result. The loop runs per invocation rather than over
+/// the whole uniform matrix because the extra operands may differ between
+/// invocations.
+class CoopMatPerElementPattern
+    : public mlir::SPIRVToLLVMConversion<
+          mlir::spirv::EXTCooperativeMatrixPerElementOpOp> {
+public:
+  using SPIRVToLLVMConversion::SPIRVToLLVMConversion;
+
+  mlir::LogicalResult
+  matchAndRewrite(mlir::spirv::EXTCooperativeMatrixPerElementOpOp Op,
+                  OpAdaptor Adaptor,
+                  mlir::ConversionPatternRewriter &Rewriter) const override {
+    auto Mat = mlir::cast<mlir::spirv::CooperativeMatrixType>(Op.getType());
+    auto VecTy = mlir::dyn_cast_or_null<mlir::VectorType>(
+        getTypeConverter()->convertType(Mat));
+    if (!VecTy)
+      return mlir::failure();
+    mlir::Location Loc = Op.getLoc();
+    mlir::Type I32 = Rewriter.getI32Type();
+    mlir::Value Matrix = Adaptor.getMatrix();
+    mlir::Value Width = getSubgroupSize(Rewriter, Loc);
+    mlir::Value Lane = getSubgroupLocalId(Rewriter, Loc);
+    mlir::Value Length = mlir::LLVM::UDivOp::create(
+        Rewriter, Loc,
+        intConst(Rewriter, Loc, I32, Mat.getRows() * Mat.getColumns()), Width);
+
+    mlir::Block *Entry = Rewriter.getInsertionBlock();
+    mlir::Block *Exit =
+        Rewriter.splitBlock(Entry, Rewriter.getInsertionPoint());
+    mlir::Block *Header = Rewriter.createBlock(Exit, {I32, VecTy}, {Loc, Loc});
+    mlir::Block *Body = Rewriter.createBlock(Exit);
+
+    Rewriter.setInsertionPointToEnd(Entry);
+    mlir::LLVM::BrOp::create(
+        Rewriter, Loc,
+        mlir::ValueRange{intConst(Rewriter, Loc, I32, 0), Matrix}, Header);
+
+    Rewriter.setInsertionPointToEnd(Header);
+    mlir::Value I = Header->getArgument(0);
+    mlir::Value Acc = Header->getArgument(1);
+    mlir::Value InRange = mlir::LLVM::ICmpOp::create(
+        Rewriter, Loc, mlir::LLVM::ICmpPredicate::ult, I, Length);
+    mlir::LLVM::CondBrOp::create(Rewriter, Loc, InRange, Body, Exit);
+
+    Rewriter.setInsertionPointToEnd(Body);
+    mlir::Value Flat = mlir::LLVM::AddOp::create(
+        Rewriter, Loc, mlir::LLVM::MulOp::create(Rewriter, Loc, I, Width),
+        Lane);
+    mlir::Value Columns = intConst(Rewriter, Loc, I32, Mat.getColumns());
+    llvm::SmallVector<mlir::Value> Args{
+        mlir::LLVM::UDivOp::create(Rewriter, Loc, Flat, Columns),
+        mlir::LLVM::URemOp::create(Rewriter, Loc, Flat, Columns),
+        createExtract(Rewriter, Op, Matrix, I)};
+    for (auto [Original, Converted] :
+         llvm::zip_equal(Op.getArguments(), Adaptor.getArguments())) {
+      if (mlir::isa<mlir::spirv::CooperativeMatrixType>(Original.getType()))
+        Args.push_back(createExtract(Rewriter, Op, Converted, I));
+      else
+        Args.push_back(Converted);
+    }
+    mlir::Value Value =
+        mlir::LLVM::CallOp::create(Rewriter, Loc,
+                                   mlir::TypeRange{VecTy.getElementType()},
+                                   Op.getFuncAttr(), Args)
+            .getResult();
+    mlir::Value NewAcc = createInsert(Rewriter, Op, Acc, Value, I);
+    mlir::Value Next = mlir::LLVM::AddOp::create(
+        Rewriter, Loc, I, intConst(Rewriter, Loc, I32, 1));
+    mlir::LLVM::BrOp::create(Rewriter, Loc, mlir::ValueRange{Next, NewAcc},
+                             Header);
+
+    Rewriter.replaceOp(Op, Acc);
+    return mlir::success();
+  }
+};
+
+} // namespace
+
+void feme::spirv::splitCooperativeMatrixTransposes(
+    mlir::spirv::ModuleOp Module) {
+  llvm::SmallVector<mlir::Operation *> Transposes;
+  Module.walk([&](mlir::Operation *Op) {
+    if (Op->hasAttr(TransposeAttrName) &&
+        !mlir::isa<mlir::spirv::EXTCooperativeMatrixConvertUseOp>(Op) &&
+        Op->getNumOperands() == 1 && Op->getNumResults() == 1)
+      Transposes.push_back(Op);
+  });
+  for (mlir::Operation *Op : Transposes) {
+    auto Src = mlir::dyn_cast<mlir::spirv::CooperativeMatrixType>(
+        Op->getOperand(0).getType());
+    auto Dst = mlir::dyn_cast<mlir::spirv::CooperativeMatrixType>(
+        Op->getResult(0).getType());
+    if (!Src || !Dst)
+      continue;
+    // Convert without changing the use (or shape), then transpose into the
+    // result's use.
+    auto Mid = mlir::spirv::CooperativeMatrixType::get(
+        Dst.getElementType(), Src.getRows(), Src.getColumns(), Src.getScope(),
+        Src.getUse());
+    mlir::OpBuilder B(Op->getContext());
+    B.setInsertionPointAfter(Op);
+    auto Transpose = mlir::spirv::EXTCooperativeMatrixConvertUseOp::create(
+        B, Op->getLoc(), Dst, Op->getResult(0));
+    Op->getResult(0).replaceAllUsesExcept(Transpose.getResult(), Transpose);
+    Op->getResult(0).setType(Mid);
+    Transpose->setAttr(TransposeAttrName, Op->getAttr(TransposeAttrName));
+    Op->removeAttr(TransposeAttrName);
+  }
+}
+
 void feme::spirv::populateCooperativeMatrixTypeConversions(
     mlir::LLVMTypeConverter &TypeConverter) {
   TypeConverter.addConversion([](mlir::BFloat16Type Type) -> mlir::Type {
@@ -1283,6 +1583,8 @@ void feme::spirv::populateCooperativeMatrixPatterns(
       CoopMatStorePattern, CoopMatMulAddPattern, CoopMatConstructPattern,
       CoopMatExtractPattern, CoopMatInsertPattern, CoopMatAccessChainPattern,
       CoopMatTimesScalarPattern, CoopMatVariablePattern,
-      CoopMatAddressOfPattern>(Patterns.getContext(), TypeConverter,
-                               CoopMatBenefit);
+      CoopMatAddressOfPattern, CoopMatConvertUsePattern,
+      CoopMatGetCoordinatePattern, CoopMatReducePattern,
+      CoopMatPerElementPattern>(Patterns.getContext(), TypeConverter,
+                                CoopMatBenefit);
 }

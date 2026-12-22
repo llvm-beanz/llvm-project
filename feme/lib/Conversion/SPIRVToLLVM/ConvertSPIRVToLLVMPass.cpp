@@ -923,6 +923,7 @@ void ConvertSPIRVToLLVMPass::runOnOperation() {
       // wrapping op's place and legalize like any other ordinary
       // instruction, via whichever pattern already handles that op kind.
       feme::spirv::inlineSpecConstantOperations(SPIRVModule);
+      feme::spirv::splitCooperativeMatrixTransposes(SPIRVModule);
       // Roadmap H81: a structured-control-flow `spirv.func` body may
       // still contain a block with no predecessors at all -- e.g. the
       // merge block SPIR-V's own structured-CFG rules require after an

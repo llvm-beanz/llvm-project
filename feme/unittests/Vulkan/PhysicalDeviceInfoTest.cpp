@@ -781,6 +781,104 @@ TEST_F(PhysicalDeviceProperties2Test,
             0);
 }
 
+namespace {
+VkPhysicalDeviceCooperativeMatrixInfo2EXT
+coopMatInfo2(VkScopeKHR Scope, uint32_t SubgroupSize, bool Saturating) {
+  VkPhysicalDeviceCooperativeMatrixInfo2EXT Info{};
+  Info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_INFO_2_EXT;
+  Info.scope = Scope;
+  Info.subgroupSize = SubgroupSize;
+  Info.flags =
+      Saturating ? VK_COOPERATIVE_MATRIX_SATURATING_ACCUMULATION_BIT_EXT : 0;
+  return Info;
+}
+} // namespace
+
+// (roadmap SM-D4) Only subgroup-scope matrices are implemented, so a
+// workgroup-scope query reports nothing.
+TEST(PhysicalDeviceInfo, CooperativeMatrixProperties2HasNoWorkgroupScope) {
+  EXPECT_TRUE(getCooperativeMatrixProperties2(
+                  coopMatInfo2(VK_SCOPE_WORKGROUP_KHR, 0, false))
+                  .empty());
+}
+
+// A subgroup size no pipeline can run with supports nothing; zero ("any")
+// and the device default support every combination.
+TEST(PhysicalDeviceInfo, CooperativeMatrixProperties2ChecksSubgroupSize) {
+  PhysicalDeviceInfo Info = computePhysicalDeviceInfo();
+  for (uint32_t Bad : {3u, 2u, 256u, 0x80000000u})
+    EXPECT_TRUE(getCooperativeMatrixProperties2(
+                    coopMatInfo2(VK_SCOPE_SUBGROUP_KHR, Bad, false))
+                    .empty())
+        << Bad;
+  size_t All = getCooperativeMatrixProperties2(
+                   coopMatInfo2(VK_SCOPE_SUBGROUP_KHR, 0, false))
+                   .size();
+  EXPECT_GT(All, 0u);
+  EXPECT_EQ(getCooperativeMatrixProperties2(
+                coopMatInfo2(VK_SCOPE_SUBGROUP_KHR, Info.SubgroupSize, false))
+                .size(),
+            All);
+}
+
+// The flag selects exactly the saturating (or non-saturating) half of the
+// VK_KHR_cooperative_matrix list, with 16x16x16 granularities.
+TEST(PhysicalDeviceInfo, CooperativeMatrixProperties2MatchesKHRList) {
+  for (bool Saturating : {false, true}) {
+    std::vector<VkCooperativeMatrixProperties2EXT> P2 =
+        getCooperativeMatrixProperties2(
+            coopMatInfo2(VK_SCOPE_SUBGROUP_KHR, 0, Saturating));
+    std::vector<const VkCooperativeMatrixPropertiesKHR *> P;
+    for (const VkCooperativeMatrixPropertiesKHR &KHR :
+         getCooperativeMatrixProperties())
+      if ((KHR.saturatingAccumulation == VK_TRUE) == Saturating)
+        P.push_back(&KHR);
+    ASSERT_EQ(P2.size(), P.size()) << Saturating;
+    for (size_t I = 0; I != P.size(); ++I) {
+      EXPECT_EQ(P2[I].sType,
+                VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_2_EXT);
+      EXPECT_EQ(P2[I].MGranularity, 16u);
+      EXPECT_EQ(P2[I].NGranularity, 16u);
+      EXPECT_EQ(P2[I].KGranularity, 16u);
+      EXPECT_EQ(P2[I].AType, P[I]->AType);
+      EXPECT_EQ(P2[I].BType, P[I]->BType);
+      EXPECT_EQ(P2[I].CType, P[I]->CType);
+      EXPECT_EQ(P2[I].ResultType, P[I]->ResultType);
+    }
+  }
+}
+
+// VK_EXT_cooperative_matrix_maintenance1 requires these combinations for
+// subgroupSize 0 and the default subgroup size (the CTS's
+// maintenance1.required_type_combinations).
+TEST(PhysicalDeviceInfo, CooperativeMatrixProperties2HasRequiredCombinations) {
+  PhysicalDeviceInfo Info = computePhysicalDeviceInfo();
+  const VkComponentTypeKHR Required[][3] = {
+      {VK_COMPONENT_TYPE_FLOAT16_KHR, VK_COMPONENT_TYPE_FLOAT16_KHR,
+       VK_COMPONENT_TYPE_FLOAT16_KHR},
+      {VK_COMPONENT_TYPE_FLOAT16_KHR, VK_COMPONENT_TYPE_FLOAT32_KHR,
+       VK_COMPONENT_TYPE_FLOAT32_KHR},
+      {VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_UINT32_KHR,
+       VK_COMPONENT_TYPE_UINT32_KHR},
+      {VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR,
+       VK_COMPONENT_TYPE_SINT32_KHR},
+      {VK_COMPONENT_TYPE_SINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR,
+       VK_COMPONENT_TYPE_SINT32_KHR},
+  };
+  for (uint32_t Size : {0u, Info.SubgroupSize}) {
+    std::vector<VkCooperativeMatrixProperties2EXT> P2 =
+        getCooperativeMatrixProperties2(
+            coopMatInfo2(VK_SCOPE_SUBGROUP_KHR, Size, false));
+    for (const auto &R : Required) {
+      bool Found = false;
+      for (const VkCooperativeMatrixProperties2EXT &P : P2)
+        Found |= P.AType == R[0] && P.BType == R[0] && P.CType == R[1] &&
+                 P.ResultType == R[2];
+      EXPECT_TRUE(Found) << Size << " " << R[0] << " " << R[1];
+    }
+  }
+}
+
 TEST(PhysicalDeviceInfo, IsDeterministic) {
   PhysicalDeviceInfo A = computePhysicalDeviceInfo();
   PhysicalDeviceInfo B = computePhysicalDeviceInfo();
