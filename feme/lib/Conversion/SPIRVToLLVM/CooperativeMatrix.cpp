@@ -335,7 +335,8 @@ mlir::Value toI32(mlir::OpBuilder &B, mlir::Location Loc, mlir::Value V) {
 // Narrow float (bf16/float8) patterns
 //===----------------------------------------------------------------------===//
 
-/// `spirv.Constant` of a narrow float scalar or vector: the bit pattern.
+/// `spirv.Constant` of a narrow float scalar or vector (lowered to its bit
+/// pattern), or of a cooperative matrix (lowered to a dense splat vector).
 class NarrowConstantPattern
     : public mlir::SPIRVToLLVMConversion<mlir::spirv::ConstantOp> {
 public:
@@ -344,14 +345,31 @@ public:
   mlir::LogicalResult
   matchAndRewrite(mlir::spirv::ConstantOp Op, OpAdaptor Adaptor,
                   mlir::ConversionPatternRewriter &Rewriter) const override {
-    if (!isNarrowFloat(Op.getType()))
+    bool IsCoopMat =
+        mlir::isa<mlir::spirv::CooperativeMatrixType>(Op.getType());
+    if (!isNarrowFloat(Op.getType()) && !IsCoopMat)
       return mlir::failure();
     mlir::Type ResTy = getTypeConverter()->convertType(Op.getType());
     if (!ResTy)
       return mlir::failure();
     mlir::Type IntElem = getScalarType(ResTy);
     mlir::Attribute Value;
-    if (auto FA = mlir::dyn_cast<mlir::FloatAttr>(Op.getValue()))
+    if (IsCoopMat) {
+      // A cooperative-matrix constant is always a splat of its one
+      // constituent.
+      auto DA = mlir::dyn_cast<mlir::DenseElementsAttr>(Op.getValue());
+      if (!DA || !DA.isSplat())
+        return mlir::failure();
+      mlir::Attribute Elem = DA.getSplatValue<mlir::Attribute>();
+      if (auto FA = mlir::dyn_cast<mlir::FloatAttr>(Elem);
+          FA && isNarrowFloat(Op.getType()))
+        Elem = Rewriter.getIntegerAttr(IntElem, FA.getValue().bitcastToAPInt());
+      else if (auto IA = mlir::dyn_cast<mlir::IntegerAttr>(Elem))
+        // Signed/unsigned SPIR-V integers become signless LLVM integers.
+        Elem = Rewriter.getIntegerAttr(IntElem, IA.getValue());
+      Value = mlir::DenseElementsAttr::get(mlir::cast<mlir::ShapedType>(ResTy),
+                                           Elem);
+    } else if (auto FA = mlir::dyn_cast<mlir::FloatAttr>(Op.getValue()))
       Value = Rewriter.getIntegerAttr(IntElem, FA.getValue().bitcastToAPInt());
     else if (auto DA = mlir::dyn_cast<mlir::DenseFPElementsAttr>(Op.getValue()))
       Value = DA.bitcast(IntElem);
@@ -439,7 +457,8 @@ public:
   matchAndRewrite(mlir::spirv::FConvertOp Op, OpAdaptor Adaptor,
                   mlir::ConversionPatternRewriter &Rewriter) const override {
     mlir::Type SrcTy = Op.getOperand().getType();
-    if (!isNarrowFloat(SrcTy) && !isNarrowFloat(Op.getType()))
+    if (!isNarrowFloat(SrcTy) && !isNarrowFloat(Op.getType()) &&
+        !mlir::isa<mlir::spirv::CooperativeMatrixType>(SrcTy))
       return mlir::failure();
     mlir::Type ResTy = getTypeConverter()->convertType(Op.getType());
     if (!ResTy)
@@ -448,6 +467,34 @@ public:
                        convertFloat(Rewriter, Op.getLoc(), Adaptor.getOperand(),
                                     SrcTy, Op.getType(), ResTy,
                                     hasSaturatingConversionDecoration(Op)));
+    return mlir::success();
+  }
+};
+
+/// `SConvert`/`UConvert` of a cooperative matrix, which the upstream cast
+/// patterns cannot size.
+template <typename SPIRVOp, typename LLVMExtOp>
+class CoopMatIntConvertPattern : public mlir::SPIRVToLLVMConversion<SPIRVOp> {
+public:
+  using mlir::SPIRVToLLVMConversion<SPIRVOp>::SPIRVToLLVMConversion;
+
+  mlir::LogicalResult
+  matchAndRewrite(SPIRVOp Op, typename SPIRVOp::Adaptor Adaptor,
+                  mlir::ConversionPatternRewriter &Rewriter) const override {
+    mlir::Type SrcTy = Op.getOperand().getType();
+    if (!mlir::isa<mlir::spirv::CooperativeMatrixType>(SrcTy))
+      return mlir::failure();
+    mlir::Type ResTy = this->getTypeConverter()->convertType(Op.getType());
+    if (!ResTy)
+      return mlir::failure();
+    unsigned SrcWidth = getScalarType(SrcTy).getIntOrFloatBitWidth();
+    unsigned DstWidth = getScalarType(Op.getType()).getIntOrFloatBitWidth();
+    mlir::Value V = Adaptor.getOperand();
+    if (SrcWidth < DstWidth)
+      V = LLVMExtOp::create(Rewriter, Op.getLoc(), ResTy, V);
+    else if (SrcWidth > DstWidth)
+      V = mlir::LLVM::TruncOp::create(Rewriter, Op.getLoc(), ResTy, V);
+    Rewriter.replaceOp(Op, V);
     return mlir::success();
   }
 };
@@ -554,38 +601,78 @@ public:
   }
 };
 
-/// Computes the byte offset, from a load/store's base pointer, of every
-/// matrix element in row-major order.
-llvm::SmallVector<mlir::Value>
-getElementOffsets(mlir::OpBuilder &B, mlir::Location Loc,
+/// The constant `i32` operands shared by `feme.coopmat.load.*` and
+/// `feme.coopmat.store.*`: rows, columns and whether the layout is
+/// column-major.
+llvm::SmallVector<mlir::Value, 3>
+getLayoutOperands(mlir::OpBuilder &B, mlir::Location Loc,
                   mlir::spirv::CooperativeMatrixType Mat,
-                  mlir::spirv::CooperativeMatrixLayoutKHR Layout,
-                  mlir::Value Stride, mlir::Type Pointee) {
+                  mlir::spirv::CooperativeMatrixLayoutKHR Layout) {
+  mlir::Type I32 = B.getI32Type();
+  bool ColMajor =
+      Layout == mlir::spirv::CooperativeMatrixLayoutKHR::ColumnMajor;
+  return {intConst(B, Loc, I32, Mat.getRows()),
+          intConst(B, Loc, I32, Mat.getColumns()),
+          intConst(B, Loc, I32, ColMajor)};
+}
+
+/// The byte distance between consecutive rows (row-major) or columns
+/// (column-major), as an `i64`: `Stride` counts elements of `Pointee`.
+mlir::Value getStrideBytes(mlir::OpBuilder &B, mlir::Location Loc,
+                           mlir::Value Stride, mlir::Type Pointee) {
   mlir::Type I64 = B.getI64Type();
-  mlir::Value Stride64 = Stride;
   if (Stride.getType().getIntOrFloatBitWidth() < 64)
-    Stride64 = mlir::LLVM::SExtOp::create(B, Loc, I64, Stride);
-  mlir::Value StrideBytes = mlir::LLVM::MulOp::create(
-      B, Loc, Stride64, intConst(B, Loc, I64, getByteSize(Pointee)));
+    Stride = mlir::LLVM::SExtOp::create(B, Loc, I64, Stride);
+  return mlir::LLVM::MulOp::create(B, Loc, Stride,
+                                   intConst(B, Loc, I64, getByteSize(Pointee)));
+}
+
+/// Whether a load/store through \p Ptr is one `feme.coopmat.load.*`/
+/// `feme.coopmat.store.*` call rather than per-element accesses. Descriptor
+/// buffers keep the per-element form, which
+/// `feme::cpu::SPIRVResourceLoweringPass` turns into bounds-checked buffer
+/// accesses.
+bool usesWholeMatrixCall(mlir::Type Ptr) {
+  auto SC = mlir::cast<mlir::spirv::PointerType>(Ptr).getStorageClass();
+  return SC == mlir::spirv::StorageClass::Workgroup ||
+         SC == mlir::spirv::StorageClass::PhysicalStorageBuffer;
+}
+
+/// One pointer per matrix element, in row-major element order.
+llvm::SmallVector<mlir::Value>
+getElementPointers(mlir::OpBuilder &B, mlir::Location Loc, mlir::Value Base,
+                   mlir::spirv::CooperativeMatrixType Mat,
+                   mlir::spirv::CooperativeMatrixLayoutKHR Layout,
+                   mlir::Value StrideBytes) {
+  mlir::Type I64 = B.getI64Type();
   unsigned ElemSize = getByteSize(Mat.getElementType());
   bool RowMajor = Layout == mlir::spirv::CooperativeMatrixLayoutKHR::RowMajor;
-  llvm::SmallVector<mlir::Value> Offsets;
   llvm::SmallVector<mlir::Value> MajorOffsets;
-  unsigned NumMajor = RowMajor ? Mat.getRows() : Mat.getColumns();
-  for (unsigned M = 0; M != NumMajor; ++M)
+  for (unsigned M = 0, E = RowMajor ? Mat.getRows() : Mat.getColumns(); M != E;
+       ++M)
     MajorOffsets.push_back(mlir::LLVM::MulOp::create(B, Loc, StrideBytes,
                                                      intConst(B, Loc, I64, M)));
+  llvm::SmallVector<mlir::Value> Ptrs;
   for (unsigned R = 0; R != Mat.getRows(); ++R)
     for (unsigned C = 0; C != Mat.getColumns(); ++C) {
       unsigned Major = RowMajor ? R : C;
       unsigned Minor = RowMajor ? C : R;
-      Offsets.push_back(mlir::LLVM::AddOp::create(
+      mlir::Value Offset = mlir::LLVM::AddOp::create(
           B, Loc, MajorOffsets[Major],
-          intConst(B, Loc, I64, uint64_t(Minor) * ElemSize)));
+          intConst(B, Loc, I64, uint64_t(Minor) * ElemSize));
+      Ptrs.push_back(mlir::LLVM::GEPOp::create(B, Loc, Base.getType(),
+                                               B.getI8Type(), Base,
+                                               mlir::ValueRange{Offset}));
     }
-  return Offsets;
+  return Ptrs;
 }
 
+/// A whole-matrix load. From Workgroup or PhysicalStorageBuffer memory this
+/// is `<N x T> feme.coopmat.load.<sfx>.p<AS>(ptr Base, i64 StrideBytes,
+/// i32 Rows, i32 Cols, i32 ColMajor, i1 Mask)`: one call keeps the matrix
+/// wave-uniform even under linearized control flow
+/// (`feme::cpu::LinearizePass` narrows `Mask`; `feme::cpu::SIMDizePass`
+/// expands the call into one gather run if any lane is active).
 class CoopMatLoadPattern : public mlir::SPIRVToLLVMConversion<
                                mlir::spirv::KHRCooperativeMatrixLoadOp> {
 public:
@@ -596,34 +683,52 @@ public:
                   mlir::ConversionPatternRewriter &Rewriter) const override {
     auto Mat = mlir::cast<mlir::spirv::CooperativeMatrixType>(Op.getType());
     mlir::Type ResTy = getTypeConverter()->convertType(Mat);
-    if (!ResTy ||
-        !mlir::isa<mlir::LLVM::LLVMPointerType>(Adaptor.getPointer().getType()))
+    mlir::Value Ptr = Adaptor.getPointer();
+    if (!ResTy || !mlir::isa<mlir::LLVM::LLVMPointerType>(Ptr.getType()))
       return Rewriter.notifyMatchFailure(Op, "unsupported pointer");
     mlir::Type Pointee =
         mlir::cast<mlir::spirv::PointerType>(Op.getPointer().getType())
             .getPointeeType();
     mlir::Location Loc = Op.getLoc();
-    mlir::Type ElemTy = mlir::cast<mlir::VectorType>(ResTy).getElementType();
-    unsigned ElemSize = getByteSize(Mat.getElementType());
-    llvm::SmallVector<mlir::Value> Offsets = getElementOffsets(
-        Rewriter, Loc, Mat, Op.getMatrixLayout(), Adaptor.getStride(), Pointee);
-    mlir::Value Result = mlir::LLVM::PoisonOp::create(Rewriter, Loc, ResTy);
-    mlir::Type I8 = Rewriter.getI8Type();
-    for (auto [Idx, Offset] : llvm::enumerate(Offsets)) {
-      mlir::Value Ptr = mlir::LLVM::GEPOp::create(
-          Rewriter, Loc, Adaptor.getPointer().getType(), I8,
-          Adaptor.getPointer(), mlir::ValueRange{Offset});
-      mlir::Value Elem =
-          mlir::LLVM::LoadOp::create(Rewriter, Loc, ElemTy, Ptr, ElemSize);
-      Result = mlir::LLVM::InsertElementOp::create(
-          Rewriter, Loc, Result, Elem,
-          intConst(Rewriter, Loc, Rewriter.getI32Type(), Idx));
+    mlir::Type I32 = Rewriter.getI32Type();
+    mlir::Value StrideBytes =
+        getStrideBytes(Rewriter, Loc, Adaptor.getStride(), Pointee);
+    if (!usesWholeMatrixCall(Op.getPointer().getType())) {
+      mlir::Type ElemTy = mlir::cast<mlir::VectorType>(ResTy).getElementType();
+      unsigned ElemSize = getByteSize(Mat.getElementType());
+      mlir::Value Result = mlir::LLVM::PoisonOp::create(Rewriter, Loc, ResTy);
+      for (auto [Idx, ElemPtr] : llvm::enumerate(getElementPointers(
+               Rewriter, Loc, Ptr, Mat, Op.getMatrixLayout(), StrideBytes))) {
+        mlir::Value Elem = mlir::LLVM::LoadOp::create(Rewriter, Loc, ElemTy,
+                                                      ElemPtr, ElemSize);
+        Result = mlir::LLVM::InsertElementOp::create(
+            Rewriter, Loc, Result, Elem, intConst(Rewriter, Loc, I32, Idx));
+      }
+      Rewriter.replaceOp(Op, Result);
+      return mlir::success();
     }
-    Rewriter.replaceOp(Op, Result);
+    llvm::SmallString<48> Name("feme.coopmat.load.");
+    llvm::raw_svector_ostream OS(Name);
+    appendTypeSuffix(OS, ResTy);
+    OS << '.';
+    appendTypeSuffix(OS, Ptr.getType());
+    mlir::LLVM::LLVMFuncOp Func =
+        getOrInsertFunc(Rewriter, Op, Name, ResTy,
+                        {Ptr.getType(), Rewriter.getI64Type(), I32, I32, I32,
+                         Rewriter.getI1Type()},
+                        false);
+    llvm::SmallVector<mlir::Value, 6> Args{Ptr, StrideBytes};
+    llvm::append_range(
+        Args, getLayoutOperands(Rewriter, Loc, Mat, Op.getMatrixLayout()));
+    Args.push_back(intConst(Rewriter, Loc, Rewriter.getI1Type(), 1));
+    Rewriter.replaceOpWithNewOp<mlir::LLVM::CallOp>(Op, Func, Args);
     return mlir::success();
   }
 };
 
+/// A whole-matrix store; the call form is `void
+/// feme.coopmat.store.<sfx>.p<AS>(<N x T> Mat, ptr Base, i64 StrideBytes,
+/// i32 Rows, i32 Cols, i32 ColMajor, i1 Mask)`. See `CoopMatLoadPattern`.
 class CoopMatStorePattern : public mlir::SPIRVToLLVMConversion<
                                 mlir::spirv::KHRCooperativeMatrixStoreOp> {
 public:
@@ -635,25 +740,45 @@ public:
                   mlir::ConversionPatternRewriter &Rewriter) const override {
     auto Mat = mlir::cast<mlir::spirv::CooperativeMatrixType>(
         Op.getObject().getType());
-    if (!mlir::isa<mlir::LLVM::LLVMPointerType>(Adaptor.getPointer().getType()))
+    mlir::Value Ptr = Adaptor.getPointer();
+    if (!mlir::isa<mlir::LLVM::LLVMPointerType>(Ptr.getType()))
       return Rewriter.notifyMatchFailure(Op, "unsupported pointer");
     mlir::Type Pointee =
         mlir::cast<mlir::spirv::PointerType>(Op.getPointer().getType())
             .getPointeeType();
     mlir::Location Loc = Op.getLoc();
-    unsigned ElemSize = getByteSize(Mat.getElementType());
-    llvm::SmallVector<mlir::Value> Offsets = getElementOffsets(
-        Rewriter, Loc, Mat, Op.getMatrixLayout(), Adaptor.getStride(), Pointee);
-    mlir::Type I8 = Rewriter.getI8Type();
-    for (auto [Idx, Offset] : llvm::enumerate(Offsets)) {
-      mlir::Value Elem = mlir::LLVM::ExtractElementOp::create(
-          Rewriter, Loc, Adaptor.getObject(),
-          intConst(Rewriter, Loc, Rewriter.getI32Type(), Idx));
-      mlir::Value Ptr = mlir::LLVM::GEPOp::create(
-          Rewriter, Loc, Adaptor.getPointer().getType(), I8,
-          Adaptor.getPointer(), mlir::ValueRange{Offset});
-      mlir::LLVM::StoreOp::create(Rewriter, Loc, Elem, Ptr, ElemSize);
+    mlir::Type I32 = Rewriter.getI32Type();
+    mlir::Value StrideBytes =
+        getStrideBytes(Rewriter, Loc, Adaptor.getStride(), Pointee);
+    if (!usesWholeMatrixCall(Op.getPointer().getType())) {
+      unsigned ElemSize = getByteSize(Mat.getElementType());
+      for (auto [Idx, ElemPtr] : llvm::enumerate(getElementPointers(
+               Rewriter, Loc, Ptr, Mat, Op.getMatrixLayout(), StrideBytes))) {
+        mlir::Value Elem = mlir::LLVM::ExtractElementOp::create(
+            Rewriter, Loc, Adaptor.getObject(),
+            intConst(Rewriter, Loc, I32, Idx));
+        mlir::LLVM::StoreOp::create(Rewriter, Loc, Elem, ElemPtr, ElemSize);
+      }
+      Rewriter.eraseOp(Op);
+      return mlir::success();
     }
+    mlir::Type VecTy = Adaptor.getObject().getType();
+    llvm::SmallString<48> Name("feme.coopmat.store.");
+    llvm::raw_svector_ostream OS(Name);
+    appendTypeSuffix(OS, VecTy);
+    OS << '.';
+    appendTypeSuffix(OS, Ptr.getType());
+    mlir::LLVM::LLVMFuncOp Func = getOrInsertFunc(
+        Rewriter, Op, Name, mlir::LLVM::LLVMVoidType::get(getContext()),
+        {VecTy, Ptr.getType(), Rewriter.getI64Type(), I32, I32, I32,
+         Rewriter.getI1Type()},
+        false);
+    llvm::SmallVector<mlir::Value, 7> Args{Adaptor.getObject(), Ptr,
+                                           StrideBytes};
+    llvm::append_range(
+        Args, getLayoutOperands(Rewriter, Loc, Mat, Op.getMatrixLayout()));
+    Args.push_back(intConst(Rewriter, Loc, Rewriter.getI1Type(), 1));
+    mlir::LLVM::CallOp::create(Rewriter, Loc, Func, Args);
     Rewriter.eraseOp(Op);
     return mlir::success();
   }
@@ -736,9 +861,14 @@ public:
       mlir::Value One = intConst(Rewriter, Loc, I32, 1);
       for (mlir::Value V : {Adaptor.getA(), Adaptor.getB(), Adaptor.getC()})
         Slots.push_back(mlir::LLVM::AllocaOp::create(Rewriter, Loc, PtrTy,
-                                                     V.getType(), One, 16));
+                                                     V.getType(), One));
       Slots.push_back(
-          mlir::LLVM::AllocaOp::create(Rewriter, Loc, PtrTy, ResTy, One, 16));
+          mlir::LLVM::AllocaOp::create(Rewriter, Loc, PtrTy, ResTy, One));
+      // Subgroup-shared scratch, like any other cooperative-matrix variable.
+      mlir::LLVM::LLVMFuncOp Var = getOrInsertFunc(
+          Rewriter, Op, "feme.coopmat.var", PtrTy, {PtrTy}, true);
+      for (mlir::Value &Slot : Slots)
+        Slot = mlir::LLVM::CallOp::create(Rewriter, Loc, Var, Slot).getResult();
     }
     mlir::LLVM::StoreOp::create(Rewriter, Loc, Adaptor.getA(), Slots[0]);
     mlir::LLVM::StoreOp::create(Rewriter, Loc, Adaptor.getB(), Slots[1]);
@@ -777,19 +907,24 @@ public:
     if (!ResTy)
       return mlir::failure();
     Rewriter.replaceOp(
-        Op, splat(Rewriter, Op.getLoc(), ResTy, Adaptor.getConstituents()[0]));
+        Op, createSplat(Rewriter, Op, ResTy, Adaptor.getConstituents()[0]));
     return mlir::success();
   }
 
-  static mlir::Value splat(mlir::OpBuilder &B, mlir::Location Loc,
-                           mlir::Type VecTy, mlir::Value Scalar) {
-    mlir::Value Undef = mlir::LLVM::PoisonOp::create(B, Loc, VecTy);
-    mlir::Value Zero = intConst(B, Loc, B.getI32Type(), 0);
-    mlir::Value Inserted =
-        mlir::LLVM::InsertElementOp::create(B, Loc, Undef, Scalar, Zero);
-    unsigned N = mlir::cast<mlir::VectorType>(VecTy).getNumElements();
-    llvm::SmallVector<int32_t> Mask(N, 0);
-    return mlir::LLVM::ShuffleVectorOp::create(B, Loc, Inserted, Undef, Mask);
+  /// `<N x T> feme.coopmat.splat.<sfx>(T Value)`: every element this
+  /// invocation owns is its own \p Value.
+  static mlir::Value createSplat(mlir::ConversionPatternRewriter &Rewriter,
+                                 mlir::Operation *Op, mlir::Type ResTy,
+                                 mlir::Value Value) {
+    auto VecTy = mlir::cast<mlir::VectorType>(ResTy);
+    llvm::SmallString<48> Name("feme.coopmat.splat.");
+    llvm::raw_svector_ostream OS(Name);
+    appendTypeSuffix(OS, VecTy);
+    mlir::LLVM::LLVMFuncOp Func = getOrInsertFunc(
+        Rewriter, Op, Name, VecTy, {VecTy.getElementType()}, true);
+    return mlir::LLVM::CallOp::create(Rewriter, Op->getLoc(), Func,
+                                      mlir::ValueRange{Value})
+        .getResult();
   }
 };
 
@@ -1003,8 +1138,8 @@ public:
       return mlir::failure();
     mlir::Location Loc = Op.getLoc();
     mlir::Value M = Adaptor.getMatrix();
-    mlir::Value S = CoopMatConstructPattern::splat(Rewriter, Loc, M.getType(),
-                                                   Adaptor.getScalar());
+    mlir::Value S = CoopMatConstructPattern::createSplat(
+        Rewriter, Op, M.getType(), Adaptor.getScalar());
     mlir::Type Elem = Mat.getElementType();
     if (std::optional<NarrowFormat> F = getNarrowFormat(Elem)) {
       mlir::Value L = decodeToF32(Rewriter, Loc, M, *F);
@@ -1019,6 +1154,84 @@ public:
     } else {
       Rewriter.replaceOpWithNewOp<mlir::LLVM::FMulOp>(Op, M, S);
     }
+    return mlir::success();
+  }
+};
+
+bool containsCoopMat(mlir::Type Ty) {
+  if (mlir::isa<mlir::spirv::CooperativeMatrixType>(Ty))
+    return true;
+  if (auto Arr = mlir::dyn_cast<mlir::spirv::ArrayType>(Ty))
+    return containsCoopMat(Arr.getElementType());
+  if (auto Struct = mlir::dyn_cast<mlir::spirv::StructType>(Ty))
+    return llvm::any_of(Struct.getElementTypes(), containsCoopMat);
+  return false;
+}
+
+/// A `Function`-storage `spirv.Variable` holding cooperative matrices: an
+/// `alloca` wrapped in `ptr feme.coopmat.var(ptr)`. The variable holds
+/// wave-uniform values, so it must be one allocation shared by the subgroup,
+/// not the per-lane copy SIMDize gives an ordinary local that is written
+/// under a mask; the marker lets WaveUniformity and SIMDize recognize it.
+class CoopMatVariablePattern
+    : public mlir::SPIRVToLLVMConversion<mlir::spirv::VariableOp> {
+public:
+  using SPIRVToLLVMConversion::SPIRVToLLVMConversion;
+
+  mlir::LogicalResult
+  matchAndRewrite(mlir::spirv::VariableOp Op, OpAdaptor Adaptor,
+                  mlir::ConversionPatternRewriter &Rewriter) const override {
+    auto PtrTy = mlir::cast<mlir::spirv::PointerType>(Op.getType());
+    if (PtrTy.getStorageClass() != mlir::spirv::StorageClass::Function ||
+        !containsCoopMat(PtrTy.getPointeeType()))
+      return mlir::failure();
+    mlir::Type DstType = getTypeConverter()->convertType(PtrTy);
+    mlir::Type ElementType =
+        getTypeConverter()->convertType(PtrTy.getPointeeType());
+    if (!DstType || !ElementType)
+      return Rewriter.notifyMatchFailure(Op, "type conversion failed");
+    mlir::Location Loc = Op.getLoc();
+    mlir::Value Size =
+        mlir::LLVM::ConstantOp::create(Rewriter, Loc, Rewriter.getI32Type(), 1);
+    mlir::Value Allocated =
+        mlir::LLVM::AllocaOp::create(Rewriter, Loc, DstType, ElementType, Size);
+    mlir::LLVM::LLVMFuncOp Func = getOrInsertFunc(
+        Rewriter, Op, "feme.coopmat.var", DstType, {DstType}, true);
+    mlir::Value Marked =
+        mlir::LLVM::CallOp::create(Rewriter, Loc, Func, Allocated).getResult();
+    if (mlir::Value Init = Adaptor.getInitializer())
+      mlir::LLVM::StoreOp::create(Rewriter, Loc, Init, Marked);
+    Rewriter.replaceOp(Op, Marked);
+    return mlir::success();
+  }
+};
+
+/// `spirv.mlir.addressof` of a `Private` variable holding cooperative
+/// matrices: wrapped in `feme.coopmat.var` like `CoopMatVariablePattern`,
+/// since LocalizePrivateGlobals later turns the global into an `alloca`.
+class CoopMatAddressOfPattern
+    : public mlir::SPIRVToLLVMConversion<mlir::spirv::AddressOfOp> {
+public:
+  using SPIRVToLLVMConversion::SPIRVToLLVMConversion;
+
+  mlir::LogicalResult
+  matchAndRewrite(mlir::spirv::AddressOfOp Op, OpAdaptor Adaptor,
+                  mlir::ConversionPatternRewriter &Rewriter) const override {
+    auto PtrTy =
+        mlir::cast<mlir::spirv::PointerType>(Op.getPointer().getType());
+    if (PtrTy.getStorageClass() != mlir::spirv::StorageClass::Private ||
+        !containsCoopMat(PtrTy.getPointeeType()))
+      return mlir::failure();
+    mlir::Type DstType = getTypeConverter()->convertType(PtrTy);
+    if (!DstType)
+      return Rewriter.notifyMatchFailure(Op, "type conversion failed");
+    mlir::Location Loc = Op.getLoc();
+    mlir::Value Addr = mlir::LLVM::AddressOfOp::create(Rewriter, Loc, DstType,
+                                                       Op.getVariable());
+    mlir::LLVM::LLVMFuncOp Func = getOrInsertFunc(
+        Rewriter, Op, "feme.coopmat.var", DstType, {DstType}, true);
+    Rewriter.replaceOp(
+        Op, mlir::LLVM::CallOp::create(Rewriter, Loc, Func, Addr).getResult());
     return mlir::success();
   }
 };
@@ -1044,20 +1257,23 @@ void feme::spirv::populateCooperativeMatrixTypeConversions(
 void feme::spirv::populateCooperativeMatrixPatterns(
     const mlir::LLVMTypeConverter &TypeConverter,
     mlir::RewritePatternSet &Patterns) {
-  Patterns
-      .add<NarrowConstantPattern,
-           NarrowBinaryPattern<mlir::spirv::FAddOp, mlir::LLVM::FAddOp>,
-           NarrowBinaryPattern<mlir::spirv::FSubOp, mlir::LLVM::FSubOp>,
-           NarrowBinaryPattern<mlir::spirv::FMulOp, mlir::LLVM::FMulOp>,
-           NarrowBinaryPattern<mlir::spirv::FDivOp, mlir::LLVM::FDivOp>,
-           NarrowNegatePattern, NarrowFConvertPattern,
-           NarrowFToIPattern<mlir::spirv::ConvertFToSOp, mlir::LLVM::FPToSIOp>,
-           NarrowFToIPattern<mlir::spirv::ConvertFToUOp, mlir::LLVM::FPToUIOp>,
-           NarrowIToFPattern<mlir::spirv::ConvertSToFOp, mlir::LLVM::SIToFPOp>,
-           NarrowIToFPattern<mlir::spirv::ConvertUToFOp, mlir::LLVM::UIToFPOp>,
-           NarrowDotPattern, CoopMatLengthPattern, CoopMatLoadPattern,
-           CoopMatStorePattern, CoopMatMulAddPattern, CoopMatConstructPattern,
-           CoopMatExtractPattern, CoopMatInsertPattern,
-           CoopMatAccessChainPattern, CoopMatTimesScalarPattern>(
-          Patterns.getContext(), TypeConverter, CoopMatBenefit);
+  Patterns.add<
+      NarrowConstantPattern,
+      NarrowBinaryPattern<mlir::spirv::FAddOp, mlir::LLVM::FAddOp>,
+      NarrowBinaryPattern<mlir::spirv::FSubOp, mlir::LLVM::FSubOp>,
+      NarrowBinaryPattern<mlir::spirv::FMulOp, mlir::LLVM::FMulOp>,
+      NarrowBinaryPattern<mlir::spirv::FDivOp, mlir::LLVM::FDivOp>,
+      NarrowNegatePattern, NarrowFConvertPattern,
+      CoopMatIntConvertPattern<mlir::spirv::SConvertOp, mlir::LLVM::SExtOp>,
+      CoopMatIntConvertPattern<mlir::spirv::UConvertOp, mlir::LLVM::ZExtOp>,
+      NarrowFToIPattern<mlir::spirv::ConvertFToSOp, mlir::LLVM::FPToSIOp>,
+      NarrowFToIPattern<mlir::spirv::ConvertFToUOp, mlir::LLVM::FPToUIOp>,
+      NarrowIToFPattern<mlir::spirv::ConvertSToFOp, mlir::LLVM::SIToFPOp>,
+      NarrowIToFPattern<mlir::spirv::ConvertUToFOp, mlir::LLVM::UIToFPOp>,
+      NarrowDotPattern, CoopMatLengthPattern, CoopMatLoadPattern,
+      CoopMatStorePattern, CoopMatMulAddPattern, CoopMatConstructPattern,
+      CoopMatExtractPattern, CoopMatInsertPattern, CoopMatAccessChainPattern,
+      CoopMatTimesScalarPattern, CoopMatVariablePattern,
+      CoopMatAddressOfPattern>(Patterns.getContext(), TypeConverter,
+                               CoopMatBenefit);
 }

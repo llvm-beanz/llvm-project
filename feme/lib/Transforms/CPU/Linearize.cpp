@@ -330,6 +330,17 @@ static void narrowCallMask(CallInst *Call, unsigned MaskArgIdx, Value *Mask) {
                       B.CreateLogicalAnd(Mask, OldMask, "resource.active"));
 }
 
+/// Whether \p Call is a whole-matrix `feme.coopmat.load.*`/`.store.*`
+/// (see "Cooperative matrices" in feme/docs/FeMeCPUDesign.md), whose last
+/// operand is its mask; \p IsLoad tells which.
+static bool isCoopMatMemCall(const CallInst &Call, bool &IsLoad) {
+  const Function *Callee = Call.getCalledFunction();
+  if (!Callee)
+    return false;
+  IsLoad = Callee->getName().starts_with("feme.coopmat.load.");
+  return IsLoad || Callee->getName().starts_with("feme.coopmat.store.");
+}
+
 /// Replaces an exact coarse-region mask with the narrower per-arm mask when
 /// flattening a diamond exposed by loop masking (roadmap ENV7(f)).
 /// Nonmatching predicates belong to another masking step and are preserved;
@@ -337,6 +348,13 @@ static void narrowCallMask(CallInst *Call, unsigned MaskArgIdx, Value *Mask) {
 static void renarrowAlreadyMaskedOp(CallInst *Call, Value *OldLive,
                                     Value *NewLive, Value *OldSideEffect,
                                     Value *NewSideEffect) {
+  if (bool IsLoad; isCoopMatMemCall(*Call, IsLoad)) {
+    if (Call->getArgOperand(Call->arg_size() - 1) ==
+        (IsLoad ? OldLive : OldSideEffect))
+      Call->setArgOperand(Call->arg_size() - 1,
+                          IsLoad ? NewLive : NewSideEffect);
+    return;
+  }
   if (std::optional<MatchedMaskedMemOp> M = matchMaskedLoad(*Call)) {
     if (M->Mask == OldLive)
       Call->setArgOperand(2, NewLive);
@@ -884,6 +902,28 @@ void applyStageMasks(BasicBlock::iterator Begin, BasicBlock::iterator End,
       // Serializing an untaken arm must not introduce division-by-zero or
       // signed-overflow UB, even when its result is subsequently selected out.
       IRBuilder<> B(&I);
+      // Cooperative matrices (the only vectors wider than SPIR-V's 16-lane
+      // limit) are wave-uniform, so a per-lane mask would make the divisor
+      // divergent. Guard the trapping operands directly instead; they are
+      // undefined in SPIR-V either way.
+      if (auto *VT = dyn_cast<FixedVectorType>(I.getType());
+          VT && VT->getNumElements() > 16) {
+        Value *Den = I.getOperand(1);
+        Constant *One = ConstantInt::get(VT, 1);
+        Value *Bad = B.CreateICmpEQ(Den, Constant::getNullValue(VT));
+        if (I.getOpcode() == Instruction::SDiv ||
+            I.getOpcode() == Instruction::SRem)
+          Bad = B.CreateOr(
+              Bad,
+              B.CreateAnd(
+                  B.CreateICmpEQ(Den, Constant::getAllOnesValue(VT)),
+                  B.CreateICmpEQ(
+                      I.getOperand(0),
+                      ConstantInt::get(VT, APInt::getSignedMinValue(
+                                               VT->getScalarSizeInBits())))));
+        I.setOperand(1, B.CreateSelect(Bad, One, Den, "divisor.safe"));
+        continue;
+      }
       Value *Divisor =
           B.CreateSelect(Masks.Live, I.getOperand(1),
                          ConstantInt::get(I.getType(), 1), "divisor.active");
@@ -921,6 +961,11 @@ void applyStageMasks(BasicBlock::iterator Begin, BasicBlock::iterator End,
                           : B.CreateLogicalAnd(Masks.SideEffect, OldMask,
                                                "output.active");
         Call->setArgOperand(5, Mask);
+        continue;
+      }
+      if (bool IsLoad; isCoopMatMemCall(*Call, IsLoad)) {
+        narrowCallMask(Call, Call->arg_size() - 1,
+                       IsLoad ? Masks.Live : Masks.SideEffect);
         continue;
       }
       feme::StageOpKind Kind;

@@ -903,6 +903,11 @@ class FunctionWidener {
   DenseMap<Value *, SmallVector<Value *, 8>> WidenedAggregateComponents;
 
   SmallVector<Instruction *, 16> ToErase;
+  /// `feme.coopmat.var` markers, dropped once widening is done.
+  SmallVector<CallInst *, 4> CoopMatVars;
+  /// Uniform values this pass created to replace a uniform instruction
+  /// (which `UI` never saw).
+  DenseSet<Value *> UniformReplacements;
   Function *BoundIndexResolver = nullptr;
   void widenRuntimeBoundIndexCall(CallInst &Call, IRBuilder<> &Builder);
   Function *DescriptorValidator = nullptr;
@@ -987,6 +992,8 @@ private:
   void collectMaskedAllocas();
   void computeForcedDivergentValues();
   bool isDivergent(Value *V) const {
+    if (UniformReplacements.contains(V))
+      return false;
     return UI.isDivergentAtDef(V) || ForcedDivergentValues.contains(V);
   }
   Function *buildWidenedFunction();
@@ -1031,6 +1038,8 @@ private:
                       IRBuilder<> &Builder);
   void widenRayQueryCall(CallInst &CI, RayQueryOp Op, IRBuilder<> &Builder);
   void widenMaskAny(CallInst &CI, IRBuilder<> &Builder);
+  /// Whether any active lane has \p Mask set, as a uniform `i1`.
+  Value *getAnyActive(Value *Mask, IRBuilderBase &Builder);
   bool widenCoopMatCall(CallInst &CI, IRBuilder<> &Builder);
   void widenMaskedLoad(CallInst &CI, const MatchedMaskedMemOp &Matched,
                        IRBuilder<> &Builder);
@@ -3659,6 +3668,13 @@ void FunctionWidener::widenRayQueryCall(CallInst &CI, RayQueryOp Op,
   ToErase.push_back(&CI);
 }
 
+Value *FunctionWidener::getAnyActive(Value *Mask, IRBuilderBase &Builder) {
+  if (!isDivergent(Mask))
+    return Mask;
+  return Builder.CreateOrReduce(
+      Builder.CreateAnd(Env.EntryMask, getWidened(Mask, Builder), "any.mask"));
+}
+
 bool FunctionWidener::widenCoopMatCall(CallInst &CI, IRBuilder<> &Builder) {
   // A cooperative matrix is one wave-uniform `<R*C x T>` vector; element
   // `i` of lane `l` is vector index `i * WaveSize + l` (see "Cooperative
@@ -3667,9 +3683,127 @@ bool FunctionWidener::widenCoopMatCall(CallInst &CI, IRBuilder<> &Builder) {
   // if not). Cooperative-matrix operations require every invocation of the
   // subgroup to be active, so no mask is consulted.
   Function *Callee = CI.getCalledFunction();
-  if (!Callee || !Callee->getName().starts_with("feme.coopmat."))
+  if (!Callee)
     return false;
   StringRef Name = Callee->getName();
+  // A cooperative-matrix variable (`feme.coopmat.var`) is one subgroup-shared
+  // allocation. A whole-matrix masked access to it is uniform: load it
+  // unconditionally (an `alloca` is always dereferenceable) and store only if
+  // any lane is active.
+  if (Name == "feme.coopmat.var") {
+    CoopMatVars.push_back(&CI);
+    return true;
+  }
+  if (std::optional<MatchedMaskedMemOp> Matched = matchMaskedLoad(CI);
+      Matched && isCoopMatVariablePointer(Matched->Ptr)) {
+    LoadInst *Load = Builder.CreateAlignedLoad(CI.getType(), Matched->Ptr,
+                                               MaybeAlign(Matched->Align));
+    Load->takeName(&CI);
+    CI.replaceAllUsesWith(Load);
+    UniformReplacements.insert(Load);
+    ToErase.push_back(&CI);
+    return true;
+  }
+  if (std::optional<MatchedMaskedMemOp> Matched = matchMaskedStore(CI);
+      Matched && isCoopMatVariablePointer(Matched->Ptr)) {
+    if (isDivergent(Matched->ValueOperand)) {
+      Ctx.emitError("feme-cpu-simdize: function '" + NewF->getName() +
+                    "' stores a divergent value to a cooperative-matrix "
+                    "variable");
+      HadError = true;
+      return true;
+    }
+    Type *ValTy = Matched->ValueOperand->getType();
+    Value *Old = Builder.CreateAlignedLoad(ValTy, Matched->Ptr,
+                                           MaybeAlign(Matched->Align));
+    Builder.CreateAlignedStore(
+        Builder.CreateSelect(getAnyActive(Matched->Mask, Builder),
+                             Matched->ValueOperand, Old),
+        Matched->Ptr, MaybeAlign(Matched->Align));
+    ToErase.push_back(&CI);
+    return true;
+  }
+  // A whole-matrix load or store (see `CoopMatLoadPattern` in
+  // feme/lib/Conversion/SPIRVToLLVM/CooperativeMatrix.cpp): one gather or
+  // scatter of every element, performed if any lane is active.
+  if (bool IsLoad = Name.starts_with("feme.coopmat.load.");
+      IsLoad || Name.starts_with("feme.coopmat.store.")) {
+    unsigned PtrIdx = IsLoad ? 0 : 1;
+    Value *MaskArg = CI.getArgOperand(CI.arg_size() - 1);
+    if (!IsLoad && isDivergent(CI.getArgOperand(0))) {
+      Ctx.emitError("feme-cpu-simdize: function '" + NewF->getName() +
+                    "' stores a divergent cooperative matrix");
+      HadError = true;
+      return true;
+    }
+    // SPIR-V requires the pointer and stride to be the same for every
+    // invocation in the scope, but uniformity analysis may not prove it (for
+    // example a push constant read under a divergent mask, whose masked-off
+    // lanes see the passthru). Use the first active lane's value.
+    Value *FirstLane = nullptr;
+    auto Uniformize = [&](Value *V) -> Value * {
+      if (!isDivergent(V))
+        return V;
+      if (!FirstLane) {
+        Type *MaskIntTy = Builder.getIntNTy(WaveSize);
+        Value *Bits = Builder.CreateBitCast(
+            isDivergent(MaskArg)
+                ? Builder.CreateAnd(Env.EntryMask, getWidened(MaskArg, Builder))
+                : Env.EntryMask,
+            MaskIntTy);
+        // No active lane yields `WaveSize`; the access is then masked off,
+        // so wrap to lane 0 just to stay in bounds.
+        FirstLane =
+            Builder.CreateAnd(Builder.CreateBinaryIntrinsic(
+                                  Intrinsic::cttz, Bits, Builder.getFalse()),
+                              ConstantInt::get(MaskIntTy, WaveSize - 1));
+      }
+      return Builder.CreateExtractElement(getWidened(V, Builder), FirstLane);
+    };
+    Value *Base = Uniformize(CI.getArgOperand(PtrIdx));
+    Value *StrideBytes = Uniformize(CI.getArgOperand(PtrIdx + 1));
+    auto ConstArg = [&](unsigned Idx) {
+      return cast<ConstantInt>(CI.getArgOperand(Idx))->getZExtValue();
+    };
+    unsigned Rows = ConstArg(PtrIdx + 2), Cols = ConstArg(PtrIdx + 3);
+    bool ColMajor = ConstArg(PtrIdx + 4) != 0;
+    auto *VecTy = cast<FixedVectorType>(
+        IsLoad ? CI.getType() : CI.getArgOperand(0)->getType());
+    Type *ElemTy = VecTy->getElementType();
+    uint64_t ElemSize =
+        CI.getModule()->getDataLayout().getTypeStoreSize(ElemTy);
+    SmallVector<Constant *, 64> Major, Minor;
+    Type *I64 = Builder.getInt64Ty();
+    for (unsigned R = 0; R != Rows; ++R)
+      for (unsigned C = 0; C != Cols; ++C) {
+        Major.push_back(ConstantInt::get(I64, ColMajor ? C : R));
+        Minor.push_back(ConstantInt::get(I64, (ColMajor ? R : C) * ElemSize));
+      }
+    ElementCount EC = VecTy->getElementCount();
+    Value *Offsets = Builder.CreateAdd(
+        Builder.CreateMul(Builder.CreateVectorSplat(
+                              EC, Builder.CreateSExtOrTrunc(StrideBytes, I64)),
+                          ConstantVector::get(Major)),
+        ConstantVector::get(Minor));
+    Value *Ptrs =
+        Builder.CreateGEP(Builder.getInt8Ty(), Base, Offsets, "coopmat.ptrs");
+    Value *Mask = Builder.CreateVectorSplat(
+        EC, getAnyActive(CI.getArgOperand(CI.arg_size() - 1), Builder));
+    Align ElemAlign(ElemSize);
+    if (IsLoad) {
+      Value *Load = Builder.CreateMaskedGather(VecTy, Ptrs, ElemAlign, Mask,
+                                               PoisonValue::get(VecTy));
+      Load->takeName(&CI);
+      CI.replaceAllUsesWith(Load);
+      UniformReplacements.insert(Load);
+    } else {
+      Builder.CreateMaskedScatter(CI.getArgOperand(0), Ptrs, ElemAlign, Mask);
+    }
+    ToErase.push_back(&CI);
+    return true;
+  }
+  if (!Name.starts_with("feme.coopmat."))
+    return false;
   Type *I32 = Builder.getInt32Ty();
   auto LaneIndex = [&](Value *WideIndex, unsigned Lane) {
     Value *Index = Builder.CreateExtractElement(WideIndex, uint64_t{Lane});
@@ -3702,6 +3836,25 @@ bool FunctionWidener::widenCoopMatCall(CallInst &CI, IRBuilder<> &Builder) {
           LaneIndex(WideIndex, Lane));
     Mat->takeName(&CI);
     CI.replaceAllUsesWith(Mat);
+    UniformReplacements.insert(Mat);
+    ToErase.push_back(&CI);
+    return true;
+  }
+  if (Name.starts_with("feme.coopmat.splat.")) {
+    Value *Scalar = CI.getArgOperand(0);
+    auto *VecTy = cast<FixedVectorType>(CI.getType());
+    Value *Mat;
+    if (!isDivergent(Scalar)) {
+      Mat = Builder.CreateVectorSplat(VecTy->getElementCount(), Scalar);
+    } else {
+      SmallVector<int, 256> Mask;
+      for (unsigned I = 0, E = VecTy->getNumElements(); I != E; ++I)
+        Mask.push_back(I % WaveSize);
+      Mat = Builder.CreateShuffleVector(getWidened(Scalar, Builder), Mask);
+    }
+    Mat->takeName(&CI);
+    CI.replaceAllUsesWith(Mat);
+    UniformReplacements.insert(Mat);
     ToErase.push_back(&CI);
     return true;
   }
@@ -6494,6 +6647,10 @@ Function *FunctionWidener::widen() {
   }
   for (Instruction *I : llvm::reverse(ToErase))
     I->eraseFromParent();
+  for (CallInst *Var : CoopMatVars) {
+    Var->replaceAllUsesWith(Var->getArgOperand(0));
+    Var->eraseFromParent();
+  }
 
   // Canonicalize every groupshared (`addrspace(3)`) global's uses into a
   // `getelementptr` off `wave_groupshared`, now that widening has settled
