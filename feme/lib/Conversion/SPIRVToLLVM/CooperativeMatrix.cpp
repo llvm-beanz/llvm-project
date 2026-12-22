@@ -514,27 +514,40 @@ public:
   }
 };
 
-/// `ConvertFToS`/`ConvertFToU` from a narrow float: decode, then convert.
-template <typename SPIRVOp, typename LLVMOp>
-class NarrowFToIPattern : public mlir::SPIRVToLLVMConversion<SPIRVOp> {
+/// `ConvertFToS`/`ConvertFToU` from any float (a narrow float is decoded to
+/// `f32` first). Lowers to the saturating `llvm.fpto[su]i.sat` rather than
+/// `fpto[su]i`: SPIR-V leaves an out-of-range result undefined, but LLVM's
+/// plain conversion makes it poison, and on x86 the scalar and vector forms
+/// then disagree. Clamping (NaN to 0) is a valid undefined value and the one
+/// CTS's precision_fconvert tests accept.
+template <typename SPIRVOp>
+class FToIPattern : public mlir::SPIRVToLLVMConversion<SPIRVOp> {
 public:
-  using mlir::SPIRVToLLVMConversion<SPIRVOp>::SPIRVToLLVMConversion;
+  FToIPattern(mlir::MLIRContext *Context,
+              const mlir::LLVMTypeConverter &TypeConverter,
+              mlir::PatternBenefit Benefit, llvm::StringRef Intrinsic)
+      : mlir::SPIRVToLLVMConversion<SPIRVOp>(Context, TypeConverter, Benefit),
+        Intrinsic(Intrinsic) {}
 
   mlir::LogicalResult
   matchAndRewrite(SPIRVOp Op, typename SPIRVOp::Adaptor Adaptor,
                   mlir::ConversionPatternRewriter &Rewriter) const override {
-    std::optional<NarrowFormat> F =
-        getNarrowFormat(getScalarType(Op.getOperand().getType()));
-    if (!F)
-      return mlir::failure();
     mlir::Type ResTy = this->getTypeConverter()->convertType(Op.getType());
     if (!ResTy)
       return mlir::failure();
-    mlir::Value V =
-        decodeToF32(Rewriter, Op.getLoc(), Adaptor.getOperand(), *F);
-    Rewriter.replaceOpWithNewOp<LLVMOp>(Op, ResTy, V);
+    mlir::Value V = Adaptor.getOperand();
+    if (std::optional<NarrowFormat> F =
+            getNarrowFormat(getScalarType(Op.getOperand().getType())))
+      V = decodeToF32(Rewriter, Op.getLoc(), V, *F);
+    else if (!mlir::isa<mlir::FloatType>(getScalarType(V.getType())))
+      return mlir::failure();
+    Rewriter.replaceOpWithNewOp<mlir::LLVM::CallIntrinsicOp>(
+        Op, ResTy, Rewriter.getStringAttr(Intrinsic), mlir::ValueRange{V});
     return mlir::success();
   }
+
+private:
+  llvm::StringRef Intrinsic;
 };
 
 /// `ConvertSToF`/`ConvertUToF` to a narrow float: convert to `f64`, encode.
@@ -1575,8 +1588,6 @@ void feme::spirv::populateCooperativeMatrixPatterns(
       NarrowNegatePattern, NarrowFConvertPattern,
       CoopMatIntConvertPattern<mlir::spirv::SConvertOp, mlir::LLVM::SExtOp>,
       CoopMatIntConvertPattern<mlir::spirv::UConvertOp, mlir::LLVM::ZExtOp>,
-      NarrowFToIPattern<mlir::spirv::ConvertFToSOp, mlir::LLVM::FPToSIOp>,
-      NarrowFToIPattern<mlir::spirv::ConvertFToUOp, mlir::LLVM::FPToUIOp>,
       NarrowIToFPattern<mlir::spirv::ConvertSToFOp, mlir::LLVM::SIToFPOp>,
       NarrowIToFPattern<mlir::spirv::ConvertUToFOp, mlir::LLVM::UIToFPOp>,
       NarrowDotPattern, CoopMatLengthPattern, CoopMatLoadPattern,
@@ -1587,4 +1598,8 @@ void feme::spirv::populateCooperativeMatrixPatterns(
       CoopMatGetCoordinatePattern, CoopMatReducePattern,
       CoopMatPerElementPattern>(Patterns.getContext(), TypeConverter,
                                 CoopMatBenefit);
+  Patterns.add<FToIPattern<mlir::spirv::ConvertFToSOp>>(
+      Patterns.getContext(), TypeConverter, CoopMatBenefit, "llvm.fptosi.sat");
+  Patterns.add<FToIPattern<mlir::spirv::ConvertFToUOp>>(
+      Patterns.getContext(), TypeConverter, CoopMatBenefit, "llvm.fptoui.sat");
 }
