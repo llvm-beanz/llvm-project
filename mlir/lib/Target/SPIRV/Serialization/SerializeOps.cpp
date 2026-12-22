@@ -1202,6 +1202,56 @@ LogicalResult Serializer::processOp<spirv::INTELConstantFunctionPointerOp>(
 }
 
 template <>
+LogicalResult Serializer::processOp<spirv::EXTCooperativeMatrixReduceOp>(
+    spirv::EXTCooperativeMatrixReduceOp op) {
+  uint32_t resTypeID = 0;
+  if (failed(processType(op.getLoc(), op.getType(), resTypeID)))
+    return failure();
+  uint32_t resultID = getNextID();
+  uint32_t matrixID = getValueID(op.getMatrix());
+  assert(matrixID &&
+         "cannot find a value for spirv.EXT.CooperativeMatrixReduce");
+  uint32_t funcID = getOrCreateFunctionID(op.getCombineFunc());
+  valueIDMap[op.getResult()] = resultID;
+  encodeInstructionInto(functionBody,
+                        spirv::Opcode::OpCooperativeMatrixReduceEXT,
+                        {resTypeID, resultID, matrixID,
+                         static_cast<uint32_t>(op.getReduce()), funcID});
+  for (auto attr : op->getDiscardableAttrs())
+    if (failed(processDecoration(op.getLoc(), resultID, attr)))
+      return failure();
+  return success();
+}
+
+template <>
+LogicalResult Serializer::processOp<spirv::EXTCooperativeMatrixPerElementOpOp>(
+    spirv::EXTCooperativeMatrixPerElementOpOp op) {
+  uint32_t resTypeID = 0;
+  if (failed(processType(op.getLoc(), op.getType(), resTypeID)))
+    return failure();
+  uint32_t resultID = getNextID();
+  uint32_t matrixID = getValueID(op.getMatrix());
+  assert(matrixID &&
+         "cannot find a value for spirv.EXT.CooperativeMatrixPerElementOp");
+  SmallVector<uint32_t, 8> operands{resTypeID, resultID, matrixID,
+                                    getOrCreateFunctionID(op.getFunc())};
+  for (Value value : op.getArguments()) {
+    uint32_t valueID = getValueID(value);
+    assert(valueID &&
+           "cannot find a value for spirv.EXT.CooperativeMatrixPerElementOp");
+    operands.push_back(valueID);
+  }
+  valueIDMap[op.getResult()] = resultID;
+  encodeInstructionInto(functionBody,
+                        spirv::Opcode::OpCooperativeMatrixPerElementOpEXT,
+                        operands);
+  for (auto attr : op->getDiscardableAttrs())
+    if (failed(processDecoration(op.getLoc(), resultID, attr)))
+      return failure();
+  return success();
+}
+
+template <>
 LogicalResult
 Serializer::processOp<spirv::FunctionCallOp>(spirv::FunctionCallOp op) {
   auto funcName = op.getCallee();

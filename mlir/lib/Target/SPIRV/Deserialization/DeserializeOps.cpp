@@ -831,6 +831,75 @@ Deserializer::processOp<spirv::ExecutionModeIdOp>(ArrayRef<uint32_t> words) {
 }
 
 template <>
+LogicalResult Deserializer::processOp<spirv::EXTCooperativeMatrixReduceOp>(
+    ArrayRef<uint32_t> operands) {
+  if (operands.size() != 5)
+    return emitError(unknownLoc,
+                     "OpCooperativeMatrixReduceEXT must have 5 operands");
+  Type resultType = getType(operands[0]);
+  if (!resultType)
+    return emitError(unknownLoc, "undefined result type from <id> ")
+           << operands[0];
+  uint32_t resultID = operands[1];
+  Value matrix = getValue(operands[2]);
+  if (!matrix)
+    return emitError(unknownLoc, "unknown <id> ")
+           << operands[2] << " used by OpCooperativeMatrixReduceEXT";
+  std::optional<spirv::CooperativeMatrixReduceEXT> reduce =
+      spirv::symbolizeCooperativeMatrixReduceEXT(operands[3]);
+  if (!reduce)
+    return emitError(unknownLoc, "invalid cooperative matrix reduce mode ")
+           << operands[3];
+  auto op = spirv::EXTCooperativeMatrixReduceOp::create(
+      opBuilder, unknownLoc, resultType, matrix,
+      spirv::CooperativeMatrixReduceEXTAttr::get(opBuilder.getContext(),
+                                                 *reduce),
+      FlatSymbolRefAttr::get(opBuilder.getContext(),
+                             getFunctionSymbol(operands[4])));
+  if (auto it = decorations.find(resultID); it != decorations.end())
+    for (NamedAttribute attr : it->second)
+      op->setAttr(attr.getName(), attr.getValue());
+  valueMap[resultID] = op.getResult();
+  return success();
+}
+
+template <>
+LogicalResult
+Deserializer::processOp<spirv::EXTCooperativeMatrixPerElementOpOp>(
+    ArrayRef<uint32_t> operands) {
+  if (operands.size() < 4)
+    return emitError(unknownLoc, "OpCooperativeMatrixPerElementOpEXT must "
+                                 "have at least 4 operands");
+  Type resultType = getType(operands[0]);
+  if (!resultType)
+    return emitError(unknownLoc, "undefined result type from <id> ")
+           << operands[0];
+  uint32_t resultID = operands[1];
+  Value matrix = getValue(operands[2]);
+  if (!matrix)
+    return emitError(unknownLoc, "unknown <id> ")
+           << operands[2] << " used by OpCooperativeMatrixPerElementOpEXT";
+  SmallVector<Value, 4> arguments;
+  for (uint32_t operand : llvm::drop_begin(operands, 4)) {
+    Value value = getValue(operand);
+    if (!value)
+      return emitError(unknownLoc, "unknown <id> ")
+             << operand << " used by OpCooperativeMatrixPerElementOpEXT";
+    arguments.push_back(value);
+  }
+  auto op = spirv::EXTCooperativeMatrixPerElementOpOp::create(
+      opBuilder, unknownLoc, resultType, matrix,
+      FlatSymbolRefAttr::get(opBuilder.getContext(),
+                             getFunctionSymbol(operands[3])),
+      arguments);
+  if (auto it = decorations.find(resultID); it != decorations.end())
+    for (NamedAttribute attr : it->second)
+      op->setAttr(attr.getName(), attr.getValue());
+  valueMap[resultID] = op.getResult();
+  return success();
+}
+
+template <>
 LogicalResult
 Deserializer::processOp<spirv::FunctionCallOp>(ArrayRef<uint32_t> operands) {
   if (operands.size() < 3) {

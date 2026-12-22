@@ -315,6 +315,8 @@ static std::string getDecorationName(StringRef attrName) {
     return "PerPrimitiveEXT";
   if (attrName == "saturated_to_largest_float8_normal_conversion_ext")
     return "SaturatedToLargestFloat8NormalConversionEXT";
+  if (attrName == "cooperative_matrix_transpose_ext")
+    return "CooperativeMatrixTransposeEXT";
   // convertToCamelFromSnakeCase will not capitalize "KHR".
   if (attrName == "per_vertex_khr")
     return "PerVertexKHR";
@@ -446,6 +448,7 @@ LogicalResult Serializer::processDecorationAttr(Location loc, uint32_t resultID,
   case spirv::Decoration::Volatile:
   case spirv::Decoration::SaturatedConversion:
   case spirv::Decoration::SaturatedToLargestFloat8NormalConversionEXT:
+  case spirv::Decoration::CooperativeMatrixTransposeEXT:
     // For unit attributes and decoration attributes, the args list
     // has no values so we do nothing.
     if (isa<UnitAttr, DecorationAttr>(attr))

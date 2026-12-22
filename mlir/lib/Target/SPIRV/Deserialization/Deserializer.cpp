@@ -413,6 +413,7 @@ LogicalResult spirv::Deserializer::processDecoration(ArrayRef<uint32_t> words) {
   case spirv::Decoration::Volatile:
   case spirv::Decoration::SaturatedConversion:
   case spirv::Decoration::SaturatedToLargestFloat8NormalConversionEXT:
+  case spirv::Decoration::CooperativeMatrixTransposeEXT:
     if (words.size() != 2) {
       return emitError(unknownLoc, "OpDecorate with ")
              << decorationName << " needs a single target <id>";
