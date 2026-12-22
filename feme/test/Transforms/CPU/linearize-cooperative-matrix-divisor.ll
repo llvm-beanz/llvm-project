@@ -20,6 +20,16 @@
 ; CHECK-NEXT: %r = urem <256 x i32> %n, %divisor.safe
 ; CHECK: %divisor.active = select i1 %live.t, <4 x i32> %d4, <4 x i32> splat (i32 1)
 ; CHECK-NEXT: %q4 = sdiv <4 x i32> %n4, %divisor.active
+
+; A divisor that can never trap needs no guard, which keeps a uniform
+; quotient (a cooperative matrix's per-invocation length N / SubgroupSize, or
+; a row index) uniform. A signed -1 divisor can still overflow.
+; CHECK: %w = call i32 @llvm.spv.subgroup.size()
+; CHECK-NEXT: %len = udiv i32 256, %w
+; CHECK-NEXT: %row = udiv i32 %tid, 16
+; CHECK-NEXT: %neg = sdiv <4 x i32> %n4, splat (i32 2)
+; CHECK-NEXT: %[[DA:.*]] = select i1 %live.t, i32 -1, i32 1
+; CHECK-NEXT: %ovf = sdiv i32 %tid, %[[DA]]
 define void @main(<256 x i32> %n, <256 x i32> %d, <4 x i32> %n4, <4 x i32> %d4) #0 {
 entry:
   %tid = call i32 @llvm.dx.thread.id.in.group(i32 0)
@@ -29,6 +39,15 @@ t:
   %q = sdiv <256 x i32> %n, %d
   %r = urem <256 x i32> %n, %d
   %q4 = sdiv <4 x i32> %n4, %d4
+  %w = call i32 @llvm.spv.subgroup.size()
+  %len = udiv i32 256, %w
+  %row = udiv i32 %tid, 16
+  %neg = sdiv <4 x i32> %n4, splat (i32 2)
+  %ovf = sdiv i32 %tid, -1
+  store volatile i32 %len, ptr addrspace(3) @out1
+  store volatile i32 %row, ptr addrspace(3) @out1
+  store volatile <4 x i32> %neg, ptr addrspace(3) @out4
+  store volatile i32 %ovf, ptr addrspace(3) @out1
   store volatile <256 x i32> %q, ptr addrspace(3) @out
   store volatile <256 x i32> %r, ptr addrspace(3) @out
   store volatile <4 x i32> %q4, ptr addrspace(3) @out4
@@ -38,5 +57,7 @@ end:
 }
 @out = internal addrspace(3) global <256 x i32> undef
 @out4 = internal addrspace(3) global <4 x i32> undef
+@out1 = internal addrspace(3) global i32 undef
 declare i32 @llvm.dx.thread.id.in.group(i32)
+declare i32 @llvm.spv.subgroup.size()
 attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="4,1,1" }

@@ -894,11 +894,33 @@ static bool createMaskedStoreRecursive(IRBuilderBase &Builder, Value *Val,
 /// `DiamondFlattener::flatten`, which calls this function block by block as
 /// it walks, can. See `dependsOnTaintedValue` and its use in `flatten`'s own
 /// divergent-vs-uniform branch classification.
+/// Whether the integer divide or remainder \p I can never trap: its divisor
+/// is a constant other than zero (and, when signed, other than -1), or the
+/// subgroup size. Guarding such a divisor with the live mask would only make
+/// a uniform quotient (e.g. a cooperative matrix's per-invocation length, or
+/// a row index) needlessly divergent.
+static bool divisorCannotTrap(const Instruction &I) {
+  bool Signed =
+      I.getOpcode() == Instruction::SDiv || I.getOpcode() == Instruction::SRem;
+  Value *Den = I.getOperand(1);
+  auto *C = dyn_cast<Constant>(Den);
+  if (C && C->getType()->isVectorTy())
+    C = C->getSplatValue();
+  if (auto *CI = dyn_cast_or_null<ConstantInt>(C))
+    return !CI->isZero() && !(Signed && CI->isMinusOne());
+  if (auto *Call = dyn_cast<CallInst>(Den))
+    if (Function *Callee = Call->getCalledFunction())
+      return Callee->getName() == "llvm.spv.subgroup.size";
+  return false;
+}
+
 void applyStageMasks(BasicBlock::iterator Begin, BasicBlock::iterator End,
                      MaskPair &Masks,
                      SmallPtrSetImpl<Value *> *MaskedLoads = nullptr) {
   for (Instruction &I : make_early_inc_range(make_range(Begin, End))) {
     if (I.isIntDivRem()) {
+      if (divisorCannotTrap(I))
+        continue;
       // Serializing an untaken arm must not introduce division-by-zero or
       // signed-overflow UB, even when its result is subsequently selected out.
       IRBuilder<> B(&I);
