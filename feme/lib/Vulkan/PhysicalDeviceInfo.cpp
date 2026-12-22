@@ -1830,6 +1830,15 @@ feme::vulkan::getCooperativeMatrixProperties() {
   return Properties;
 }
 
+/// The M x N shapes the Properties2 query reports for each KHR combination,
+/// preferred (the KHR 16x16) first. Without NV flexible dimensions these are
+/// exact sizes, so the extra shapes give maintenance1's 2x2 reduction a
+/// 32x32 source and its dimension-changing reductions 48-wide results.
+/// Every R*C is a multiple of MaxWaveSize, as the lane distribution needs.
+static constexpr std::pair<uint32_t, uint32_t>
+    CooperativeMatrixProperties2Shapes[] = {
+        {16, 16}, {32, 32}, {48, 16}, {16, 48}, {48, 48}};
+
 std::vector<VkCooperativeMatrixProperties2EXT>
 feme::vulkan::getCooperativeMatrixProperties2(
     const VkPhysicalDeviceCooperativeMatrixInfo2EXT &Info) {
@@ -1849,16 +1858,18 @@ feme::vulkan::getCooperativeMatrixProperties2(
        getCooperativeMatrixProperties()) {
     if ((P.saturatingAccumulation == VK_TRUE) != Saturating)
       continue;
-    VkCooperativeMatrixProperties2EXT P2{};
-    P2.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_2_EXT;
-    P2.MGranularity = P.MSize;
-    P2.NGranularity = P.NSize;
-    P2.KGranularity = P.KSize;
-    P2.AType = P.AType;
-    P2.BType = P.BType;
-    P2.CType = P.CType;
-    P2.ResultType = P.ResultType;
-    Result.push_back(P2);
+    for (auto [M, N] : CooperativeMatrixProperties2Shapes) {
+      VkCooperativeMatrixProperties2EXT P2{};
+      P2.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_2_EXT;
+      P2.MGranularity = M;
+      P2.NGranularity = N;
+      P2.KGranularity = P.KSize;
+      P2.AType = P.AType;
+      P2.BType = P.BType;
+      P2.CType = P.CType;
+      P2.ResultType = P.ResultType;
+      Result.push_back(P2);
+    }
   }
   return Result;
 }

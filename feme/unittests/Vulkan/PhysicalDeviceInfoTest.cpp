@@ -17,7 +17,9 @@
 
 #include <cstddef>
 #include <cstring>
+#include <iterator>
 #include <limits>
+#include <utility>
 #include <vector>
 
 using namespace feme::vulkan;
@@ -822,8 +824,12 @@ TEST(PhysicalDeviceInfo, CooperativeMatrixProperties2ChecksSubgroupSize) {
 }
 
 // The flag selects exactly the saturating (or non-saturating) half of the
-// VK_KHR_cooperative_matrix list, with 16x16x16 granularities.
+// VK_KHR_cooperative_matrix list. Each combination is reported first at the
+// KHR 16x16x16 shape and then at the extra exact shapes, all with K = 16.
 TEST(PhysicalDeviceInfo, CooperativeMatrixProperties2MatchesKHRList) {
+  const std::pair<uint32_t, uint32_t> Shapes[] = {
+      {16, 16}, {32, 32}, {48, 16}, {16, 48}, {48, 48}};
+  constexpr size_t NumShapes = std::size(Shapes);
   for (bool Saturating : {false, true}) {
     std::vector<VkCooperativeMatrixProperties2EXT> P2 =
         getCooperativeMatrixProperties2(
@@ -833,18 +839,34 @@ TEST(PhysicalDeviceInfo, CooperativeMatrixProperties2MatchesKHRList) {
          getCooperativeMatrixProperties())
       if ((KHR.saturatingAccumulation == VK_TRUE) == Saturating)
         P.push_back(&KHR);
-    ASSERT_EQ(P2.size(), P.size()) << Saturating;
+    ASSERT_EQ(P2.size(), P.size() * NumShapes) << Saturating;
     for (size_t I = 0; I != P.size(); ++I) {
-      EXPECT_EQ(P2[I].sType,
-                VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_2_EXT);
-      EXPECT_EQ(P2[I].MGranularity, 16u);
-      EXPECT_EQ(P2[I].NGranularity, 16u);
-      EXPECT_EQ(P2[I].KGranularity, 16u);
-      EXPECT_EQ(P2[I].AType, P[I]->AType);
-      EXPECT_EQ(P2[I].BType, P[I]->BType);
-      EXPECT_EQ(P2[I].CType, P[I]->CType);
-      EXPECT_EQ(P2[I].ResultType, P[I]->ResultType);
+      for (size_t S = 0; S != NumShapes; ++S) {
+        const VkCooperativeMatrixProperties2EXT &E = P2[I * NumShapes + S];
+        EXPECT_EQ(E.sType,
+                  VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_2_EXT);
+        EXPECT_EQ(E.MGranularity, Shapes[S].first);
+        EXPECT_EQ(E.NGranularity, Shapes[S].second);
+        EXPECT_EQ(E.KGranularity, 16u);
+        EXPECT_EQ(E.AType, P[I]->AType);
+        EXPECT_EQ(E.BType, P[I]->BType);
+        EXPECT_EQ(E.CType, P[I]->CType);
+        EXPECT_EQ(E.ResultType, P[I]->ResultType);
+      }
     }
+  }
+}
+
+// A cooperative matrix is distributed across up to 128 lanes as a flat
+// vector, so every A (MxK), B (KxN) and C (MxN) element count reported must
+// be a multiple of 128.
+TEST(PhysicalDeviceInfo, CooperativeMatrixProperties2ShapesFillTheWave) {
+  for (const VkCooperativeMatrixProperties2EXT &P :
+       getCooperativeMatrixProperties2(
+           coopMatInfo2(VK_SCOPE_SUBGROUP_KHR, 0, false))) {
+    EXPECT_EQ(P.MGranularity * P.KGranularity % 128, 0u);
+    EXPECT_EQ(P.KGranularity * P.NGranularity % 128, 0u);
+    EXPECT_EQ(P.MGranularity * P.NGranularity % 128, 0u);
   }
 }
 
