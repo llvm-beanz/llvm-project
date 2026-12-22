@@ -3873,10 +3873,10 @@ struct WorkGraphNodeCommon {
   const D3D12DDI_NODE_OUTPUT_0108 *Outputs = nullptr;
 };
 
-// Work graphs tier 1.1 (mesh nodes) is part of the SM 6.10 opt-in.
-bool meshNodesEnabled() {
+// Work graphs tier 1.1 (mesh nodes) comes with the preview DDI headers.
+constexpr bool meshNodesEnabled() {
 #ifdef FEME_WARP_DDI_0122
-  return feme::probe::warpExperimentalSM610();
+  return true;
 #else
   return false;
 #endif
@@ -4517,8 +4517,8 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
           static_cast<const D3D12DDI_WORK_GRAPH_DESC_0108 *>(Subobject.pDesc));
       break;
     // Generic programs (and the graphics state their subobjects reference)
-    // link mesh pipelines for work graph mesh nodes, which are part of the
-    // SM 6.10 opt-in; only executables hold them.
+    // link mesh pipelines for work graph mesh nodes, which need the preview
+    // DDI headers; only executables hold them.
     case D3D12DDI_STATE_SUBOBJECT_TYPE_GENERIC_PROGRAM:
       if (meshNodesEnabled()) {
         if (Type != D3D12DDI_STATE_OBJECT_TYPE_EXECUTABLE)
@@ -13737,10 +13737,11 @@ void APIENTRY convertLinearAlgebraMatrix(
   }
 }
 
-// The extended features this driver reports with the SM 6.10 opt-in: the
-// state objects experiment, which enables nothing, then linear algebra, in
-// stock's order. Stock keeps the enabled versions per adapter; FeMe keeps
-// one per process.
+// The extended features this driver reports with the preview DDI headers:
+// the state objects experiment, which enables nothing, from DDI 0110, then
+// linear algebra from DDI 0115, in stock's order
+// (ExtendedFeaturesTables.cpp). Stock keeps the enabled versions per adapter;
+// FeMe keeps one per process.
 constexpr UINT32 LinearAlgebraVersions[] = {
     D3D12DDI_FEATURE_VERSION_LINEAR_ALGEBRA_0115_1,
     D3D12DDI_FEATURE_VERSION_LINEAR_ALGEBRA_0115_2};
@@ -13751,32 +13752,37 @@ constexpr auto StateObjectsExperiment = static_cast<D3D12DDI_FEATURE_0020>(
 constexpr D3D12DDI_FEATURE_0020 PreviewFeatures[] = {
     StateObjectsExperiment, D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA};
 
-HRESULT APIENTRY linearAlgebraFeatures(D3D12DDI_HDEVICE,
-                                       D3D12DDI_FEATURE_0020 Highest,
-                                       UINT32 *Count,
-                                       D3D12DDI_FEATURE_0020 *Features) {
+// LinearAlgebra selects the DDI 0115 list; without it only the experiment is
+// known.
+template <bool LinearAlgebra>
+HRESULT APIENTRY previewFeatures(D3D12DDI_HDEVICE,
+                                 D3D12DDI_FEATURE_0020 Highest, UINT32 *Count,
+                                 D3D12DDI_FEATURE_0020 *Features) {
   if (!Count)
     return E_INVALIDARG;
+  constexpr size_t Known = LinearAlgebra ? std::size(PreviewFeatures) : 1;
   UINT32 Total = 0;
-  for (auto Feature : PreviewFeatures)
-    Total += Feature <= Highest;
+  for (size_t I = 0; I < Known; ++I)
+    Total += PreviewFeatures[I] <= Highest;
   if (!Features) {
     *Count = Total;
     return S_OK;
   }
   if (Total > *Count)
     return E_INVALIDARG;
-  for (auto Feature : PreviewFeatures)
-    if (Feature <= Highest)
-      *Features++ = Feature;
+  for (size_t I = 0; I < Known; ++I)
+    if (PreviewFeatures[I] <= Highest)
+      *Features++ = PreviewFeatures[I];
   return S_OK;
 }
 
-HRESULT APIENTRY linearAlgebraFeatureVersions(D3D12DDI_HDEVICE,
-                                              D3D12DDI_FEATURE_0020 Feature,
-                                              UINT32 *Count, UINT32 *Versions) {
+template <bool LinearAlgebra>
+HRESULT APIENTRY previewFeatureVersions(D3D12DDI_HDEVICE,
+                                        D3D12DDI_FEATURE_0020 Feature,
+                                        UINT32 *Count, UINT32 *Versions) {
   const UINT32 *Known =
-      Feature == D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA ? LinearAlgebraVersions
+      LinearAlgebra && Feature == D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA
+          ? LinearAlgebraVersions
       : Feature == StateObjectsExperiment ? StateObjectsExperimentVersions
                                           : nullptr;
   if (!Count || !Known)
@@ -13791,19 +13797,20 @@ HRESULT APIENTRY linearAlgebraFeatureVersions(D3D12DDI_HDEVICE,
   return *Count == Total ? S_OK : E_INVALIDARG;
 }
 
-HRESULT APIENTRY enableLinearAlgebraFeature(D3D12DDI_HDEVICE,
-                                            D3D12DDI_FEATURE_0020 Feature,
-                                            UINT32 Version) {
+template <bool LinearAlgebra>
+HRESULT APIENTRY enablePreviewFeature(D3D12DDI_HDEVICE,
+                                      D3D12DDI_FEATURE_0020 Feature,
+                                      UINT32 Version) {
   if (Feature == StateObjectsExperiment)
     return Version == feme::probe::WarpStateObjectsExperimentVersion
                ? S_OK
                : E_INVALIDARG;
-  if (Feature != D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA)
-    return E_INVALIDARG;
-  for (UINT32 Known : LinearAlgebraVersions) {
-    if (Known == Version) {
-      LinearAlgebraVersion.store(Version);
-      return S_OK;
+  if constexpr (LinearAlgebra) {
+    for (UINT32 Known : LinearAlgebraVersions) {
+      if (Feature == D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA && Known == Version) {
+        LinearAlgebraVersion.store(Version);
+        return S_OK;
+      }
     }
   }
   return E_INVALIDARG;
@@ -13812,8 +13819,7 @@ HRESULT APIENTRY enableLinearAlgebraFeature(D3D12DDI_HDEVICE,
 void APIENTRY stateObjectsExperimentObject(D3D12DDI_HSTATEOBJECT_0054, LPCWSTR,
                                            UINT, UINT) {}
 void APIENTRY stateObjectsExperimentList(D3D12DDI_HCOMMANDLIST, UINT, UINT) {}
-#endif
-
+#else
 HRESULT APIENTRY extendedFeatures(D3D12DDI_HDEVICE, D3D12DDI_FEATURE_0020,
                                   UINT32 *Count, D3D12DDI_FEATURE_0020 *) {
   if (!Count)
@@ -13834,6 +13840,7 @@ HRESULT APIENTRY enableExtendedFeature(D3D12DDI_HDEVICE, D3D12DDI_FEATURE_0020,
                                        UINT32) {
   return E_NOTIMPL;
 }
+#endif
 
 HRESULT APIENTRY extendedCallbacks(D3D12DDI_HDEVICE, D3D12DDI_TABLE_TYPE,
                                    const void *, SIZE_T) {
@@ -14543,21 +14550,25 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
   }
   case D3D12DDI_TABLE_TYPE_0096_EXTENDED_FEATURES: {
 #ifdef FEME_WARP_DDI_0122
-    if (warpExperimentalSM610() && Version >= D3D12DDI_SUPPORTED_0115) {
+    if (Version >= D3D12DDI_SUPPORTED_0115) {
       D3D12DDI_EXTENDED_FEATURES_FUNCS_0096 Table{
-          linearAlgebraFeatures, linearAlgebraFeatureVersions,
-          enableLinearAlgebraFeature, extendedCallbacks};
+          previewFeatures<true>, previewFeatureVersions<true>,
+          enablePreviewFeature<true>, extendedCallbacks};
       return publish(Destination, Size, Table, 3);
     }
-#endif
+    D3D12DDI_EXTENDED_FEATURES_FUNCS_0096 Table{
+        previewFeatures<false>, previewFeatureVersions<false>,
+        enablePreviewFeature<false>, extendedCallbacks};
+#else
     D3D12DDI_EXTENDED_FEATURES_FUNCS_0096 Table{
         extendedFeatures, extendedVersions, enableExtendedFeature,
         extendedCallbacks};
+#endif
     return publish(Destination, Size, Table, 3);
   }
 #ifdef FEME_WARP_DDI_0122
   case D3D12DDI_TABLE_TYPE_0115_LINEAR_ALGEBRA: {
-    if (!warpExperimentalSM610() || Version < D3D12DDI_SUPPORTED_0115)
+    if (Version < D3D12DDI_SUPPORTED_0115)
       return E_NOTIMPL;
     // Like stock, a larger table is accepted and only its prefix written.
     if (!Destination || Size < sizeof(D3D12DDI_LINEAR_ALGEBRA_FUNCS_0115))
@@ -14568,8 +14579,6 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     return S_OK;
   }
   case D3D12DDI_TABLE_TYPE_0110_STATE_OBJECTS_EXPERIMENT: {
-    if (!warpExperimentalSM610())
-      return E_NOTIMPL;
     // Like stock, a larger table is accepted and only its prefix written.
     if (!Destination ||
         Size < sizeof(feme::probe::WarpStateObjectsExperimentFuncs))
@@ -14586,17 +14595,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
 }
 
 #ifdef FEME_WARP_DDI_0122
-bool feme::probe::warpExperimentalSM610() {
-  char Value[2]{};
-  DWORD Length =
-      GetEnvironmentVariableA("FEME_WARP_EXPERIMENTAL_SM610", Value, 2);
-  return Length == 1 && Value[0] == '1';
-}
-
-UINT feme::probe::warpWorkGraphsTier() {
-  return warpExperimentalSM610() ? WarpWorkGraphsTier1_1
-                                 : UINT(D3D12DDI_WORK_GRAPHS_TIER_1_0);
-}
+UINT feme::probe::warpWorkGraphsTier() { return WarpWorkGraphsTier1_1; }
 
 UINT32 feme::probe::warpSupportedDDIVersions(UINT64 *Versions,
                                              UINT32 Capacity) {
@@ -14609,7 +14608,7 @@ UINT32 feme::probe::warpSupportedDDIVersions(UINT64 *Versions,
       D3D12DDI_SUPPORTED_0116, D3D12DDI_SUPPORTED_0117,
       D3D12DDI_SUPPORTED_0118, D3D12DDI_SUPPORTED_0119,
       D3D12DDI_SUPPORTED_0120, D3D12DDI_SUPPORTED_0122};
-  UINT32 Count = warpExperimentalSM610() ? UINT32(std::size(Supported)) : 1;
+  UINT32 Count = UINT32(std::size(Supported));
   for (UINT32 Index = 0; Versions && Index < Count && Index < Capacity; ++Index)
     Versions[Index] = Supported[Index];
   return Count;
@@ -14903,8 +14902,6 @@ HRESULT enumerate(D3D12DDI_LINEAR_ALGEBRA_OPERATION_ENUMERATION_0115_2 &Data) {
 
 bool feme::probe::warpPreviewCaps(const D3D12DDIARG_GETCAPS &Args,
                                   HRESULT &Result) {
-  if (!warpExperimentalSM610())
-    return false;
   // Like stock, every answer requires the exact data size.
   auto Answer = [&](auto Value) {
     if (!Args.pData || Args.DataSize != sizeof(Value)) {

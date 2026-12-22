@@ -74,6 +74,13 @@ bool ownedDriver() {
          GetModuleHandleW(L"feme_warp_compiler.dll");
 }
 
+// A driver built with the preview DDI headers negotiates up to DDI 0122.
+#ifdef FEME_WARP_PREVIEW_DDI_DRIVER
+constexpr bool PreviewDDIDriver = true;
+#else
+constexpr bool PreviewDDIDriver = false;
+#endif
+
 //===----------------------------------------------------------------------===//
 // graphics-caps
 //===----------------------------------------------------------------------===//
@@ -302,6 +309,45 @@ HRESULT checkOwner(const std::string &Name, bool Deviates, const char *Owner) {
   return E_FAIL;
 }
 
+// An answer the owned driver changes when it negotiates a preview DDI, as the
+// preview stock does (W8). The installed stock twin is at DDI 0110, so the W4
+// to W6 checks compare the DDI 0110 answer the preview answer extends.
+struct PreviewCap {
+  const char *Name;
+  std::uint64_t Preview, DDI0110;
+  const char *Row;
+};
+const PreviewCap PreviewCaps[] = {
+    {"OPTIONS5.RaytracingTier", D3D12_RAYTRACING_TIER_1_2,
+     D3D12_RAYTRACING_TIER_1_1, "W8 D3"},
+};
+
+/// For the owned preview DDI driver, checks each preview answer in \p Caps and
+/// replaces it with its DDI 0110 answer.
+HRESULT readPreviewAs0110(std::vector<CapValue> &Caps) {
+  HRESULT Result = S_OK;
+  if constexpr (PreviewDDIDriver) {
+    if (!ownedDriver())
+      return S_OK;
+    for (const PreviewCap &P : PreviewCaps)
+      for (CapValue &C : Caps) {
+        if (C.Name != P.Name)
+          continue;
+        if (C.Value != P.Preview) {
+          std::fprintf(stderr,
+                       "Preview answer %s: got 0x%llx, expected 0x%llx (%s)\n",
+                       P.Name, static_cast<unsigned long long>(C.Value),
+                       static_cast<unsigned long long>(P.Preview), P.Row);
+          Result = E_FAIL;
+        }
+        C.Value = P.DDI0110;
+      }
+  } else {
+    (void)Caps;
+  }
+  return Result;
+}
+
 // The owned driver's answers that differ from stock, each for a deferred
 // reason, with the milestone that closes it.
 struct OwnedOption {
@@ -323,6 +369,8 @@ HRESULT exerciseCaps(ID3D12Device *Device) {
   bool Owned = ownedDriver();
   HRESULT Result = S_OK;
   std::vector<CapValue> Options = optionCaps(Device);
+  if (FAILED(readPreviewAs0110(Options)))
+    Result = E_FAIL;
   UINT Deferred = 0;
   for (const CapValue &Got : Options) {
     const CapValue *Stock = nullptr;
@@ -619,15 +667,11 @@ HRESULT checkNegotiatedVersion() {
   std::printf("DDI caps: negotiated 0x%016llx\n",
               static_cast<unsigned long long>(Negotiated));
   HRESULT Result = S_OK;
-  // FEME_WARP_EXPERIMENTAL_SM610=1 lets the runtime negotiate up to DDI 0122.
-  wchar_t OptIn[2]{};
-  bool SM610 =
-      GetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_SM610", OptIn, 2) == 1 &&
-      OptIn[0] == L'1';
   UINT Build = (Version >> 16) & 0xffff;
-  bool Accepted = Negotiated == D3D12DDI_SUPPORTED_0110 ||
-                  (SM610 && Interface == UINT(D3D12DDI_SUPPORTED_0110 >> 32) &&
-                   Build > 110 && Build <= 122);
+  bool Accepted =
+      Negotiated == D3D12DDI_SUPPORTED_0110 ||
+      (PreviewDDIDriver && Interface == UINT(D3D12DDI_SUPPORTED_0110 >> 32) &&
+       Build > 110 && Build <= 122);
   if (!Accepted) {
     std::fprintf(stderr, "Negotiated DDI 0x%016llx, expected 0x%016llx\n",
                  static_cast<unsigned long long>(Negotiated),
@@ -720,6 +764,8 @@ HRESULT exerciseDDICaps(ID3D12Device *Device) {
     }
   }
   std::vector<CapValue> Caps = ddiCaps(Device);
+  if (FAILED(readPreviewAs0110(Caps)))
+    Result = E_FAIL;
   UINT MaxSamplers = 0;
   for (const CapValue &Got : Caps) {
     const DDICap *Want = nullptr;
@@ -1085,6 +1131,8 @@ HRESULT exerciseGapReport(ID3D12Device *Device, const wchar_t *Path) {
   bool Owned = ownedDriver();
   HRESULT Result = S_OK;
   std::vector<CapValue> Caps = gapCaps(Device);
+  if (FAILED(readPreviewAs0110(Caps)))
+    Result = E_FAIL;
   std::vector<std::uint64_t> OwnedValues, StockValues;
   for (const GapRequirement &R : GapRequirements) {
     const CapValue *Got = nullptr;
@@ -1273,6 +1321,8 @@ HRESULT exerciseW6GapReport(ID3D12Device *Device, const wchar_t *Path) {
   bool Owned = ownedDriver();
   HRESULT Result = S_OK;
   std::vector<CapValue> Caps = w6Caps(Device);
+  if (FAILED(readPreviewAs0110(Caps)))
+    Result = E_FAIL;
   size_t Deviations = 0;
   for (const W6Cap &C : W6Caps) {
     const CapValue *Got = nullptr;
@@ -1436,6 +1486,8 @@ HRESULT exerciseW5GapReport(ID3D12Device *Device, const wchar_t *Path) {
   bool Owned = ownedDriver();
   HRESULT Result = S_OK;
   std::vector<CapValue> Caps = w5Caps(Device);
+  if (FAILED(readPreviewAs0110(Caps)))
+    Result = E_FAIL;
   for (const W6Cap &C : W5Caps) {
     const CapValue *Got = nullptr;
     for (const CapValue &V : Caps)

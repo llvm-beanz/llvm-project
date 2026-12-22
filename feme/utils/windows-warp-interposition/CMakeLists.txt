@@ -617,6 +617,12 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler
     dwmapi)
+  # With the preview DDI headers the owned driver negotiates DDI 0111-0122 and
+  # reports shader models 6.9 and 6.10 by default (W8).
+  if(FEME_WARP_PREVIEW_DDI)
+    target_compile_definitions(warp-compiler-harness PRIVATE
+      FEME_WARP_PREVIEW_DDI_DRIVER=1)
+  endif()
   if(FEME_WARP_COMPILER_SERVICE)
     target_compile_definitions(warp-compiler-shim PRIVATE
       FEME_BOOTSTRAP_WARP_COMPILER_SERVICE=1)

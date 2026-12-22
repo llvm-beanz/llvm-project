@@ -12958,11 +12958,12 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
       D3D12DDICAPS_TYPE_OPTIONS_0090, D3D12DDICAPS_TYPE_OPTIONS_0091,
       D3D12DDICAPS_TYPE_OPTIONS_0093, D3D12DDICAPS_TYPE_OPTIONS_0102,
       D3D12DDICAPS_TYPE_OPTIONS_0109, D3D12DDICAPS_TYPE_OPTIONS_0110};
-  // FEME_WARP_EXPERIMENTAL_SM610=1 lets the runtime negotiate up to DDI 0122.
-  wchar_t OptIn[2]{};
-  bool SM610 =
-      GetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_SM610", OptIn, 2) == 1 &&
-      OptIn[0] == L'1';
+  // A driver built with the preview DDI headers negotiates up to DDI 0122.
+#ifdef FEME_WARP_PREVIEW_DDI_DRIVER
+  constexpr bool SM610 = true;
+#else
+  constexpr bool SM610 = false;
+#endif
   UINT Build = (Version >> 16) & 0xffff;
   bool Negotiated =
       ((static_cast<UINT64>(Interface) << 32) | Version) ==
@@ -18225,12 +18226,6 @@ int wmain(int Argc, wchar_t **Argv) {
   bool MeshAdmission = Argc == 4 &&
                        std::wcscmp(Argv[1], L"--graphics-pipeline") == 0 &&
                        std::wcscmp(Argv[2], L"mesh-admission") == 0;
-  // The shader model 6.9/6.10 modes opt the owned driver into reporting them.
-  if (GraphicsPipeline && std::wcsncmp(Argv[2], L"sm610-", 6) == 0 &&
-      !SetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_SM610", L"1")) {
-    report("Opt into shader model 6.10", HRESULT_FROM_WIN32(GetLastError()));
-    return 1;
-  }
   if (MemoryAdmission || SubmissionAdmission || RejectMemoryBudget ||
       SharedQuotaAdmission || ServiceCompilerAdmission ||
       ServiceDispatchAdmission || MeshAdmission) {

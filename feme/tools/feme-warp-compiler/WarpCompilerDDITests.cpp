@@ -2777,13 +2777,13 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
 
 #ifdef FEME_WARP_DDI_0122
 // Runs warp-compiler-mesh-node-graph.hlsl's tier 1.1 work graph through the
-// DDIs with the SM 6.10 opt-in set. The executable state object holds the
+// DDIs. The executable state object holds the
 // library, generic programs QuadsProgram {Quads, PS} and TilesProgram
 // {Tiles, PS} with the R32_UINT target format, and a graph whose mesh nodes
 // are PROGRAM nodes naming them. A direct list binds Palette (t0), Log (u0)
 // and Target, sets the program with Backing and dispatches Entry's record
 // and Tiles' two records; the caller checks the pixels. Creation is refused
-// without the opt-in, for a node naming no program, a compute export in a
+// for a node naming no program, a compute export in a
 // generic program, nine render targets, render targets without a pixel
 // shader, a generic program in a collection and a grid field past the
 // record; dispatching the graph on a list without the 3D flag is refused.
@@ -2799,28 +2799,18 @@ bool testWarpCompilerMeshNodeGraphDDIs(
     Value = 0;
   LastError = S_OK;
   LastRecordingError = S_OK;
-  constexpr const char *OptIn = "FEME_WARP_EXPERIMENTAL_SM610";
   struct Restore {
     feme::probe::WarpDeviceState &Owner;
     const D3D12DDI_CORELAYER_DEVICECALLBACKS_0022 *UM;
     const D3DDDI_DEVICECALLBACKS *KT;
     const D3D12DDI_HRTTABLE *Tables;
-    char Saved[16];
-    bool HadOptIn;
     ~Restore() {
       Owner.UMCallbacks = UM;
       Owner.KTCallbacks = KT;
       Owner.CommandListTables = Tables;
-      SetEnvironmentVariableA("FEME_WARP_EXPERIMENTAL_SM610",
-                              HadOptIn ? Saved : nullptr);
     }
-  } Restore{
-      Owner, Owner.UMCallbacks, Owner.KTCallbacks, Owner.CommandListTables, {},
-      false};
-  Restore.HadOptIn =
-      GetEnvironmentVariableA(OptIn, Restore.Saved, sizeof(Restore.Saved)) - 1 <
-      sizeof(Restore.Saved) - 1;
-  SetEnvironmentVariableA(OptIn, "1");
+  } Restore{Owner, Owner.UMCallbacks, Owner.KTCallbacks,
+            Owner.CommandListTables};
   D3D12DDI_CORELAYER_DEVICECALLBACKS_0022 Callbacks = *Owner.UMCallbacks;
   Callbacks.pfnSetErrorCb = setError;
   Callbacks.pfnSetCommandListDDITableCb = setListTable;
@@ -3034,7 +3024,6 @@ bool testWarpCompilerMeshNodeGraphDDIs(
     D3D12DDI_HSTATEOBJECT_0054 Object;
     HRESULT Result = Create(Type, Count, Object);
     std::tie(QuadsProgram, Formats, Nodes, QuadsRecordGrid) = Saved;
-    SetEnvironmentVariableA(OptIn, "1");
     if (SUCCEEDED(Result))
       Core.pfnDestroyStateObject(Device, Object);
     if (Expect(Result == Expected, What))
@@ -3043,8 +3032,6 @@ bool testWarpCompilerMeshNodeGraphDDIs(
       std::fprintf(stderr, "  result 0x%08lx\n", Result);
   };
   UINT Pipelines = Owner.LivePipelines;
-  Refuse("refused without the opt-in", E_NOTIMPL,
-         [&](auto &, auto &) { SetEnvironmentVariableA(OptIn, "0"); });
   Refuse("refused a missing program", E_INVALIDARG,
          [&](auto &, auto &) { Nodes[Quads].Shader.Shader = L"Missing"; });
   Refuse("refused a compute export", E_NOTIMPL,
@@ -3215,7 +3202,7 @@ bool testWarpCompilerMeshNodeGraphDDIs(const std::vector<std::uint32_t> &,
 #endif
 
 #ifdef FEME_WARP_DDI_0122
-// The linear algebra DDIs, with the SM 6.9/6.10 opt-in set: the feature
+// The linear algebra DDIs: the feature
 // version, capability answers, the function table and the matrix
 // conversion.
 bool testLinearAlgebraDDIs(D3D12DDI_HDEVICE Device) {
@@ -3605,7 +3592,7 @@ bool testLinearAlgebraDDIs(D3D12DDI_HDEVICE Device) {
               Enumeration, 1) == E_UNEXPECTED,
         __LINE__);
 
-  // The function table exists only with the opt-in at DDI 0115 or later.
+  // The function table exists only at DDI 0115 or later.
   D3D12DDI_LINEAR_ALGEBRA_FUNCS_0115 Funcs{};
   Check(feme::probe::fillWarpPrototypeTable(
             D3D12DDI_TABLE_TYPE_0115_LINEAR_ALGEBRA, &Funcs, sizeof(Funcs), 0,
@@ -3620,20 +3607,40 @@ bool testLinearAlgebraDDIs(D3D12DDI_HDEVICE Device) {
             Funcs.pfnGetLinearAlgebraMatrixConversionDestinationInfo &&
             Funcs.pfnConvertLinearAlgebraMatrix,
         __LINE__);
-  SetEnvironmentVariableA("FEME_WARP_EXPERIMENTAL_SM610", "0");
-  D3D12DDI_LINEAR_ALGEBRA_FUNCS_0115 Hidden{};
+  // Like stock, DDI 0110 to 0114 list only the state objects experiment,
+  // and publish its table, but know nothing of linear algebra.
+  D3D12DDI_EXTENDED_FEATURES_FUNCS_0096 Features0110{};
+  feme::probe::WarpStateObjectsExperimentFuncs Objects0110{};
+  D3D12DDI_FEATURE_0020 Listed0110[2]{};
+  UINT32 Count0110 = 2;
   Check(feme::probe::fillWarpPrototypeTable(
-            D3D12DDI_TABLE_TYPE_0115_LINEAR_ALGEBRA, &Hidden, sizeof(Hidden), 0,
-            D3D12DDI_SUPPORTED_0122) == E_NOTIMPL &&
-            !Hidden.pfnConvertLinearAlgebraMatrix,
+            D3D12DDI_TABLE_TYPE_0096_EXTENDED_FEATURES, &Features0110,
+            sizeof(Features0110), 0, D3D12DDI_SUPPORTED_0110) == S_OK &&
+            Features0110.pfnGetSupportedExtendedFeatures(
+                Device, D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA, &Count0110,
+                Listed0110) == S_OK &&
+            Listed0110[0] == StateObjects && !Listed0110[1],
         __LINE__);
-  feme::probe::WarpStateObjectsExperimentFuncs HiddenObjects{};
-  Check(feme::probe::fillWarpPrototypeTable(
-            D3D12DDI_TABLE_TYPE_0110_STATE_OBJECTS_EXPERIMENT, &HiddenObjects,
-            sizeof(HiddenObjects), 0, D3D12DDI_SUPPORTED_0122) == E_NOTIMPL &&
-            !HiddenObjects.pfnStateObjectFunction,
-        __LINE__);
-  SetEnvironmentVariableA("FEME_WARP_EXPERIMENTAL_SM610", "1");
+  Count0110 = 1;
+  Check(
+      Features0110.pfnGetSupportedExtendedFeatures(
+          Device, D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA, &Count0110, nullptr) ==
+              S_OK &&
+          Count0110 == 1 &&
+          Features0110.pfnGetSupportedExtendedFeatureVersions(
+              Device, D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA, &Count0110,
+              nullptr) == E_INVALIDARG &&
+          Features0110.pfnEnableExtendedFeature(
+              Device, D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA,
+              D3D12DDI_FEATURE_VERSION_LINEAR_ALGEBRA_0115_1) == E_INVALIDARG &&
+          Features0110.pfnEnableExtendedFeature(
+              Device, StateObjects,
+              feme::probe::WarpStateObjectsExperimentVersion) == S_OK &&
+          feme::probe::fillWarpPrototypeTable(
+              D3D12DDI_TABLE_TYPE_0110_STATE_OBJECTS_EXPERIMENT, &Objects0110,
+              sizeof(Objects0110), 0, D3D12DDI_SUPPORTED_0110) == S_OK &&
+          Objects0110.pfnStateObjectFunction,
+      __LINE__);
 
   // Destination sizes: strided layouts use the stride, optimal ones pack
   // rows to 4 bytes and store FP8 as FP16.
@@ -3784,7 +3791,7 @@ bool testLinearAlgebraDDIs(D3D12DDI_HDEVICE Device) {
 }
 
 // DDI 0111-0122 tables adapt their revised entries to the 0110 ones, and the
-// SM 6.9/6.10 opt-in gates the versions and caps that reach them.
+// preview DDI headers report the versions and caps that reach them.
 bool testDDIRevisions(D3D12DDI_HDEVICE Device,
                       const D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core) {
   auto &Owner =
@@ -3939,10 +3946,6 @@ bool testDDIRevisions(D3D12DDI_HDEVICE Device,
   Check(LastError == E_NOTIMPL, __LINE__);
   LastError = S_OK;
 
-  // Versions and caps stay at 0110's answers without the opt-in.
-  constexpr const char *OptIn = "FEME_WARP_EXPERIMENTAL_SM610";
-  char Saved[8]{};
-  bool WasSet = GetEnvironmentVariableA(OptIn, Saved, sizeof(Saved)) != 0;
   UINT64 Versions[16]{};
   D3D12DDI_SHADER_MODEL Models[16]{};
   UINT NumModels = 16;
@@ -3952,20 +3955,9 @@ bool testDDIRevisions(D3D12DDI_HDEVICE Device,
   Caps.pData = &ModelData;
   Caps.DataSize = sizeof(ModelData);
   HRESULT Result = S_OK;
-  for (const char *Value : {static_cast<const char *>(nullptr), "0", "11"}) {
-    SetEnvironmentVariableA(OptIn, Value);
-    Check(!feme::probe::warpExperimentalSM610() &&
-              feme::probe::warpSupportedDDIVersions(Versions, 16) == 1 &&
-              Versions[0] == D3D12DDI_SUPPORTED_0110 &&
-              !feme::probe::warpPreviewCaps(Caps, Result) &&
-              feme::probe::warpWorkGraphsTier() ==
-                  D3D12DDI_WORK_GRAPHS_TIER_1_0,
-          __LINE__);
-  }
-  SetEnvironmentVariableA(OptIn, "1");
-  // OPTIONS1's work graphs tier: 1.1, with mesh nodes, like stock's preview.
-  Check(feme::probe::warpExperimentalSM610() &&
-            feme::probe::warpWorkGraphsTier() == 11 &&
+  // With the preview DDI headers the versions and caps are the preview
+  // stock's by default. OPTIONS1's work graphs tier: 1.1, with mesh nodes.
+  Check(feme::probe::warpWorkGraphsTier() == 11 &&
             feme::probe::warpSupportedDDIVersions(nullptr, 0) == 12 &&
             feme::probe::warpSupportedDDIVersions(Versions, 16) == 12 &&
             Versions[0] == D3D12DDI_SUPPORTED_0110 &&
@@ -4029,7 +4021,6 @@ bool testDDIRevisions(D3D12DDI_HDEVICE Device,
             Tight.SupportTier == D3D12DDI_TIGHT_ALIGNMENT_TIER_NOT_SUPPORTED,
         __LINE__);
   Check(Query(D3D12DDICAPS_TYPE_D3D12_OPTIONS, Options) == E_FAIL, __LINE__);
-  SetEnvironmentVariableA(OptIn, WasSet ? Saved : nullptr);
   return Good;
 }
 #endif
@@ -4706,15 +4697,10 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     {
       // Conversions validate what they can size when recorded; an empty one
       // records and later executes as nothing.
-      constexpr const char *OptIn = "FEME_WARP_EXPERIMENTAL_SM610";
-      char Saved[8]{};
-      bool WasSet = GetEnvironmentVariableA(OptIn, Saved, sizeof(Saved)) != 0;
-      SetEnvironmentVariableA(OptIn, "1");
       D3D12DDI_LINEAR_ALGEBRA_FUNCS_0115 LinAlg{};
       Good &= feme::probe::fillWarpPrototypeTable(
                   D3D12DDI_TABLE_TYPE_0115_LINEAR_ALGEBRA, &LinAlg,
                   sizeof(LinAlg), 0, D3D12DDI_SUPPORTED_0122) == S_OK;
-      SetEnvironmentVariableA(OptIn, WasSet ? Saved : nullptr);
       D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115 Conversion{};
       Conversion.DestInfo.DestLayout =
           D3D12DDI_LINEAR_ALGEBRA_MATRIX_LAYOUT_MUL_OPTIMAL;

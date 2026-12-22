@@ -1245,19 +1245,15 @@ HRESULT APIENTRY closeAdapter(D3D12DDI_HADAPTER) {
 HRESULT APIENTRY getSupportedVersions(D3D12DDI_HADAPTER, UINT32 *EntryCount,
                                       UINT64 *Versions) {
   InterlockedIncrement(&GCalls.GetSupportedVersions);
-#ifndef FEME_BOOTSTRAP_PINNED_VERSION
+#if !defined(FEME_BOOTSTRAP_PINNED_VERSION) && !defined(FEME_WARP_DDI_0122)
   (void)Versions;
 #endif
 #ifdef FEME_WARP_DDI_0122
-  // The SM 6.9/6.10 opt-in adds the revisions up to 0122; otherwise only the
+  // The preview DDI headers add the revisions up to 0122; otherwise only the
   // pinned 0110 below is offered.
-  if (feme::probe::warpExperimentalSM610()) {
-    UINT32 Capacity = Versions ? *EntryCount : 0;
-    *EntryCount = feme::probe::warpSupportedDDIVersions(Versions, Capacity);
-    return S_OK;
-  }
-#endif
-#ifdef FEME_BOOTSTRAP_PINNED_VERSION
+  UINT32 Capacity = Versions ? *EntryCount : 0;
+  *EntryCount = feme::probe::warpSupportedDDIVersions(Versions, Capacity);
+#elif defined(FEME_BOOTSTRAP_PINNED_VERSION)
   // W0(g)'s audit pins exactly one publicly documented interface version so
   // the stock runtime can proceed past negotiation; this still implements no
   // real capability or device contract, and no private version is guessed.
@@ -1492,7 +1488,7 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
       Options52->Deterministic64KBUndefinedSwizzle = TRUE;
       Options52->SRVOnlyTiledResourceTier3 = TRUE;
     }
-    // DXR tier 1.1; with the SM 6.9/6.10 opt-in, tier 1.2 (opacity
+    // DXR tier 1.1; with the preview DDI headers, tier 1.2 (opacity
     // micromaps and shader execution reordering), as the preview stock
     // reports.
     static_assert(offsetof(D3D12DDI_D3D12_OPTIONS_DATA_0054, RaytracingTier) ==
@@ -1500,8 +1496,7 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0054)) {
       D3D12DDI_RAYTRACING_TIER Tier = D3D12DDI_RAYTRACING_TIER_1_1;
 #ifdef FEME_WARP_DDI_0122
-      if (feme::probe::warpExperimentalSM610())
-        Tier = D3D12DDI_RAYTRACING_TIER_1_2;
+      Tier = D3D12DDI_RAYTRACING_TIER_1_2;
 #endif
       static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0054 *>(Args->pData)
           ->RaytracingTier = Tier;
@@ -1704,8 +1699,8 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     return Options(Value);
   }
   case D3D12DDICAPS_TYPE_OPTIONS1_0103: {
-    // Work graphs tier 1.0, as stock reports (W6 E6). With the SM 6.10
-    // opt-in, tier 1.1's mesh nodes, as stock's preview build reports.
+    // Work graphs tier 1.0, as stock reports (W6 E6). With the preview DDI
+    // headers, tier 1.1's mesh nodes, as stock's preview build reports.
     D3D12DDI_OPTIONS1_DATA_0103 Value{};
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     Value.WorkGraphsTier = D3D12DDI_WORK_GRAPHS_TIER_1_0;

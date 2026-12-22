@@ -7,8 +7,8 @@
 //===----------------------------------------------------------------------===//
 //
 // Public-API checks of the W8 shader model 6.9 and 6.10 rows, shared by the
-// owned and stock WARP probes. The harness opts the owned driver into
-// FEME_WARP_EXPERIMENTAL_SM610 for these modes.
+// owned and stock WARP probes. The owned driver reports these shader models
+// when it is built with the preview DDI headers.
 //
 //  - sm610-caps: the owned driver negotiates a DDI revision past 0110 and
 //    answers every capability the runtime asks for, and the runtime reports
@@ -120,7 +120,7 @@ struct Checker {
 // sm610-caps
 //===----------------------------------------------------------------------===//
 
-// The owned driver reports ray tracing tier 1.2 under the opt-in (W8 row D3).
+// The owned driver reports ray tracing tier 1.2 (W8 row D3).
 // Through a runtime that passes it on, an opacity micromap array's prebuild
 // info is the FeMe blob size for one level 1 4-state OMM: no scratch, and a
 // result that holds the header, the descriptor and its byte of states.
@@ -132,7 +132,14 @@ HRESULT exerciseOpacityMicromapCaps(ID3D12Device *Device, UINT Build) {
     return E_FAIL;
   std::printf("SM 6.10 caps: ray tracing tier 0x%x\n",
               unsigned(Options.RaytracingTier));
+  // The runtime passes tier 1.2 on from a DDI 0118 driver.
   if (Options.RaytracingTier < D3D12_RAYTRACING_TIER_1_2) {
+    if (Build >= 118) {
+      std::fprintf(stderr, "Ray tracing tier 0x%x at DDI 0%u, expected 0x%x\n",
+                   unsigned(Options.RaytracingTier), Build,
+                   unsigned(D3D12_RAYTRACING_TIER_1_2));
+      return E_FAIL;
+    }
     std::printf("SM 6.10 caps: the DDI 0%u runtime reports ray tracing tier "
                 "0x%x; opacity micromaps need tier 1.2\n",
                 Build, unsigned(Options.RaytracingTier));
@@ -169,8 +176,8 @@ HRESULT exerciseOpacityMicromapCaps(ID3D12Device *Device, UINT Build) {
   return S_OK;
 }
 
-// The owned driver reports work graphs tier 1.1 (mesh nodes, W8 row E1)
-// under the opt-in, as stock's preview build does. The DDI 0118 runtime
+// The owned driver reports work graphs tier 1.1 (mesh nodes, W8 row E1), as
+// stock's preview build does. The DDI 0118 runtime
 // predates tier 1.1 and reports 1.0, so either is acceptable here; the DDI
 // tests check the driver's own answer.
 HRESULT exerciseWorkGraphCaps(ID3D12Device *Device, UINT Build) {

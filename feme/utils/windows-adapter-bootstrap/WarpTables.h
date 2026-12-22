@@ -38,9 +38,9 @@ const FeMeWarpMemoryCallbacks &getWarpCompilerMemoryCallbacks();
 #endif
 
 #ifdef FEME_WARP_DDI_0122
-/// FEME_WARP_EXPERIMENTAL_SM610=1 opts in to DDI 0111-0122 and shader models
-/// 6.9 and 6.10. The environment is read on every call.
-bool warpExperimentalSM610();
+/// With the preview DDI headers the driver negotiates DDI 0110-0120 and 0122
+/// and reports shader models 6.9 and 6.10 like the preview stock WARP; without
+/// them it stays at DDI 0110 and shader model 6.8.
 
 /// Write the supported DDI versions in ascending order and return how many
 /// there are; at most Capacity are written.
@@ -50,7 +50,7 @@ UINT32 warpSupportedDDIVersions(UINT64 *Versions, UINT32 Capacity);
 /// model list. Returns false when the query is not one of them.
 bool warpPreviewCaps(const D3D12DDIARG_GETCAPS &Args, HRESULT &Result);
 
-/// The OPTIONS1 work graphs tier: 1.1 (mesh nodes) with the opt-in, else 1.0.
+/// The OPTIONS1 work graphs tier: 1.1 (mesh nodes).
 UINT warpWorkGraphsTier();
 
 /// The linear algebra extended feature version the runtime enabled, or 0.
@@ -70,7 +70,7 @@ HRESULT convertWarpLinearAlgebraMatrix(
 /// its version, which the preview headers omit. Stock's preview build lists
 /// it before linear algebra and publishes its table
 /// (D3D12DDI_TABLE_TYPE_0110_STATE_OBJECTS_EXPERIMENT) as two functions that
-/// do nothing; FeMe does both with the SM 6.10 opt-in.
+/// do nothing; FeMe does both from DDI 0110, as stock does.
 constexpr UINT WarpFeatureStateObjectsExperiment = 13;
 constexpr UINT32 WarpStateObjectsExperimentVersion = 1;
 struct WarpStateObjectsExperimentFuncs {
