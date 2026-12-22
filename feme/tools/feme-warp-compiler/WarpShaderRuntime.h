@@ -250,6 +250,8 @@ struct CompiledShader : llvm::ThreadSafeRefCountedBase<CompiledShader> {
   CompilerMemoryLease Charge;
   llvm::IntrusiveRefCntPtr<SharedShader> Storage;
   PipelineGroupSharedOwner GroupShared;
+  /// A compute pipeline's RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS.
+  bool AllowPreSM69OpacityMicromaps = false;
   CompiledShader(CompilerMemoryLease &&Charge, SharedShader *Storage)
       : Charge(std::move(Charge)), Storage(Storage) {}
 };

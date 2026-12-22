@@ -25,11 +25,9 @@ using namespace feme::cpu;
 
 namespace {
 
-// Every FemeRayContext::Host points at the `const AddressResolver *` the
-// query thunks resolve acceleration structures with.
-struct HostBase {
-  const AddressResolver *Resolver = nullptr;
-};
+// Every FemeRayContext::Host points at the RayQueryHost the query thunks
+// read.
+using HostBase = RayQueryHost;
 
 // The layout of one lane's opaque query state. The magic distinguishes an
 // initialized query from fresh stack memory for getters called before
@@ -117,8 +115,8 @@ uint32_t getQueryField(const RayQuery &Q, uint32_t Field, uint32_t Index) {
   }
 }
 
-const AddressResolver *getResolver(const FemeRayContext *Ctx) {
-  return *static_cast<const AddressResolver *const *>(Ctx->Host);
+const RayQueryHost &getHost(const FemeRayContext *Ctx) {
+  return *static_cast<const RayQueryHost *>(Ctx->Host);
 }
 
 ArrayRef<uint8_t> resolveAS(const AddressResolver *Resolver, uint64_t AS) {
@@ -135,16 +133,19 @@ void queryInitialize(const FemeRayContext *Ctx, void *State, uint32_t Active,
   if (!Active)
     return;
   auto *S = new (State) QueryState{QueryState::Magic, RayQuery()};
-  const AddressResolver *Resolver = getResolver(Ctx);
+  const RayQueryHost &Host = getHost(Ctx);
   Ray R;
   R.Origin = {OriginX, OriginY, OriginZ};
   R.TMin = TMin;
   R.Direction = {DirectionX, DirectionY, DirectionZ};
   R.TMax = TMax;
-  S->Query.initialize(resolveAS(Resolver, AS), Resolver,
-                      RayFlags & ~FemeRayQueryFlagAllowOpacityMicromaps,
-                      CullMask & 0xFF, R,
-                      RayFlags & FemeRayQueryFlagAllowOpacityMicromaps);
+  bool AllowOmm = (RayFlags & FemeRayQueryFlagAllowOpacityMicromaps) ||
+                  ((RayFlags & FemeRayQueryFlagPreSM69) &&
+                   Host.AllowPreSM69OpacityMicromaps);
+  S->Query.initialize(resolveAS(Host.Resolver, AS), Host.Resolver,
+                      RayFlags & ~(FemeRayQueryFlagAllowOpacityMicromaps |
+                                   FemeRayQueryFlagPreSM69),
+                      CullMask & 0xFF, R, AllowOmm);
 }
 
 uint32_t queryProceed(const FemeRayContext *, void *State, uint32_t Active) {
@@ -254,11 +255,11 @@ void hitObjectFromQuery(const FemeRayContext *, void *State, FemeHitObject *Out,
     Out->HitKind = HitKind;
 }
 
-void initQueryTable(FemeRayContext &Ctx, const AddressResolver *const *Host) {
+void initQueryTable(FemeRayContext &Ctx, const RayQueryHost *Host) {
   std::memset(&Ctx, 0, sizeof(Ctx));
   Ctx.AbiVersion = RayAbiVersion;
   Ctx.Size = sizeof(FemeRayContext);
-  Ctx.Host = const_cast<const AddressResolver **>(Host);
+  Ctx.Host = const_cast<RayQueryHost *>(Host);
   Ctx.QueryInitialize = queryInitialize;
   Ctx.QueryProceed = queryProceed;
   Ctx.QueryAbort = queryAbort;
@@ -300,6 +301,7 @@ struct TraceState : HostBase {
   TraceState(const RayPipeline &Pipeline, const PreparedTrace &Trace)
       : Pipeline(Pipeline), Trace(Trace) {
     Resolver = Trace.Resolver;
+    AllowPreSM69OpacityMicromaps = Pipeline.AllowPreSM69OpacityMicromaps;
   }
 
   void fail(const Twine &Message) {
@@ -767,9 +769,10 @@ void callShaderThunk(const FemeRayContext *, FemeRayStageArgs *Caller,
 
 } // namespace
 
-RayQueryContext::RayQueryContext(const AddressResolver *Resolver)
-    : Resolver(Resolver) {
-  initQueryTable(Ctx, &this->Resolver);
+RayQueryContext::RayQueryContext(const AddressResolver *Resolver,
+                                 bool AllowPreSM69OpacityMicromaps)
+    : Host{Resolver, AllowPreSM69OpacityMicromaps} {
+  initQueryTable(Ctx, &Host);
 }
 
 ShaderRecordResolver::~ShaderRecordResolver() = default;
@@ -781,7 +784,7 @@ Error feme::raytracing::dispatchRays(const RayPipeline &Pipeline,
     return createStringError(inconvertibleErrorCode(),
                              "dispatchRays needs a shader record resolver");
   TraceState S(Pipeline, Trace);
-  initQueryTable(S.Ctx, &S.Resolver);
+  initQueryTable(S.Ctx, &S);
   S.Ctx.TraceRay = traceRayThunk;
   S.Ctx.ReportHit = reportHitThunk;
   S.Ctx.CallShader = callShaderThunk;

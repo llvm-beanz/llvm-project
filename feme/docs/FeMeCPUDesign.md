@@ -5092,6 +5092,7 @@ Importers must present stage data this way:
 | `InstanceIndex`, `InstanceID`, `GeometryIndex`, `PrimitiveIndex`, `HitKind` | sysval 10, 11, 12, 13, 14 |
 | `ObjectToWorld`, `WorldToObject` (3x4 and 4x3) | sysval 15, 16 |
 | `AllocateRayQuery2(constRayFlags, constRayQueryFlags)` | `query.allocate(constRayFlags)`, with query flag bit 1 (`ALLOW_OPACITY_MICROMAPS`) adding the runtime flag `FemeRayQueryFlagAllowOpacityMicromaps` (0x8000), so the query evaluates opacity micromaps; the clustered-geometry query flag has no effect |
+| `AllocateRayQuery(constRayFlags)` in a module below SM 6.9 | `query.allocate(constRayFlags)` with the private bit `FemeRayQueryFlagPreSM69` (0x4000) set: the host evaluates opacity micromaps for the query when the pipeline sets `RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS` (`RayQueryContext`/`RayPipeline::AllowPreSM69OpacityMicromaps`), as stock WARP does; an SM 6.9+ `AllocateRayQuery` ignores that flag |
 | `ClusterID`, `RayQuery_CandidateClusterID`, `RayQuery_CommittedClusterID` | the constant `CLUSTER_ID_INVALID` (no clustered geometry) |
 | `TriangleObjectPosition` | nine `sysval` `TrianglePositions` reads, element `vertex * 3 + component` |
 | `RayQuery_CandidateTriangleObjectPosition`, `RayQuery_CommittedTriangleObjectPosition` | nine `get.f32` `TrianglePositions` reads (candidate or committed), the same element order |

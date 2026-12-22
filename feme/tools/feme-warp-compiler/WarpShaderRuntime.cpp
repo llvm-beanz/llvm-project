@@ -1841,6 +1841,7 @@ struct GraphicsPipelineObject {
   std::uint32_t ElementCount = 0;
   std::array<GraphicsInputElement, FeMeWarpMaxInputElements> Elements{};
   std::array<GraphicsSlot, FeMeWarpMaxVertexBuffers> Slots{};
+  bool AllowPreSM69OpacityMicromaps = false;
   GraphicsPipelineObject(CompilerMemoryLease &&Charge, SharedShader *Vertex,
                          SharedShader *Pixel, SharedShader *Geometry)
       : Charge(std::move(Charge)), Vertex(Vertex), Pixel(Pixel),
@@ -2535,6 +2536,7 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
       Desc->StencilEnable > 1 || Desc->StencilReadMask > 0xff ||
       Desc->StencilWriteMask > 0xff || Desc->BackStencilReadMask > 0xff ||
       Desc->BackStencilWriteMask > 0xff ||
+      (Desc->Flags & ~FeMeWarpPipelineKnownFlags) ||
       (Desc->RasterizedStream > 3 &&
        Desc->RasterizedStream != FeMeWarpNoRasterizedStream) ||
       (!Desc->GeometryShader && Desc->RasterizedStream &&
@@ -2801,6 +2803,8 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
     }
   }
   Object->StripCut = Desc->StripCut;
+  Object->AllowPreSM69OpacityMicromaps =
+      Desc->Flags & FeMeWarpPipelineRayQueryPreSM69OpacityMicromaps;
   if (Desc->ViewInstanceCount > 4) {
     llvm::errs() << "FeMe WARP graphics pipeline: more than four views\n";
     return InvalidArgument;
@@ -3308,7 +3312,8 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     if (Bindings && Bindings->RayResolver && !RTResolver)
       RTResolver = Bindings->RayResolver;
   feme::warp::BridgeResolver RayResolver(RTResolver);
-  feme::raytracing::RayQueryContext RayQueries(&RayResolver);
+  feme::raytracing::RayQueryContext RayQueries(
+      &RayResolver, Object.AllowPreSM69OpacityMicromaps);
   if (RTResolver) {
     Draw.Resources.RayContext = RayQueries.get();
     AmplificationResources.RayContext = RayQueries.get();
@@ -3451,10 +3456,16 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
 }
 
 std::int32_t FeMeWarpCreateComputePipeline(void *Shader, void **Pipeline) {
+  return FeMeWarpCreateComputePipelineWithFlags(Shader, 0, Pipeline);
+}
+
+std::int32_t FeMeWarpCreateComputePipelineWithFlags(void *Shader,
+                                                    std::uint32_t Flags,
+                                                    void **Pipeline) {
   if (Pipeline)
     *Pipeline = nullptr;
-  if (!Shader || !Pipeline) {
-    llvm::errs() << "FeMe WARP compiler: missing compute pipeline input\n";
+  if (!Shader || !Pipeline || (Flags & ~FeMeWarpPipelineKnownFlags)) {
+    llvm::errs() << "FeMe WARP compiler: invalid compute pipeline input\n";
     return InvalidArgument;
   }
   auto *Storage = static_cast<CompiledShader *>(Shader)->Storage.get();
@@ -3476,6 +3487,8 @@ std::int32_t FeMeWarpCreateComputePipeline(void *Shader, void **Pipeline) {
   }
   if (auto Result = createPipelineGroupShared(*Storage, Object->GroupShared))
     return Result;
+  Object->AllowPreSM69OpacityMicromaps =
+      Flags & FeMeWarpPipelineRayQueryPreSM69OpacityMicromaps;
   Object->Retain();
   *Pipeline = Object.release();
   return 0;
@@ -3898,6 +3911,7 @@ struct feme::warp::RayPipelineState {
   feme::raytracing::RayPipelineLimits Limits;
   std::uint32_t RayFlags = 0;
   bool AllowOpacityMicromaps = false;
+  bool AllowPreSM69OpacityMicromaps = false;
 };
 
 namespace {
@@ -3956,7 +3970,8 @@ std::int32_t FeMeWarpCreateRayPipeline(const FeMeWarpRayPipelineDesc *Desc,
       Desc->Version != FeMeWarpCompilerBridgeVersion || !Desc->GroupCount ||
       !Desc->Groups || !Desc->MaxAttributeSize || Desc->MaxAttributeSize > 32 ||
       Desc->MaxRecursionDepth > 31 ||
-      (Desc->Flags & ~FeMeWarpRayPipelineAllowOpacityMicromaps)) {
+      (Desc->Flags & ~(FeMeWarpRayPipelineAllowOpacityMicromaps |
+                       FeMeWarpRayPipelineRayQueryPreSM69OpacityMicromaps))) {
     llvm::errs() << "FeMe WARP ray pipeline: invalid descriptor or ABI\n";
     return InvalidArgument;
   }
@@ -3966,6 +3981,8 @@ std::int32_t FeMeWarpCreateRayPipeline(const FeMeWarpRayPipelineDesc *Desc,
   State->RayFlags = Desc->RayFlags;
   State->AllowOpacityMicromaps =
       Desc->Flags & FeMeWarpRayPipelineAllowOpacityMicromaps;
+  State->AllowPreSM69OpacityMicromaps =
+      Desc->Flags & FeMeWarpRayPipelineRayQueryPreSM69OpacityMicromaps;
   bool UsesNativeHeap = false;
   auto AddExport =
       [&](void *Shader,
@@ -4081,7 +4098,8 @@ static std::int32_t dispatchRays(const RayPipelineState &State,
   std::deque<ExportBindings> Prepared;
   std::atomic<std::int32_t> AccessFailure{0};
   feme::warp::BridgeResolver Resolver(Desc->RayResolver);
-  feme::raytracing::RayQueryContext RayQueries(&Resolver);
+  feme::raytracing::RayQueryContext RayQueries(
+      &Resolver, State.AllowPreSM69OpacityMicromaps);
   auto Prepare =
       [&](std::size_t Export, const FeMeWarpDispatchDesc &Source,
           const feme::cpu::FemeShaderResources *&Out) -> std::int32_t {
@@ -4137,6 +4155,7 @@ static std::int32_t dispatchRays(const RayPipelineState &State,
   Pipeline.Limits = State.Limits;
   Pipeline.RayFlags = State.RayFlags;
   Pipeline.AllowOpacityMicromaps = State.AllowOpacityMicromaps;
+  Pipeline.AllowPreSM69OpacityMicromaps = State.AllowPreSM69OpacityMicromaps;
   auto Link = [&](const RayPipelineState::Group &Group,
                   const FeMeWarpDispatchDesc *Local) -> std::int32_t {
     feme::raytracing::RayShaderGroup Linked;
@@ -4243,6 +4262,7 @@ struct feme::warp::WorkGraphState {
   std::vector<ComputeBindingRequirement> Bindings;
   std::uint64_t ScratchSize = 0;
   FeMeWarpWorkGraphMemory Memory;
+  bool AllowPreSM69OpacityMicromaps = false;
 };
 
 namespace {
@@ -4295,7 +4315,7 @@ std::int32_t FeMeWarpCreateWorkGraph(const FeMeWarpWorkGraphDesc *Desc,
     *Pipeline = nullptr;
   if (!Desc || !Pipeline || Desc->Size != sizeof(*Desc) ||
       Desc->Version != FeMeWarpCompilerBridgeVersion || !Desc->NodeCount ||
-      !Desc->Nodes) {
+      !Desc->Nodes || (Desc->Flags & ~FeMeWarpPipelineKnownFlags)) {
     llvm::errs() << "FeMe WARP work graph: invalid descriptor or ABI\n";
     return InvalidArgument;
   }
@@ -4304,6 +4324,8 @@ std::int32_t FeMeWarpCreateWorkGraph(const FeMeWarpWorkGraphDesc *Desc,
     return InvalidArgument;
   };
   auto State = std::make_shared<WorkGraphState>();
+  State->AllowPreSM69OpacityMicromaps =
+      Desc->Flags & FeMeWarpPipelineRayQueryPreSM69OpacityMicromaps;
   bool UsesNativeHeap = false;
   llvm::ArrayRef<FeMeWarpWorkGraphNodeDesc> Nodes(Desc->Nodes, Desc->NodeCount);
   std::uint64_t ArrayEntries = 0;
@@ -4619,7 +4641,8 @@ static std::int32_t dispatchGraph(const WorkGraphState &State,
   };
   std::atomic<std::int32_t> AccessFailure{0};
   feme::warp::BridgeResolver Resolver(Desc->RayResolver);
-  feme::raytracing::RayQueryContext RayQueries(&Resolver);
+  feme::raytracing::RayQueryContext RayQueries(
+      &Resolver, State.AllowPreSM69OpacityMicromaps);
   std::vector<std::unique_ptr<NodeLaunchBindings>> Launches(NodeCount);
   auto Prepare = [&](std::uint32_t Index) -> std::int32_t {
     const auto &Node = State.Nodes[Index];
@@ -5064,7 +5087,8 @@ static std::int32_t dispatchCompute(void *Pipeline,
     return 0;
   // Inline ray queries resolve acceleration structures through the UMD.
   feme::warp::BridgeResolver RayResolver(Desc->RayResolver);
-  feme::raytracing::RayQueryContext RayQueries(&RayResolver);
+  feme::raytracing::RayQueryContext RayQueries(
+      &RayResolver, PipelineObject->AllowPreSM69OpacityMicromaps);
   Resources.RayContext = RayQueries.get();
 
   const auto &Shared = Stage.GroupSharedReqs;

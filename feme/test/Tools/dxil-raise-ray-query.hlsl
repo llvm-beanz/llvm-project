@@ -18,8 +18,9 @@
 // NOCAST-NOT: casthandle
 // CHECK-NOT: @dx.op.
 // CHECK: %[[AS:.*]] = call target("dx.RawBuffer", %feme.dx.RTAccelerationStructure, 0, 0) @llvm.dx.resource.handlefrombinding
-// The query's constant flags are RAY_FLAG_CULL_NON_OPAQUE.
-// CHECK: %[[Q:.*]] = call i32 @feme.ray.query.allocate(i32 128)
+// The query's constant flags are RAY_FLAG_CULL_NON_OPAQUE (0x80), with the
+// FemeRayQueryFlagPreSM69 bit (0x4000) a shader below SM 6.9 sets.
+// CHECK: %[[Q:.*]] = call i32 @feme.ray.query.allocate(i32 16512)
 // CHECK: %[[LOAD:.*]] = call { i64, i1 } @llvm.dx.resource.load.rawbuffer.i64.{{.*}}(target("dx.RawBuffer", %feme.dx.RTAccelerationStructure, 0, 0) %[[AS]], i32 0, i32 0)
 // CHECK: %[[ADDR:.*]] = extractvalue { i64, i1 } %[[LOAD]], 0
 // CHECK: call void @feme.ray.query.trace_inline(i32 %[[Q]], i64 %[[ADDR]], i32 0, i32 255, float %{{.*}}, float 0.000000e+00, float -1.000000e+00, float 0.000000e+00, float 0.000000e+00, float 0.000000e+00, float 1.000000e+00, float 1.000000e+02)

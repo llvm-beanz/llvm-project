@@ -3151,6 +3151,35 @@ void depthStencilState(const D3D12DDI_DEPTH_STENCIL_DESC_0095 &State,
   Out.SlopeScaledDepthBias = Raster.SlopeScaledDepthBias;
 }
 
+// D3D12DDI_PIPELINE_STATE_FLAG_RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS
+// (preview DDI headers only): inline ray queries of shaders below SM 6.9
+// honor opacity micromaps. Stock bakes it into every stage of the pipeline;
+// FeMe passes it to the compiler bridge's pipeline objects.
+#ifdef FEME_WARP_DDI_0122
+constexpr UINT PipelineRayQueryPreSM69Flag =
+    D3D12DDI_PIPELINE_STATE_FLAG_RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS_0127;
+constexpr UINT StateObjectRayQueryPreSM69Flag =
+    D3D12DDI_STATE_OBJECT_FLAG_RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS_0127;
+#else
+constexpr UINT PipelineRayQueryPreSM69Flag = 0;
+constexpr UINT StateObjectRayQueryPreSM69Flag = 0;
+#endif
+
+/// The FeMeWarpPipeline* bits of pipeline-state \p Flags.
+std::uint32_t bridgePipelineFlags(UINT Flags) {
+  return (Flags & PipelineRayQueryPreSM69Flag)
+             ? FeMeWarpPipelineRayQueryPreSM69OpacityMicromaps
+             : 0;
+}
+
+/// The FeMeWarpPipeline* bits of state-object \p Flags; stock treats the
+/// state-object flag as the pipeline-state one for every program it links.
+std::uint32_t bridgeStateObjectFlags(UINT Flags) {
+  return (Flags & StateObjectRayQueryPreSM69Flag)
+             ? FeMeWarpPipelineRayQueryPreSM69OpacityMicromaps
+             : 0;
+}
+
 // The caller holds ShaderLock through validation and pipeline acquisition.
 HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
                      const D3D12DDIARG_CREATE_PIPELINE_STATE_0099 *Args,
@@ -3171,10 +3200,11 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
     return Result;
   // Like stock, the dynamic depth bias and strip cut need no flag: binding a
   // pipeline sets both and the list's setters override them either way.
-  constexpr UINT DynamicFlags =
+  constexpr UINT KnownFlags =
       D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS |
-      D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_INDEX_BUFFER_STRIP_CUT;
-  if (static_cast<UINT>(Args->Flags) & ~DynamicFlags)
+      D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_INDEX_BUFFER_STRIP_CUT |
+      PipelineRayQueryPreSM69Flag;
+  if (static_cast<UINT>(Args->Flags) & ~KnownFlags)
     return E_INVALIDARG;
   if (Args->DSVFormat != DXGI_FORMAT_UNKNOWN &&
       !depthStencilFormat(Args->DSVFormat))
@@ -3431,16 +3461,21 @@ HRESULT APIENTRY createPipeline(
     DepthBias[1] = Request.Desc.DepthBiasClamp;
     DepthBias[2] = Request.Desc.SlopeScaledDepthBias;
     StripCut = Request.Desc.StripCut;
+    const std::uint32_t BridgeFlags =
+        bridgePipelineFlags(static_cast<UINT>(Args->Flags));
+    Request.Desc.Flags = BridgeFlags;
     Result = Charge.reserve(sizeof(PipelineObject));
     if (FAILED(Result))
       return Result;
-    Result = Compute ? FeMeWarpCreateComputePipeline(Stage->Compiled, &Compiled)
-             : Graphics ? FeMeWarpCreateGraphicsPipeline(
-                              Request.Mesh ? nullptr : Stage->Compiled,
-                              Request.Pixel ? Request.Pixel->Compiled : nullptr,
-                              &Request.Desc, &Compiled)
-                        : FeMeWarpCreateVertexPipeline(Stage->Compiled, &Desc,
-                                                       &Compiled);
+    Result =
+        Compute ? FeMeWarpCreateComputePipelineWithFlags(Stage->Compiled,
+                                                         BridgeFlags, &Compiled)
+        : Graphics
+            ? FeMeWarpCreateGraphicsPipeline(
+                  Request.Mesh ? nullptr : Stage->Compiled,
+                  Request.Pixel ? Request.Pixel->Compiled : nullptr,
+                  &Request.Desc, &Compiled)
+            : FeMeWarpCreateVertexPipeline(Stage->Compiled, &Desc, &Compiled);
     if (FAILED(Result) && Request.VertexOnly && !Request.HasLayout) {
       Graphics = false;
       Result = FeMeWarpCreateVertexPipeline(Stage->Compiled, &Desc, &Compiled);
@@ -3894,6 +3929,8 @@ HRESULT linkRayPipeline(StateObject &Object) {
   if (Object.PipelineFlags &
       D3D12DDI_RAYTRACING_PIPELINE_FLAG_ALLOW_OPACITY_MICROMAPS_0110)
     Desc.Flags |= FeMeWarpRayPipelineAllowOpacityMicromaps;
+  if (bridgeStateObjectFlags(Object.Flags))
+    Desc.Flags |= FeMeWarpRayPipelineRayQueryPreSM69OpacityMicromaps;
   return HRESULT(FeMeWarpCreateRayPipeline(&Desc, &Object.Pipeline));
 }
 
@@ -4152,6 +4189,7 @@ HRESULT linkWorkGraph(const StateObject &Object,
   FeMeWarpWorkGraphDesc Graph;
   Graph.NodeCount = Desc.NumNodes;
   Graph.Nodes = Descs.data();
+  Graph.Flags = bridgeStateObjectFlags(Object.Flags);
   void *Pipeline = nullptr;
   HRESULT Result = HRESULT(FeMeWarpCreateWorkGraph(&Graph, &Pipeline));
   if (FAILED(Result)) {
@@ -4351,6 +4389,7 @@ HRESULT buildGenericProgram(const StateObject &Object,
     depthStencilState(Depth, Raster, DepthFormat, Pipeline);
   Pipeline.Raster.Topology = 2;
   Pipeline.MeshShader = Mesh->Code->Compiled;
+  Pipeline.Flags = bridgeStateObjectFlags(Object.Flags);
   auto Program = std::make_shared<GenericProgram>();
   Program->Name = Desc.ProgramName;
   Program->MeshExport = Mesh->Name;

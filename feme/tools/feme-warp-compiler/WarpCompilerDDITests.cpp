@@ -4425,6 +4425,22 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Core.pfnDestroyPipelineState(Device, Rejected);
   Core.pfnDestroyShader(Device, ForeignShader);
   Good &= LastError == S_OK && !Owner.LiveNullShaders;
+  {
+    auto FlagArgs = PipelineArgs;
+    FlagArgs.Flags = static_cast<D3D12DDI_PIPELINE_STATE_FLAGS>(0x40000000);
+    Good &= RejectPipeline(FlagArgs);
+    LastError = S_OK;
+#ifdef FEME_WARP_DDI_0122
+    // Like stock, every stage takes
+    // RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS.
+    FlagArgs.Flags =
+        D3D12DDI_PIPELINE_STATE_FLAG_RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS_0127;
+    Good &=
+        Core.pfnCreatePipelineState(Device, &FlagArgs, Rejected, {}) == S_OK &&
+        Owner.LivePipelines == 2;
+    Core.pfnDestroyPipelineState(Device, Rejected);
+#endif
+  }
   D3D12DDI_HSHADER InvalidShader{reinterpret_cast<void *>(1)};
   InvalidArgs.hPixelShader = InvalidShader;
   Good &= RejectPipeline(InvalidArgs);

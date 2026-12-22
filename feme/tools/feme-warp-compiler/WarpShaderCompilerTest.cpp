@@ -1905,6 +1905,129 @@ static bool testLibraryLink(const std::vector<std::uint32_t> &Caller,
   return testRayDispatch(Linked);
 }
 
+// Dispatches the compute shader of
+// feme/test/Tools/warp-compiler-ray-query-pre-sm69.hlsl, compiled for SM 6.5
+// (Pre) and SM 6.9 (Post), through compute pipelines with and without
+// FeMeWarpPipelineRayQueryPreSM69OpacityMicromaps. Its four threads query the
+// centroids of the transparent, opaque, unknown-transparent and
+// unknown-opaque micro-triangles of a level 1 4-state OMM over the
+// non-opaque triangle (0,0,0) (1,0,0) (0,1,0).
+static bool testRayQueryPreSM69(const std::vector<std::uint32_t> &Pre,
+                                const std::vector<std::uint32_t> &Post) {
+  const float Vertices[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+  // States 0-3 at 2 bits each, micro-triangle 0 in the low bits.
+  const std::uint8_t Bits[1] = {0xe4};
+  const std::uint32_t OmmDesc[2] = {0, 1u | (2u << 16)}; // level 1, 4-state
+  const std::uint16_t OmmIndex = 0;
+  FeMeWarpRTOmmHistogramEntry Histogram{1, 1, 2};
+  FeMeWarpRTBuildInputs Array;
+  Array.Kind = 3;
+  Array.OmmHistogram = &Histogram;
+  Array.OmmHistogramCount = 1;
+  Array.OmmInputData = Bits;
+  Array.OmmInputDataSize = sizeof(Bits);
+  Array.OmmDescs = reinterpret_cast<const std::uint8_t *>(OmmDesc);
+  Array.OmmDescsSize = sizeof(OmmDesc);
+  Array.OmmDescStride = sizeof(OmmDesc);
+  constexpr std::uint64_t BLASAddress = 0x10000, TLASAddress = 0x20000,
+                          OMMAddress = 0x30000;
+  FeMeWarpRTGeometry Triangle;
+  Triangle.Data = reinterpret_cast<const std::uint8_t *>(Vertices);
+  Triangle.DataSize = sizeof(Vertices);
+  Triangle.Stride = 12;
+  Triangle.Count = 3;
+  Triangle.VertexFormat = 1; // R32G32B32Float
+  Triangle.TriangleCount = 1;
+  Triangle.HasOmm = 1;
+  Triangle.OmmArrayAddress = OMMAddress;
+  Triangle.OmmIndexFormat = 2; // UInt16
+  Triangle.OmmIndexData = reinterpret_cast<const std::uint8_t *>(&OmmIndex);
+  Triangle.OmmIndexDataSize = sizeof(OmmIndex);
+  FeMeWarpRTBuildInputs Bottom;
+  Bottom.GeometryCount = 1;
+  Bottom.Geometries = &Triangle;
+  D3D12_RAYTRACING_INSTANCE_DESC Instance{};
+  Instance.Transform[0][0] = Instance.Transform[1][1] =
+      Instance.Transform[2][2] = 1;
+  Instance.InstanceMask = 0xff;
+  Instance.AccelerationStructure = BLASAddress;
+  FeMeWarpRTBuildInputs Top;
+  Top.Kind = 2;
+  Top.InstanceData = reinterpret_cast<const std::uint8_t *>(&Instance);
+  Top.InstanceDataSize = sizeof(Instance);
+  Top.InstanceCount = 1;
+  std::vector<std::uint8_t> Blobs[3]; // OMM array, BLAS, TLAS.
+  FeMeWarpRTResolver Resolver;
+  Resolver.Context = Blobs;
+  Resolver.ResolveAccelerationStructure =
+      [](void *Context, std::uint64_t Address, const std::uint8_t **Data,
+         std::uint64_t *Size) -> std::int32_t {
+    auto *Blob = static_cast<std::vector<std::uint8_t> *>(Context);
+    std::uint64_t Index = Address / 0x10000 % 3;
+    if (Address % 0x10000 || Address > OMMAddress || !Address)
+      return 0;
+    *Data = Blob[Index].data();
+    *Size = Blob[Index].size();
+    return 1;
+  };
+  for (auto [Inputs, Blob] :
+       {std::pair{&Array, &Blobs[0]}, std::pair{&Bottom, &Blobs[1]},
+        std::pair{&Top, &Blobs[2]}}) {
+    std::uint64_t Sizes[3] = {}, Used = 0;
+    if (FeMeWarpRTGetPrebuildInfo(Inputs, Sizes))
+      return false;
+    Blob->resize(Sizes[0]);
+    if (FeMeWarpRTBuild(Inputs, nullptr, 0, Blob->data(), Blob->size(),
+                        &Resolver, &Used))
+      return false;
+  }
+  bool Passed = true;
+  for (auto [Program, Name] :
+       {std::pair{&Pre, "sm6.5"}, std::pair{&Post, "sm6.9"}}) {
+    void *Shader = nullptr;
+    FeMeWarpCompiledShaderInfo Info;
+    if (FeMeWarpCompileDXILProgram(Program->data(),
+                                   static_cast<std::uint32_t>(Program->size()),
+                                   &Shader, &Info)) {
+      std::fprintf(stderr, "%s query shader did not compile\n", Name);
+      return false;
+    }
+    void *Pipeline = nullptr;
+    // An unknown pipeline flag is refused.
+    Passed &= FeMeWarpCreateComputePipelineWithFlags(Shader, 0x80000000u,
+                                                     &Pipeline) < 0 &&
+              !Pipeline;
+    for (std::uint32_t Flags :
+         {0u, FeMeWarpPipelineRayQueryPreSM69OpacityMicromaps}) {
+      if (FeMeWarpCreateComputePipelineWithFlags(Shader, Flags, &Pipeline)) {
+        Passed = false;
+        continue;
+      }
+      std::uint64_t SceneAddress = TLASAddress;
+      std::array<std::uint32_t, 4> Output{};
+      std::array<FeMeWarpBufferBinding, 2> Buffers{};
+      Buffers[0].Data = &SceneAddress;
+      Buffers[0].SizeInBytes = sizeof(SceneAddress);
+      Buffers[0].Namespace = 1;
+      Buffers[1].Data = Output.data();
+      Buffers[1].SizeInBytes = sizeof(Output);
+      Buffers[1].Kind = 1;
+      Buffers[1].Stride = 4;
+      FeMeWarpDispatchDesc Desc;
+      Desc.BufferCount = static_cast<std::uint32_t>(Buffers.size());
+      Desc.Buffers = Buffers.data();
+      Desc.RayResolver = &Resolver;
+      Desc.GroupCount[0] = Desc.GroupCount[1] = Desc.GroupCount[2] = 1;
+      Passed &= !FeMeWarpDispatchCompute(Pipeline, &Desc);
+      std::printf("%s %s: %x %x %x %x\n", Name, Flags ? "allow" : "plain",
+                  Output[0], Output[1], Output[2], Output[3]);
+      FeMeWarpDestroyComputePipeline(Pipeline);
+    }
+    FeMeWarpDestroyCompiledShader(Shader);
+  }
+  return Passed;
+}
+
 int main(int Argc, char **Argv) {
   if (Argc == 3 && std::strcmp(Argv[2], "--dxil-work-graph") == 0) {
     std::vector<std::uint32_t> Library;
@@ -1935,6 +2058,14 @@ int main(int Argc, char **Argv) {
         !testLibraryLink(Caller, Helper))
       return 1;
     std::puts("ray dispatch passed");
+    return 0;
+  }
+  if (Argc == 4 && std::strcmp(Argv[2], "--dxil-ray-query-pre-sm69") == 0) {
+    std::vector<std::uint32_t> Pre, Post;
+    if (!readDXILProgram(Argv[1], Pre) || !readDXILProgram(Argv[3], Post) ||
+        !testRayQueryPreSM69(Pre, Post))
+      return 1;
+    std::puts("pre-SM 6.9 ray query passed");
     return 0;
   }
   if (Argc == 3 && (std::strcmp(Argv[2], "--dxil-raytracing") == 0 ||

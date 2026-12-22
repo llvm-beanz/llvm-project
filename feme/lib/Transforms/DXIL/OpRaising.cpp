@@ -4052,6 +4052,21 @@ bool raiseRaySystemValue(CallInst &CI, const RaisableRaySystemValue &Value) {
   return true;
 }
 
+/// Whether \p M is DXIL below shader model 6.9, from its `dx.shaderModel`
+/// metadata (`!{!"cs", i32 6, i32 5}`).
+bool isBelowShaderModel69(const Module &M) {
+  const NamedMDNode *SMNode = M.getNamedMetadata("dx.shaderModel");
+  if (!SMNode || SMNode->getNumOperands() != 1 ||
+      SMNode->getOperand(0)->getNumOperands() != 3)
+    return false;
+  const MDNode *SM = SMNode->getOperand(0);
+  auto *Major = mdconst::dyn_extract<ConstantInt>(SM->getOperand(1));
+  auto *Minor = mdconst::dyn_extract<ConstantInt>(SM->getOperand(2));
+  return Major && Minor &&
+         std::pair(Major->getZExtValue(), Minor->getZExtValue()) <
+             std::pair(uint64_t(6), uint64_t(9));
+}
+
 /// Raises the inline ray-query ops and the ray-pipeline ops and system values
 /// to the canonical `feme.ray.*` calls.
 bool raiseRayCall(CallInst &CI, uint64_t Opcode) {
@@ -4073,11 +4088,16 @@ bool raiseRayCall(CallInst &CI, uint64_t Opcode) {
   };
 
   switch (Opcode) {
-  case 178: // AllocateRayQuery(constRayFlags)
+  case 178: { // AllocateRayQuery(constRayFlags)
     if (CI.arg_size() != 2 || !IsI32(1) || !CI.getType()->isIntegerTy(32))
       return false;
-    return Replace("feme.ray.query.allocate", B.getInt32Ty(),
-                   {CI.getArgOperand(1)});
+    // Like stock WARP, only a shader that could not declare the opt-in
+    // itself may take it from the pipeline.
+    Value *Flags = CI.getArgOperand(1);
+    if (isBelowShaderModel69(M))
+      Flags = B.CreateOr(Flags, feme::cpu::FemeRayQueryFlagPreSM69);
+    return Replace("feme.ray.query.allocate", B.getInt32Ty(), {Flags});
+  }
   case 258: { // AllocateRayQuery2(constRayFlags, constRayQueryFlags)
     // RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS (1) travels as a FeMe-private
     // ray flag bit. FeMe has no clustered geometry, so

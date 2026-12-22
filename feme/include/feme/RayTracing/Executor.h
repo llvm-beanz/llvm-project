@@ -55,18 +55,28 @@ using cpu::FemeShaderResources;
 /// (`feme_cpu_entry_<name>`, see `FemeRayStageArgs`).
 using RayStageEntryFn = void (*)(FemeRayStageArgs *);
 
+/// The host data inline ray queries read (`FemeRayContext::Host`).
+struct RayQueryHost {
+  const AddressResolver *Resolver = nullptr;
+  /// Honor opacity micromaps in queries a DXIL shader below SM 6.9
+  /// allocated (D3D12's RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS
+  /// pipeline and state-object flags).
+  bool AllowPreSM69OpacityMicromaps = false;
+};
+
 /// Inline ray queries only: `TraceRay`/`ReportHit`/`CallShader` are inert.
 /// The resolver must outlive every dispatch using this context.
 class RayQueryContext {
 public:
-  explicit RayQueryContext(const AddressResolver *Resolver);
+  explicit RayQueryContext(const AddressResolver *Resolver,
+                           bool AllowPreSM69OpacityMicromaps = false);
   RayQueryContext(const RayQueryContext &) = delete;
   RayQueryContext &operator=(const RayQueryContext &) = delete;
 
   const FemeRayContext *get() const { return &Ctx; }
 
 private:
-  const AddressResolver *Resolver;
+  RayQueryHost Host;
   FemeRayContext Ctx;
 };
 
@@ -124,6 +134,10 @@ struct RayPipeline {
   /// ALLOW_OPACITY_MICROMAPS); without it OMM-linked triangles keep their
   /// geometry opacity.
   bool AllowOpacityMicromaps = false;
+  /// Whether inline ray queries a DXIL shader below SM 6.9 allocated honor
+  /// opacity micromaps (D3D12 state-object
+  /// RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS).
+  bool AllowPreSM69OpacityMicromaps = false;
 };
 
 /// A host view of one shader binding table region: records of `Stride`

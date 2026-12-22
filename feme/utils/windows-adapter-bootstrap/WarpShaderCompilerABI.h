@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 45;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 46;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 /// Workgroups may run concurrently and in any order. Every callback must be
 /// thread-safe, and execution-state and access failures may be observed after
@@ -24,6 +24,12 @@ constexpr std::uint32_t FeMeWarpDispatchConcurrentGroups = 2;
 /// validate each binding's whole extent once per dispatch instead of every
 /// access, polling ValidateExecutionState (when set) for the rest.
 constexpr std::uint32_t FeMeWarpDispatchBindingScopedBufferValidation = 4;
+/// Pipeline creation flag: inline ray queries of shaders below SM 6.9 honor
+/// opacity micromaps (D3D12 pipeline-state and state-object
+/// RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS).
+constexpr std::uint32_t FeMeWarpPipelineRayQueryPreSM69OpacityMicromaps = 0x2;
+constexpr std::uint32_t FeMeWarpPipelineKnownFlags =
+    FeMeWarpPipelineRayQueryPreSM69OpacityMicromaps;
 constexpr std::uint32_t FeMeWarpDispatchKnownFlags =
     FeMeWarpDispatchCooperativeExecution | FeMeWarpDispatchConcurrentGroups |
     FeMeWarpDispatchBindingScopedBufferValidation;
@@ -286,6 +292,8 @@ struct FeMeWarpGraphicsPipelineDesc {
   void *AmplificationShader = nullptr;
   std::uint32_t BackStencilReadMask = 0xff;
   std::uint32_t BackStencilWriteMask = 0xff;
+  /// FeMeWarpPipeline* bits.
+  std::uint32_t Flags = 0;
 };
 
 /// One stream-output declaration entry, writing ComponentCount dwords of
@@ -705,6 +713,11 @@ struct FeMeWarpRayPipelineDesc {
 /// TraceRay honors opacity micromaps (pipeline config1
 /// ALLOW_OPACITY_MICROMAPS).
 constexpr std::uint32_t FeMeWarpRayPipelineAllowOpacityMicromaps = 0x1;
+/// Inline ray queries of shaders below SM 6.9 honor opacity micromaps (state
+/// object RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS); the same bit
+/// as FeMeWarpPipelineRayQueryPreSM69OpacityMicromaps.
+constexpr std::uint32_t FeMeWarpRayPipelineRayQueryPreSM69OpacityMicromaps =
+    0x2;
 
 /// A host view of one shader table: records of Stride bytes from Base, Size
 /// bytes in total. Ray generation uses its first record.
@@ -785,6 +798,9 @@ struct FeMeWarpWorkGraphDesc {
   std::uint32_t Version = FeMeWarpCompilerBridgeVersion;
   std::uint32_t NodeCount = 0;
   const FeMeWarpWorkGraphNodeDesc *Nodes = nullptr;
+  /// FeMeWarpPipeline* bits, for the compute nodes (a mesh node takes its
+  /// graphics pipeline's).
+  std::uint32_t Flags = 0;
 };
 
 /// Backing memory a work graph needs (D3D12_WORK_GRAPH_MEMORY_REQUIREMENTS).
@@ -905,6 +921,10 @@ FEME_WARP_COMPILER_API std::int32_t FeMeWarpValidateGraphicsRootBufferAddress(
     std::uint32_t Space, std::uint32_t Register, std::uint64_t Address);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpCreateComputePipeline(void *CompiledShader, void **Pipeline);
+/// FeMeWarpCreateComputePipeline with FeMeWarpPipeline* Flags.
+FEME_WARP_COMPILER_API std::int32_t
+FeMeWarpCreateComputePipelineWithFlags(void *CompiledShader,
+                                       std::uint32_t Flags, void **Pipeline);
 /// Validate a serialized Root Signature 1.0/1.1 against captured declarations.
 /// CompiledShader may also be a retained compute pipeline wrapper.
 extern "C" FEME_WARP_COMPILER_API std::int32_t

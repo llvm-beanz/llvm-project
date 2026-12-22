@@ -1930,6 +1930,12 @@ constexpr uint32_t FemeRayQueryStorageLimit = 256 * 1024;
 /// `RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS`. The host strips it from the
 /// ray flags the query reports.
 constexpr uint32_t FemeRayQueryFlagAllowOpacityMicromaps = 0x8000;
+/// FeMe-private bit of a query's constant ray flags set on queries a DXIL
+/// shader below SM 6.9 allocated (which could not declare the opt-in
+/// itself). The host honors opacity micromaps for them when the pipeline
+/// sets D3D12's RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS, and
+/// strips the bit from the ray flags the query reports.
+constexpr uint32_t FemeRayQueryFlagPreSM69 = 0x4000;
 
 /// Operand of `feme.ray.query.get.{i32,f32}`. Values below `0x10` are
 /// query-wide; values in `[0x10, 0x20)` read the committed hit, or the
