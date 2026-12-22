@@ -1983,6 +1983,23 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       message(STATUS "No dxc compiles Shader Model 6.10; skipping the "
         "sm610 graphics modes (set FEME_DXC_SM610)")
     endif()
+    # W8 F3: FEME_WARP_PREVIEW_REFERENCE (the preview stock d3d10warp.dll)
+    # adds preview-reference twins of the sm610 modes. FEME_D3D12_PREVIEW_SDK
+    # (the preview Agility SDK's bin\x64 directory, version
+    # FEME_D3D12_PREVIEW_SDK_VERSION) runs those twins and preview-owned
+    # copies of the modes on that runtime, which needs Developer Mode.
+    set(FEME_WARP_PREVIEW_REFERENCE "" CACHE FILEPATH
+      "Preview stock d3d10warp.dll for the W8 twins (optional)")
+    set(FEME_D3D12_PREVIEW_SDK "" CACHE PATH
+      "Preview Agility SDK D3D12Core.dll directory for the W8 twins (optional)")
+    set(FEME_D3D12_PREVIEW_SDK_VERSION "721" CACHE STRING
+      "D3D12SDKVersion of FEME_D3D12_PREVIEW_SDK")
+    set(sm610_preview_env)
+    if(FEME_D3D12_PREVIEW_SDK)
+      file(TO_NATIVE_PATH "${FEME_D3D12_PREVIEW_SDK}/" sm610_preview_sdk)
+      set(sm610_preview_env "FEME_D3D12_SDK_PATH=${sm610_preview_sdk}"
+        "FEME_D3D12_SDK_VERSION=${FEME_D3D12_PREVIEW_SDK_VERSION}")
+    endif()
     # The acceleration-structure modes check W5 rows A4 and B1 to B14.
     # rt-as-traverse reads FeMe's built bytes back (white box). The rt-query
     # modes run RayTracingQuery.hlsl's inline queries (rows F1 to F6) over
@@ -2159,6 +2176,34 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         DEPENDS ${fixtures})
       add_dependencies(warp-compiler-harness
         warp-graphics-${pipeline_mode}-fixtures)
+      if(pipeline_mode IN_LIST graphics_sm610_modes)
+        # On the preview runtime nothing may skip.
+        set(preview_check)
+        if(sm610_preview_env)
+          set(preview_check "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
+            --required "Graphics pipeline ${pipeline_mode} PASS"
+            --forbidden "SKIP")
+        endif()
+        if(EXISTS "${FEME_WARP_PREVIEW_REFERENCE}")
+          file(TO_NATIVE_PATH "${FEME_WARP_PREVIEW_REFERENCE}" preview_module)
+          feme_add_probe_test(
+            NAME os-routed-warp-compiler-preview-reference-graphics-${pipeline_mode}
+            COMMAND ${preview_check} "${CMAKE_COMMAND}" -E env
+              ${sm610_preview_env}
+              "FEME_WARP_REFERENCE_MODULE=${preview_module}"
+              "$<TARGET_FILE:warp-compiler-harness>"
+              --reference-graphics-pipeline ${pipeline_mode} "${prefix}")
+        endif()
+        if(sm610_preview_env)
+          feme_add_probe_test(
+            NAME os-routed-warp-compiler-preview-owned-graphics-${pipeline_mode}
+            COMMAND ${preview_check} "${CMAKE_COMMAND}" -E env
+              ${sm610_preview_env}
+              "$<TARGET_FILE:warp-compiler-harness>"
+              --graphics-pipeline ${pipeline_mode} "${prefix}")
+        endif()
+      endif()
       foreach(owner IN ITEMS owned reference)
         set(mode "")
         if(owner STREQUAL "reference")

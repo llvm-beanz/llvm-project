@@ -18147,7 +18147,54 @@ compileGraphicsFirstTriangleDXBC(const wchar_t *Path,
 HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
                                  const wchar_t *Prefix);
 
+// W8 F3: FEME_D3D12_SDK_PATH (a directory holding an Agility SDK
+// D3D12Core.dll) with FEME_D3D12_SDK_VERSION selects that runtime for the
+// process before any device exists. Preview runtimes need Developer Mode;
+// without it the selection fails and the harness stops. Returns false only
+// when a requested selection fails.
+bool selectAgilityRuntime() {
+  wchar_t Path[MAX_PATH], Version[16];
+  DWORD PathLength =
+      GetEnvironmentVariableW(L"FEME_D3D12_SDK_PATH", Path, ARRAYSIZE(Path));
+  if (!PathLength)
+    return true;
+  DWORD VersionLength = GetEnvironmentVariableW(L"FEME_D3D12_SDK_VERSION",
+                                                Version, ARRAYSIZE(Version));
+  wchar_t *End = nullptr;
+  unsigned long SDKVersion = VersionLength && VersionLength < ARRAYSIZE(Version)
+                                 ? std::wcstoul(Version, &End, 10)
+                                 : 0;
+  if (PathLength >= ARRAYSIZE(Path) || !SDKVersion || !End || *End) {
+    std::printf("Agility runtime selection needs FEME_D3D12_SDK_PATH and a "
+                "decimal FEME_D3D12_SDK_VERSION\n");
+    return false;
+  }
+  char NarrowPath[MAX_PATH * 3];
+  if (!WideCharToMultiByte(CP_UTF8, 0, Path, -1, NarrowPath,
+                           int(sizeof(NarrowPath)), nullptr, nullptr)) {
+    report("Agility runtime path", HRESULT_FROM_WIN32(GetLastError()));
+    return false;
+  }
+  ComPtr<ID3D12SDKConfiguration> Configuration;
+  // CLSID_D3D12SDKConfiguration, which the harness does not link from dxguid.
+  constexpr GUID SDKConfiguration = {
+      0x7cda6aca,
+      0xa03e,
+      0x49c8,
+      {0x94, 0x58, 0x03, 0x34, 0xd2, 0x0e, 0x07, 0xce}};
+  HRESULT Result =
+      D3D12GetInterface(SDKConfiguration, IID_PPV_ARGS(&Configuration));
+  if (SUCCEEDED(Result))
+    Result = Configuration->SetSDKVersion(UINT(SDKVersion), NarrowPath);
+  std::printf("Agility runtime %lu at %s: 0x%08lx%s\n", SDKVersion, NarrowPath,
+              static_cast<unsigned long>(Result),
+              FAILED(Result) ? " (preview runtimes need Developer Mode)" : "");
+  return SUCCEEDED(Result);
+}
+
 int wmain(int Argc, wchar_t **Argv) {
+  if (!selectAgilityRuntime())
+    return 1;
   bool SubmissionAdmission =
       Argc == 2 && std::wcscmp(Argv[1], L"--submission-admission") == 0;
   bool ReferenceFormatSupport =
@@ -20293,6 +20340,19 @@ int wmain(int Argc, wchar_t **Argv) {
   if (!Reference)
     ModulePath.resize(ModulePath.find_last_of(L'\\'));
   ModulePath += L"\\d3d10warp.dll";
+  // W8 F3: FEME_WARP_REFERENCE_MODULE names another stock WARP for the
+  // reference twins, such as the preview package's d3d10warp.dll.
+  if (Reference) {
+    DWORD OverrideLength = GetEnvironmentVariableW(
+        L"FEME_WARP_REFERENCE_MODULE", Path, ARRAYSIZE(Path));
+    if (OverrideLength >= ARRAYSIZE(Path)) {
+      report("FEME_WARP_REFERENCE_MODULE",
+             HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER));
+      return 1;
+    }
+    if (OverrideLength)
+      ModulePath.assign(Path, OverrideLength);
+  }
   HMODULE Module = LoadLibraryExW(ModulePath.c_str(), nullptr,
                                   LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
                                       LOAD_LIBRARY_SEARCH_SYSTEM32);

@@ -10,6 +10,7 @@ import sys
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--required", action="append", required=True)
+    parser.add_argument("--forbidden", action="append", default=[])
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if not args.command:
@@ -29,6 +30,11 @@ def main():
     if missing:
         for text in missing:
             print(f"Required probe output missing: {text}", file=sys.stderr)
+        return 1
+    present = [text for text in args.forbidden if text in result.stdout]
+    if present:
+        for text in present:
+            print(f"Forbidden probe output present: {text}", file=sys.stderr)
         return 1
     return 0
 
