@@ -959,6 +959,7 @@ void ConvertSPIRVToLLVMPass::runOnOperation() {
   mlir::LLVMTypeConverter TypeConverter(Ctx, Options);
   mlir::populateSPIRVToLLVMTypeConversion(TypeConverter);
   feme::spirv::populateSPIRVToLLVMTargetTypeConversions(TypeConverter);
+  feme::spirv::populateCooperativeMatrixTypeConversions(TypeConverter);
 
   mlir::RewritePatternSet Patterns(Ctx);
   mlir::populateSPIRVToLLVMModuleConversionPatterns(TypeConverter, Patterns);
@@ -968,6 +969,7 @@ void ConvertSPIRVToLLVMPass::runOnOperation() {
       TypeConverter, Patterns, Resources, StageIOVariables, SpecConstants,
       RoundingModeRTZWidths, DenormFlushToZeroWidths, DenormPreserveWidths,
       FastMathDefaults);
+  feme::spirv::populateCooperativeMatrixPatterns(TypeConverter, Patterns);
 
   mlir::ConversionTarget Target(*Ctx);
   Target.addIllegalDialect<mlir::spirv::SPIRVDialect>();

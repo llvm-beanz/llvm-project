@@ -247,5 +247,11 @@
         <command name="vkCmdTraceRaysIndirect2KHR"/>
       </require>
     </extension>
+    <extension name="VK_KHR_cooperative_matrix" number="507"
+               type="device" supported="vulkan">
+      <require>
+        <command name="vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"/>
+      </require>
+    </extension>
   </extensions>
 </registry>

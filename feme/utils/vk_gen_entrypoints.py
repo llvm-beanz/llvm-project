@@ -179,6 +179,8 @@ SUPPORTED_EXTENSIONS = (
     # (roadmap J6/J7) Ray tracing pipelines and maintenance1.
     "VK_KHR_ray_tracing_pipeline",
     "VK_KHR_ray_tracing_maintenance1",
+    # (roadmap SM-D4) vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR.
+    "VK_KHR_cooperative_matrix",
 )
 
 # First-parameter handle types that make a command dispatched at the

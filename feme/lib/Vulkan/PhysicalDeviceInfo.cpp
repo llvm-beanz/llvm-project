@@ -25,6 +25,7 @@
 #endif
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
@@ -1750,5 +1751,79 @@ feme::vulkan::getSupportedDeviceExtensions() {
       {VK_KHR_RAY_TRACING_MAINTENANCE_1_EXTENSION_NAME,
        VK_KHR_RAY_TRACING_MAINTENANCE_1_SPEC_VERSION},
   };
-  return Extensions;
+  // (roadmap SM-D4) Cooperative matrices and the narrow float types they
+  // use: see "Cooperative matrices" in FeMeVulkanDesign.md.
+  static const VkExtensionProperties CooperativeMatrixExtensions[] = {
+      {VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME,
+       VK_KHR_COOPERATIVE_MATRIX_SPEC_VERSION},
+      {VK_KHR_SHADER_BFLOAT16_EXTENSION_NAME,
+       VK_KHR_SHADER_BFLOAT16_SPEC_VERSION},
+      {VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, VK_EXT_SHADER_FLOAT8_SPEC_VERSION},
+  };
+  static const std::vector<VkExtensionProperties> All = [] {
+    std::vector<VkExtensionProperties> Result(std::begin(Extensions),
+                                              std::end(Extensions));
+    if (isCooperativeMatrixExposed())
+      Result.insert(Result.end(), std::begin(CooperativeMatrixExtensions),
+                    std::end(CooperativeMatrixExtensions));
+    return Result;
+  }();
+  return All;
+}
+
+bool feme::vulkan::isCooperativeMatrixExposed() {
+  static const bool Exposed = [] {
+    const char *Env =
+        std::getenv("FEME_VULKAN_EXPERIMENTAL_COOPERATIVE_MATRIX");
+    return Env && std::strcmp(Env, "1") == 0;
+  }();
+  return Exposed;
+}
+
+llvm::ArrayRef<VkCooperativeMatrixPropertiesKHR>
+feme::vulkan::getCooperativeMatrixProperties() {
+  static const std::vector<VkCooperativeMatrixPropertiesKHR> Properties = [] {
+    std::vector<VkCooperativeMatrixPropertiesKHR> Result;
+    auto Add = [&](VkComponentTypeKHR AB, VkComponentTypeKHR CR,
+                   bool Saturating) {
+      VkCooperativeMatrixPropertiesKHR P{};
+      P.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR;
+      // Every matrix is 16x16: 256 elements divide evenly across every
+      // subgroup size in [MinWaveSize, MaxWaveSize] (see "Cooperative
+      // matrices" in FeMeCPUDesign.md for the lane distribution).
+      P.MSize = P.NSize = P.KSize = 16;
+      P.AType = P.BType = AB;
+      P.CType = P.ResultType = CR;
+      P.saturatingAccumulation = Saturating ? VK_TRUE : VK_FALSE;
+      P.scope = VK_SCOPE_SUBGROUP_KHR;
+      Result.push_back(P);
+    };
+    const std::pair<VkComponentTypeKHR, VkComponentTypeKHR> FloatPairs[] = {
+        {VK_COMPONENT_TYPE_FLOAT16_KHR, VK_COMPONENT_TYPE_FLOAT16_KHR},
+        {VK_COMPONENT_TYPE_FLOAT16_KHR, VK_COMPONENT_TYPE_FLOAT32_KHR},
+        {VK_COMPONENT_TYPE_FLOAT32_KHR, VK_COMPONENT_TYPE_FLOAT32_KHR},
+        {VK_COMPONENT_TYPE_BFLOAT16_KHR, VK_COMPONENT_TYPE_BFLOAT16_KHR},
+        {VK_COMPONENT_TYPE_BFLOAT16_KHR, VK_COMPONENT_TYPE_FLOAT32_KHR},
+        {VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT, VK_COMPONENT_TYPE_FLOAT16_KHR},
+        {VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT, VK_COMPONENT_TYPE_FLOAT32_KHR},
+        {VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT, VK_COMPONENT_TYPE_FLOAT16_KHR},
+        {VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT, VK_COMPONENT_TYPE_FLOAT32_KHR},
+    };
+    for (auto [AB, CR] : FloatPairs)
+      Add(AB, CR, false);
+    const std::pair<VkComponentTypeKHR, VkComponentTypeKHR> IntPairs[] = {
+        {VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_UINT8_KHR},
+        {VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_UINT32_KHR},
+        {VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR},
+        {VK_COMPONENT_TYPE_SINT8_KHR, VK_COMPONENT_TYPE_SINT8_KHR},
+        {VK_COMPONENT_TYPE_SINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR},
+        {VK_COMPONENT_TYPE_UINT32_KHR, VK_COMPONENT_TYPE_UINT32_KHR},
+        {VK_COMPONENT_TYPE_SINT32_KHR, VK_COMPONENT_TYPE_SINT32_KHR},
+    };
+    for (bool Saturating : {false, true})
+      for (auto [AB, CR] : IntPairs)
+        Add(AB, CR, Saturating);
+    return Result;
+  }();
+  return Properties;
 }

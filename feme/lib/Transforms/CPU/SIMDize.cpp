@@ -1031,6 +1031,7 @@ private:
                       IRBuilder<> &Builder);
   void widenRayQueryCall(CallInst &CI, RayQueryOp Op, IRBuilder<> &Builder);
   void widenMaskAny(CallInst &CI, IRBuilder<> &Builder);
+  bool widenCoopMatCall(CallInst &CI, IRBuilder<> &Builder);
   void widenMaskedLoad(CallInst &CI, const MatchedMaskedMemOp &Matched,
                        IRBuilder<> &Builder);
   void widenMaskedStore(CallInst &CI, const MatchedMaskedMemOp &Matched,
@@ -3658,6 +3659,74 @@ void FunctionWidener::widenRayQueryCall(CallInst &CI, RayQueryOp Op,
   ToErase.push_back(&CI);
 }
 
+bool FunctionWidener::widenCoopMatCall(CallInst &CI, IRBuilder<> &Builder) {
+  // A cooperative matrix is one wave-uniform `<R*C x T>` vector; element
+  // `i` of lane `l` is vector index `i * WaveSize + l` (see "Cooperative
+  // matrices" in feme/docs/FeMeVulkanDesign.md). The matrix operand is
+  // always uniform, the element index normally is (it may still be widened
+  // if not). Cooperative-matrix operations require every invocation of the
+  // subgroup to be active, so no mask is consulted.
+  Function *Callee = CI.getCalledFunction();
+  if (!Callee || !Callee->getName().starts_with("feme.coopmat."))
+    return false;
+  StringRef Name = Callee->getName();
+  Type *I32 = Builder.getInt32Ty();
+  auto LaneIndex = [&](Value *WideIndex, unsigned Lane) {
+    Value *Index = Builder.CreateExtractElement(WideIndex, uint64_t{Lane});
+    return Builder.CreateAdd(
+        Builder.CreateMul(Builder.CreateZExtOrTrunc(Index, I32),
+                          Builder.getInt32(WaveSize)),
+        Builder.getInt32(Lane));
+  };
+
+  if (Name.starts_with("feme.coopmat.extract.")) {
+    Value *Mat = CI.getArgOperand(0);
+    Value *WideIndex = getWidened(CI.getArgOperand(1), Builder);
+    Value *Result =
+        PoisonValue::get(FixedVectorType::get(CI.getType(), WaveSize));
+    for (unsigned Lane = 0; Lane != WaveSize; ++Lane)
+      Result = Builder.CreateInsertElement(
+          Result, Builder.CreateExtractElement(Mat, LaneIndex(WideIndex, Lane)),
+          uint64_t{Lane});
+    Widened[&CI] = Result;
+    ToErase.push_back(&CI);
+    return true;
+  }
+  if (Name.starts_with("feme.coopmat.insert.")) {
+    Value *Mat = CI.getArgOperand(0);
+    Value *WideValue = getWidened(CI.getArgOperand(1), Builder);
+    Value *WideIndex = getWidened(CI.getArgOperand(2), Builder);
+    for (unsigned Lane = 0; Lane != WaveSize; ++Lane)
+      Mat = Builder.CreateInsertElement(
+          Mat, Builder.CreateExtractElement(WideValue, uint64_t{Lane}),
+          LaneIndex(WideIndex, Lane));
+    Mat->takeName(&CI);
+    CI.replaceAllUsesWith(Mat);
+    ToErase.push_back(&CI);
+    return true;
+  }
+  if (Name.starts_with("feme.coopmat.elemptr.")) {
+    Value *Base = CI.getArgOperand(0);
+    Value *WideIndex = getWidened(CI.getArgOperand(1), Builder);
+    Value *ElemSize =
+        Builder.CreateZExt(CI.getArgOperand(2), Builder.getInt64Ty());
+    Value *Offsets =
+        PoisonValue::get(FixedVectorType::get(Builder.getInt64Ty(), WaveSize));
+    for (unsigned Lane = 0; Lane != WaveSize; ++Lane)
+      Offsets = Builder.CreateInsertElement(
+          Offsets,
+          Builder.CreateMul(Builder.CreateZExt(LaneIndex(WideIndex, Lane),
+                                               Builder.getInt64Ty()),
+                            ElemSize),
+          uint64_t{Lane});
+    Widened[&CI] =
+        Builder.CreateGEP(Builder.getInt8Ty(), Base, Offsets, CI.getName());
+    ToErase.push_back(&CI);
+    return true;
+  }
+  return false;
+}
+
 void FunctionWidener::widenMaskAny(CallInst &CI, IRBuilder<> &Builder) {
   // `feme.cpu.mask.any` is uniform (see `feme::cpu::WaveTTIImpl`), so the
   // generic `!UI.isDivergentAtDef` rule in `widenInstruction` would leave it
@@ -5714,6 +5783,8 @@ bool FunctionWidener::widenInstruction(Instruction &I, IRBuilder<> &Builder) {
       widenMaskAny(*CI, Builder);
       return true;
     }
+    if (widenCoopMatCall(*CI, Builder))
+      return true;
     if (isMaskEntryHelperCall(*CI)) {
       Value *Helper = Builder.CreateAnd(
           Env.EntryMask, Builder.CreateNot(Env.SideEffectMask), "entry.helper");

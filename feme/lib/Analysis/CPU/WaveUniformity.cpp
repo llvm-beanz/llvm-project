@@ -42,6 +42,18 @@ ValueUniformity WaveTTIImpl::getValueUniformity(const Value *V) const {
     if (Callee && Callee->getName() == "feme.cpu.mask.any")
       return ValueUniformity::AlwaysUniform;
 
+    // Cooperative matrices (see "Cooperative matrices" in
+    // feme/docs/FeMeVulkanDesign.md) are wave-uniform `<R*C x T>` values
+    // owned collectively by the subgroup, but each invocation's own view of
+    // one -- an element read or element address -- differs per lane, while
+    // writing one invocation's element produces the new, still-shared
+    // matrix. `feme::cpu::SIMDizePass` lowers all three calls.
+    if (Callee && (Callee->getName().starts_with("feme.coopmat.extract.") ||
+                   Callee->getName().starts_with("feme.coopmat.elemptr.")))
+      return ValueUniformity::NeverUniform;
+    if (Callee && Callee->getName().starts_with("feme.coopmat.insert."))
+      return ValueUniformity::AlwaysUniform;
+
     // `feme.cpu.masked.atomicrmw.*` (see `feme::cpu::matchMaskedAtomicRMW`,
     // Transforms/CPU/MaskIntrinsics.h -- again matched by name, for the
     // same include-cycle reason as `feme.cpu.mask.any` above) stands in
