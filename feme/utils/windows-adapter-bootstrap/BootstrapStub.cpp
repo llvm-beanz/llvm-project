@@ -1704,10 +1704,15 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     return Options(Value);
   }
   case D3D12DDICAPS_TYPE_OPTIONS1_0103: {
-    // Work graphs tier 1.0, as stock reports (W6 E6).
+    // Work graphs tier 1.0, as stock reports (W6 E6). With the SM 6.10
+    // opt-in, tier 1.1's mesh nodes, as stock's preview build reports.
     D3D12DDI_OPTIONS1_DATA_0103 Value{};
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     Value.WorkGraphsTier = D3D12DDI_WORK_GRAPHS_TIER_1_0;
+#endif
+#ifdef FEME_WARP_DDI_0122
+    Value.WorkGraphsTier = static_cast<D3D12DDI_WORK_GRAPHS_TIER>(
+        feme::probe::warpWorkGraphsTier());
 #endif
     return Options(Value);
   }

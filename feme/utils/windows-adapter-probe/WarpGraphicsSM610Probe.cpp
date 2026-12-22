@@ -169,6 +169,30 @@ HRESULT exerciseOpacityMicromapCaps(ID3D12Device *Device, UINT Build) {
   return S_OK;
 }
 
+// The owned driver reports work graphs tier 1.1 (mesh nodes, W8 row E1)
+// under the opt-in, as stock's preview build does. The DDI 0118 runtime
+// predates tier 1.1 and reports 1.0, so either is acceptable here; the DDI
+// tests check the driver's own answer.
+HRESULT exerciseWorkGraphCaps(ID3D12Device *Device, UINT Build) {
+  D3D12_FEATURE_DATA_D3D12_OPTIONS21 Options{};
+  if (FAILED(check("OPTIONS21",
+                   Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS21,
+                                               &Options, sizeof(Options)))))
+    return E_FAIL;
+  constexpr unsigned Tier1_1 = 11;
+  unsigned Tier = unsigned(Options.WorkGraphsTier);
+  std::printf("SM 6.10 caps: work graphs tier 0x%x\n", Tier);
+  if (Tier != unsigned(D3D12_WORK_GRAPHS_TIER_1_0) && Tier != Tier1_1) {
+    std::fprintf(stderr, "Unexpected work graphs tier 0x%x\n", Tier);
+    return E_FAIL;
+  }
+  if (Tier < Tier1_1)
+    std::printf("SM 6.10 caps: the DDI 0%u runtime reports work graphs tier "
+                "0x%x; mesh nodes need tier 1.1 and the preview runtime\n",
+                Build, Tier);
+  return S_OK;
+}
+
 HRESULT exerciseCaps(ID3D12Device *Device, ID3D12CommandQueue *,
                      const wchar_t *) {
   const char *Name = "sm610-caps";
@@ -180,7 +204,7 @@ HRESULT exerciseCaps(ID3D12Device *Device, ID3D12CommandQueue *,
     if (Model < D3D_SHADER_MODEL_6_9)
       return skip(Name, "stock WARP twin does not report shader model 6.9 "
                         "through this runtime");
-    return pass(Name, S_OK);
+    return pass(Name, exerciseWorkGraphCaps(Device, 0));
   }
   using CapacityFn = UINT32(APIENTRY *)();
   using AuditFn =
@@ -239,6 +263,8 @@ HRESULT exerciseCaps(ID3D12Device *Device, ID3D12CommandQueue *,
     Result = E_FAIL;
   }
   if (FAILED(exerciseOpacityMicromapCaps(Device, Build)))
+    Result = E_FAIL;
+  if (FAILED(exerciseWorkGraphCaps(Device, Build)))
     Result = E_FAIL;
   return pass(Name, Result);
 }

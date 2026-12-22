@@ -3263,23 +3263,65 @@ bool testLinearAlgebraDDIs(D3D12DDI_HDEVICE Device) {
             D3D12DDI_TABLE_TYPE_0096_EXTENDED_FEATURES, &Features,
             sizeof(Features), 0, D3D12DDI_SUPPORTED_0122) == S_OK,
         __LINE__);
+  // Like stock's preview build, the state objects experiment (13) comes
+  // first; it has one version, enabling it does nothing and its table holds
+  // two functions that do nothing.
+  const auto StateObjects = static_cast<D3D12DDI_FEATURE_0020>(
+      feme::probe::WarpFeatureStateObjectsExperiment);
   UINT32 Count = 7;
   D3D12DDI_FEATURE_0020 Reported[2]{};
   Check(Features.pfnGetSupportedExtendedFeatures(
             Device, D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA, &Count, nullptr) ==
                 S_OK &&
-            Count == 1,
+            Count == 2,
         __LINE__);
   Check(Features.pfnGetSupportedExtendedFeatures(
             Device, D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA, &Count, Reported) ==
                 S_OK &&
-            Reported[0] == D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA,
+            Reported[0] == StateObjects &&
+            Reported[1] == D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA,
         __LINE__);
-  Count = 0;
+  Count = 1;
   Check(Features.pfnGetSupportedExtendedFeatures(
             Device, D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA, &Count, Reported) ==
             E_INVALIDARG,
         __LINE__);
+  Reported[0] = Reported[1] = {};
+  Check(Features.pfnGetSupportedExtendedFeatures(Device, StateObjects, &Count,
+                                                 Reported) == S_OK &&
+            Reported[0] == StateObjects && !Reported[1],
+        __LINE__);
+  Check(Features.pfnGetSupportedExtendedFeatures(
+            Device, D3D12DDI_FEATURE_0076_PIN_RESOURCES, &Count, nullptr) ==
+                S_OK &&
+            Count == 0,
+        __LINE__);
+  UINT32 ObjectVersion = 0;
+  Count = 1;
+  Check(Features.pfnGetSupportedExtendedFeatureVersions(
+            Device, StateObjects, &Count, &ObjectVersion) == S_OK &&
+            ObjectVersion == feme::probe::WarpStateObjectsExperimentVersion &&
+            Features.pfnEnableExtendedFeature(Device, StateObjects, 2) ==
+                E_INVALIDARG &&
+            Features.pfnEnableExtendedFeature(Device, StateObjects,
+                                              ObjectVersion) == S_OK &&
+            feme::probe::warpLinearAlgebraVersion() == 0,
+        __LINE__);
+  feme::probe::WarpStateObjectsExperimentFuncs ObjectFuncs[2]{};
+  Check(feme::probe::fillWarpPrototypeTable(
+            D3D12DDI_TABLE_TYPE_0110_STATE_OBJECTS_EXPERIMENT, ObjectFuncs,
+            sizeof(ObjectFuncs[0]) - 1, 0,
+            D3D12DDI_SUPPORTED_0122) == E_INVALIDARG &&
+            !ObjectFuncs[0].pfnStateObjectFunction &&
+            feme::probe::fillWarpPrototypeTable(
+                D3D12DDI_TABLE_TYPE_0110_STATE_OBJECTS_EXPERIMENT, ObjectFuncs,
+                sizeof(ObjectFuncs), 0, D3D12DDI_SUPPORTED_0122) == S_OK &&
+            ObjectFuncs[0].pfnStateObjectFunction &&
+            ObjectFuncs[0].pfnCommandListFunction &&
+            !ObjectFuncs[1].pfnStateObjectFunction,
+        __LINE__);
+  ObjectFuncs[0].pfnStateObjectFunction({}, L"Graph", 1, 2);
+  ObjectFuncs[0].pfnCommandListFunction({}, 1, 2);
   UINT32 Versions[3]{};
   Check(Features.pfnGetSupportedExtendedFeatureVersions(
             Device, D3D12DDI_FEATURE_0115_LINEAR_ALGEBRA, &Count, nullptr) ==
@@ -3584,6 +3626,12 @@ bool testLinearAlgebraDDIs(D3D12DDI_HDEVICE Device) {
             D3D12DDI_TABLE_TYPE_0115_LINEAR_ALGEBRA, &Hidden, sizeof(Hidden), 0,
             D3D12DDI_SUPPORTED_0122) == E_NOTIMPL &&
             !Hidden.pfnConvertLinearAlgebraMatrix,
+        __LINE__);
+  feme::probe::WarpStateObjectsExperimentFuncs HiddenObjects{};
+  Check(feme::probe::fillWarpPrototypeTable(
+            D3D12DDI_TABLE_TYPE_0110_STATE_OBJECTS_EXPERIMENT, &HiddenObjects,
+            sizeof(HiddenObjects), 0, D3D12DDI_SUPPORTED_0122) == E_NOTIMPL &&
+            !HiddenObjects.pfnStateObjectFunction,
         __LINE__);
   SetEnvironmentVariableA("FEME_WARP_EXPERIMENTAL_SM610", "1");
 
@@ -3909,11 +3957,15 @@ bool testDDIRevisions(D3D12DDI_HDEVICE Device,
     Check(!feme::probe::warpExperimentalSM610() &&
               feme::probe::warpSupportedDDIVersions(Versions, 16) == 1 &&
               Versions[0] == D3D12DDI_SUPPORTED_0110 &&
-              !feme::probe::warpPreviewCaps(Caps, Result),
+              !feme::probe::warpPreviewCaps(Caps, Result) &&
+              feme::probe::warpWorkGraphsTier() ==
+                  D3D12DDI_WORK_GRAPHS_TIER_1_0,
           __LINE__);
   }
   SetEnvironmentVariableA(OptIn, "1");
+  // OPTIONS1's work graphs tier: 1.1, with mesh nodes, like stock's preview.
   Check(feme::probe::warpExperimentalSM610() &&
+            feme::probe::warpWorkGraphsTier() == 11 &&
             feme::probe::warpSupportedDDIVersions(nullptr, 0) == 12 &&
             feme::probe::warpSupportedDDIVersions(Versions, 16) == 12 &&
             Versions[0] == D3D12DDI_SUPPORTED_0110 &&

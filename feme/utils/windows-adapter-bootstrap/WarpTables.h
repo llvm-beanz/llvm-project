@@ -50,6 +50,9 @@ UINT32 warpSupportedDDIVersions(UINT64 *Versions, UINT32 Capacity);
 /// model list. Returns false when the query is not one of them.
 bool warpPreviewCaps(const D3D12DDIARG_GETCAPS &Args, HRESULT &Result);
 
+/// The OPTIONS1 work graphs tier: 1.1 (mesh nodes) with the opt-in, else 1.0.
+UINT warpWorkGraphsTier();
+
 /// The linear algebra extended feature version the runtime enabled, or 0.
 /// It selects the layout of the matrix operation capability queries.
 UINT32 warpLinearAlgebraVersion();
@@ -62,6 +65,19 @@ HRESULT convertWarpLinearAlgebraMatrix(
     const D3D12DDI_LINEAR_ALGEBRA_MATRIX_CONVERSION_INFO_0115 &Info,
     const void *Source, UINT64 SourceBytes, void *Destination,
     UINT64 DestinationBytes);
+
+/// The state objects experiment extended feature (D3D12DDI_FEATURE 13) and
+/// its version, which the preview headers omit. Stock's preview build lists
+/// it before linear algebra and publishes its table
+/// (D3D12DDI_TABLE_TYPE_0110_STATE_OBJECTS_EXPERIMENT) as two functions that
+/// do nothing; FeMe does both with the SM 6.10 opt-in.
+constexpr UINT WarpFeatureStateObjectsExperiment = 13;
+constexpr UINT32 WarpStateObjectsExperimentVersion = 1;
+struct WarpStateObjectsExperimentFuncs {
+  void(APIENTRY *pfnStateObjectFunction)(D3D12DDI_HSTATEOBJECT_0054, LPCWSTR,
+                                         UINT, UINT);
+  void(APIENTRY *pfnCommandListFunction)(D3D12DDI_HCOMMANDLIST, UINT, UINT);
+};
 #endif
 
 /// The work graphs tier 1.1 DDI's PROGRAM node, which the preview headers
@@ -73,6 +89,8 @@ HRESULT convertWarpLinearAlgebraMatrix(
 /// D3D12DDI_MESH_LAUNCH_NODE_PROPERTIES_0110, laid out as below.
 constexpr UINT WarpNodeTypeProgram = 1;
 constexpr UINT WarpProgramNodeMeshLaunch = 3;
+/// D3D12DDI_WORK_GRAPHS_TIER_1_1, which the headers omit too.
+constexpr UINT WarpWorkGraphsTier1_1 = 11;
 
 struct WarpMeshLaunchNodeProperties {
   D3D12DDI_NODE_ID_0108 FinalName;
