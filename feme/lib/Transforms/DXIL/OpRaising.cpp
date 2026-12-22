@@ -3346,6 +3346,142 @@ bool raiseResidencyFeedback(Module &M, bool ResidencyStatus) {
   return Changed;
 }
 
+/// The widest raw-buffer access the CPU helpers implement for a long-vector
+/// element type: four 16- or 32-bit components, two 64-bit ones; zero for
+/// element types raw buffers do not hold.
+unsigned getRawVectorChunkWidth(Type *ElemTy) {
+  if (ElemTy->isIntegerTy(16) || ElemTy->isHalfTy() ||
+      ElemTy->isIntegerTy(32) || ElemTy->isFloatTy())
+    return 4;
+  if (ElemTy->isIntegerTy(64) || ElemTy->isDoubleTy())
+    return 2;
+  return 0;
+}
+
+/// Raises the SM 6.9 `RawBufferVectorLoad` (opcode 303), which returns a
+/// `{<N x T>, i32 status}` `ResRet` for any N up to 1024, into consecutive
+/// `llvm.dx.resource.load.rawbuffer` accesses of at most
+/// `getRawVectorChunkWidth` components each. The status reads as fully
+/// mapped, or with \p ResidencyStatus as the first chunk's residency.
+bool raiseRawBufferVectorLoad(CallInst &CI, bool ResidencyStatus) {
+  if (CI.arg_size() != 5)
+    return false;
+  Value *Handle = lookThroughCastHandle(CI.getArgOperand(1));
+  auto *HandleTy =
+      Handle ? dyn_cast<TargetExtType>(Handle->getType()) : nullptr;
+  auto *RetTy = dyn_cast<StructType>(CI.getType());
+  if (!HandleTy || HandleTy->getName() != "dx.RawBuffer" || !RetTy ||
+      RetTy->getNumElements() != 2 ||
+      !RetTy->getElementType(1)->isIntegerTy(32))
+    return false;
+  auto *VecTy = dyn_cast<FixedVectorType>(RetTy->getElementType(0));
+  if (!VecTy)
+    return false;
+  Type *ElemTy = VecTy->getElementType();
+  unsigned Chunk = getRawVectorChunkWidth(ElemTy);
+  if (!Chunk)
+    return false;
+  for (User *U : CI.users()) {
+    auto *EV = dyn_cast<ExtractValueInst>(U);
+    if (!EV || EV->getNumIndices() != 1)
+      return false;
+  }
+
+  IRBuilder<> Builder(&CI);
+  unsigned N = VecTy->getNumElements();
+  unsigned ElemBytes = ElemTy->getScalarSizeInBits() / 8;
+  Value *Data = PoisonValue::get(VecTy);
+  Value *First = nullptr;
+  for (unsigned Base = 0; Base < N; Base += Chunk) {
+    unsigned Width = std::min(Chunk, N - Base);
+    Type *LoadedTy = Width == 1 ? ElemTy : FixedVectorType::get(ElemTy, Width);
+    auto [Coord0, Coord1] =
+        Base == 0
+            ? std::pair<Value *, Value *>(
+                  CI.getArgOperand(2),
+                  normalizeRawBufferCoordinate(HandleTy, CI.getArgOperand(3)))
+            : offsetRawBufferCoordinates(Builder, HandleTy, CI.getArgOperand(2),
+                                         CI.getArgOperand(3), Base * ElemBytes);
+    Function *LoadFn = Intrinsic::getOrInsertDeclaration(
+        CI.getModule(), Intrinsic::dx_resource_load_rawbuffer,
+        {LoadedTy, HandleTy});
+    Value *Loaded = Builder.CreateExtractValue(
+        Builder.CreateCall(LoadFn, {Handle, Coord0, Coord1}), 0);
+    if (!First)
+      First = Loaded;
+    for (unsigned I = 0; I != Width; ++I) {
+      Value *Elem =
+          Width == 1 ? Loaded : Builder.CreateExtractElement(Loaded, I);
+      Data = Builder.CreateInsertElement(Data, Elem, Base + I);
+    }
+  }
+  for (User *U : llvm::make_early_inc_range(CI.users())) {
+    auto *EV = cast<ExtractValueInst>(U);
+    Value *Replacement = Data;
+    if (EV->getIndices()[0] == 1) {
+      IRBuilder<> StatusBuilder(EV);
+      Replacement =
+          ResidencyStatus
+              ? StatusBuilder.CreateCall(
+                    getStatusMarker(*CI.getModule(), ResidencyStatusMarker),
+                    {First})
+              : static_cast<Value *>(StatusBuilder.getInt32(FullyMappedStatus));
+    }
+    EV->replaceAllUsesWith(Replacement);
+    EV->eraseFromParent();
+  }
+  CI.eraseFromParent();
+  return true;
+}
+
+/// Raises the SM 6.9 `RawBufferVectorStore` (opcode 304) into consecutive
+/// `llvm.dx.resource.store.rawbuffer` accesses, chunked like
+/// `raiseRawBufferVectorLoad`.
+bool raiseRawBufferVectorStore(CallInst &CI) {
+  if (CI.arg_size() != 6)
+    return false;
+  Value *Handle = lookThroughCastHandle(CI.getArgOperand(1));
+  auto *HandleTy =
+      Handle ? dyn_cast<TargetExtType>(Handle->getType()) : nullptr;
+  Value *Stored = CI.getArgOperand(4);
+  auto *VecTy = dyn_cast<FixedVectorType>(Stored->getType());
+  if (!HandleTy || HandleTy->getName() != "dx.RawBuffer" || !VecTy)
+    return false;
+  Type *ElemTy = VecTy->getElementType();
+  unsigned Chunk = getRawVectorChunkWidth(ElemTy);
+  if (!Chunk)
+    return false;
+
+  IRBuilder<> Builder(&CI);
+  unsigned N = VecTy->getNumElements();
+  unsigned ElemBytes = ElemTy->getScalarSizeInBits() / 8;
+  for (unsigned Base = 0; Base < N; Base += Chunk) {
+    unsigned Width = std::min(Chunk, N - Base);
+    Value *Part;
+    if (Width == 1) {
+      Part = Builder.CreateExtractElement(Stored, Base);
+    } else {
+      SmallVector<int, 4> Lanes;
+      for (unsigned I = 0; I != Width; ++I)
+        Lanes.push_back(Base + I);
+      Part = Builder.CreateShuffleVector(Stored, Lanes);
+    }
+    auto [Coord0, Coord1] =
+        Base == 0
+            ? std::pair<Value *, Value *>(
+                  CI.getArgOperand(2),
+                  normalizeRawBufferCoordinate(HandleTy, CI.getArgOperand(3)))
+            : offsetRawBufferCoordinates(Builder, HandleTy, CI.getArgOperand(2),
+                                         CI.getArgOperand(3), Base * ElemBytes);
+    Function *StoreFn = Intrinsic::getOrInsertDeclaration(
+        CI.getModule(), Intrinsic::dx_resource_store_rawbuffer,
+        {HandleTy, Part->getType()});
+    Builder.CreateCall(StoreFn, {Handle, Coord0, Coord1, Part});
+  }
+  CI.eraseFromParent();
+  return true;
+}
+
 /// Erases the llvm.dx.resource.casthandle bridges no raised consumer uses.
 bool eraseDeadCastHandles(Module &M) {
   bool Changed = false;
@@ -3429,6 +3565,13 @@ bool raiseResourceOps(Module &M, bool ResidencyStatus) {
   });
   Changed |= forEachDXOpCall(139, [](CallInst &CI) { // RawBufferLoad
     return raiseRawBufferLoad(CI, /*Legacy=*/false);
+  });
+  Changed |= forEachDXOpCall(
+      303, [ResidencyStatus](CallInst &CI) { // RawBufferVectorLoad
+        return raiseRawBufferVectorLoad(CI, ResidencyStatus);
+      });
+  Changed |= forEachDXOpCall(304, [](CallInst &CI) { // RawBufferVectorStore
+    return raiseRawBufferVectorStore(CI);
   });
   Changed |= forEachDXOpCall(59, [](CallInst &CI) { // CBufferLoadLegacy
     return raiseCBufferLoadLegacy(CI);
@@ -3930,6 +4073,61 @@ bool raiseRayCall(CallInst &CI, uint64_t Opcode) {
       return false;
     return Replace("feme.ray.query.allocate", B.getInt32Ty(),
                    {CI.getArgOperand(1)});
+  case 258: // AllocateRayQuery2(constRayFlags, constRayQueryFlags)
+    // FeMe's acceleration structures hold neither opacity micromaps nor
+    // clustered geometry, so the query flags that opt into them
+    // (ALLOW_OPACITY_MICROMAPS, ALLOW_CLUSTERED_GEOMETRY) change nothing.
+    if (CI.arg_size() != 3 || !IsI32(1) || !IsI32(2) ||
+        !CI.getType()->isIntegerTy(32))
+      return false;
+    return Replace("feme.ray.query.allocate", B.getInt32Ty(),
+                   {CI.getArgOperand(1)});
+  case 314: // ClusterID()
+  case 315: // RayQuery_CandidateClusterID(q)
+  case 316: // RayQuery_CommittedClusterID(q)
+    // Without clustered geometry every hit reports CLUSTER_ID_INVALID, as
+    // stock WARP's hit objects do (RaytracingJIT.cpp initializes ClusterID
+    // to UINT_MAX).
+    if (CI.arg_size() != (Opcode == 314 ? 1u : 2u) ||
+        !CI.getType()->isIntegerTy(32))
+      return false;
+    CI.replaceAllUsesWith(B.getInt32(UINT32_MAX));
+    CI.eraseFromParent();
+    return true;
+  case 318:   // TriangleObjectPosition()
+  case 319:   // RayQuery_CandidateTriangleObjectPosition(q)
+  case 320: { // RayQuery_CommittedTriangleObjectPosition(q)
+    auto *RetTy = dyn_cast<FixedVectorType>(CI.getType());
+    if (CI.arg_size() != (Opcode == 318 ? 1u : 2u) || !RetTy ||
+        RetTy->getNumElements() != 9 || !RetTy->getElementType()->isFloatTy() ||
+        (Opcode != 318 && !IsI32(1)))
+      return false;
+    // `<9 x float>` is {p0.xyz, p1.xyz, p2.xyz}: the vertex * 3 + component
+    // element order of the `TrianglePositions` getters.
+    uint32_t Field = Opcode == 319
+                         ? candidate(RayQueryField::TrianglePositions)
+                         : committed(RayQueryField::TrianglePositions);
+    FunctionCallee Getter =
+        Opcode == 318
+            ? getRayFunction(M, "feme.ray.sysval.f32", B.getFloatTy(),
+                             {B.getInt32Ty(), B.getInt32Ty()})
+            : getRayFunction(M, "feme.ray.query.get.f32", B.getFloatTy(),
+                             {B.getInt32Ty(), B.getInt32Ty(), B.getInt32Ty()});
+    Value *Positions = PoisonValue::get(RetTy);
+    for (unsigned I = 0; I != 9; ++I) {
+      Value *Elem =
+          Opcode == 318
+              ? B.CreateCall(Getter, {B.getInt32(static_cast<uint32_t>(
+                                          RaySystemValue::TrianglePositions)),
+                                      B.getInt32(I)})
+              : B.CreateCall(Getter, {CI.getArgOperand(1), B.getInt32(Field),
+                                      B.getInt32(I)});
+      Positions = B.CreateInsertElement(Positions, Elem, I);
+    }
+    CI.replaceAllUsesWith(Positions);
+    CI.eraseFromParent();
+    return true;
+  }
   case 179: { // RayQuery_TraceRayInline(q, AS, flags, mask, 8 floats)
     if (CI.arg_size() != 13 || !IsI32(1))
       return false;
@@ -4018,8 +4216,139 @@ bool raiseRayCall(CallInst &CI, uint64_t Opcode) {
 }
 
 bool isRayOpcode(uint64_t Opcode) {
+  // HitObject_ClusterID (317) and HitObject_TriangleObjectPosition (321)
+  // need hit-object support and stay unraised.
   return (Opcode >= 141 && Opcode <= 161 && Opcode != 160) ||
-         (Opcode >= 178 && Opcode <= 215);
+         (Opcode >= 178 && Opcode <= 215) || Opcode == 258 ||
+         (Opcode >= 314 && Opcode <= 320 && Opcode != 317);
+}
+
+/// The {x, y, z} thread-group size of entry point \p F: its raised
+/// `hlsl.numthreads` attribute, or the numthreads (tag 4), mesh-state (9)
+/// or amplification-state (10) entry property `MetadataRaisingPass` raises
+/// it from later.
+std::optional<std::array<uint32_t, 3>> getEntryNumThreads(const Function &F) {
+  auto FromMD =
+      [](const Metadata *MD) -> std::optional<std::array<uint32_t, 3>> {
+    const auto *Dims = dyn_cast_or_null<MDNode>(MD);
+    if (!Dims || Dims->getNumOperands() != 3)
+      return std::nullopt;
+    std::array<uint32_t, 3> Result;
+    for (unsigned D = 0; D != 3; ++D) {
+      auto *C = mdconst::dyn_extract_or_null<ConstantInt>(Dims->getOperand(D));
+      if (!C || C->getZExtValue() == 0 || C->getZExtValue() > 1024)
+        return std::nullopt;
+      Result[D] = C->getZExtValue();
+    }
+    return Result;
+  };
+  if (F.hasFnAttribute("hlsl.numthreads")) {
+    SmallVector<StringRef, 3> Parts;
+    F.getFnAttribute("hlsl.numthreads").getValueAsString().split(Parts, ',');
+    std::array<uint32_t, 3> Result;
+    if (Parts.size() != 3)
+      return std::nullopt;
+    for (unsigned D = 0; D != 3; ++D)
+      if (Parts[D].getAsInteger(10, Result[D]) || !Result[D])
+        return std::nullopt;
+    return Result;
+  }
+  const NamedMDNode *Entries =
+      F.getParent()->getNamedMetadata("dx.entryPoints");
+  if (!Entries)
+    return std::nullopt;
+  for (const MDNode *Entry : Entries->operands()) {
+    if (Entry->getNumOperands() != 5 ||
+        mdconst::dyn_extract_or_null<Function>(Entry->getOperand(0)) != &F)
+      continue;
+    const auto *Props = dyn_cast_or_null<MDNode>(Entry->getOperand(4).get());
+    if (!Props)
+      return std::nullopt;
+    for (unsigned I = 0; I + 1 < Props->getNumOperands(); I += 2) {
+      auto *Tag =
+          mdconst::dyn_extract_or_null<ConstantInt>(Props->getOperand(I));
+      if (!Tag)
+        continue;
+      const Metadata *Value = Props->getOperand(I + 1).get();
+      if (Tag->getZExtValue() == 4)
+        return FromMD(Value);
+      if (Tag->getZExtValue() == 9 || Tag->getZExtValue() == 10) {
+        const auto *State = dyn_cast_or_null<MDNode>(Value);
+        return State && State->getNumOperands() != 0
+                   ? FromMD(State->getOperand(0).get())
+                   : std::nullopt;
+      }
+    }
+    return std::nullopt;
+  }
+  return std::nullopt;
+}
+
+/// Raises the SM 6.10 `GetGroupWaveIndex` (312) and `GetGroupWaveCount`
+/// (313). A group's waves hold consecutive flattened thread indices, so the
+/// index is the flattened thread index divided by the wave's lane count and
+/// the count is the group size divided by it, rounded up -- stock WARP's
+/// definition. Calls outside an entry point with a known group size stay
+/// unraised.
+bool raiseGroupWaveCall(CallInst &CI, uint64_t Opcode) {
+  if (CI.arg_size() != 1 || !CI.getType()->isIntegerTy(32))
+    return false;
+  IRBuilder<> B(&CI);
+  Value *Lanes = B.CreateIntrinsic(Intrinsic::dx_wave_get_lane_count, {});
+  Value *Result;
+  if (Opcode == 312) {
+    Value *Flat =
+        B.CreateIntrinsic(Intrinsic::dx_flattened_thread_id_in_group, {});
+    Result = B.CreateUDiv(Flat, Lanes);
+  } else {
+    std::optional<std::array<uint32_t, 3>> Threads =
+        getEntryNumThreads(*CI.getFunction());
+    if (!Threads)
+      return false;
+    uint32_t Total = (*Threads)[0] * (*Threads)[1] * (*Threads)[2];
+    Result = B.CreateUDiv(
+        B.CreateAdd(B.getInt32(Total), B.CreateSub(Lanes, B.getInt32(1))),
+        Lanes);
+  }
+  CI.replaceAllUsesWith(Result);
+  CI.eraseFromParent();
+  return true;
+}
+
+/// Raises the SM 6.10 `VectorReduceAnd` (309) and `VectorReduceOr` (310) to
+/// LLVM's vector reductions.
+bool raiseVectorReduceCall(CallInst &CI, uint64_t Opcode) {
+  if (CI.arg_size() != 2)
+    return false;
+  auto *VecTy = dyn_cast<FixedVectorType>(CI.getArgOperand(1)->getType());
+  if (!VecTy || VecTy->getElementType() != CI.getType() ||
+      !CI.getType()->isIntegerTy())
+    return false;
+  IRBuilder<> B(&CI);
+  Value *Result = Opcode == 309 ? B.CreateAndReduce(CI.getArgOperand(1))
+                                : B.CreateOrReduce(CI.getArgOperand(1));
+  CI.replaceAllUsesWith(Result);
+  CI.eraseFromParent();
+  return true;
+}
+
+/// Raises the SM 6.10 `DebugBreak` (343) and `IsDebuggingEnabled` (344).
+/// Stock WARP's default (conditional) break mode breaks only when a debugger
+/// is attached, and `IsDebuggingEnabled` reports whether one is. FeMe's
+/// shaders run with no debugger attached to the shader, so `DebugBreak` is a
+/// no-op and `IsDebuggingEnabled` is false.
+bool raiseDebugCall(CallInst &CI, uint64_t Opcode) {
+  if (CI.arg_size() != 1)
+    return false;
+  if (Opcode == 344) {
+    if (!CI.getType()->isIntegerTy(1))
+      return false;
+    CI.replaceAllUsesWith(ConstantInt::getFalse(CI.getContext()));
+  } else if (!CI.getType()->isVoidTy()) {
+    return false;
+  }
+  CI.eraseFromParent();
+  return true;
 }
 
 } // namespace
@@ -4073,6 +4402,21 @@ PreservedAnalyses OpRaisingPass::run(Module &M, ModuleAnalysisManager &AM) {
 
       if (isRayOpcode(Opcode)) {
         Changed |= raiseRayCall(*CI, Opcode);
+        continue;
+      }
+
+      if (Opcode == 309 || Opcode == 310) { // VectorReduceAnd, VectorReduceOr
+        Changed |= raiseVectorReduceCall(*CI, Opcode);
+        continue;
+      }
+
+      if (Opcode == 312 || Opcode == 313) { // GetGroupWaveIndex, ...Count
+        Changed |= raiseGroupWaveCall(*CI, Opcode);
+        continue;
+      }
+
+      if (Opcode == 343 || Opcode == 344) { // DebugBreak, IsDebuggingEnabled
+        Changed |= raiseDebugCall(*CI, Opcode);
         continue;
       }
 

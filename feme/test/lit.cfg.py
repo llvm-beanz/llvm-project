@@ -216,6 +216,34 @@ if _dxc_supports_spirv:
     config.available_features.add("system-dxc")
     config.substitutions.append(("%dxc", "'%s'" % _dxc))
 
+# Shader Model 6.9/6.10 DXIL (long vectors, DXIL 1.9/1.10 ops) needs a newer
+# dxc than the system copy. `FEME_DXC_SM610` (environment, else the CMake cache
+# value) names it; the feature is only added when it really compiles cs_6_10, so
+# tests using `REQUIRES: dxc-sm610` and `%dxc_sm610` are UNSUPPORTED otherwise.
+_dxc_sm610 = os.environ.get("FEME_DXC_SM610") or getattr(
+    config, "feme_dxc_sm610", ""
+)
+if _dxc_sm610 and os.path.isfile(_dxc_sm610):
+    _probe_dir = os.path.join(config.feme_obj_root, "test")
+    _probe_src = os.path.join(_probe_dir, "dxc-sm610-probe.hlsl")
+    try:
+        os.makedirs(_probe_dir, exist_ok=True)
+        with open(_probe_src, "w") as _f:
+            _f.write("[numthreads(1,1,1)] void main() {}\n")
+        if (
+            subprocess.run(
+                [_dxc_sm610, "-T", "cs_6_10", "-E", "main", "-Fo", os.devnull, _probe_src],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+            ).returncode
+            == 0
+        ):
+            config.available_features.add("dxc-sm610")
+            config.substitutions.append(("%dxc_sm610", "'%s'" % _dxc_sm610))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
 # `spirv-as` (SPIRV-Tools' own textual-SPIR-V assembler) is another external
 # tool this tree does not build, gated the same way `system-dxc` is above --
 # it is the only way this tree can produce a real SPIR-V *binary* carrying an

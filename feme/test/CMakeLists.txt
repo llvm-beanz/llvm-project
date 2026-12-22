@@ -1,5 +1,11 @@
 llvm_canonicalize_cmake_booleans()
 
+# The system dxc predates Shader Model 6.10. SM 6.9/6.10 DXIL raising tests use
+# `REQUIRES: dxc-sm610` and `%dxc_sm610`; the FEME_DXC_SM610 environment
+# variable overrides this at lit time.
+set(FEME_DXC_SM610 "" CACHE FILEPATH
+  "Path to a dxc.exe able to compile Shader Model 6.10 (optional)")
+
 configure_lit_site_cfg(
   ${CMAKE_CURRENT_SOURCE_DIR}/lit.site.cfg.py.in
   ${CMAKE_CURRENT_BINARY_DIR}/lit.site.cfg.py
