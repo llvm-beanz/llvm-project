@@ -313,6 +313,8 @@ static std::string getDecorationName(StringRef attrName) {
   // convertToCamelFromSnakeCase will not capitalize "EXT".
   if (attrName == "per_primitive_ext")
     return "PerPrimitiveEXT";
+  if (attrName == "saturated_to_largest_float8_normal_conversion_ext")
+    return "SaturatedToLargestFloat8NormalConversionEXT";
   // convertToCamelFromSnakeCase will not capitalize "KHR".
   if (attrName == "per_vertex_khr")
     return "PerVertexKHR";

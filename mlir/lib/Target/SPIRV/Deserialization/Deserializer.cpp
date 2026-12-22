@@ -172,8 +172,7 @@ LogicalResult spirv::Deserializer::processHeader() {
            << majorVersion;
   }
 
-  // TODO: generator number, schema
-  nextSyntheticID = binary[3];
+  // TODO: generator number, bound, schema
   curOffset = spirv::kHeaderWordCount;
   return success();
 }
@@ -1714,8 +1713,14 @@ LogicalResult spirv::Deserializer::processCooperativeMatrixTypeKHR(
            << operands[1];
   }
 
+  // Rows and Columns (and, less commonly, Scope and Use) may name a
+  // specialization constant or an `OpSpecConstantOp` expression rather than a
+  // plain `OpConstant`. `spirv::CooperativeMatrixType` has fixed dimensions,
+  // so -- as for `OpTypeArray` lengths -- the specialization constant's own
+  // default value is resolved and used.
+  std::optional<llvm::APInt> scopeVal = resolveConstantArrayLength(operands[2]);
   std::optional<spirv::Scope> scope =
-      spirv::symbolizeScope(getConstantInt(operands[2]).getInt());
+      scopeVal ? spirv::symbolizeScope(scopeVal->getZExtValue()) : std::nullopt;
   if (!scope) {
     return emitError(
                unknownLoc,
@@ -1723,30 +1728,31 @@ LogicalResult spirv::Deserializer::processCooperativeMatrixTypeKHR(
            << operands[2];
   }
 
-  IntegerAttr rowsAttr = getConstantInt(operands[3]);
-  IntegerAttr columnsAttr = getConstantInt(operands[4]);
-  IntegerAttr useAttr = getConstantInt(operands[5]);
+  std::optional<llvm::APInt> rowsVal = resolveConstantArrayLength(operands[3]);
+  std::optional<llvm::APInt> columnsVal =
+      resolveConstantArrayLength(operands[4]);
+  std::optional<llvm::APInt> useVal = resolveConstantArrayLength(operands[5]);
 
-  if (!rowsAttr)
+  if (!rowsVal)
     return emitError(unknownLoc, "OpTypeCooperativeMatrixKHR `Rows` references "
                                  "undefined constant <id> ")
            << operands[3];
 
-  if (!columnsAttr)
+  if (!columnsVal)
     return emitError(unknownLoc, "OpTypeCooperativeMatrixKHR `Columns` "
                                  "references undefined constant <id> ")
            << operands[4];
 
-  if (!useAttr)
+  if (!useVal)
     return emitError(unknownLoc, "OpTypeCooperativeMatrixKHR `Use` references "
                                  "undefined constant <id> ")
            << operands[5];
 
-  unsigned rows = rowsAttr.getInt();
-  unsigned columns = columnsAttr.getInt();
+  unsigned rows = rowsVal->getZExtValue();
+  unsigned columns = columnsVal->getZExtValue();
 
   std::optional<spirv::CooperativeMatrixUseKHR> use =
-      spirv::symbolizeCooperativeMatrixUseKHR(useAttr.getInt());
+      spirv::symbolizeCooperativeMatrixUseKHR(useVal->getZExtValue());
   if (!use) {
     return emitError(
                unknownLoc,
@@ -2383,11 +2389,7 @@ spirv::Deserializer::processConstantComposite(ArrayRef<uint32_t> operands) {
   }
 
   auto resultID = operands[1];
-  // A cooperative matrix has no `spirv.Constant` attribute form, so it is
-  // materialized at each use as a `spirv.CompositeConstruct` of its
-  // constituent, exactly like a composite with undefined constituents.
-  if (elements.size() != constituents.size() ||
-      isa<spirv::CooperativeMatrixType>(resultType)) {
+  if (elements.size() != constituents.size()) {
     undefCompositeMap.try_emplace(resultID, resultType,
                                   SmallVector<uint32_t>(constituents));
     return success();
@@ -2789,24 +2791,6 @@ spirv::Deserializer::processConstantNull(ArrayRef<uint32_t> operands) {
   }
 
   auto resultID = operands[1];
-
-  // A cooperative matrix has no `spirv.Constant` attribute form; like one of
-  // its OpConstantComposites, it is materialized at each use as a
-  // `spirv.CompositeConstruct` of a (synthetic, past the module's <id>
-  // bound) zero element constant.
-  if (auto coopType = dyn_cast<spirv::CooperativeMatrixType>(resultType)) {
-    Type elementType = coopType.getElementType();
-    Attribute elementAttr = opBuilder.getZeroAttr(elementType);
-    if (!elementAttr)
-      return emitError(unknownLoc, "unsupported OpConstantNull type: ")
-             << resultType;
-    uint32_t elementID = nextSyntheticID++;
-    constantMap.try_emplace(elementID, elementAttr, elementType);
-    undefCompositeMap.try_emplace(resultID, resultType,
-                                  SmallVector<uint32_t>{elementID});
-    return success();
-  }
-
   Attribute attr = getNullAttrForType(resultType);
 
   if (attr) {
@@ -2840,6 +2824,11 @@ Attribute spirv::Deserializer::getNullAttrForType(Type type) {
   if (auto tensorType = dyn_cast<TensorArmType>(type)) {
     if (auto element = opBuilder.getZeroAttr(tensorType.getElementType()))
       return DenseElementsAttr::get(tensorType, element);
+    return nullptr;
+  }
+  if (auto coopType = dyn_cast<spirv::CooperativeMatrixType>(type)) {
+    if (auto element = opBuilder.getZeroAttr(coopType.getElementType()))
+      return DenseElementsAttr::get(cast<ShapedType>(coopType), element);
     return nullptr;
   }
   if (isa<spirv::ArrayType, spirv::PointerType, spirv::StructType>(type))

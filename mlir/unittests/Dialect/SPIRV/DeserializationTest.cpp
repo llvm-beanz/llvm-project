@@ -459,6 +459,75 @@ TEST_F(DeserializationTest, IntTypeMissingSignednessFailure) {
 }
 
 //===----------------------------------------------------------------------===//
+// CooperativeMatrixType
+//===----------------------------------------------------------------------===//
+
+TEST_F(DeserializationTest, CooperativeMatrixSpecConstantDimensions) {
+  addHeader();
+  uint32_t i32Type = addIntType(32);
+  uint32_t f32Type = nextID++;
+  addInstruction(spirv::Opcode::OpTypeFloat, {f32Type, 32});
+  uint32_t scope = addIntConstant(i32Type, /*Subgroup=*/3);
+  uint32_t rows = nextID++;
+  addInstruction(spirv::Opcode::OpSpecConstant, {i32Type, rows, 16});
+  uint32_t cols = nextID++;
+  addInstruction(spirv::Opcode::OpSpecConstant, {i32Type, cols, 8});
+  uint32_t use = addIntConstant(i32Type, /*MatrixAccumulatorKHR=*/2);
+  uint32_t matType = nextID++;
+  addInstruction(spirv::Opcode::OpTypeCooperativeMatrixKHR,
+                 {matType, f32Type, scope, rows, cols, use});
+  uint32_t ptrType = nextID++;
+  addInstruction(
+      spirv::Opcode::OpTypePointer,
+      {ptrType, static_cast<uint32_t>(spirv::StorageClass::Private), matType});
+  addInstruction(
+      spirv::Opcode::OpVariable,
+      {ptrType, nextID++, static_cast<uint32_t>(spirv::StorageClass::Private)});
+
+  OwningOpRef<spirv::ModuleOp> module = deserialize();
+  ASSERT_TRUE(module);
+  auto vars = module->getOps<spirv::GlobalVariableOp>();
+  ASSERT_FALSE(vars.empty());
+  auto ptr = cast<spirv::PointerType>((*vars.begin()).getType());
+  auto mat = cast<spirv::CooperativeMatrixType>(ptr.getPointeeType());
+  EXPECT_EQ(mat.getRows(), 16u);
+  EXPECT_EQ(mat.getColumns(), 8u);
+  EXPECT_EQ(mat.getScope(), spirv::Scope::Subgroup);
+  EXPECT_EQ(mat.getUse(), spirv::CooperativeMatrixUseKHR::MatrixAcc);
+}
+
+TEST_F(DeserializationTest, CooperativeMatrixConstantNull) {
+  addHeader();
+  uint32_t i32Type = addIntType(32);
+  uint32_t f32Type = nextID++;
+  addInstruction(spirv::Opcode::OpTypeFloat, {f32Type, 32});
+  uint32_t scope = addIntConstant(i32Type, /*Subgroup=*/3);
+  uint32_t dim = addIntConstant(i32Type, 16);
+  uint32_t use = addIntConstant(i32Type, /*MatrixAccumulatorKHR=*/2);
+  uint32_t matType = nextID++;
+  addInstruction(spirv::Opcode::OpTypeCooperativeMatrixKHR,
+                 {matType, f32Type, scope, dim, dim, use});
+  uint32_t null = nextID++;
+  addInstruction(spirv::Opcode::OpConstantNull, {matType, null});
+  uint32_t fnType = addFunctionType(matType, {});
+  addFunction(matType, fnType);
+  addInstruction(spirv::Opcode::OpLabel, {nextID++});
+  addInstruction(spirv::Opcode::OpReturnValue, {null});
+  addFunctionEnd();
+
+  OwningOpRef<spirv::ModuleOp> module = deserialize();
+  ASSERT_TRUE(module);
+  spirv::ConstantOp constant;
+  module->walk([&](spirv::ConstantOp op) { constant = op; });
+  ASSERT_TRUE(constant);
+  EXPECT_TRUE(isa<spirv::CooperativeMatrixType>(constant.getType()));
+  auto value = dyn_cast<DenseFPElementsAttr>(constant.getValue());
+  ASSERT_TRUE(value);
+  ASSERT_TRUE(value.isSplat());
+  EXPECT_TRUE(value.getSplatValue<APFloat>().isPosZero());
+}
+
+//===----------------------------------------------------------------------===//
 // StructType
 //===----------------------------------------------------------------------===//
 
