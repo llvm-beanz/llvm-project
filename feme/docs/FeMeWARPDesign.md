@@ -3648,9 +3648,10 @@ entrypoint records, node-local and shared inputs, output record allocation,
 recursion/depth limits, and dispatch modes explicitly. Graph scheduling reuses
 the queue worker pool but must preserve the ordering and forward-progress rules
 of the reported Work Graphs tier. W6 E6 implements tier 1.0. Released
-runtimes refuse generic programs before the driver, so without the W8 opt-in
-the driver answers them only with bounded refusals. W8 DX-D adds tier 1.1
-(mesh nodes) behind the opt-in; see the DX-D entry under the W8 phases.
+runtimes refuse generic programs before the driver, so a driver built without
+the preview DDI headers answers them only with bounded refusals. W8 DX-D adds
+tier 1.1 (mesh nodes), reported by default with the preview headers; see the
+DX-D entry under the W8 phases.
 
 ## Presentation and DXGI Interoperability
 
@@ -5861,9 +5862,14 @@ Phase DX-A built the DDI, caps and compiler foundation:
     the headers keep the 0110 driver exactly.
   - Both the main build (`feme-warp-compiler`) and the
     `windows-warp-interposition` package use the module.
-- **Negotiation.** `warpSupportedDDIVersions` returns only 0110 unless
-  `FEME_WARP_EXPERIMENTAL_SM610=1`. With the variable set it returns 0110 to
-  0120 and 0122, the stock list up to the last revision FeMe adapts.
+- **Negotiation.** With the preview headers, `warpSupportedDDIVersions`
+  returns 0110 to 0120 and 0122, the stock list up to the last revision FeMe
+  adapts. DX-E removed the `FEME_WARP_EXPERIMENTAL_SM610` development gate,
+  so these versions and every W8 answer are reported by default. Stock also
+  lists 0123 to 0129. Those revisions add user-mode submission, fence
+  barriers, tile-mapping execution and driver messages. No shader model 6.9
+  or 6.10 feature needs them, so FeMe stops at 0122 (an accepted deviation
+  in the W8 gap report).
   `BootstrapStub` records the negotiated version and passes it to
   `fillWarpPrototypeTable`.
 - **Revised tables.** `fillWarpPrototypeTable` keeps building the 0110
@@ -5872,15 +5878,24 @@ Phase DX-A built the DDI, caps and compiler foundation:
   0121; the 3D command-list revision is 0114.
   - Entries whose argument structures changed go through bypass thunks.
     These translate the revised arguments to the 0110 call, or refuse what
-    FeMe does not report: GUID texture layouts, native fences and
-    byte-offset views.
+    FeMe does not report: GUID texture layouts and native fences. Buffer
+    views at a byte offset (0121) are implemented, so OPTIONS_0122 reports
+    `ViewCreationByteOffsetSupported`.
   - Each table is published only at exactly its version's size.
 - **Caps.** `warpPreviewCaps` answers the caps types new in 0111-0122 before
   the 0110 handler runs, and the shader-model list with 6.9 and 6.10. Every
-  answer requires stock's exact data size. Features of later phases answer
-  not supported: OPTIONS_0118 reorders FALSE.
-- **Linear algebra (DX-B).** With the opt-in and a negotiated 0115 or later
-  DDI:
+  answer requires stock's exact data size. DX-E matched stock's 0122
+  values:
+  - 64 KiB variable groupshared limits for compute, amplification and mesh
+    shaders;
+  - `Max1DDispatchSize` and `Max1DDispatchMeshSize` of `UINT32_MAX`, so a
+    one-dimensional dispatch may exceed 65535 groups;
+  - `TiledResourcesTier` 4 from DDI 0117.
+
+  Tight alignment, GUID texture layouts, dump files, native fences and
+  `DEBUG_BREAK` modes answer not supported. `feme/docs/WARPW8GapReport.json`
+  records each answer against stock's (`warp-compiler-gap-report-w8.test`).
+- **Linear algebra (DX-B).** With a negotiated 0115 or later DDI:
   - `warpPreviewCaps` reports `LINEAR_ALGEBRA_TIER` 1.0. Matrix operation
     support, query forms and operation enumeration answer from stock's
     datatype lists and combination tables at wave size 4. Matrix operation
@@ -5905,21 +5920,31 @@ Phase DX-A built the DDI, caps and compiler foundation:
     answer them.
   - Shader execution is the CPU target's; see "Linear algebra" in
     FeMeCPUDesign.md.
-- **Runtime limits.** The inbox runtime negotiates 0118 with the opt-in. It
+- **Runtime limits.** The inbox runtime negotiates 0118. It
   does not know the `RELEASE_0120` shader-model tokens, so applications see
   6.8. SM 6.9/6.10 through the public API needs a 0120 or later runtime,
   which needs the preview Agility SDK and Developer Mode (W8-D3). The
   `-graphics-sm610-*` package probes check the caps and skip execution
-  until then.
+  until then. The harness can select that runtime itself.
+  `FEME_D3D12_SDK_PATH` and `FEME_D3D12_SDK_VERSION` call
+  `ID3D12SDKConfiguration::SetSDKVersion` before any device exists.
+  `FEME_WARP_REFERENCE_MODULE` loads another stock WARP for the reference
+  modes. The package build sets them through `FEME_WARP_PREVIEW_REFERENCE`
+  and `FEME_D3D12_PREVIEW_SDK` (see F3 in the roadmap).
 
 Later phases add their pieces in the same places:
 
-- **DX-C (SER and micromaps).** Done. Everything is behind the same
-  opt-in:
+- **DX-C (SER and micromaps).** Done:
   - The HitObject DXIL ops are covered in "Hit objects" in FeMeCPUDesign.md.
     `MaybeReorderThread` does not reorder, so OPTIONS_0118 reports
     `ShaderExecutionReorderingActuallyReorders` FALSE. The preview stock
-    WARP reports TRUE.
+    WARP reports TRUE. This is an accepted deviation:
+    - the specification lets an implementation ignore the reorder hint;
+    - the cap exists so that applications can skip sorting work that would
+      not pay off;
+    - FeMe's CPU ray stages run each invocation to completion in its own
+      lane, so a reorder would add a sort without making traversal more
+      coherent.
   - OPTIONS5 reports `RaytracingTier` 1.2.
   - Opacity micromap arrays and `OMM_TRIANGLES` geometry go through the
     existing build, prebuild, postbuild and copy entries using the 0110
@@ -5936,17 +5961,22 @@ Later phases add their pieces in the same places:
   - The state object's `ALLOW_OPACITY_MICROMAPS` pipeline flag reaches
     `TraceRay` and `HitObject::TraceRay`. Inline queries use
     `AllocateRayQuery2`'s query flag.
-  - Not honored:
-    - state-object flag 0x800 and pipeline-state flag 0x80, which enable
-      OMMs for ray queries in pre-6.9 shaders;
-    - the clustered-geometry and partitioned-TLAS features. Stock's 0118
-      RAYTRACING2 table exists only in its `DIRECT3D_RAYTRACING2` build.
+  - State-object flag 0x800 and pipeline-state flag 0x80 let plain
+    `AllocateRayQuery` queries of shaders below SM 6.9 honor OMMs.
+    `OpRaising` marks those queries. The UMD passes either flag to the
+    compute, graphics, ray, work graph and generic programs it links. Stock
+    bakes the flag into each collection's shaders at compile time; FeMe
+    applies the linked object's flag at dispatch.
+  - Not honored: the clustered-geometry and partitioned-TLAS features.
+    Stock's 0118 RAYTRACING2 table exists only in its
+    `DIRECT3D_RAYTRACING2` build.
   - Deserialization does not cross-check a payload's kind against its
     postamble. This is still memory safe.
   - The inbox runtime (DDI 0118) passes tier 1.2 and OMM acceleration
     structure calls through, so `-graphics-sm610-rt-omm` checks OMMs
-    through the public API with lib_6_3 shaders.
-- **DX-D (mesh nodes).** Done, behind the opt-in. OPTIONS1 reports
+    through the public API with lib_6_3 shaders. The preview stock passes
+    the same probe on that runtime.
+- **DX-D (mesh nodes).** Done. OPTIONS1 reports
   `WorkGraphsTier` 1.1, as stock's preview build does.
   - Mesh nodes. A mesh node is a library mesh shader with
     `NodeLaunch("mesh")`. It raises to a mesh stage whose input record
@@ -5987,6 +6017,14 @@ Later phases add their pieces in the same places:
       no public-API mesh-node test runs yet;
     - `SetWorkGraphMaximumGPUInputRecords` is runtime-only;
     - the MLIR graph path is outside the preview stock's scope.
+- **DX-E (close).** Done. The development gate is gone, the 0122 caps
+  match stock where FeMe has the feature, and the pre-6.9 OMM flags are
+  honored. `ConvertLinearAlgebraMatrix` runs on a compute queue between
+  real buffers (`warp-compiler-ddi-linalg-conversion.test`). The W8 gap
+  report (`WARPW8GapReport.json`) lists every remaining difference from
+  stock as an accepted deviation. Stock twins and public-API 6.9/6.10
+  execution wait for Developer Mode (W8-D3, roadmap row F3).
+
 ## Testing Strategy
 
 Each milestone has five layers:
