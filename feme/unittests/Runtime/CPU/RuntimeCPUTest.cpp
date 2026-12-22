@@ -2484,6 +2484,7 @@ protected:
     E4M3 = 4,
     E5M2 = 5,
     I8 = 6,
+    I16 = 7,
     I32 = 8,
   };
   static uint32_t codes(uint32_t A, uint32_t B, uint32_t C, uint32_t D) {
@@ -2641,6 +2642,42 @@ TEST_F(CoopMatMulAddTest, SaturatingAccumulation) {
   SC[0] = -1;
   MulAdd(SD, SA, SB, SC, 1, 1, 1, codes(I8, I8, I8, I8), AllSigned | Sat);
   EXPECT_EQ(SD[0], -128);
+}
+
+TEST_F(CoopMatMulAddTest, SixteenBitAndNarrowingIntegerCombinations) {
+  MulAddFn MulAdd = get();
+  ASSERT_TRUE(MulAdd);
+  constexpr uint32_t Sat = 0x10, AllSigned = 0xF;
+  // u16 * u16 -> u32: 65535 * 65535 + 1 = 0xFFFE0002.
+  uint16_t A[1] = {65535}, B[1] = {65535};
+  uint32_t C[1] = {1}, D[1] = {};
+  MulAdd(D, A, B, C, 1, 1, 1, codes(I16, I16, I32, I32), 0);
+  EXPECT_EQ(D[0], 0xFFFE0002u);
+  // The same bits as s16 (-1 * -1) + -1 = 0 into s16.
+  int16_t C16[1] = {-1}, D16[1] = {};
+  MulAdd(D16, A, B, C16, 1, 1, 1, codes(I16, I16, I16, I16), AllSigned);
+  EXPECT_EQ(D16[0], 0);
+  // s16 300 * 300 + 0 = 90000 wraps to 24464 or saturates to 32767.
+  int16_t SA[1] = {300}, SB[1] = {300};
+  C16[0] = 0;
+  MulAdd(D16, SA, SB, C16, 1, 1, 1, codes(I16, I16, I16, I16), AllSigned);
+  EXPECT_EQ(D16[0], 24464);
+  MulAdd(D16, SA, SB, C16, 1, 1, 1, codes(I16, I16, I16, I16), AllSigned | Sat);
+  EXPECT_EQ(D16[0], 32767);
+  // s32 * s32 -> s8: -20 * 10 + 0 = -200 wraps to 56 or saturates to -128.
+  int32_t A32[1] = {-20}, B32[1] = {10};
+  int8_t C8[1] = {0}, D8[1] = {};
+  MulAdd(D8, A32, B32, C8, 1, 1, 1, codes(I32, I32, I8, I8), AllSigned);
+  EXPECT_EQ(D8[0], 56);
+  MulAdd(D8, A32, B32, C8, 1, 1, 1, codes(I32, I32, I8, I8), AllSigned | Sat);
+  EXPECT_EQ(D8[0], -128);
+  // u32 * u32 -> u8: 16 * 16 = 256 wraps to 0 or saturates to 255.
+  uint32_t UA[1] = {16}, UB[1] = {16};
+  uint8_t UC[1] = {0}, UD[1] = {};
+  MulAdd(UD, UA, UB, UC, 1, 1, 1, codes(I32, I32, I8, I8), 0);
+  EXPECT_EQ(UD[0], 0);
+  MulAdd(UD, UA, UB, UC, 1, 1, 1, codes(I32, I32, I8, I8), Sat);
+  EXPECT_EQ(UD[0], 255);
 }
 
 } // namespace

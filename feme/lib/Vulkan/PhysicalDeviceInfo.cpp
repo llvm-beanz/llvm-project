@@ -1793,6 +1793,10 @@ feme::vulkan::getCooperativeMatrixProperties() {
         {VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT, VK_COMPONENT_TYPE_FLOAT16_KHR},
         {VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT, VK_COMPONENT_TYPE_FLOAT32_KHR},
     };
+    // float8 C/Result combinations are deliberately absent although the
+    // helper implements them: CTS checks a float8 `reduce_sum` result
+    // against the unrounded float sum with a 3/1024 relative tolerance,
+    // which a float8 value cannot meet.
     for (auto [AB, CR] : FloatPairs)
       Add(AB, CR, false);
     const std::pair<VkComponentTypeKHR, VkComponentTypeKHR> IntPairs[] = {
@@ -1801,7 +1805,13 @@ feme::vulkan::getCooperativeMatrixProperties() {
         {VK_COMPONENT_TYPE_UINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR},
         {VK_COMPONENT_TYPE_SINT8_KHR, VK_COMPONENT_TYPE_SINT8_KHR},
         {VK_COMPONENT_TYPE_SINT8_KHR, VK_COMPONENT_TYPE_SINT32_KHR},
+        {VK_COMPONENT_TYPE_UINT16_KHR, VK_COMPONENT_TYPE_UINT16_KHR},
+        {VK_COMPONENT_TYPE_UINT16_KHR, VK_COMPONENT_TYPE_UINT32_KHR},
+        {VK_COMPONENT_TYPE_SINT16_KHR, VK_COMPONENT_TYPE_SINT16_KHR},
+        {VK_COMPONENT_TYPE_SINT16_KHR, VK_COMPONENT_TYPE_SINT32_KHR},
+        {VK_COMPONENT_TYPE_UINT32_KHR, VK_COMPONENT_TYPE_UINT8_KHR},
         {VK_COMPONENT_TYPE_UINT32_KHR, VK_COMPONENT_TYPE_UINT32_KHR},
+        {VK_COMPONENT_TYPE_SINT32_KHR, VK_COMPONENT_TYPE_SINT8_KHR},
         {VK_COMPONENT_TYPE_SINT32_KHR, VK_COMPONENT_TYPE_SINT32_KHR},
     };
     for (bool Saturating : {false, true})

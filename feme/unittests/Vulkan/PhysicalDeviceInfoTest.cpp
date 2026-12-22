@@ -901,6 +901,34 @@ TEST(PhysicalDeviceInfo, CooperativeMatrixProperties2HasRequiredCombinations) {
   }
 }
 
+TEST(PhysicalDeviceInfo, CooperativeMatrixPropertiesCombinations) {
+  auto Has = [](VkComponentTypeKHR AB, VkComponentTypeKHR CR, bool Sat) {
+    for (const VkCooperativeMatrixPropertiesKHR &P :
+         getCooperativeMatrixProperties())
+      if (P.AType == AB && P.CType == CR && P.ResultType == CR &&
+          (P.saturatingAccumulation == VK_TRUE) == Sat)
+        return true;
+    return false;
+  };
+  for (bool Sat : {false, true}) {
+    EXPECT_TRUE(
+        Has(VK_COMPONENT_TYPE_SINT16_KHR, VK_COMPONENT_TYPE_SINT16_KHR, Sat));
+    EXPECT_TRUE(
+        Has(VK_COMPONENT_TYPE_UINT16_KHR, VK_COMPONENT_TYPE_UINT32_KHR, Sat));
+    EXPECT_TRUE(
+        Has(VK_COMPONENT_TYPE_SINT32_KHR, VK_COMPONENT_TYPE_SINT8_KHR, Sat));
+    EXPECT_TRUE(
+        Has(VK_COMPONENT_TYPE_UINT32_KHR, VK_COMPONENT_TYPE_UINT8_KHR, Sat));
+  }
+  // float8 accumulators are deliberately not reported (see
+  // getCooperativeMatrixProperties).
+  for (const VkCooperativeMatrixPropertiesKHR &P :
+       getCooperativeMatrixProperties()) {
+    EXPECT_NE(P.ResultType, VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT);
+    EXPECT_NE(P.ResultType, VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT);
+  }
+}
+
 TEST(PhysicalDeviceInfo, IsDeterministic) {
   PhysicalDeviceInfo A = computePhysicalDeviceInfo();
   PhysicalDeviceInfo B = computePhysicalDeviceInfo();
