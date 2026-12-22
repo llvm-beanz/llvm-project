@@ -89,12 +89,38 @@ struct AABBGeometryDesc {
   uint32_t Count = 0;
 };
 
+enum class OmmIndexFormat : uint32_t { None, UInt8, UInt16, UInt32 };
+
+/// Opacity micromap linkage of a triangle geometry
+/// (D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC,
+/// VkAccelerationStructureTrianglesOpacityMicromapEXT).
+///
+/// Triangle P's OMM index is P + BaseLocation without an index buffer.
+/// With one, the stored value is read at P * Stride; a value whose
+/// sign-extension is a special index (-1..-4) selects that uniform state
+/// (so 0xFC..0xFF of a UInt8 and 0xFFFC..0xFFFF of a UInt16 buffer are
+/// special), any other value V selects entry V + BaseLocation (mod 2^32).
+/// A triangle whose index cannot be read is inactive.
+struct OmmLinkageDesc {
+  bool Enabled = false;
+  /// The OMM array's API address; 0 when only special indices are used.
+  uint64_t ArrayAddress = 0;
+  /// Index bytes starting at the first triangle's index.
+  llvm::ArrayRef<uint8_t> IndexData;
+  /// Bytes between indices; 0 means tightly packed.
+  uint64_t IndexStride = 0;
+  OmmIndexFormat IndexFormat = OmmIndexFormat::None;
+  uint32_t BaseLocation = 0;
+};
+
 struct GeometryDesc {
   GeometryType Type = GeometryType::Triangles;
   /// GeometryFlags.
   uint32_t Flags = 0;
   TriangleGeometryDesc Triangles;
   AABBGeometryDesc AABBs;
+  /// Triangles only.
+  OmmLinkageDesc Omm;
 
   uint32_t getPrimitiveCount() const {
     return Type == GeometryType::Triangles ? Triangles.TriangleCount

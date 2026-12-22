@@ -29,6 +29,16 @@
 //    OPAQUE / NO_OPAQUE flags; CULL_OPAQUE / CULL_NON_OPAQUE then cull by
 //    the result (triangles and AABBs). CULL_BACK / CULL_FRONT apply to
 //    triangles unless the instance has TRIANGLE_CULL_DISABLE.
+//  - Opacity micromaps (when allowed): for a triangle of an OMM geometry
+//    in an instance without DISABLE_OMMS the geometry OPAQUE flag is
+//    ignored; after the intersection the OMM state at the hit's
+//    barycentrics (reduced to its low bit in 2-state mode: ray or instance
+//    FORCE_OMM_2_STATE) classifies it: transparent is no candidate, opaque
+//    is opaque, unknown is non-opaque. The instance and ray FORCE_OPAQUE /
+//    FORCE_NON_OPAQUE flags and the CULL_OPAQUE / CULL_NON_OPAQUE culls
+//    then apply as above, so a transparent micro-triangle can never hit.
+//    A triangle whose OMM entry is missing or invalid (unresolvable array,
+//    index out of range, invalid entry) keeps its geometry opacity.
 //  - An instance is visited only if (InstanceMask & CullMask) != 0, its
 //    BLAS address is non-zero, its transform is invertible and its BLAS
 //    resolves to a valid bottom-level blob; otherwise it is skipped.
@@ -56,11 +66,13 @@
 #define FEME_RAYTRACING_TRAVERSAL_H
 
 #include "feme/RayTracing/AccelerationStructure.h"
+#include "feme/RayTracing/OpacityMicromap.h"
 
 #include "llvm/ADT/ArrayRef.h"
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace feme::raytracing {
 
@@ -77,6 +89,9 @@ enum RayFlags : uint32_t {
   RayFlagCullNonOpaque = 0x80,
   RayFlagSkipTriangles = 0x100,
   RayFlagSkipProceduralPrimitives = 0x200,
+  /// D3D12 RAY_FLAG_FORCE_OMM_2_STATE / SPIR-V
+  /// ForceOpacityMicromap2StateEXT.
+  RayFlagForceOpacityMicromap2State = 0x400,
 };
 
 /// HitKind values for triangle hits (D3D HIT_KIND_TRIANGLE_*_FACE,
@@ -155,9 +170,13 @@ public:
   /// TraceRayInline / OpRayQueryInitializeKHR. A TLAS that fails header
   /// validation, a ray with NaN components, or TMin > TMax (or TMin < 0)
   /// gives a query with no candidates and no committed hit.
+  /// \p AllowOpacityMicromaps is the D3D12 pipeline / ray-query
+  /// ALLOW_OPACITY_MICROMAPS opt-in; without it OMMs are ignored (the APIs
+  /// leave meeting one undefined).
   void initialize(llvm::ArrayRef<uint8_t> TopLevel,
                   const AddressResolver *Resolver, uint32_t RayFlags,
-                  uint32_t CullMask, const Ray &WorldRay);
+                  uint32_t CullMask, const Ray &WorldRay,
+                  bool AllowOpacityMicromaps = false);
 
   /// Advances to the next candidate that needs a decision (a non-opaque
   /// triangle or a procedural primitive). Opaque triangles are committed
@@ -203,6 +222,11 @@ private:
                      const std::array<float, 3> &InvDir,
                      const std::array<float, 3> &Dir);
   bool enterInstance(uint32_t RecordIndex);
+  /// The OMM state of BLAS record \p RecordIndex at barycentrics \p B, or
+  /// std::nullopt when the triangle has no usable OMM.
+  std::optional<uint32_t> getOmmState(uint32_t RecordIndex,
+                                      const PrimitiveRecord &R,
+                                      const std::array<float, 2> &B);
   /// Tests one BLAS record; returns true if it produced a candidate.
   bool testPrimitive(uint32_t RecordIndex);
   void commitCandidate();
@@ -215,6 +239,15 @@ private:
   bool Done = true;
   bool CandidatePending = false;
   bool InInstance = false;
+  bool AllowOmm = false;
+  /// Whether the current instance evaluates OMMs, and in 2-state mode.
+  bool InstanceUsesOmm = false;
+  bool OmmTwoState = false;
+  /// The last resolved OMM array.
+  uint64_t OmmCacheAddress = 0;
+  llvm::ArrayRef<uint8_t> OmmCacheBytes;
+  OmmArrayHeader OmmCacheHeader = {};
+  bool OmmCacheValid = false;
   CommittedStatus Committed = CommittedStatus::Nothing;
   CandidateType CandType = CandidateType::NonOpaqueTriangle;
   HitState Candidate;

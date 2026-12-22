@@ -7,6 +7,7 @@ add_feme_unittest(FeMeRayTracingTests
   BlobTest.cpp
   BuilderTest.cpp
   BuildInputTest.cpp
+  OpacityMicromapTest.cpp
   TraversalTest.cpp
   )
 target_link_libraries(FeMeRayTracingTests

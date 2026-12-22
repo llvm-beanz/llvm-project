@@ -243,7 +243,15 @@ TEST(BlobTest, RejectsCorruptedBlobs) {
   Blob BadCheck = S.Tri;
   BadCheck[offsetof(BlobHeader, RootMin)] ^= 1;
   Add("bad header check", BadCheck);
-  Add("bad version", withHeader(S.Tri, [](BlobHeader &H) { H.Version = 2; }));
+  Add("bad version",
+      withHeader(S.Tri, [](BlobHeader &H) { H.Version = BlobVersion + 1; }));
+  Add("version 0", withHeader(S.Tri, [](BlobHeader &H) { H.Version = 0; }));
+  Add("OMM offset in version 1", withHeader(S.Tri, [](BlobHeader &H) {
+        H.Version = 1;
+        H.OmmOffset = H.UsedSize;
+      }));
+  Add("OMM offset on AABBs",
+      withHeader(S.Box, [](BlobHeader &H) { H.OmmOffset = H.UsedSize; }));
   Add("bad kind", withHeader(S.Tri, [](BlobHeader &H) { H.Kind = 3; }));
   Add("bad prim type",
       withHeader(S.Tri, [](BlobHeader &H) { H.PrimType = 2; }));

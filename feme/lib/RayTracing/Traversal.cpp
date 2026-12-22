@@ -279,8 +279,12 @@ bool RayQuery::advanceToLeaf(Structure &S, const std::array<float, 3> &Origin,
 
 void RayQuery::initialize(ArrayRef<uint8_t> TopLevel, const AddressResolver *R,
                           uint32_t RayFlagsIn, uint32_t CullMask,
-                          const Ray &WorldRayIn) {
+                          const Ray &WorldRayIn, bool AllowOpacityMicromaps) {
   Resolver = R;
+  AllowOmm = AllowOpacityMicromaps;
+  InstanceUsesOmm = OmmTwoState = false;
+  OmmCacheValid = false;
+  OmmCacheAddress = 0;
   Flags = RayFlagsIn;
   Mask = CullMask & 0xFF;
   WorldRay = WorldRayIn;
@@ -342,6 +346,10 @@ bool RayQuery::enterInstance(uint32_t RecordIndex) {
   InstanceState.InstanceId = R.InstanceIdAndMask & 0xFFFFFF;
   InstanceState.SbtRecordOffset = R.SbtOffsetAndFlags & 0xFFFFFF;
   InstanceState.InstanceFlags = R.SbtOffsetAndFlags >> 24;
+  InstanceUsesOmm = AllowOmm && Bottom.Header.OmmOffset != 0 &&
+                    !(InstanceState.InstanceFlags & InstanceDisableOmms);
+  OmmTwoState = (Flags & RayFlagForceOpacityMicromap2State) ||
+                (InstanceState.InstanceFlags & InstanceForceOmm2State);
   InstanceState.ObjectRayOrigin = ObjOrigin;
   InstanceState.ObjectRayDirection = ObjDir;
   std::copy(std::begin(R.ObjectToWorld), std::end(R.ObjectToWorld),
@@ -361,6 +369,40 @@ void RayQuery::commitCandidate() {
   }
 }
 
+std::optional<uint32_t> RayQuery::getOmmState(uint32_t RecordIndex,
+                                              const PrimitiveRecord &R,
+                                              const std::array<float, 2> &B) {
+  const BlobHeader &H = Bottom.Header;
+  uint32_t Index;
+  if (!readAt(Bottom.Bytes,
+              getOmmIndicesOffset(H) + uint64_t(RecordIndex) * sizeof(uint32_t),
+              Index))
+    return std::nullopt;
+  int32_t Special = int32_t(Index);
+  if (Special < 0 && Special >= OmmSpecialFullyUnknownOpaque)
+    return ~Index;
+  uint64_t Address;
+  if (!readAt(Bottom.Bytes, H.OmmOffset + uint64_t(R.GeometryIndex) * 8,
+              Address) ||
+      Address == 0 || !Resolver)
+    return std::nullopt;
+  if (!OmmCacheValid || OmmCacheAddress != Address) {
+    OmmCacheAddress = Address;
+    OmmCacheBytes = Resolver->resolveAccelerationStructure(Address);
+    Expected<OmmArrayHeader> Header =
+        validateOmmArray(OmmCacheBytes, /*Full=*/false);
+    OmmCacheValid = bool(Header);
+    if (Header)
+      OmmCacheHeader = *Header;
+    else
+      consumeError(Header.takeError());
+  }
+  // An invalid array is cached too, as invalid, until the address changes.
+  if (!OmmCacheValid)
+    return std::nullopt;
+  return lookupOmmState(OmmCacheBytes, OmmCacheHeader, Index, B[0], B[1]);
+}
+
 bool RayQuery::testPrimitive(uint32_t RecordIndex) {
   const BlobHeader &H = Bottom.Header;
   PrimitiveRecord R;
@@ -374,21 +416,37 @@ bool RayQuery::testPrimitive(uint32_t RecordIndex) {
   if (R.Flags & RecordInactive)
     return false;
   uint32_t InstFlags = InstanceState.InstanceFlags;
-  bool Opaque = R.Flags & GeometryOpaque;
-  if (InstFlags & InstanceForceOpaque)
-    Opaque = true;
-  else if (InstFlags & InstanceForceNonOpaque)
-    Opaque = false;
-  if (Flags & RayFlagForceOpaque)
-    Opaque = true;
-  else if (Flags & RayFlagForceNonOpaque)
-    Opaque = false;
-  if ((Opaque && (Flags & RayFlagCullOpaque)) ||
-      (!Opaque && (Flags & RayFlagCullNonOpaque)))
-    return false;
+  // Applies the instance and ray overrides to a base opacity.
+  auto Override = [&](bool Opaque) {
+    if (InstFlags & InstanceForceOpaque)
+      Opaque = true;
+    else if (InstFlags & InstanceForceNonOpaque)
+      Opaque = false;
+    if (Flags & RayFlagForceOpaque)
+      Opaque = true;
+    else if (Flags & RayFlagForceNonOpaque)
+      Opaque = false;
+    return Opaque;
+  };
+  auto Culled = [&](bool Opaque) {
+    return (Opaque && (Flags & RayFlagCullOpaque)) ||
+           (!Opaque && (Flags & RayFlagCullNonOpaque));
+  };
 
   bool IsTriangle =
       H.PrimType == static_cast<uint32_t>(PrimitiveType::Triangles);
+  GeometryRecord G;
+  // An OMM triangle is classified only after the intersection.
+  bool OmmTriangle = IsTriangle && InstanceUsesOmm &&
+                     R.GeometryIndex < H.GeometryCount &&
+                     readAt(Bottom.Bytes,
+                            H.GeometriesOffset +
+                                uint64_t(R.GeometryIndex) * GeometryRecordSize,
+                            G) &&
+                     (G.OmmFlags & GeometryHasOmm);
+  bool Opaque = Override(R.Flags & GeometryOpaque);
+  if (!OmmTriangle && Culled(Opaque))
+    return false;
   if (IsTriangle) {
     TriangleHit Hit;
     if (!intersectTriangle(R.Data, ObjOrigin, ObjShear, WorldRay.TMin, TCurrent,
@@ -405,6 +463,18 @@ bool RayQuery::testPrimitive(uint32_t RecordIndex) {
         (((Flags & RayFlagCullBackFacingTriangles) && !Front) ||
          ((Flags & RayFlagCullFrontFacingTriangles) && Front)))
       return false;
+    if (OmmTriangle) {
+      std::optional<uint32_t> State =
+          getOmmState(RecordIndex, R, {Hit.B1, Hit.B2});
+      if (State) {
+        uint32_t Reduced = OmmTwoState ? *State & 1 : *State;
+        if (Reduced == OmmTransparent)
+          return false;
+        Opaque = Override(Reduced == OmmOpaque);
+      }
+      if (Culled(Opaque))
+        return false;
+    }
     Candidate = InstanceState;
     Candidate.T = Hit.T;
     Candidate.Barycentrics = {Hit.B1, Hit.B2};

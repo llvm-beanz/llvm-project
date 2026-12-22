@@ -8,6 +8,10 @@
 
 #include "feme/RayTracing/Builder.h"
 #include "BlobAccess.h"
+#include "feme/RayTracing/OpacityMicromap.h"
+
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/MathExtras.h"
 
 #include "llvm/Support/CheckedArithmetic.h"
 
@@ -114,6 +118,49 @@ bool readAABB(const AABBGeometryDesc &G, uint32_t Prim, float Out[6]) {
     if (std::isnan(Out[I]))
       return false;
   return true;
+}
+
+/// Reads the OMM index of triangle \p Prim of \p G (see OmmLinkageDesc).
+bool readOmmIndex(const OmmLinkageDesc &L, uint32_t Prim, uint32_t &Out) {
+  unsigned Size;
+  switch (L.IndexFormat) {
+  case OmmIndexFormat::None:
+    Out = Prim + L.BaseLocation;
+    return true;
+  case OmmIndexFormat::UInt8:
+    Size = 1;
+    break;
+  case OmmIndexFormat::UInt16:
+    Size = 2;
+    break;
+  default:
+    Size = 4;
+    break;
+  }
+  const uint8_t *Bytes;
+  if (!readSpanBytes(L.IndexData, Prim, std::max<uint64_t>(L.IndexStride, Size),
+                     Size, Bytes))
+    return false;
+  uint32_t Raw = 0;
+  std::memcpy(&Raw, Bytes, Size);
+  int32_t Signed = int32_t(Raw << (32 - 8 * Size)) >> (32 - 8 * Size);
+  if (Signed < 0 && Signed >= OmmSpecialFullyUnknownOpaque)
+    Out = uint32_t(Signed);
+  else
+    Out = Raw + L.BaseLocation;
+  return true;
+}
+
+bool usesOmm(const BuildInputs &Inputs) {
+  return Inputs.Kind == StructureKind::BottomLevel &&
+         any_of(Inputs.Geometries,
+                [](const GeometryDesc &G) { return G.Omm.Enabled; });
+}
+
+/// The size of the OMM section for \p Geometries and \p Records.
+uint64_t ommSectionSize(uint64_t Geometries, uint64_t Records) {
+  return alignTo(Geometries * sizeof(uint64_t), 16) +
+         Records * sizeof(uint32_t);
 }
 
 bool readPrimitive(const GeometryDesc &G, uint32_t Prim, float Out[9]) {
@@ -491,6 +538,9 @@ feme::raytracing::getPrebuildInfo(const BuildInputs &Inputs) {
   Info.ResultDataMaxSize = BlobHeaderSize +
                            Inputs.Geometries.size() * GeometryRecordSize +
                            Nodes * NodeRecordSize + Primitives * RecordSize;
+  if (usesOmm(Inputs))
+    Info.ResultDataMaxSize +=
+        ommSectionSize(Inputs.Geometries.size(), Primitives);
   Info.ScratchDataSize = BuildScratchSize;
   Info.UpdateScratchDataSize = BuildScratchSize;
   return Info;
@@ -505,6 +555,7 @@ feme::raytracing::buildAccelerationStructure(const BuildInputs &Inputs,
   bool IsTop = Inputs.Kind == StructureKind::TopLevel;
   std::vector<Box> Boxes;
   std::vector<PrimitiveRecord> Prims;
+  std::vector<uint32_t> OmmIndices;
   std::vector<InstanceRecord> Instances;
   if (IsTop) {
     Instances.resize(Inputs.Instances.Count);
@@ -518,8 +569,11 @@ feme::raytracing::buildAccelerationStructure(const BuildInputs &Inputs,
       const GeometryDesc &Geometry = Inputs.Geometries[G];
       for (uint32_t P = 0, E = Geometry.getPrimitiveCount(); P < E; ++P) {
         PrimitiveRecord R = {};
-        if (!readPrimitive(Geometry, P, R.Data))
+        uint32_t OmmIndex = 0;
+        if (!readPrimitive(Geometry, P, R.Data) ||
+            (Geometry.Omm.Enabled && !readOmmIndex(Geometry.Omm, P, OmmIndex)))
           continue;
+        OmmIndices.push_back(OmmIndex);
         R.GeometryIndex = G;
         R.PrimitiveIndex = P;
         R.Flags = Geometry.Flags;
@@ -547,6 +601,10 @@ feme::raytracing::buildAccelerationStructure(const BuildInputs &Inputs,
   H.NodesOffset = H.GeometriesOffset + H.GeometryCount * GeometryRecordSize;
   H.RecordsOffset = H.NodesOffset + uint64_t(H.NodeCount) * NodeRecordSize;
   H.UsedSize = H.RecordsOffset + uint64_t(H.RecordCount) * getRecordSize(H);
+  if (usesOmm(Inputs)) {
+    H.OmmOffset = H.UsedSize;
+    H.UsedSize += ommSectionSize(H.GeometryCount, H.RecordCount);
+  }
   if (Dest.size() < H.UsedSize)
     return buildError("destination holds " + Twine(Dest.size()) +
                       " bytes, the structure needs " + Twine(H.UsedSize));
@@ -562,8 +620,11 @@ feme::raytracing::buildAccelerationStructure(const BuildInputs &Inputs,
   for (uint32_t G = 0; G < H.GeometryCount; ++G) {
     const GeometryDesc &Geometry = Inputs.Geometries[G];
     GeometryRecord R = {Geometry.Flags, Geometry.getPrimitiveCount(),
-                        H.PrimType, 0};
+                        H.PrimType, Geometry.Omm.Enabled ? GeometryHasOmm : 0};
     writeAt(Out, H.GeometriesOffset + G * GeometryRecordSize, R);
+    if (H.OmmOffset)
+      writeAt(Out, H.OmmOffset + G * sizeof(uint64_t),
+              Geometry.Omm.Enabled ? Geometry.Omm.ArrayAddress : uint64_t(0));
   }
   for (uint32_t N = 0; N < H.NodeCount; ++N)
     writeAt(Out, H.NodesOffset + uint64_t(N) * NodeRecordSize, BVH.Nodes[N]);
@@ -573,6 +634,9 @@ feme::raytracing::buildAccelerationStructure(const BuildInputs &Inputs,
       writeAt(Out, Offset, Instances[BVH.Order[I]]);
     else
       writeAt(Out, Offset, Prims[BVH.Order[I]]);
+    if (H.OmmOffset)
+      writeAt(Out, getOmmIndicesOffset(H) + uint64_t(I) * sizeof(uint32_t),
+              OmmIndices[BVH.Order[I]]);
   }
   return H.UsedSize;
 }
@@ -598,7 +662,8 @@ Expected<uint64_t> feme::raytracing::updateAccelerationStructure(
     GeometryRecord R;
     readAt(Src, H.GeometriesOffset + G * GeometryRecordSize, R);
     if (R.Flags != Inputs.Geometries[G].Flags ||
-        R.PrimitiveCount != Inputs.Geometries[G].getPrimitiveCount())
+        R.PrimitiveCount != Inputs.Geometries[G].getPrimitiveCount() ||
+        bool(R.OmmFlags & GeometryHasOmm) != Inputs.Geometries[G].Omm.Enabled)
       return buildError("update geometry " + Twine(G) +
                         " does not match the source structure");
   }
@@ -607,6 +672,12 @@ Expected<uint64_t> feme::raytracing::updateAccelerationStructure(
   if (Dest.data() != Src.data())
     std::memmove(Dest.data(), Src.data(), H.UsedSize);
   MutableArrayRef<uint8_t> Out = Dest.take_front(H.UsedSize);
+  if (H.OmmOffset)
+    for (uint32_t G = 0; G < H.GeometryCount; ++G) {
+      const OmmLinkageDesc &L = Inputs.Geometries[G].Omm;
+      writeAt(Out, H.OmmOffset + G * sizeof(uint64_t),
+              L.Enabled ? L.ArrayAddress : uint64_t(0));
+    }
 
   // Every access below is bounds checked against Out, so concurrent
   // (API-invalid) modification of the destination cannot cause unsafe
@@ -631,10 +702,16 @@ Expected<uint64_t> feme::raytracing::updateAccelerationStructure(
         R.GeometryIndex >= Inputs.Geometries.size())
       return buildError("update destination modified during the update");
     float Data[9];
+    const GeometryDesc &Geometry = Inputs.Geometries[R.GeometryIndex];
+    uint32_t OmmIndex = 0;
+    bool OmmReadable = !Geometry.Omm.Enabled ||
+                       readOmmIndex(Geometry.Omm, R.PrimitiveIndex, OmmIndex);
+    if (H.OmmOffset)
+      writeAt(Out, getOmmIndicesOffset(H) + uint64_t(I) * sizeof(uint32_t),
+              OmmIndex);
     // Primitives may not change between active and inactive in an update;
     // one that becomes inactive anyway is kept but never hit.
-    if (readPrimitive(Inputs.Geometries[R.GeometryIndex], R.PrimitiveIndex,
-                      Data)) {
+    if (OmmReadable && readPrimitive(Geometry, R.PrimitiveIndex, Data)) {
       std::memcpy(R.Data, Data, sizeof(Data));
       R.Flags &= ~uint32_t(RecordInactive);
     } else {

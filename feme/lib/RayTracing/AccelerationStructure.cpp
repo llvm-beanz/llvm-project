@@ -8,8 +8,11 @@
 
 #include "feme/RayTracing/AccelerationStructure.h"
 #include "BlobAccess.h"
+#include "feme/RayTracing/OpacityMicromap.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/CheckedArithmetic.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <cstring>
 #include <optional>
@@ -67,7 +70,7 @@ static std::optional<uint64_t> sectionEnd(uint64_t Offset, uint64_t Count,
 static Error validateHeader(const BlobHeader &H, uint64_t Available) {
   if (H.Magic != BlobMagic)
     return blobError("bad magic");
-  if (H.Version != BlobVersion)
+  if (H.Version < BlobMinVersion || H.Version > BlobVersion)
     return blobError("unsupported version " + Twine(H.Version));
   if (H.HeaderCheck != computeHeaderCheck(H))
     return blobError("header check mismatch");
@@ -88,6 +91,11 @@ static Error validateHeader(const BlobHeader &H, uint64_t Available) {
   for (uint32_t R : H.Reserved)
     if (R != 0)
       return blobError("non-zero reserved field");
+  // Version 1 kept the OMM offset's bytes reserved.
+  if (H.OmmOffset != 0 &&
+      (H.Version < 2 || !IsBottom ||
+       H.PrimType != static_cast<uint32_t>(PrimitiveType::Triangles)))
+    return blobError("opacity micromaps outside a version 2 triangle BLAS");
   if (H.UsedSize < BlobHeaderSize || H.UsedSize > Available)
     return blobError("used size " + Twine(H.UsedSize) +
                      " outside the available " + Twine(Available) + " bytes");
@@ -113,9 +121,35 @@ static Error validateHeader(const BlobHeader &H, uint64_t Available) {
   if (End)
     End = sectionEnd(H.RecordsOffset, H.RecordCount, blob::getRecordSize(H),
                      *End, H.UsedSize);
+  if (End && H.OmmOffset != 0) {
+    End = sectionEnd(H.OmmOffset, H.GeometryCount, sizeof(uint64_t), *End,
+                     H.UsedSize);
+    // The addresses end within UsedSize, so aligning cannot overflow.
+    if (End)
+      End = sectionEnd(getOmmIndicesOffset(H), H.RecordCount, sizeof(uint32_t),
+                       *End, H.UsedSize);
+  }
   if (!End)
     return blobError("section out of range");
   return Error::success();
+}
+
+uint64_t feme::raytracing::getOmmIndicesOffset(const BlobHeader &H) {
+  return H.OmmOffset + alignTo(uint64_t(H.GeometryCount) * 8, 16);
+}
+
+/// The OMM array address of geometry \p G of a header-validated blob, or 0
+/// when it has none (or is unreadable).
+static uint64_t readOmmArrayAddress(ArrayRef<uint8_t> Blob, const BlobHeader &H,
+                                    uint32_t G) {
+  GeometryRecord R;
+  uint64_t Address;
+  if (H.OmmOffset == 0 ||
+      !blob::readAt(Blob, H.GeometriesOffset + G * GeometryRecordSize, R) ||
+      !(R.OmmFlags & GeometryHasOmm) ||
+      !blob::readAt(Blob, H.OmmOffset + G * sizeof(uint64_t), Address))
+    return 0;
+  return Address;
 }
 
 static Error validateContents(ArrayRef<uint8_t> Blob, const BlobHeader &H) {
@@ -127,8 +161,14 @@ static Error validateContents(ArrayRef<uint8_t> Blob, const BlobHeader &H) {
     if (!blob::readAt(Blob, H.GeometriesOffset + I * GeometryRecordSize, G))
       return blobError("truncated geometry table");
     if (G.Type != H.PrimType || (G.Flags & ~GeometryKnownFlags) ||
-        G.Reserved != 0)
+        (G.OmmFlags & ~uint32_t(GeometryHasOmm)) ||
+        ((G.OmmFlags & GeometryHasOmm) && H.OmmOffset == 0))
       return blobError("bad geometry record " + Twine(I));
+    uint64_t Address = 0;
+    if (H.OmmOffset != 0 &&
+        (!blob::readAt(Blob, H.OmmOffset + I * sizeof(uint64_t), Address) ||
+         (Address != 0 && !(G.OmmFlags & GeometryHasOmm))))
+      return blobError("bad opacity micromap address " + Twine(I));
     PrimitiveSum += G.PrimitiveCount;
   }
   if (!IsTop && PrimitiveSum != H.PrimitiveCount)
@@ -216,7 +256,27 @@ Expected<BlobHeader> feme::raytracing::validateBlob(ArrayRef<uint8_t> Blob,
 }
 
 Expected<uint64_t> feme::raytracing::getUsedSize(ArrayRef<uint8_t> Blob) {
+  if (isOmmArrayBlob(Blob)) {
+    Expected<OmmArrayHeader> H = validateOmmArray(Blob, /*Full=*/false);
+    if (!H)
+      return H.takeError();
+    return H->UsedSize;
+  }
   Expected<BlobHeader> H = validateBlob(Blob, ValidationLevel::Header);
+  if (!H)
+    return H.takeError();
+  return H->UsedSize;
+}
+
+/// Fully validates either kind of blob and returns its used size.
+static Expected<uint64_t> validateAnyBlob(ArrayRef<uint8_t> Blob) {
+  if (isOmmArrayBlob(Blob)) {
+    Expected<OmmArrayHeader> H = validateOmmArray(Blob, /*Full=*/true);
+    if (!H)
+      return H.takeError();
+    return H->UsedSize;
+  }
+  Expected<BlobHeader> H = validateBlob(Blob, ValidationLevel::Full);
   if (!H)
     return H.takeError();
   return H->UsedSize;
@@ -224,16 +284,15 @@ Expected<uint64_t> feme::raytracing::getUsedSize(ArrayRef<uint8_t> Blob) {
 
 Expected<uint64_t> feme::raytracing::cloneBlob(ArrayRef<uint8_t> Src,
                                                MutableArrayRef<uint8_t> Dest) {
-  Expected<BlobHeader> H = validateBlob(Src, ValidationLevel::Full);
-  if (!H)
-    return H.takeError();
-  if (Dest.size() < H->UsedSize)
-    return createStringError(
-        inconvertibleErrorCode(),
-        "copy destination too small: " + Twine(Dest.size()) + " < " +
-            Twine(H->UsedSize));
-  std::memmove(Dest.data(), Src.data(), H->UsedSize);
-  return H->UsedSize;
+  Expected<uint64_t> Used = validateAnyBlob(Src);
+  if (!Used)
+    return Used.takeError();
+  if (Dest.size() < *Used)
+    return createStringError(inconvertibleErrorCode(),
+                             "copy destination too small: " +
+                                 Twine(Dest.size()) + " < " + Twine(*Used));
+  std::memmove(Dest.data(), Src.data(), *Used);
+  return *Used;
 }
 
 Expected<uint64_t> feme::raytracing::getCompactedSize(ArrayRef<uint8_t> Src) {
@@ -248,46 +307,92 @@ feme::raytracing::compactBlob(ArrayRef<uint8_t> Src,
 
 Expected<uint64_t>
 feme::raytracing::getBottomLevelPointerCount(ArrayRef<uint8_t> Src) {
-  Expected<BlobHeader> H = validateBlob(Src, ValidationLevel::Header);
-  if (!H)
-    return H.takeError();
-  return H->Kind == static_cast<uint32_t>(StructureKind::TopLevel)
-             ? H->RecordCount
+  Expected<uint64_t> Used = getUsedSize(Src);
+  if (!Used)
+    return Used.takeError();
+  if (isOmmArrayBlob(Src))
+    return 0;
+  BlobHeader H;
+  blob::readAt(Src, 0, H);
+  return H.Kind == static_cast<uint32_t>(StructureKind::TopLevel)
+             ? H.RecordCount
              : 0;
+}
+
+/// The serialized pointers of a header-validated blob: instance BLAS
+/// addresses by input index (TLAS) or non-zero OMM array addresses by
+/// geometry (BLAS).
+static SerializationInfo getPointerInfo(ArrayRef<uint8_t> Src,
+                                        const BlobHeader &H) {
+  SerializationInfo Info;
+  Info.PayloadSize = H.UsedSize;
+  Info.DeserializedSize = H.UsedSize;
+  Info.PointerCount = 0;
+  if (H.Kind == static_cast<uint32_t>(StructureKind::TopLevel)) {
+    Info.PointerCount = H.RecordCount;
+    Info.PointerKind = SerializedPointerKind::BottomLevel;
+    return Info;
+  }
+  if (H.OmmOffset == 0)
+    return Info;
+  for (uint32_t G = 0; G < H.GeometryCount; ++G)
+    Info.PointerCount += readOmmArrayAddress(Src, H, G) != 0;
+  Info.PointerKind = SerializedPointerKind::OpacityMicromaps;
+  return Info;
 }
 
 Expected<SerializationInfo>
 feme::raytracing::getSerializationInfo(ArrayRef<uint8_t> Src) {
+  if (isOmmArrayBlob(Src)) {
+    Expected<uint64_t> Used = getUsedSize(Src);
+    if (!Used)
+      return Used.takeError();
+    SerializationInfo Info;
+    Info.PayloadSize = *Used;
+    Info.DeserializedSize = *Used;
+    Info.PointerCount = 0;
+    return Info;
+  }
   Expected<BlobHeader> H = validateBlob(Src, ValidationLevel::Header);
   if (!H)
     return H.takeError();
-  SerializationInfo Info;
-  Info.PayloadSize = H->UsedSize;
-  Info.DeserializedSize = H->UsedSize;
-  Info.PointerCount = H->Kind == static_cast<uint32_t>(StructureKind::TopLevel)
-                          ? H->RecordCount
-                          : 0;
-  return Info;
+  return getPointerInfo(Src, *H);
 }
 
 Error feme::raytracing::serializeBlob(ArrayRef<uint8_t> Src,
                                       MutableArrayRef<uint64_t> Pointers,
                                       MutableArrayRef<uint8_t> Payload) {
+  if (isOmmArrayBlob(Src)) {
+    Expected<uint64_t> Used = validateAnyBlob(Src);
+    if (!Used)
+      return Used.takeError();
+    if (Payload.size() < *Used)
+      return createStringError(inconvertibleErrorCode(),
+                               "serialization destination too small");
+    std::memmove(Payload.data(), Src.data(), *Used);
+    return Error::success();
+  }
   Expected<BlobHeader> H = validateBlob(Src, ValidationLevel::Full);
   if (!H)
     return H.takeError();
-  bool IsTop = H->Kind == static_cast<uint32_t>(StructureKind::TopLevel);
-  uint64_t PointerCount = IsTop ? H->RecordCount : 0;
-  if (Payload.size() < H->UsedSize || Pointers.size() < PointerCount)
+  SerializationInfo Info = getPointerInfo(Src, *H);
+  if (Payload.size() < H->UsedSize || Pointers.size() < Info.PointerCount)
     return createStringError(inconvertibleErrorCode(),
                              "serialization destination too small");
-  std::memmove(Payload.data(), Src.data(), H->UsedSize);
-  for (uint64_t I = 0; I < PointerCount; ++I) {
-    InstanceRecord R;
-    if (!blob::readAt(Src, H->RecordsOffset + I * InstanceRecordSize, R))
-      return blobError("truncated instance records");
-    Pointers[R.InstanceIndex] = R.BlasAddress;
+  if (Info.PointerKind == SerializedPointerKind::OpacityMicromaps) {
+    uint64_t Next = 0;
+    for (uint32_t G = 0; G < H->GeometryCount; ++G)
+      if (uint64_t Address = readOmmArrayAddress(Src, *H, G))
+        Pointers[Next++] = Address;
+  } else {
+    for (uint64_t I = 0; I < Info.PointerCount; ++I) {
+      InstanceRecord R;
+      if (!blob::readAt(Src, H->RecordsOffset + I * InstanceRecordSize, R))
+        return blobError("truncated instance records");
+      Pointers[R.InstanceIndex] = R.BlasAddress;
+    }
   }
+  std::memmove(Payload.data(), Src.data(), H->UsedSize);
   return Error::success();
 }
 
@@ -295,21 +400,37 @@ Expected<uint64_t>
 feme::raytracing::deserializeBlob(ArrayRef<uint8_t> Payload,
                                   ArrayRef<uint64_t> Pointers,
                                   MutableArrayRef<uint8_t> Dest) {
+  if (isOmmArrayBlob(Payload)) {
+    if (!Pointers.empty())
+      return createStringError(inconvertibleErrorCode(),
+                               "an opacity micromap array has no pointers");
+    return cloneBlob(Payload, Dest);
+  }
   Expected<BlobHeader> H = validateBlob(Payload, ValidationLevel::Full);
   if (!H)
     return H.takeError();
-  bool IsTop = H->Kind == static_cast<uint32_t>(StructureKind::TopLevel);
-  uint64_t PointerCount = IsTop ? H->RecordCount : 0;
-  if (Pointers.size() != PointerCount)
+  SerializationInfo Info = getPointerInfo(Payload, *H);
+  if (Pointers.size() != Info.PointerCount)
     return createStringError(inconvertibleErrorCode(),
-                             "expected " + Twine(PointerCount) +
-                                 " bottom-level pointers, got " +
+                             "expected " + Twine(Info.PointerCount) +
+                                 " serialized pointers, got " +
                                  Twine(Pointers.size()));
   if (Dest.size() < H->UsedSize)
     return createStringError(inconvertibleErrorCode(),
                              "deserialization destination too small");
-  // Read the records from the validated payload before writing Dest, which
-  // the application may have aliased with the payload.
+  // Read what gets patched from the validated payload before writing Dest,
+  // which the application may have aliased with the payload.
+  if (Info.PointerKind == SerializedPointerKind::OpacityMicromaps) {
+    std::vector<uint32_t> Geometries;
+    for (uint32_t G = 0; G < H->GeometryCount; ++G)
+      if (readOmmArrayAddress(Payload, *H, G))
+        Geometries.push_back(G);
+    std::memmove(Dest.data(), Payload.data(), H->UsedSize);
+    for (auto [I, G] : enumerate(Geometries))
+      blob::writeAt(Dest, H->OmmOffset + G * sizeof(uint64_t), Pointers[I]);
+    return H->UsedSize;
+  }
+  uint64_t PointerCount = Info.PointerCount;
   std::vector<InstanceRecord> Records(PointerCount);
   for (uint64_t I = 0; I < PointerCount; ++I)
     if (!blob::readAt(Payload, H->RecordsOffset + I * InstanceRecordSize,

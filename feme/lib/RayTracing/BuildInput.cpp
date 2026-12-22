@@ -171,6 +171,11 @@ Error feme::raytracing::validateBuildInputs(const BuildInputs &Inputs) {
       if (static_cast<uint32_t>(G.Triangles.Indices) >
           static_cast<uint32_t>(IndexFormat::UInt32))
         return inputError("bad index format");
+      if (G.Omm.Enabled && static_cast<uint32_t>(G.Omm.IndexFormat) >
+                               static_cast<uint32_t>(OmmIndexFormat::UInt32))
+        return inputError("bad opacity micromap index format");
+    } else if (G.Omm.Enabled) {
+      return inputError("opacity micromap linkage on AABBs");
     }
     Primitives += G.getPrimitiveCount();
   }

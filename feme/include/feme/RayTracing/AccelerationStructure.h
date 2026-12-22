@@ -12,7 +12,7 @@
 // See "Acceleration structures and ray execution" in
 // feme/docs/FeMeGraphicsDesign.md.
 //
-// Blob format (version 1). The blob lives in API memory (a D3D AS buffer
+// Blob format (version 2). The blob lives in API memory (a D3D AS buffer
 // range or a Vulkan AS backing buffer range) and is therefore untrusted: it
 // is self-contained and position independent (every reference is an index
 // or a byte offset from the blob start), all integers and floats are
@@ -61,8 +61,20 @@
 // input instance is stored (inactive ones are never hit), so updates may
 // change any instance field.
 //
-// GeometryRecord (16 bytes): uint32 Flags, PrimitiveCount, Type, Reserved,
+// GeometryRecord (16 bytes): uint32 Flags, PrimitiveCount, Type, OmmFlags
+// (GeometryHasOmm for a triangle geometry with opacity micromap linkage),
 // kept so updates can check that the input topology matches the source.
+//
+// Version 2 adds an optional opacity micromap (OMM) section to triangle
+// BLASes, at OmmOffset (0 = none; header Reserved words in version 1)
+// after the records:
+//
+//   [uint64 OMM array address * GeometryCount] (0 unless GeometryHasOmm)
+//   [uint32 OMM index * RecordCount          ] 16-byte aligned
+//
+// Entry R of the index table is record R's OMM index: an entry of its
+// geometry's OMM array (BaseLocation already added) or a negative special
+// index (see OpacityMicromap.h). Version 1 blobs remain valid.
 //
 //===----------------------------------------------------------------------===//
 
@@ -77,7 +89,9 @@
 namespace feme::raytracing {
 
 constexpr uint32_t BlobMagic = 0x53414D46; // "FMAS"
-constexpr uint32_t BlobVersion = 1;
+constexpr uint32_t BlobVersion = 2;
+/// The oldest version validation accepts.
+constexpr uint32_t BlobMinVersion = 1;
 constexpr uint64_t BlobHeaderSize = 128;
 constexpr uint64_t NodeRecordSize = 32;
 constexpr uint64_t PrimitiveRecordSize = 48;
@@ -111,7 +125,15 @@ enum BuildFlags : uint32_t {
   /// VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_DATA_ACCESS_BIT_KHR (position
   /// fetch). Recorded only: triangle positions are always retained.
   BuildAllowDataAccess = 0x20,
-  BuildKnownFlags = 0x3F,
+  /// D3D12 ALLOW_OMM_LINKAGE_UPDATE / Vulkan
+  /// ALLOW_OPACITY_MICROMAP_DATA_UPDATE_BIT_EXT. Recorded only: updates
+  /// always recompute the OMM linkage.
+  BuildAllowOmmLinkageUpdate = 0x40,
+  /// D3D12 ALLOW_DISABLE_OMMS / Vulkan
+  /// ALLOW_DISABLE_OPACITY_MICROMAPS_BIT_EXT. Recorded only: the instance
+  /// DISABLE_OMMS flag is always honored.
+  BuildAllowDisableOmms = 0x80,
+  BuildKnownFlags = 0xFF,
 };
 
 /// Geometry flags, matching D3D12_RAYTRACING_GEOMETRY_FLAGS and
@@ -130,6 +152,15 @@ enum InstanceFlags : uint32_t {
   InstanceTriangleFrontCounterClockwise = 0x2,
   InstanceForceOpaque = 0x4,
   InstanceForceNonOpaque = 0x8,
+  /// D3D12 FORCE_OMM_2_STATE / Vulkan FORCE_OPACITY_MICROMAP_2_STATE_EXT.
+  InstanceForceOmm2State = 0x10,
+  /// D3D12 DISABLE_OMMS / Vulkan DISABLE_OPACITY_MICROMAPS_EXT.
+  InstanceDisableOmms = 0x20,
+};
+
+/// GeometryRecord::OmmFlags bits.
+enum GeometryOmmFlags : uint32_t {
+  GeometryHasOmm = 0x1,
 };
 
 /// Bits of PrimitiveRecord::Flags / InstanceRecord::Flags beyond the
@@ -158,7 +189,9 @@ struct BlobHeader {
   uint32_t PrimitiveCount;
   float RootMin[3];
   float RootMax[3];
-  uint32_t Reserved[7];
+  /// The OMM section (version 2, triangle BLAS only), or 0.
+  uint64_t OmmOffset;
+  uint32_t Reserved[5];
   uint32_t HeaderCheck;
 };
 static_assert(sizeof(BlobHeader) == BlobHeaderSize, "header layout");
@@ -197,7 +230,7 @@ struct GeometryRecord {
   uint32_t Flags;
   uint32_t PrimitiveCount;
   uint32_t Type;
-  uint32_t Reserved;
+  uint32_t OmmFlags;
 };
 static_assert(sizeof(GeometryRecord) == GeometryRecordSize, "geom layout");
 
@@ -248,15 +281,31 @@ llvm::Expected<uint64_t> getCompactedSize(llvm::ArrayRef<uint8_t> Src);
 llvm::Expected<uint64_t> compactBlob(llvm::ArrayRef<uint8_t> Src,
                                      llvm::MutableArrayRef<uint8_t> Dest);
 
+/// The offset of the OMM index table of a BLAS with OmmOffset != 0.
+uint64_t getOmmIndicesOffset(const BlobHeader &Header);
+
+/// What a serialized form's pointers are.
+enum class SerializedPointerKind : uint32_t {
+  None,
+  /// TLAS: pointer I is the BLAS address of the instance at input index I.
+  BottomLevel,
+  /// BLAS with OMMs: the non-zero OMM array addresses of its geometries in
+  /// geometry order (the D3D HEADER1 OPACITY_MICROMAPS block).
+  OpacityMicromaps,
+};
+
 /// Serialization. The frontend writes its own API header (D3D driver
 /// matching identifier and sizes, or Vulkan driver/compatibility UUIDs and
-/// sizes), followed by the pointer table (D3D bottom-level pointers, Vulkan
-/// instance handles) and then the payload. Pointer I is the BLAS address of
-/// the instance at input index I (TLAS); a BLAS has no pointers.
+/// sizes), followed by the pointer table (D3D bottom-level pointers or OMM
+/// array block, Vulkan instance handles) and then the payload.
+///
+/// getUsedSize, cloneBlob, compaction and serialization also accept an
+/// opacity micromap array blob (OpacityMicromap.h), which has no pointers.
 struct SerializationInfo {
   uint64_t PayloadSize;
   uint64_t DeserializedSize;
   uint64_t PointerCount;
+  SerializedPointerKind PointerKind = SerializedPointerKind::None;
 };
 llvm::Expected<SerializationInfo>
 getSerializationInfo(llvm::ArrayRef<uint8_t> Src);
@@ -271,7 +320,8 @@ llvm::Expected<uint64_t> deserializeBlob(llvm::ArrayRef<uint8_t> Payload,
                                          llvm::MutableArrayRef<uint8_t> Dest);
 
 /// Number of bottom-level pointers / instance handles a serialized form
-/// carries (Vulkan's SERIALIZATION_BOTTOM_LEVEL_POINTERS query).
+/// carries (Vulkan's SERIALIZATION_BOTTOM_LEVEL_POINTERS query); 0 for a
+/// BLAS or an OMM array.
 llvm::Expected<uint64_t>
 getBottomLevelPointerCount(llvm::ArrayRef<uint8_t> Src);
 
