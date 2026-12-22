@@ -2391,6 +2391,72 @@ TEST_F(PhysicalDeviceProperties2Test,
   EXPECT_TRUE(FoundExtension);
 }
 
+// (roadmap SM-D4) The cooperative matrix extensions and their narrow float
+// types are advertised unconditionally, with every feature implemented
+// except robust buffer access for cooperative matrix loads and stores.
+TEST_F(PhysicalDeviceProperties2Test,
+       CooperativeMatrixExtensionsAreAdvertised) {
+  VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT Maint1{};
+  Maint1.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT;
+  VkPhysicalDeviceShaderFloat8FeaturesEXT Float8{};
+  Float8.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT;
+  Float8.pNext = &Maint1;
+  VkPhysicalDeviceShaderBfloat16FeaturesKHR BFloat16{};
+  BFloat16.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_BFLOAT16_FEATURES_KHR;
+  BFloat16.pNext = &Float8;
+  VkPhysicalDeviceCooperativeMatrixFeaturesKHR CoopMat{};
+  CoopMat.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+  CoopMat.pNext = &BFloat16;
+  VkPhysicalDeviceFeatures2 Features2{};
+  Features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+  Features2.pNext = &CoopMat;
+  vkGetPhysicalDeviceFeatures2(Physical, &Features2);
+  EXPECT_EQ(CoopMat.cooperativeMatrix, VK_TRUE);
+  EXPECT_EQ(CoopMat.cooperativeMatrixRobustBufferAccess, VK_FALSE);
+  EXPECT_EQ(BFloat16.shaderBFloat16Type, VK_TRUE);
+  EXPECT_EQ(BFloat16.shaderBFloat16DotProduct, VK_TRUE);
+  EXPECT_EQ(BFloat16.shaderBFloat16CooperativeMatrix, VK_TRUE);
+  EXPECT_EQ(Float8.shaderFloat8, VK_TRUE);
+  EXPECT_EQ(Float8.shaderFloat8CooperativeMatrix, VK_TRUE);
+  EXPECT_EQ(Maint1.cooperativeMatrixProperties2, VK_TRUE);
+  EXPECT_EQ(Maint1.cooperativeMatrixReductions, VK_TRUE);
+  EXPECT_EQ(Maint1.cooperativeMatrixConversions, VK_TRUE);
+  EXPECT_EQ(Maint1.cooperativeMatrixPerElementOperations, VK_TRUE);
+  EXPECT_EQ(Maint1.cooperativeMatrixGetCoordinate, VK_TRUE);
+
+  VkPhysicalDeviceCooperativeMatrixPropertiesKHR CoopMatProps{};
+  CoopMatProps.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR;
+  VkPhysicalDeviceProperties2 Props2{};
+  Props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+  Props2.pNext = &CoopMatProps;
+  vkGetPhysicalDeviceProperties2(Physical, &Props2);
+  EXPECT_EQ(CoopMatProps.cooperativeMatrixSupportedStages,
+            VkShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT));
+
+  uint32_t Count = 0;
+  EXPECT_EQ(feme::vulkan::vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(
+                Physical, &Count, nullptr),
+            VK_SUCCESS);
+  EXPECT_EQ(Count, feme::vulkan::getCooperativeMatrixProperties().size());
+  EXPECT_GT(Count, 0u);
+
+  for (const char *Name :
+       {VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME,
+        VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME,
+        VK_KHR_SHADER_BFLOAT16_EXTENSION_NAME,
+        VK_EXT_SHADER_FLOAT8_EXTENSION_NAME}) {
+    bool Found = false;
+    for (const VkExtensionProperties &Extension :
+         feme::vulkan::getSupportedDeviceExtensions())
+      Found |= std::strcmp(Extension.extensionName, Name) == 0;
+    EXPECT_TRUE(Found) << Name;
+  }
+}
+
 TEST_F(PhysicalDeviceProperties2Test,
        PreVulkan11PromotionDedicatedFeatureStructsAreFullyOverwritten) {
   // Roadmap L412(a): `fillFeatures2Chain` (EntryPoints.cpp) previously had

@@ -66,6 +66,12 @@ VK_KHR_ray_tracing_pipeline = roadmap J6: ray tracing pipelines (RayTracingPipel
 VK_KHR_ray_tracing_maintenance1 = roadmap J7: AS size/serialization queries and vkCmdTraceRaysIndirect2KHR
 VK_KHR_ray_tracing_position_fetch = roadmap J8: hit triangle vertex positions
 
+# Roadmap SM-D4: cooperative matrices and the narrow float types they use.
+VK_KHR_cooperative_matrix = roadmap SM-D4: subgroup-scope 16x16x16 cooperative matrices in compute shaders
+VK_EXT_cooperative_matrix_maintenance1 = roadmap SM-D4: cooperative matrix conversions, reductions and per-element operations
+VK_KHR_shader_bfloat16 = roadmap SM-D4: bfloat16 type, dot product and cooperative matrices
+VK_EXT_shader_float8 = roadmap SM-D4: E4M3/E5M2 types, conversions and cooperative matrices
+
 # Roadmap H10 (V8, partially closed): instance-level surface object model.
 VK_KHR_surface = roadmap H10 (V8): headless surface first (Surface.cpp)
 VK_EXT_headless_surface = roadmap H10 (V8): the first surface this ICD implements, per FeMeVulkanDesign.md's WSI decision (Surface.cpp)

@@ -133,6 +133,20 @@ TEST(ProcAddr, PhysicalDeviceProcAddrHasNoUnknownExtensionCommand) {
             nullptr);
 }
 
+// (roadmap SM-D4) The loader's vk.xml predates
+// VK_EXT_cooperative_matrix_maintenance1, so its one physical-device command
+// is only reachable through the "unknown extension" path.
+TEST(ProcAddr, PhysicalDeviceProcAddrResolvesCooperativeMatrixProperties2) {
+  EXPECT_NE(getPhysicalDeviceProcAddr(
+                dummyInstance(),
+                "vkGetPhysicalDeviceCooperativeMatrixProperties2EXT"),
+            nullptr);
+  EXPECT_NE(
+      getInstanceProcAddr(dummyInstance(),
+                          "vkGetPhysicalDeviceCooperativeMatrixProperties2EXT"),
+      nullptr);
+}
+
 // Roadmap L236: `getDeviceProcAddr`'s optional `EnabledExtensions` gating.
 TEST(ProcAddr, DeviceProcAddrGatesExtensionOwnedCommandOnEnabledSet) {
   llvm::StringSet<> Empty;

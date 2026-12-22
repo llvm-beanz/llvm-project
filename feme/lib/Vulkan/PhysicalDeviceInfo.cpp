@@ -1750,10 +1750,8 @@ feme::vulkan::getSupportedDeviceExtensions() {
        VK_KHR_RAY_TRACING_PIPELINE_SPEC_VERSION},
       {VK_KHR_RAY_TRACING_MAINTENANCE_1_EXTENSION_NAME,
        VK_KHR_RAY_TRACING_MAINTENANCE_1_SPEC_VERSION},
-  };
-  // (roadmap SM-D4) Cooperative matrices and the narrow float types they
-  // use: see "Cooperative matrices" in FeMeVulkanDesign.md.
-  static const VkExtensionProperties CooperativeMatrixExtensions[] = {
+      // (roadmap SM-D4) Cooperative matrices and the narrow float types they
+      // use: see "Cooperative matrices" in FeMeVulkanDesign.md.
       {VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME,
        VK_KHR_COOPERATIVE_MATRIX_SPEC_VERSION},
       {VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME,
@@ -1762,25 +1760,9 @@ feme::vulkan::getSupportedDeviceExtensions() {
        VK_KHR_SHADER_BFLOAT16_SPEC_VERSION},
       {VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, VK_EXT_SHADER_FLOAT8_SPEC_VERSION},
   };
-  static const std::vector<VkExtensionProperties> All = [] {
-    std::vector<VkExtensionProperties> Result(std::begin(Extensions),
-                                              std::end(Extensions));
-    if (isCooperativeMatrixExposed())
-      Result.insert(Result.end(), std::begin(CooperativeMatrixExtensions),
-                    std::end(CooperativeMatrixExtensions));
-    return Result;
-  }();
-  return All;
+  return Extensions;
 }
 
-bool feme::vulkan::isCooperativeMatrixExposed() {
-  static const bool Exposed = [] {
-    const char *Env =
-        std::getenv("FEME_VULKAN_EXPERIMENTAL_COOPERATIVE_MATRIX");
-    return Env && std::strcmp(Env, "1") == 0;
-  }();
-  return Exposed;
-}
 
 llvm::ArrayRef<VkCooperativeMatrixPropertiesKHR>
 feme::vulkan::getCooperativeMatrixProperties() {

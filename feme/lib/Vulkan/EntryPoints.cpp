@@ -1423,8 +1423,6 @@ void fillProperties2Chain(const PhysicalDeviceInfo &Info, void *pNext) {
     }
     // (roadmap SM-D4) Cooperative matrices are compute-only.
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR: {
-      if (!isCooperativeMatrixExposed())
-        break;
       auto *Props =
           reinterpret_cast<VkPhysicalDeviceCooperativeMatrixPropertiesKHR *>(
               Base);
@@ -2538,8 +2536,6 @@ void fillFeatures2Chain(void *pNext) {
     // FeMeVulkanDesign.md. Robust buffer access for cooperative matrix
     // loads/stores is not claimed.
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR: {
-      if (!isCooperativeMatrixExposed())
-        break;
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceCooperativeMatrixFeaturesKHR *>(
               Base);
@@ -2548,8 +2544,6 @@ void fillFeatures2Chain(void *pNext) {
       break;
     }
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_BFLOAT16_FEATURES_KHR: {
-      if (!isCooperativeMatrixExposed())
-        break;
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceShaderBfloat16FeaturesKHR *>(Base);
       Features->shaderBFloat16Type = VK_TRUE;
@@ -2558,8 +2552,6 @@ void fillFeatures2Chain(void *pNext) {
       break;
     }
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT: {
-      if (!isCooperativeMatrixExposed())
-        break;
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceShaderFloat8FeaturesEXT *>(Base);
       Features->shaderFloat8 = VK_TRUE;
@@ -2567,8 +2559,6 @@ void fillFeatures2Chain(void *pNext) {
       break;
     }
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT: {
-      if (!isCooperativeMatrixExposed())
-        break;
       auto *Features = reinterpret_cast<
           VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT *>(Base);
       Features->cooperativeMatrixProperties2 = VK_TRUE;
@@ -3225,9 +3215,8 @@ VKAPI_ATTR VkResult VKAPI_CALL
 feme::vulkan::vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(
     VkPhysicalDevice, uint32_t *pPropertyCount,
     VkCooperativeMatrixPropertiesKHR *pProperties) {
-  llvm::ArrayRef<VkCooperativeMatrixPropertiesKHR> Properties;
-  if (isCooperativeMatrixExposed())
-    Properties = getCooperativeMatrixProperties();
+  llvm::ArrayRef<VkCooperativeMatrixPropertiesKHR> Properties =
+      getCooperativeMatrixProperties();
   uint32_t Count = static_cast<uint32_t>(Properties.size());
   if (!pProperties) {
     *pPropertyCount = Count;
@@ -3252,9 +3241,8 @@ feme::vulkan::vkGetPhysicalDeviceCooperativeMatrixProperties2EXT(
     VkPhysicalDevice,
     const VkPhysicalDeviceCooperativeMatrixInfo2EXT *pCooperativeMatrixInfo,
     uint32_t *pPropertyCount, VkCooperativeMatrixProperties2EXT *pProperties) {
-  std::vector<VkCooperativeMatrixProperties2EXT> Properties;
-  if (isCooperativeMatrixExposed())
-    Properties = getCooperativeMatrixProperties2(*pCooperativeMatrixInfo);
+  std::vector<VkCooperativeMatrixProperties2EXT> Properties =
+      getCooperativeMatrixProperties2(*pCooperativeMatrixInfo);
   uint32_t Count = static_cast<uint32_t>(Properties.size());
   if (!pProperties) {
     *pPropertyCount = Count;

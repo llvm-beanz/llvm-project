@@ -74,8 +74,7 @@ const Entry *findEntry(const char *pName) {
 /// loader doesn't know them either, so it resolves them through
 /// `vk_icdGetPhysicalDeviceProcAddr`.
 PFN_vkVoidFunction findUnknownPhysicalDeviceCommand(const char *pName) {
-  if (isCooperativeMatrixExposed() &&
-      std::strcmp(pName,
+  if (std::strcmp(pName,
                   "vkGetPhysicalDeviceCooperativeMatrixProperties2EXT") == 0)
     return reinterpret_cast<PFN_vkVoidFunction>(
         &feme::vulkan::vkGetPhysicalDeviceCooperativeMatrixProperties2EXT);

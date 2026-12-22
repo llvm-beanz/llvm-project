@@ -248,12 +248,6 @@ PhysicalDeviceInfo computePhysicalDeviceInfo();
 /// exactly the same set.
 llvm::ArrayRef<VkExtensionProperties> getSupportedDeviceExtensions();
 
-/// (roadmap SM-D4) Whether `VK_KHR_cooperative_matrix`,
-/// `VK_EXT_cooperative_matrix_maintenance1`, `VK_KHR_shader_bfloat16` and
-/// `VK_EXT_shader_float8` (and their feature bits) are exposed. See
-/// "Cooperative matrices" in FeMeVulkanDesign.md.
-bool isCooperativeMatrixExposed();
-
 /// The `vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR` answer: every
 /// (A/B, C/Result, saturating) combination the CPU runtime's
 /// `feme.cpu.coopmat.muladd` implements, all `Subgroup` scope.
