@@ -1243,6 +1243,15 @@ void feme::spirv::populateCooperativeMatrixTypeConversions(
   TypeConverter.addConversion([](mlir::BFloat16Type Type) -> mlir::Type {
     return mlir::IntegerType::get(Type.getContext(), 16);
   });
+  // `vector<N x bf16>` is LLVM-compatible, so LLVMTypeConverter's pass-through
+  // conversion would otherwise keep it rather than converting its elements.
+  TypeConverter.addConversion(
+      [](mlir::VectorType Type) -> std::optional<mlir::Type> {
+        if (!mlir::isa<mlir::BFloat16Type>(Type.getElementType()))
+          return std::nullopt;
+        return mlir::VectorType::get(
+            Type.getShape(), mlir::IntegerType::get(Type.getContext(), 16));
+      });
   TypeConverter.addConversion(
       [&TypeConverter](mlir::spirv::CooperativeMatrixType Type)
           -> std::optional<mlir::Type> {

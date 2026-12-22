@@ -48,6 +48,9 @@
 // CHECK-LABEL: llvm.func @store
 // CHECK: %[[RM:.*]] = llvm.mlir.constant(0 : i32) : i32
 // CHECK: llvm.call @feme.coopmat.store.v256f32.p3(%arg2, %arg0, %{{.*}}, %{{.*}}, %{{.*}}, %[[RM]], %{{.*}})
+
+// bf16 vectors, including struct members, are carried as i16 vectors.
+// CHECK-LABEL: llvm.func @bfvec(%arg0: vector<2xi16>, %arg1: !llvm.ptr<11>) -> vector<2xi16>
 spirv.module Logical GLSL450 requires #spirv.vce<v1.6, [Shader, Int8, Float16, CooperativeMatrixKHR, BFloat16TypeKHR, BFloat16CooperativeMatrixKHR, VulkanMemoryModel], [SPV_KHR_cooperative_matrix, SPV_KHR_bfloat16]> {
   spirv.func @consts() -> !spirv.coopmatrix<16x16xsi8, Subgroup, MatrixA> "None" {
     %0 = spirv.Constant dense<-3> : !spirv.coopmatrix<16x16xsi8, Subgroup, MatrixA>
@@ -84,5 +87,8 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.6, [Shader, Int8, Float16, C
   spirv.func @store(%p : !spirv.ptr<f32, Workgroup>, %st : i32, %m : !spirv.coopmatrix<16x16xf32, Subgroup, MatrixAcc>) "None" {
     spirv.KHR.CooperativeMatrixStore %p, %m, %st, <RowMajor> : !spirv.ptr<f32, Workgroup>, !spirv.coopmatrix<16x16xf32, Subgroup, MatrixAcc>, i32
     spirv.Return
+  }
+  spirv.func @bfvec(%a : vector<2xbf16>, %p : !spirv.ptr<!spirv.struct<(bf16 [0], vector<2xbf16> [4])>, StorageBuffer>) -> vector<2xbf16> "None" {
+    spirv.ReturnValue %a : vector<2xbf16>
   }
 }
