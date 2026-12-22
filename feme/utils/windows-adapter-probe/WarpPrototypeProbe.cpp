@@ -12958,9 +12958,18 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
       D3D12DDICAPS_TYPE_OPTIONS_0090, D3D12DDICAPS_TYPE_OPTIONS_0091,
       D3D12DDICAPS_TYPE_OPTIONS_0093, D3D12DDICAPS_TYPE_OPTIONS_0102,
       D3D12DDICAPS_TYPE_OPTIONS_0109, D3D12DDICAPS_TYPE_OPTIONS_0110};
-  bool Valid = ((static_cast<UINT64>(Interface) << 32) | Version) ==
-                   D3D12DDI_SUPPORTED_0110 &&
-               KT && UM && SetError && Count > 0 &&
+  // FEME_WARP_EXPERIMENTAL_SM610=1 lets the runtime negotiate up to DDI 0122.
+  wchar_t OptIn[2]{};
+  bool SM610 =
+      GetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_SM610", OptIn, 2) == 1 &&
+      OptIn[0] == L'1';
+  UINT Build = (Version >> 16) & 0xffff;
+  bool Negotiated =
+      ((static_cast<UINT64>(Interface) << 32) | Version) ==
+          D3D12DDI_SUPPORTED_0110 ||
+      (SM610 && Interface == UINT(D3D12DDI_SUPPORTED_0110 >> 32) &&
+       Build > 110 && Build <= 122);
+  bool Valid = Negotiated && KT && UM && SetError && Count > 0 &&
                static_cast<UINT32>(Count) <= Size;
   for (auto Type : Required) {
     bool Found = false;
@@ -18216,6 +18225,12 @@ int wmain(int Argc, wchar_t **Argv) {
   bool MeshAdmission = Argc == 4 &&
                        std::wcscmp(Argv[1], L"--graphics-pipeline") == 0 &&
                        std::wcscmp(Argv[2], L"mesh-admission") == 0;
+  // The shader model 6.9/6.10 modes opt the owned driver into reporting them.
+  if (GraphicsPipeline && std::wcsncmp(Argv[2], L"sm610-", 6) == 0 &&
+      !SetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_SM610", L"1")) {
+    report("Opt into shader model 6.10", HRESULT_FROM_WIN32(GetLastError()));
+    return 1;
+  }
   if (MemoryAdmission || SubmissionAdmission || RejectMemoryBudget ||
       SharedQuotaAdmission || ServiceCompilerAdmission ||
       ServiceDispatchAdmission || MeshAdmission) {

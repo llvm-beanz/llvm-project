@@ -1912,6 +1912,37 @@ needs. Any operation that remains source-specific or whose semantics the CPU
 pipeline does not support is diagnosed before preparation, rather than
 surviving until host instruction selection.
 
+#### Shader model 6.9 and 6.10 operations
+
+DXIL 1.9 and 1.10 operations are raised in `OpRaising.cpp` into the same
+vocabulary, so the CPU passes see no new operation kinds:
+
+- **Long vectors.** DXIL 1.9 vectors of up to 1024 elements are ordinary
+  LLVM vectors, and the elementwise intrinsics already handle any width.
+- **`RawBufferVectorLoad` and `RawBufferVectorStore` (303, 304).** These
+  are split into consecutive `llvm.dx.resource.{load,store}.rawbuffer`
+  accesses. Each access holds at most four 16- or 32-bit components, or two
+  64-bit ones, which is what the raw-buffer helpers implement. The load's
+  status reports the first access's residency.
+- **`VectorReduceAnd` and `VectorReduceOr` (309, 310).** These become
+  LLVM's `vector.reduce.{and,or}`.
+- **`FDot` (311).** It already raised to the vector dot product.
+- **`GetGroupWaveIndex` and `GetGroupWaveCount` (312, 313).** A group's waves
+  hold consecutive flattened thread indices. The index is the flattened
+  thread index divided by the lane count, and the count is the group size
+  divided by the lane count, rounded up. This matches stock WARP. Calls
+  outside an entry point with a known group size stay unraised and are
+  diagnosed.
+- **`DebugBreak` and `IsDebuggingEnabled` (343, 344).** These are a no-op
+  and `false`. Stock WARP's default conditional mode breaks only when a
+  debugger is attached, and no debugger is attached to FeMe's JIT code.
+- **Ray tracing additions.** See [DXIL mapping](#dxil-mapping).
+
+Operations that need later phases are left unraised and fail with a
+diagnostic that names the op. These are `HitObject_*` (262-289, 317, 321)
+and the linear algebra ops (322-342). Ops 305-308 are reserved, and stock
+leaves them unimplemented, so they also fail this way.
+
 ## Format-Agnostic Operation
 
 Everything from `feme-cpu-prepare` onwards operates on `llvm::Module`, and
@@ -4998,6 +5029,10 @@ Importers must present stage data this way:
 | `ObjectRayOrigin`, `ObjectRayDirection`, `RayFlags` | sysval 6, 7, 8 |
 | `InstanceIndex`, `InstanceID`, `GeometryIndex`, `PrimitiveIndex`, `HitKind` | sysval 10, 11, 12, 13, 14 |
 | `ObjectToWorld`, `WorldToObject` (3x4 and 4x3) | sysval 15, 16 |
+| `AllocateRayQuery2(constRayFlags, constRayQueryFlags)` | `query.allocate(constRayFlags)`; the opacity-micromap and clustered-geometry query flags have no effect |
+| `ClusterID`, `RayQuery_CandidateClusterID`, `RayQuery_CommittedClusterID` | the constant `CLUSTER_ID_INVALID` (no clustered geometry) |
+| `TriangleObjectPosition` | nine `sysval` `TrianglePositions` reads, element `vertex * 3 + component` |
+| `RayQuery_CandidateTriangleObjectPosition`, `RayQuery_CommittedTriangleObjectPosition` | nine `get.f32` `TrianglePositions` reads (candidate or committed), the same element order |
 | Entry payload, attribute and callable-data parameters | `feme.ray.incoming(0)`, `(1)` |
 | Local root signature arguments | `feme.ray.incoming(2)` |
 

@@ -99,6 +99,7 @@ set(FEME_WINDOWS_SDK_INCLUDE
   "${FEME_WINDOWS_SDK_ROOT}/${FEME_WINDOWS_SDK_VERSION}/um"
   "${FEME_WINDOWS_SDK_ROOT}/${FEME_WINDOWS_SDK_VERSION}/shared")
 include_directories(SYSTEM ${FEME_WINDOWS_SDK_INCLUDE})
+include(../../cmake/modules/FeMePreviewDDI.cmake)
 
 # PE forwarding preserves the reference functions' ABI without guessing private
 # signatures or importing Microsoft's implementation into this project.
@@ -487,6 +488,7 @@ add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpGraphicsSM66Probe.cpp
   ../windows-adapter-probe/WarpGraphicsSM67Probe.cpp
   ../windows-adapter-probe/WarpGraphicsSM68Probe.cpp
+  ../windows-adapter-probe/WarpGraphicsSM610Probe.cpp
   ../windows-adapter-probe/WarpRaytracingASProbe.cpp
   ../windows-adapter-probe/WarpWorkGraphProbe.cpp
   ../../lib/Graphics/D3DTessellator.cpp)
@@ -561,6 +563,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     FEME_BOOTSTRAP_PROBE_WARP_DEVICE_CONTEXT=1
     FEME_BOOTSTRAP_WARP_PROTOTYPE=1 FEME_BOOTSTRAP_WARP_COMPILER=1)
   target_link_libraries(warp-compiler-shim PRIVATE "${FEME_WARP_COMPILER_LIBRARY}" d3d12)
+  feme_use_preview_ddi(warp-compiler-shim)
   set_target_properties(warp-compiler-shim PROPERTIES
     OUTPUT_NAME d3d10warp
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}"
@@ -603,6 +606,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     ../windows-adapter-probe/WarpGraphicsSM66Probe.cpp
    ../windows-adapter-probe/WarpGraphicsSM67Probe.cpp
     ../windows-adapter-probe/WarpGraphicsSM68Probe.cpp
+    ../windows-adapter-probe/WarpGraphicsSM610Probe.cpp
     ../windows-adapter-probe/WarpRaytracingASProbe.cpp
     ../windows-adapter-probe/WarpWorkGraphProbe.cpp
   ../windows-adapter-probe/WarpWorkGraphProbe.cpp
@@ -1937,6 +1941,35 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(graphics_pipeline_${sm_mode}_source GraphicsSM68.hlsl)
       set(graphics_pipeline_${sm_mode}_model 6_8)
     endforeach()
+    # The shader-model 6.9/6.10 modes check the W8 rows. Their fixtures need
+    # a dxc that compiles cs_6_10: FEME_DXC_SM610, else FEME_DXC_EXECUTABLE
+    # when it can; without one the modes are not registered.
+    set(FEME_DXC_SM610 "" CACHE FILEPATH
+      "Path to a dxc.exe able to compile Shader Model 6.10 (optional)")
+    set(sm610_dxc "${FEME_DXC_SM610}")
+    if(NOT sm610_dxc)
+      set(sm610_dxc "${FEME_DXC_EXECUTABLE}")
+    endif()
+    execute_process(
+      COMMAND "${sm610_dxc}" -T cs_6_10 -E WaveIndexCS
+        -Fo "${CMAKE_CURRENT_BINARY_DIR}/dxc-sm610-check.dxil"
+        "${CMAKE_CURRENT_SOURCE_DIR}/GraphicsSM610.hlsl"
+      RESULT_VARIABLE sm610_dxc_result OUTPUT_QUIET ERROR_QUIET)
+    set(graphics_sm610_modes)
+    if(sm610_dxc_result EQUAL 0)
+      set(graphics_sm610_modes sm610-caps sm610-long-vectors sm610-group-wave)
+      set(graphics_pipeline_sm610-long-vectors_entries LongVecCS)
+      set(graphics_pipeline_sm610-long-vectors_model 6_9)
+      set(graphics_pipeline_sm610-group-wave_entries WaveIndexCS)
+      set(graphics_pipeline_sm610-group-wave_model 6_10)
+      foreach(sm_mode IN LISTS graphics_sm610_modes)
+        set(graphics_pipeline_${sm_mode}_source GraphicsSM610.hlsl)
+        set(graphics_pipeline_${sm_mode}_dxc "${sm610_dxc}")
+      endforeach()
+    else()
+      message(STATUS "No dxc compiles Shader Model 6.10; skipping the "
+        "sm610 graphics modes (set FEME_DXC_SM610)")
+    endif()
     # The acceleration-structure modes check W5 rows A4 and B1 to B14.
     # rt-as-traverse reads FeMe's built bytes back (white box). The rt-query
     # modes run RayTracingQuery.hlsl's inline queries (rows F1 to F6) over
@@ -2034,7 +2067,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         ${graphics_shader_model_modes} ${graphics_sm65_modes}
         ${graphics_sm66_feature_modes} ${graphics_sm66_modes}
         ${graphics_sm67_feature_modes}
-        ${graphics_sm68_feature_modes} ${graphics_raytracing_modes}
+        ${graphics_sm68_feature_modes} ${graphics_sm610_modes}
+        ${graphics_raytracing_modes}
         ${graphics_raster_feature_modes} ${graphics_tiled_modes}
         ${graphics_mesh_modes} ${graphics_feedback_modes}
         ${graphics_barrier_modes} ${graphics_present_modes}
@@ -2090,6 +2124,10 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           set(entry_args -DLIB)
         endif()
         list(APPEND entry_args ${graphics_pipeline_${pipeline_mode}_flags})
+        set(dxc "${FEME_DXC_EXECUTABLE}")
+        if(DEFINED graphics_pipeline_${pipeline_mode}_dxc)
+          set(dxc "${graphics_pipeline_${pipeline_mode}_dxc}")
+        endif()
         if(entry MATCHES "^Half")
           list(APPEND entry_args -enable-16bit-types)
         elseif(entry MATCHES "^Ftz")
@@ -2098,7 +2136,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           list(APPEND entry_args -denorm preserve)
         endif()
         add_custom_command(OUTPUT "${prefix}-${entry}.dxil"
-          COMMAND "${FEME_DXC_EXECUTABLE}" -T ${profile} ${entry_args}
+          COMMAND "${dxc}" -T ${profile} ${entry_args}
             -Fo "${prefix}-${entry}.dxil" "${source}"
           DEPENDS "${source}"
           VERBATIM)

@@ -5842,6 +5842,59 @@ makes the full-feature product contract measurable rather than aspirational.
   distribution are release goals; record it separately from behavioral
   conformance.
 
+### W8: Shader models 6.9 and 6.10
+
+W8 targets the preview stock WARP's SM 6.9/6.10 contract
+([W8 finite acceptance list](WARPRoadmap.md#w8-finite-acceptance-list-from-stock-warp)).
+Phase DX-A built the DDI, caps and compiler foundation:
+
+- **Preview DDI headers.** `feme/cmake/modules/FeMePreviewDDI.cmake`
+  defines the `FEME_WARP_PREVIEW_DDI_INCLUDE_DIR` cache path. It
+  auto-detects the newest `microsoft.windows.wdk.x64` NuGet include root
+  whose `d3d12umddi.h` names `D3D12DDI_SHADER_MODEL_6_10_RELEASE_0120`.
+  - `feme_use_preview_ddi(<targets>)` adds only that root's `um` directory,
+    ahead of the SDK, and defines `FEME_WARP_PREVIEW_DDI=1`. The preview
+    `shared` directory holds kernel-mode headers that conflict with the
+    user-mode SDK set.
+  - `WarpTables.h` derives `FEME_WARP_DDI_0122` from that define in the
+    warp-compiler builds. All 0111-0122 code is under it, so builds without
+    the headers keep the 0110 driver exactly.
+  - Both the main build (`feme-warp-compiler`) and the
+    `windows-warp-interposition` package use the module.
+- **Negotiation.** `warpSupportedDDIVersions` returns only 0110 unless
+  `FEME_WARP_EXPERIMENTAL_SM610=1`. With the variable set it returns 0110 to
+  0120 and 0122, the stock list up to the last revision FeMe adapts.
+  `BootstrapStub` records the negotiated version and passes it to
+  `fillWarpPrototypeTable`.
+- **Revised tables.** `fillWarpPrototypeTable` keeps building the 0110
+  tables. For a later version, it copies the 0110 table into the revision's
+  layout. The device core revisions are 0111, 0112, 0113, 0116, 0119 and
+  0121; the 3D command-list revision is 0114.
+  - Entries whose argument structures changed go through bypass thunks.
+    These translate the revised arguments to the 0110 call, or refuse what
+    FeMe does not report: GUID texture layouts, native fences and
+    byte-offset views.
+  - Each table is published only at exactly its version's size.
+- **Caps.** `warpPreviewCaps` answers the caps types new in 0111-0122 before
+  the 0110 handler runs, and the shader-model list with 6.9 and 6.10. Every
+  answer requires stock's exact data size. Features of later phases answer
+  not supported: OPTIONS_0118 reorders FALSE, `LINEAR_ALGEBRA_TIER`
+  NOT_SUPPORTED, and matrix operation support fails with `E_UNEXPECTED`.
+- **Runtime limits.** The inbox runtime negotiates 0118 with the opt-in. It
+  does not know the `RELEASE_0120` shader-model tokens, so applications see
+  6.8. SM 6.9/6.10 through the public API needs a 0120 or later runtime,
+  which needs the preview Agility SDK and Developer Mode (W8-D3). The
+  `-graphics-sm610-*` package probes check the caps and skip execution
+  until then.
+
+Later phases add their pieces in the same places:
+
+- **DX-B (linear algebra).** Advertise the LinAlg extended feature and fill
+  `D3D12DDI_TABLE_TYPE_0115_LINEAR_ALGEBRA`. Report `LINEAR_ALGEBRA_TIER`
+  1.0 and the operation queries in `warpPreviewCaps`.
+- **DX-C (SER and micromaps).** Set OPTIONS_0118 and `RaytracingTier` 1.2.
+- **DX-D (mesh nodes).** Set `WorkGraphsTier` 1.1.
+
 ## Testing Strategy
 
 Each milestone has five layers:

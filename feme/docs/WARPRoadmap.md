@@ -517,6 +517,7 @@ exceptions.
 | ~~W5 — DXR 1.1~~ | **Complete** | Closed 2026-12-18 against the [finite acceptance list](#w5-finite-acceptance-list-from-stock-warp) derived from stock WARP: ray tracing tier 1.1 reported by default like stock, acceleration structures (builds, updates, postbuild info, copies, serialization and visualization), inline `RayQuery` in compute, pixel, vertex, mesh and amplification shaders, state objects with collections, local root arguments and `AddToStateObject`, `DispatchRays` direct, in bundles and through `ExecuteIndirect`, every ray shader stage and DXIL ray op of tier 1.1, the W5 gap report and an off-screen ray tracing corpus are Covered with owned and stock-reference controls ([W5 caps, corpus, gap report and close](#w5-caps-corpus-gap-report-and-close)). The development gate is removed. Opacity micromaps and shader execution reordering are excluded because the installed stock does not expose them (W5-D1); stock bugs and invalid-usage differences are accepted deviations in the gap report. |
 | ~~W6 — Presentation and modern options~~ | **Complete** | Closed 2026-12-17 against the [finite acceptance list](#w6-finite-acceptance-list-from-stock-warp) derived from stock WARP: enhanced barriers with layouts, queues and relaxed casting, DXGI presentation, shader models 6.6 to 6.8 without DXR, the W6 gap report and an off-screen W6 corpus are Covered with owned and stock-reference controls ([W6 caps, corpus, gap report and close](#w6-caps-corpus-gap-report-and-close)). Work graphs (E6) followed W5 (W6-D2) and closed 2026-12-19 against the [E6 finite acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp): tier 1.0 reported by default like stock, every launch type, dispatch mode and node op, limits and invalid input, and an off-screen work-graph corpus that matches stock ([W6 E6 work graphs](#w6-e6-work-graphs)); generic programs are refused by released runtimes before the driver. DXR operations stay W5; feature level 12_x reporting, the OPTIONS13 fields and the 0102 heap sizes stay W7. |
 | W7 — Product/conformance evidence | **Open** | No complete capability profile, applicable Direct3D conformance result, or release evidence. |
+| W8 — Shader models 6.9 and 6.10 | **Open** | Opened against the [W8 finite acceptance list](#w8-finite-acceptance-list-from-stock-warp), derived from the preview stock WARP. DX-A is Covered behind `FEME_WARP_EXPERIMENTAL_SM610=1`: DDI 0111-0122 with the optional preview-WDK headers, the new caps types, SM 6.9/6.10 reporting, long vectors and the DXIL 1.9/1.10 ops that need no new object model. Linear algebra (DX-B), SER and opacity micromaps (DX-C), mesh nodes (DX-D) and the close (DX-E) remain. Stock twins and public-API execution wait for a runtime that knows 6.9 (W8-D3). |
 
 Shared extractions WS0-WS3 (image mechanics, task execution, and regression
 gates) are recorded as complete in the implementation log. They are
@@ -536,6 +537,7 @@ not a device or runtime.
 | **W5: DXR 1.1** | Implement shared acceleration structures, traversal, shader/state-object execution, dispatch, updates, compaction, and the complete selected DXR 1.1 contract. |
 | **~~W6: Presentation and independent options~~** | Completed: enhanced barriers, display-capable DXGI presentation, shader models 6.6 to 6.8 without DXR and work graphs tier 1.0 ([E6 finite acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp)) at stock WARP's values, with the W6 gap report and off-screen W6 and work-graph corpora that match stock. |
 | **W7: Product and conformance** | Reconcile every reported capability with focused tests and applicable Microsoft runtime conformance; record runtime identities, skips, failures, performance, and any separate certification scope. |
+| **W8: Shader models 6.9 and 6.10** | Report SM 6.9 and 6.10 and implement every DXIL 1.9 and 1.10 op, linear algebra tier 1.0, `RaytracingTier` 1.2 (SER and opacity micromaps) and work graphs tier 1.1 at the preview stock WARP's values, with owned probes and stock twins. |
 
 ## Dependencies
 
@@ -9307,6 +9309,103 @@ high-priority non-RT/DS heap. The copy queue waits on the
 checks copied bytes, padding and shader views. Both routes pass without
 establishing eviction behavior under pressure.
 
+### W8 finite acceptance list (from stock WARP)
+
+**W8 open (DX-A landed).** W8 brings FeMe to the shader model 6.9 and 6.10
+contract of the preview stock WARP (`Microsoft.Direct3D.WARP`
+1.65535.20-preview with Agility 1.721.3-preview). The list is derived from
+the stock source: the caps in `UMDriver\Adapter.cpp` and the DXIL 1.9 and
+1.10 op table in `JIT\ShaderInstructions.cpp` (5666-5761). Citations are
+file:line in `src\warp\warp10`. Rows are assigned to phases:
+
+1. **DX-A**: DDI negotiation to 0122, the new caps types, SM 6.9/6.10
+   reporting, long vectors and the DXIL 1.9/1.10 ops that need no new
+   object model.
+2. **DX-B**: linear algebra (ops 322-342, the LinAlg DDI table and its tier).
+3. **DX-C**: shader execution reordering (HitObject ops 262-289, 317, 321),
+   opacity micromaps, `RaytracingTier` 1.2 and OPTIONS_0118.
+4. **DX-D**: work graphs tier 1.1 (mesh nodes).
+5. **DX-E**: close. Flip the defaults, reconcile the caps deviations, and run
+   the stock twins and public-API execution once the preview runtime can
+   load.
+
+Cluster acceleration structures (`RaytracingTier` 2.0) are out of scope.
+The preview stock binary is built without them.
+
+**Decisions.**
+
+- **W8-D1: development gate.** Until DX-E, every new answer is reported only
+  when `FEME_WARP_EXPERIMENTAL_SM610=1`. These answers include DDI versions
+  past 0110, the new caps types and shader models 6.9 and 6.10. Without the
+  variable, FeMe negotiates 0110 and answers exactly as before. This follows
+  the W5 precedent.
+- **W8-D2: preview DDI headers.** The installed SDK headers (10.0.28000)
+  stop at DDI 0119. They lack the 0120 shader model 6.9/6.10 release tokens,
+  the 0121 and 0122 types and the linear algebra types. These come from the
+  preview WDK NuGet package, through the
+  `FEME_WARP_PREVIEW_DDI_INCLUDE_DIR` cache path. Without the
+  headers, the 0111-0122 code compiles out (`FEME_WARP_DDI_0122` undefined).
+  FeMe then negotiates only 0110 and never reports 6.9 or 6.10, even with
+  the variable set.
+- **W8-D3: twin blocker.** Running the preview stock WARP through the real
+  runtime needs the preview Agility SDK, which needs Developer Mode. This
+  machine has Developer Mode off, so the preview runtime fails with
+  `D3D12_ERROR_INVALID_REDIST`.
+  - The `-reference-graphics-sm610-*` twins run the installed stock. That
+    stock reports at most 6.8, so the twins skip with a message saying so.
+  - With the opt-in, the inbox runtime (D3D12Core 26100) negotiates DDI
+    0118 with FeMe. That runtime predates the 6.9/6.10 `RELEASE_0120`
+    tokens, so it caps `HighestShaderModel` at 6.8.
+  - As a result, the owned execution probes also skip until a 0120 or later
+    runtime is available. Execution evidence comes from `feme-run`, from the
+    warp-compiler lit tests and from the owned caps probe.
+
+| ID | Stock WARP behavior (citation) | Phase | Status |
+|---|---|---|---|
+| A1 | DDI versions 0111 to 0120, then 0122 to 0129 (UMDriver\Adapter.cpp:1534-1551). The device core table and the 3D command-list table are sized per version (Adapter.cpp:385-447, 734-749) | DX-A | Covered for 0111-0122 (opt-in). FeMe advertises 0110-0120 and 0122. Each revised table is published at its version's size. Revised entries adapt to the 0110 entries. Entries for features FeMe does not report refuse: GUID texture layouts, native fences and byte-offset views. `testDDIRevisions` (`feme-warp-compiler-test --ddi`) checks the table sizes, that the 0110 table is unchanged, the revised entries, the refusals, and the caps with and without the opt-in. `-graphics-ddi-caps` and `-graphics-sm610-caps` check the negotiated version. 0123 and later stay DX-E |
+| A2 | `SHADER_MODELS` lists 6.9 and 6.10 (`D3D12DDI_SHADER_MODEL_6_9_RELEASE_0120`, `_6_10_RELEASE_0120`; Adapter.cpp:4239-4270) | DX-A | Covered at the DDI (opt-in). `-graphics-sm610-caps` checks `HighestShaderModel` 6.9 or later on a 0120 or later runtime, and 6.8 on the inbox runtime (W8-D3) |
+| A3 | Caps types new in 0111-0122: tight alignment, GUID texture layout, native fences, application-specific driver state, dump files, user-mode submission, variable groupshared limits, OPTIONS_0122 and `DEBUG_BREAK` (Adapter.cpp:3549-3590, 5029-5063, 5098-5210) | DX-A | Partial. Every type answers with stock's size checks, and features FeMe lacks report not supported. Deviations: variable groupshared reports 32 KiB, not 64 KiB. `Max1DDispatchSize` is 65535, not `UINT32_MAX`. Tight alignment (stock tier 1), dump files (stock tier 2), byte-offset views, native fences and `DEBUG_BREAK` modes are not supported. `TiledResourcesTier` stays 3, where stock reports 4 from DDI 0117 (Adapter.cpp:3721-3733). The MLIR compute-graph caps (0119) of stock's experiment are not answered. OPTIONS_0098 and OPTIONS_0101 fail with `E_UNEXPECTED`, as they do on stock |
+| A4 | Optional preview-WDK DDI headers (W8-D2) | DX-A | Covered. `FeMePreviewDDI.cmake` provides the cache path and auto-detects the NuGet package. The main build and `windows-warp-interposition` both use it. A build without the path compiles out cleanly |
+| B1 | Native long vectors (DXIL 1.9): vectors of up to 1024 elements in loads, stores, elementwise operations and the intrinsics that take vectors | DX-A | Covered. `sm69-long-vectors.hlsl` (`feme-run`) and `dxil-raise-sm610.hlsl` |
+| B2 | `RawBufferVectorLoad` and `RawBufferVectorStore` (303, 304; JIT\ShaderInstructions.cpp:5712-5713) | DX-A | Covered. Raised into chunked raw-buffer accesses. Same tests as B1 |
+| B3 | `FDot` (311; ShaderInstructions.cpp:5720) | DX-A | Covered. Same tests as B1 |
+| B4 | `VectorReduceAnd` and `VectorReduceOr` (309, 310; ShaderInstructions.cpp:5718-5719) | DX-A | Covered. Same tests as B1 |
+| B5 | `GetGroupWaveIndex` and `GetGroupWaveCount` (312, 313; ShaderInstructions.cpp:5721-5722) | DX-A | Covered. `sm610-group-wave.hlsl` (`feme-run`) and `dxil-raise-sm610.hlsl` |
+| B6 | `DebugBreak` and `IsDebuggingEnabled` (343, 344; ShaderInstructions.cpp:4863-4880, 5759-5760). Stock's default conditional mode breaks only when a debugger is present | DX-A | Covered. With no debugger attached to FeMe shaders, `DebugBreak` is a no-op and `IsDebuggingEnabled` returns false. That matches stock without a debugger. The `DEBUG_BREAK` cap stays not supported (A3) |
+| B7 | `AllocateRayQuery2` (258; ShaderInstructions.cpp:5667) | DX-A | Covered. It is raised like `AllocateRayQuery`; the micromap and cluster query flags have no effect. `warp-compiler-sm610-raytracing.hlsl` |
+| B8 | `ClusterID`, `RayQuery_CandidateClusterID` and `RayQuery_CommittedClusterID` (314-316; ShaderInstructions.cpp:5723-5725) | DX-A | Covered. Each returns `CLUSTER_ID_INVALID`, as on a device without clustered geometry. `warp-compiler-sm610-raytracing.hlsl` |
+| B9 | `TriangleObjectPosition` and the two `RayQuery_*TriangleObjectPosition` variants (318-320; ShaderInstructions.cpp:5727-5729) | DX-A | Covered. They reuse the ray engine's position fetch. `warp-compiler-sm610-raytracing.hlsl` |
+| B10 | Ops that stock leaves null (305-308) and the ops of later phases | DX-A | Covered. These ops stay unraised, so the CPU target refuses them with a diagnostic that names the op. `sm610-reject-unsupported.hlsl` checks this for a linear algebra op. HitObject ops and ops 305-308 take the same path |
+| C1 | Linear algebra ops 322-342 (ShaderInstructions.cpp:5731-5758) | DX-B | Gap |
+| C2 | The LinAlg DDI table `D3D12DDI_TABLE_TYPE_0115_LINEAR_ALGEBRA` (Adapter.cpp:1358) and its extended feature | DX-B | Gap. FeMe does not advertise the feature |
+| C3 | `LINEAR_ALGEBRA_TIER` 1.0, matrix operation support, query forms and operation enumeration (Adapter.cpp:4736-5028) | DX-B | Gap. FeMe reports the tier as not supported, and fails matrix operation support with `E_UNEXPECTED` |
+| D1 | HitObject ops 262-289, `HitObject_ClusterID` (317) and `HitObject_TriangleObjectPosition` (321) (ShaderInstructions.cpp:5671-5698, 5726, 5730) | DX-C | Gap. These ops are refused (B10) |
+| D2 | OPTIONS_0118 `ShaderExecutionReorderingActuallyReorders` TRUE (Adapter.cpp:5064-5097) | DX-C | Gap. FeMe reports FALSE |
+| D3 | `RaytracingTier` 1.2: opacity micromaps in acceleration structure inputs and traversal (Adapter.cpp:3756, 3836, 3880), and the 0118 ray tracing table (Adapter.cpp:1253) | DX-C | Gap. FeMe reports 1.1 |
+| E1 | `WorkGraphsTier` 1.1 with mesh nodes (Adapter.cpp:4140, in preview builds) | DX-D | Gap |
+| F1 | Remove the development gate and report by default (W8-D1) | DX-E | Gap |
+| F2 | Reconcile the A3 deviations with stock, or record them as accepted deviations | DX-E | Gap |
+| F3 | Stock twins and owned public-API execution on a runtime that knows 6.9 and 6.10 (W8-D3) | DX-E | Blocked. The `os-routed-warp-compiler-{owned,reference}-graphics-sm610-{caps,long-vectors,group-wave}` probes exist. The owned caps probe passes. The other probes skip cleanly with the blocker named |
+
+**Tests.** The DX-A tests are:
+
+- `dxil-raise-sm610.hlsl`, `warp-compiler-sm610-raytracing.hlsl`,
+  `feme-run/HLSL/sm69-long-vectors.hlsl`, `sm610-group-wave.hlsl` and
+  `sm610-reject-unsupported.hlsl` in `check-feme`. They need the `dxc-sm610`
+  lit feature (`%dxc_sm610`, set by `FEME_DXC_SM610` or the environment) and
+  are UNSUPPORTED without it.
+- `testDDIRevisions` in `feme-warp-compiler-test --ddi`.
+- The six `-graphics-sm610-*` package probes, registered only when
+  `FEME_DXC_SM610` (or `FEME_DXC_EXECUTABLE`) compiles `cs_6_10`. Their
+  oracles are analytic. The long-vector probe stores `2A+1` per element,
+  and dot, all, any and max-clamped sums per thread. The group-wave probe
+  checks index `I/Lanes`, count `ceil(64/Lanes)` and `IsDebuggingEnabled`
+  0.
+- Breaking the probe's opt-in fails `-graphics-sm610-caps` ("Negotiated DDI
+  ... is not past 0110"). Advertising the revised versions without the
+  opt-in, or reporting byte-offset views in OPTIONS_0122, fails
+  `testDDIRevisions`.
+
 ```text
 WS0 -> WS1 --------------------------> W2
 WS2 --------------------------------> W1
@@ -9314,6 +9413,7 @@ W0 -> W1 -> W2 -> W3 -> W4 -> W5 -> W7
 W0 + W3 ----------------------------> W6 presentation
 W2 --------------------------------> W6 enhanced barriers
 W5 --------------------------------> W6 later shader/graph profiles
+W5 + W6 ---------------------------> W8 shader models 6.9 and 6.10
 WS3 applies at every extraction and feature gate
 ```
 

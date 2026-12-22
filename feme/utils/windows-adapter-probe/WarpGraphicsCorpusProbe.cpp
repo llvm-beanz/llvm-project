@@ -619,7 +619,16 @@ HRESULT checkNegotiatedVersion() {
   std::printf("DDI caps: negotiated 0x%016llx\n",
               static_cast<unsigned long long>(Negotiated));
   HRESULT Result = S_OK;
-  if (Negotiated != D3D12DDI_SUPPORTED_0110) {
+  // FEME_WARP_EXPERIMENTAL_SM610=1 lets the runtime negotiate up to DDI 0122.
+  wchar_t OptIn[2]{};
+  bool SM610 =
+      GetEnvironmentVariableW(L"FEME_WARP_EXPERIMENTAL_SM610", OptIn, 2) == 1 &&
+      OptIn[0] == L'1';
+  UINT Build = (Version >> 16) & 0xffff;
+  bool Accepted = Negotiated == D3D12DDI_SUPPORTED_0110 ||
+                  (SM610 && Interface == UINT(D3D12DDI_SUPPORTED_0110 >> 32) &&
+                   Build > 110 && Build <= 122);
+  if (!Accepted) {
     std::fprintf(stderr, "Negotiated DDI 0x%016llx, expected 0x%016llx\n",
                  static_cast<unsigned long long>(Negotiated),
                  static_cast<unsigned long long>(D3D12DDI_SUPPORTED_0110));
