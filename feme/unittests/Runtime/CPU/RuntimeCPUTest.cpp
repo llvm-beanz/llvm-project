@@ -2398,8 +2398,10 @@ TEST_F(RuntimeCPUTest, RawLoadStoreRoundTripV4I16) {
 // `feme.cpu.rt.coopmat.copy`: the whole-matrix load/store SIMDize emits.
 class CoopMatCopyTest : public RuntimeCPUJITTest {
 protected:
-  using CopyFn = void (*)(void *, uint64_t, int64_t, uint32_t, uint32_t,
-                          uint32_t, uint32_t, uint32_t, uint32_t);
+  using CopyFn = void (*)(void *, uint64_t, int64_t, uint64_t, uint64_t,
+                          uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+                          uint32_t);
+  static constexpr uint64_t NoBound = ~uint64_t{0};
   CopyFn get() {
     Function *F = getRuntimeFunction(*M, "feme.cpu.rt.coopmat.copy");
     EXPECT_TRUE(F);
@@ -2413,7 +2415,8 @@ TEST_F(CoopMatCopyTest, RowMajorLoadHonorsStride) {
   // A 2x3 matrix of uint16_t with a 4-element (8-byte) row stride.
   uint16_t Mem[8] = {1, 2, 3, 99, 4, 5, 6, 99};
   uint16_t Packed[6] = {};
-  Copy(Packed, reinterpret_cast<uintptr_t>(Mem), 8, 2, 3, 0, 2, 0, 1);
+  Copy(Packed, reinterpret_cast<uintptr_t>(Mem), 8, 0, NoBound, 2, 3, 0, 2, 0,
+       1);
   const uint16_t Expected[6] = {1, 2, 3, 4, 5, 6};
   for (unsigned I = 0; I != 6; ++I)
     EXPECT_EQ(Packed[I], Expected[I]) << I;
@@ -2428,7 +2431,8 @@ TEST_F(CoopMatCopyTest, ColumnMajorStoreHonorsStride) {
   float Packed[6] = {1, 2, 3, 4, 5, 6};
   float Mem[9];
   std::fill(std::begin(Mem), std::end(Mem), -1.0f);
-  Copy(Packed, reinterpret_cast<uintptr_t>(Mem), 12, 2, 3, 1, 4, 1, 1);
+  Copy(Packed, reinterpret_cast<uintptr_t>(Mem), 12, 0, NoBound, 2, 3, 1, 4, 1,
+       1);
   const float Expected[9] = {1, 4, -1, 2, 5, -1, 3, 6, -1};
   for (unsigned I = 0; I != 9; ++I)
     EXPECT_EQ(Mem[I], Expected[I]) << I;
@@ -2439,9 +2443,30 @@ TEST_F(CoopMatCopyTest, InactiveCopiesNothing) {
   ASSERT_TRUE(Copy);
   uint8_t Packed[4] = {1, 2, 3, 4};
   uint8_t Mem[4] = {};
-  Copy(Packed, reinterpret_cast<uintptr_t>(Mem), 2, 2, 2, 0, 1, 1, 0);
+  Copy(Packed, reinterpret_cast<uintptr_t>(Mem), 2, 0, NoBound, 2, 2, 0, 1, 1,
+       0);
   for (uint8_t V : Mem)
     EXPECT_EQ(V, 0);
+}
+
+TEST_F(CoopMatCopyTest, OutOfBoundsElementsLoadZeroAndAreNotStored) {
+  CopyFn Copy = get();
+  ASSERT_TRUE(Copy);
+  // A 2x2 byte matrix with a 4-byte stride whose bound covers only Mem[1..4]:
+  // (0, 0) at Mem[0] and (1, 1) at Mem[5] are outside it.
+  uint8_t Mem[8] = {10, 11, 12, 13, 14, 15, 16, 17};
+  uintptr_t Addr = reinterpret_cast<uintptr_t>(Mem);
+  uint8_t Packed[4] = {};
+  Copy(Packed, Addr, 4, Addr + 1, 4, 2, 2, 0, 1, 0, 1);
+  const uint8_t Loaded[4] = {0, 11, 14, 0};
+  for (unsigned I = 0; I != 4; ++I)
+    EXPECT_EQ(Packed[I], Loaded[I]) << I;
+  const uint8_t Stored[4] = {1, 2, 3, 4};
+  std::copy(std::begin(Stored), std::end(Stored), Packed);
+  Copy(Packed, Addr, 4, Addr + 1, 4, 2, 2, 0, 1, 1, 1);
+  const uint8_t After[8] = {10, 2, 12, 13, 3, 15, 16, 17};
+  for (unsigned I = 0; I != 8; ++I)
+    EXPECT_EQ(Mem[I], After[I]) << I;
 }
 
 // `feme.cpu.rt.coopmat.muladd` (see "Cooperative matrices" in

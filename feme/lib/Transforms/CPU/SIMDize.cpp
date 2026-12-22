@@ -92,6 +92,7 @@
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Analysis/CycleAnalysis.h"
+#include "llvm/Analysis/ValueTracking.h"
 #include "llvm/Analysis/VectorUtils.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
@@ -3785,17 +3786,33 @@ bool FunctionWidener::widenCoopMatCall(CallInst &CI, IRBuilder<> &Builder) {
     Value *Active = getAnyActive(CI.getArgOperand(CI.arg_size() - 1), Builder);
     if (!IsLoad)
       Builder.CreateAlignedStore(CI.getArgOperand(0), Packed, Align(ElemSize));
-    // The address is passed as an integer: a `ptrtoint` is a use
+    // Addresses are passed as integers: a `ptrtoint` is a use
     // `rewriteGroupSharedGlobals` retargets in place, whatever `Base`'s
     // address space.
     Type *I32 = Builder.getInt32Ty();
     Type *I64 = Builder.getInt64Ty();
+    // A matrix in a groupshared array is confined to that array: elements
+    // outside it read as zero and are not written. CTS shaders load unused
+    // operands with strides that overrun their array, which a GPU tolerates
+    // but which would run off the end of the dispatch's groupshared stack
+    // block here.
+    Value *BoundLo = ConstantInt::get(I64, 0);
+    Value *BoundSize = ConstantInt::get(I64, ~uint64_t{0});
+    if (auto *GV = dyn_cast<GlobalVariable>(
+            getUnderlyingObject(CI.getArgOperand(PtrIdx)));
+        GV && GV->getAddressSpace() == GroupSharedAddressSpace &&
+        GV->getValueType()->isSized()) {
+      BoundLo = Builder.CreatePtrToInt(GV, I64);
+      BoundSize = ConstantInt::get(
+          I64,
+          CI.getModule()->getDataLayout().getTypeAllocSize(GV->getValueType()));
+    }
     FunctionCallee Copy = NewF->getParent()->getOrInsertFunction(
         "feme.cpu.rt.coopmat.copy", Builder.getVoidTy(), Builder.getPtrTy(),
-        I64, I64, I32, I32, I32, I32, I32, I32);
+        I64, I64, I64, I64, I32, I32, I32, I32, I32, I32);
     Builder.CreateCall(
         Copy, {Packed, Builder.CreatePtrToInt(Base, I64),
-               Builder.CreateSExtOrTrunc(StrideBytes, I64),
+               Builder.CreateSExtOrTrunc(StrideBytes, I64), BoundLo, BoundSize,
                Builder.getInt32(Rows), Builder.getInt32(Cols),
                Builder.getInt32(ColMajor), Builder.getInt32(ElemSize),
                Builder.getInt32(!IsLoad), Builder.CreateZExt(Active, I32)});

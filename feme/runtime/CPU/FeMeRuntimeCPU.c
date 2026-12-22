@@ -2931,25 +2931,34 @@ static int64_t femeRTCMLoadInt(const void *P, uint32_t Code, uint32_t Index,
 // element (r, c) is at `r * StrideBytes + c * ElemSize` (row-major) or
 // `c * StrideBytes + r * ElemSize` (`ColMajor`). `ToMemory` selects the
 // direction; nothing is copied unless `Active` (some invocation of the
-// subgroup is executing the load or store).
+// subgroup is executing the load or store). An element outside the
+// `BoundSize` bytes at `BoundLo` is not stored, and loads as zero.
 void femeRTCoopMatCopy(void *Packed, uint64_t MemAddr, int64_t StrideBytes,
-                       uint32_t Rows, uint32_t Cols, uint32_t ColMajor,
-                       uint32_t ElemSize, uint32_t ToMemory,
+                       uint64_t BoundLo, uint64_t BoundSize, uint32_t Rows,
+                       uint32_t Cols, uint32_t ColMajor, uint32_t ElemSize,
+                       uint32_t ToMemory,
                        uint32_t Active) asm("feme.cpu.rt.coopmat.copy");
 
 __attribute__((noinline)) void
 femeRTCoopMatCopy(void *Packed, uint64_t MemAddr, int64_t StrideBytes,
-                  uint32_t Rows, uint32_t Cols, uint32_t ColMajor,
-                  uint32_t ElemSize, uint32_t ToMemory, uint32_t Active) {
+                  uint64_t BoundLo, uint64_t BoundSize, uint32_t Rows,
+                  uint32_t Cols, uint32_t ColMajor, uint32_t ElemSize,
+                  uint32_t ToMemory, uint32_t Active) {
   if (!Active)
     return;
   unsigned char *P = (unsigned char *)Packed;
-  unsigned char *B = (unsigned char *)(uintptr_t)MemAddr;
   for (uint32_t R = 0; R != Rows; ++R)
     for (uint32_t C = 0; C != Cols; ++C) {
       int64_t Major = ColMajor ? C : R, Minor = ColMajor ? R : C;
-      unsigned char *E = B + Major * StrideBytes + Minor * (int64_t)ElemSize;
+      uint64_t Addr =
+          MemAddr + (uint64_t)(Major * StrideBytes + Minor * (int64_t)ElemSize);
+      unsigned char *E = (unsigned char *)(uintptr_t)Addr;
       unsigned char *Q = P + ((uint64_t)R * Cols + C) * ElemSize;
+      if (BoundSize < ElemSize || Addr - BoundLo > BoundSize - ElemSize) {
+        if (!ToMemory)
+          __builtin_memset(Q, 0, ElemSize);
+        continue;
+      }
       unsigned char *Dst = ToMemory ? E : Q;
       const unsigned char *Src = ToMemory ? Q : E;
       switch (ElemSize) {
