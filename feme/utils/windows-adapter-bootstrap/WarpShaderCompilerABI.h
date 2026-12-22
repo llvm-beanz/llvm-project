@@ -737,6 +737,9 @@ enum class FeMeWarpNodeLaunch : std::uint32_t {
   Broadcasting = 1,
   Coalescing = 2,
   Thread = 3,
+  /// A tier 1.1 mesh node (D3D12DDI_NODE_PROPERTIES_TYPE_MESH_LAUNCH_0110 is
+  /// 3 in PROGRAM nodes; the bridge numbers it apart from Thread).
+  Mesh = 4,
 };
 
 /// One output of a work-graph node, in the node shader's output order.
@@ -757,6 +760,9 @@ struct FeMeWarpWorkGraphOutputDesc {
 /// GridOffset in its record (SV_DispatchGrid), each clamped to
 /// MaxDispatchGrid. InputMaxRecords bounds a coalescing launch's records.
 /// ShareInputOf is the node whose input records this node also receives.
+/// A mesh node launches its grid like a broadcasting node, but as one
+/// DispatchMesh of GraphicsPipeline (retained by the graph), a mesh pipeline
+/// whose mesh stage is Shader; it has no outputs and no recursion.
 struct FeMeWarpWorkGraphNodeDesc {
   void *Shader = nullptr;
   FeMeWarpNodeLaunch Launch = FeMeWarpNodeLaunch::Broadcasting;
@@ -771,6 +777,7 @@ struct FeMeWarpWorkGraphNodeDesc {
   std::uint32_t ShareInputOf = UINT32_MAX;
   std::uint32_t OutputCount = 0;
   const FeMeWarpWorkGraphOutputDesc *Outputs = nullptr;
+  void *GraphicsPipeline = nullptr;
 };
 
 struct FeMeWarpWorkGraphDesc {
@@ -810,6 +817,11 @@ struct FeMeWarpDispatchGraphDesc {
   const FeMeWarpDispatchDesc *const *NodeBindings = nullptr;
   /// Incremented by the threads every node launch runs (CSInvocations).
   std::uint64_t *Invocations = nullptr;
+  /// The render state mesh node launches draw with: targets, viewports,
+  /// scissors, depth-stencil and statistics. Its mesh fields and stage
+  /// bindings are ignored; each launch binds its node's bindings to the mesh
+  /// and pixel stages. Null draws without targets.
+  const FeMeWarpDrawDesc *Draw = nullptr;
 };
 
 /// Immutable input capacities and range extents for prepared native dispatch.

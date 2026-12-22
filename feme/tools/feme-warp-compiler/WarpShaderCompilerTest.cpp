@@ -1659,6 +1659,221 @@ static bool testWorkGraph(const std::vector<std::uint32_t> &Library) {
   FeMeWarpDestroyComputePipeline(Graph);
   return Passed;
 }
+
+// Links warp-compiler-mesh-node-graph.hlsl's broadcasting Entry and mesh
+// nodes Quads and Tiles (each with a mesh pipeline of its export and PS) and
+// renders them into a 16x16 R32_UINT target, checking every pixel against
+// the rectangles the records describe.
+static bool testMeshNodeGraph(const std::vector<std::uint32_t> &Library) {
+  std::vector<void *> Exports;
+  std::vector<std::string> Names;
+  FeMeWarpCompiledShaderInfo Info;
+  for (std::uint32_t Phase = 0; Phase == 0 || Phase < Info.ExportCount;
+       ++Phase) {
+    Info = {};
+    Info.Phase = Phase;
+    void *Shader = nullptr;
+    if (FeMeWarpCompileDXILProgram(Library.data(),
+                                   static_cast<std::uint32_t>(Library.size()),
+                                   &Shader, &Info)) {
+      std::fprintf(stderr, "library did not compile\n");
+      return false;
+    }
+    std::printf("export %u stage=%u name=%s\n", Phase, Info.Stage,
+                Info.ExportName);
+    Exports.push_back(Shader);
+    Names.push_back(Info.ExportName);
+  }
+  auto Find = [&](const char *Name) -> void * {
+    for (std::size_t I = 0; I < Names.size(); ++I)
+      if (Names[I] == Name)
+        return Exports[I];
+    return nullptr;
+  };
+  constexpr std::uint32_t R32Uint = 42;
+  void *Pipelines[2] = {};
+  for (int I = 0; I < 2; ++I) {
+    FeMeWarpGraphicsPipelineDesc Desc;
+    Desc.RenderTargetFormats[0] = R32Uint;
+    Desc.MeshShader = Find(I ? "Tiles" : "Quads");
+    if (!Desc.MeshShader || !Find("PS") ||
+        FeMeWarpCreateGraphicsPipeline(nullptr, Find("PS"), &Desc,
+                                       &Pipelines[I])) {
+      std::fprintf(stderr, "mesh node pipeline failure\n");
+      return false;
+    }
+  }
+  enum : std::uint32_t { Entry, Quads, Tiles, NodeCount };
+  const std::uint32_t QuadsTarget[] = {Quads};
+  FeMeWarpWorkGraphOutputDesc EntryOutput = {16, 4, UINT32_MAX, 1, QuadsTarget};
+  std::array<FeMeWarpWorkGraphNodeDesc, NodeCount> Nodes{};
+  Nodes[Entry].Shader = Find("Entry");
+  Nodes[Entry].InputRecordSize = 16;
+  Nodes[Entry].DispatchGrid[0] = Nodes[Entry].DispatchGrid[1] =
+      Nodes[Entry].DispatchGrid[2] = 1;
+  Nodes[Entry].OutputCount = 1;
+  Nodes[Entry].Outputs = &EntryOutput;
+  Nodes[Quads].Shader = Find("Quads");
+  Nodes[Quads].Launch = FeMeWarpNodeLaunch::Mesh;
+  Nodes[Quads].InputRecordSize = 16;
+  Nodes[Quads].MaxDispatchGrid[0] = 4;
+  Nodes[Quads].MaxDispatchGrid[1] = Nodes[Quads].MaxDispatchGrid[2] = 1;
+  Nodes[Quads].GridComponents = 1;
+  Nodes[Quads].GraphicsPipeline = Pipelines[0];
+  Nodes[Tiles].Shader = Find("Tiles");
+  Nodes[Tiles].Launch = FeMeWarpNodeLaunch::Mesh;
+  Nodes[Tiles].InputRecordSize = 16;
+  Nodes[Tiles].DispatchGrid[0] = 2;
+  Nodes[Tiles].DispatchGrid[1] = Nodes[Tiles].DispatchGrid[2] = 1;
+  Nodes[Tiles].GraphicsPipeline = Pipelines[1];
+  FeMeWarpWorkGraphDesc GraphDesc;
+  GraphDesc.NodeCount = NodeCount;
+  void *Graph = nullptr;
+  // Mesh launches need their own mesh pipeline, no outputs and a mesh
+  // export; a mesh export needs a mesh launch, and a grid field must fit
+  // in the record.
+  unsigned Refused = 0;
+  auto Refuse = [&](auto Break) {
+    auto Bad = Nodes;
+    Break(Bad);
+    GraphDesc.Nodes = Bad.data();
+    if (FeMeWarpCreateWorkGraph(&GraphDesc, &Graph) < 0 && !Graph)
+      ++Refused;
+    else if (Graph)
+      FeMeWarpDestroyComputePipeline(std::exchange(Graph, nullptr));
+  };
+  Refuse([](auto &Bad) { Bad[Quads].GraphicsPipeline = nullptr; });
+  Refuse([&](auto &Bad) { Bad[Quads].GraphicsPipeline = Pipelines[1]; });
+  Refuse([&](auto &Bad) {
+    Bad[Quads].OutputCount = 1;
+    Bad[Quads].Outputs = &EntryOutput;
+  });
+  Refuse([&](auto &Bad) {
+    Bad[Entry].Launch = FeMeWarpNodeLaunch::Mesh;
+    Bad[Entry].GraphicsPipeline = Pipelines[0];
+  });
+  Refuse([](auto &Bad) {
+    Bad[Tiles].Launch = FeMeWarpNodeLaunch::Broadcasting;
+    Bad[Tiles].GraphicsPipeline = nullptr;
+  });
+  Refuse([](auto &Bad) { Bad[Quads].GridOffset = 16; });
+  GraphDesc.Nodes = Nodes.data();
+  bool Passed = FeMeWarpCreateWorkGraph(&GraphDesc, &Graph) == 0 && Graph;
+  // The graph retains the pipelines and exports.
+  for (auto *Pipeline : Pipelines)
+    FeMeWarpDestroyGraphicsPipeline(Pipeline);
+  for (auto *Export : Exports)
+    FeMeWarpDestroyCompiledShader(Export);
+  FeMeWarpWorkGraphMemory Memory;
+  if (!Passed || FeMeWarpGetWorkGraphMemory(Graph, &Memory)) {
+    std::fprintf(stderr, "mesh node graph validation failure\n");
+    return false;
+  }
+  std::printf("memory min=%llu granularity=%llu\n",
+              static_cast<unsigned long long>(Memory.MinSizeInBytes),
+              static_cast<unsigned long long>(Memory.SizeInBytesGranularity));
+
+  std::array<std::uint32_t, 8> Log{};
+  std::array<std::uint32_t, 16> Palette;
+  for (std::uint32_t I = 0; I < Palette.size(); ++I)
+    Palette[I] = 0xC0DE0000u + I * 0x101u;
+  FeMeWarpBufferBinding Buffers[2];
+  Buffers[0].Data = Log.data();
+  Buffers[0].SizeInBytes = sizeof(Log);
+  Buffers[0].Kind = 1;
+  Buffers[0].Stride = 4;
+  Buffers[1] = Buffers[0];
+  Buffers[1].Data = Palette.data();
+  Buffers[1].SizeInBytes = sizeof(Palette);
+  Buffers[1].Namespace = 1;
+  struct Record {
+    std::uint32_t X, Y, Size, Color;
+  };
+  const Record EntryRecord = {0, 0, 0, 0};
+  const Record TileRecords[2] = {{0, 10, 2, 5}, {8, 12, 3, 6}};
+  FeMeWarpGraphInput Inputs[2];
+  Inputs[0] = {Entry, 1, sizeof(Record), &EntryRecord};
+  Inputs[1] = {Tiles, 2, sizeof(Record), TileRecords};
+  std::vector<std::uint64_t> Backing(Memory.MinSizeInBytes / 8);
+  FeMeWarpDispatchGraphDesc Dispatch;
+  Dispatch.Backing = Backing.data();
+  Dispatch.BackingSize = Memory.MinSizeInBytes;
+  Dispatch.InputCount = 2;
+  Dispatch.Inputs = Inputs;
+  FeMeWarpDispatchDesc Desc;
+  Desc.BufferCount = 2;
+  Desc.Buffers = Buffers;
+  Desc.Graph = &Dispatch;
+  constexpr std::uint32_t Clear = 0xDEADBEEFu;
+  std::array<std::uint32_t, 256> Target;
+  Target.fill(Clear);
+  FeMeWarpDrawDesc Draw;
+  float Viewport[6] = {0, 0, 16, 16, 0, 1};
+  Draw.ViewportCount = Draw.ScissorCount = 1;
+  std::memcpy(Draw.Viewports[0], Viewport, sizeof(Viewport));
+  Draw.Scissors[0][2] = Draw.Scissors[0][3] = 16;
+  Draw.RenderTargets[0] = {Target.data(), sizeof(Target), R32Uint, 16, 16,
+                           16 * 4};
+  FeMeWarpGraphicsStatistics Statistics;
+  Draw.Statistics = &Statistics;
+  // A malformed draw descriptor is refused.
+  Draw.Size = 0;
+  Dispatch.Draw = &Draw;
+  if (FeMeWarpDispatchCompute(Graph, &Desc) < 0)
+    ++Refused;
+  Draw.Size = sizeof(Draw);
+  std::printf("refused %u\n", Refused);
+  auto Changed = [&] {
+    return std::count_if(Target.begin(), Target.end(),
+                         [&](std::uint32_t Texel) { return Texel != Clear; });
+  };
+  // Without draw state, Entry runs and the mesh nodes draw nowhere.
+  Dispatch.Draw = nullptr;
+  if (FeMeWarpDispatchCompute(Graph, &Desc)) {
+    std::fprintf(stderr, "mesh node graph dispatch failed\n");
+    FeMeWarpDestroyComputePipeline(Graph);
+    return false;
+  }
+  std::printf("no draw state: log %u pixels %lld\n", Log[0],
+              static_cast<long long>(Changed()));
+  Log.fill(0);
+  Dispatch.Draw = &Draw;
+  if (FeMeWarpDispatchCompute(Graph, &Desc)) {
+    std::fprintf(stderr, "mesh node graph dispatch failed\n");
+    FeMeWarpDestroyComputePipeline(Graph);
+    return false;
+  }
+  FeMeWarpDestroyComputePipeline(Graph);
+  std::printf("log %u %u %u %u %u\n", Log[0], Log[1], Log[2], Log[3], Log[4]);
+  std::printf("statistics ms=%llu prims=%llu\n",
+              static_cast<unsigned long long>(Statistics.MSInvocations),
+              static_cast<unsigned long long>(Statistics.MSPrimitives));
+  // Entry's records: grid 1 at (0, 0), grid 2 at (8, 0), grid 9 clamped to
+  // 4 at (0, 4) and grid 0, dropped; each group draws 4x4 pixels 4 apart.
+  std::vector<Record> Rects;
+  const Record Quad[] = {{0, 0, 1, 1}, {8, 0, 2, 2}, {0, 4, 4, 3}};
+  for (const auto &R : Quad)
+    for (std::uint32_t G = 0; G < R.Size; ++G)
+      Rects.push_back({R.X + G * 4, R.Y, 4, R.Color});
+  for (const auto &R : TileRecords)
+    for (std::uint32_t G = 0; G < 2; ++G)
+      Rects.push_back({R.X + G * 4, R.Y, R.Size, R.Color});
+  unsigned Covered = 0, Mismatches = 0;
+  for (std::uint32_t Y = 0; Y < 16; ++Y)
+    for (std::uint32_t X = 0; X < 16; ++X) {
+      std::uint32_t Expected = Clear;
+      for (const auto &R : Rects)
+        if (X >= R.X && X < R.X + R.Size && Y >= R.Y && Y < R.Y + R.Size)
+          Expected = Palette[R.Color];
+      Covered += Expected != Clear;
+      if (Target[Y * 16 + X] != Expected && Mismatches++ < 8)
+        std::fprintf(stderr, "pixel %u,%u = 0x%08x, expected 0x%08x\n", X, Y,
+                     Target[Y * 16 + X], Expected);
+    }
+  std::printf("pixels %u mismatches %u\n", Covered, Mismatches);
+  return Passed && !Mismatches;
+}
+
 // A library that calls a function another library defines compiles only
 // when that library follows it in the program buffer.
 static bool testLibraryLink(const std::vector<std::uint32_t> &Caller,
@@ -1695,6 +1910,13 @@ int main(int Argc, char **Argv) {
     if (!readDXILProgram(Argv[1], Library) || !testWorkGraph(Library))
       return 1;
     std::puts("work graph passed");
+    return 0;
+  }
+  if (Argc == 3 && std::strcmp(Argv[2], "--dxil-mesh-node-graph") == 0) {
+    std::vector<std::uint32_t> Library;
+    if (!readDXILProgram(Argv[1], Library) || !testMeshNodeGraph(Library))
+      return 1;
+    std::puts("mesh node graph passed");
     return 0;
   }
   if (Argc == 4 && std::strcmp(Argv[2], "--dxil-raytracing-linked") == 0) {

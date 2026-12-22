@@ -213,15 +213,17 @@ compileStage(feme::Context &Context, feme::Module Module,
   feme::dxil::OpRaisingPass(/*ResidencyStatus=*/true)
       .run(Module.getLLVMModule(), Analyses);
   feme::dxil::MetadataRaisingPass().run(Module.getLLVMModule(), Analyses);
-  // A DXIL library compiles one ray-tracing or node export, selected by
-  // ordinal. Node exports compile as compute entries.
+  // A DXIL library compiles one ray-tracing, node or pixel export, selected
+  // by ordinal. Node exports compile as compute entries, mesh nodes as mesh
+  // entries; pixel exports serve generic programs (mesh nodes' pixel stage).
   std::string LibraryExport;
   if (Stage == feme::ShaderStage::Library) {
     llvm::SmallVector<const llvm::Function *, 8> Exports;
     for (const auto &F : Module.getLLVMModule())
       if (auto S = feme::getShaderStage(F);
-          S && (feme::isRayTracingStage(*S) ||
-                F.hasFnAttribute(feme::dxil::node::getLaunchAttrName())))
+          S &&
+          (feme::isRayTracingStage(*S) || *S == feme::ShaderStage::Fragment ||
+           F.hasFnAttribute(feme::dxil::node::getLaunchAttrName())))
         Exports.push_back(&F);
     if (Info->Phase >= Exports.size()) {
       llvm::errs() << "FeMe WARP shader compiler: invalid library export\n";

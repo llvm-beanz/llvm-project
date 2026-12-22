@@ -4236,6 +4236,8 @@ struct feme::warp::WorkGraphState {
     std::uint32_t LogOffset = 0, LogCapacity = 0;
     /// Bytes one group's outputs occupy as batches, copies included.
     std::uint64_t GroupOutputBytes = 0;
+    /// A mesh node's retained mesh graphics pipeline.
+    std::shared_ptr<void> Graphics;
   };
   std::vector<Node> Nodes;
   std::vector<ComputeBindingRequirement> Bindings;
@@ -4307,18 +4309,31 @@ std::int32_t FeMeWarpCreateWorkGraph(const FeMeWarpWorkGraphDesc *Desc,
   std::uint64_t ArrayEntries = 0;
   for (const auto &In : Nodes) {
     auto *Compiled = static_cast<CompiledShader *>(In.Shader);
+    const bool MeshNode = In.Launch == FeMeWarpNodeLaunch::Mesh;
     if (!Compiled || !Compiled->Storage || Compiled->Storage->Ray ||
         Compiled->Storage->Graph ||
-        Compiled->Storage->Stage->getStage() != feme::ShaderStage::Compute ||
+        Compiled->Storage->Stage->getStage() !=
+            (MeshNode ? feme::ShaderStage::Mesh : feme::ShaderStage::Compute) ||
         Compiled->Storage->Stage->getResourceInfo().RootConstantSize)
       return Invalid("node shader is not a compiled node export");
+    const auto *Graphics =
+        static_cast<const GraphicsPipelineObject *>(In.GraphicsPipeline);
+    if (MeshNode != bool(Graphics) ||
+        (Graphics && (Graphics->Mesh.get() != Compiled->Storage.get() ||
+                      Graphics->Amplification)))
+      return Invalid("mesh node without its mesh pipeline");
     auto &Node = State->Nodes.emplace_back();
     Node.Shader = Compiled;
     Node.Launch = In.Launch;
     Node.RecordSize = In.InputRecordSize;
     auto GroupSize = Compiled->Storage->Stage->getGroupSize();
-    Node.Threads = GroupSize[0] * GroupSize[1] * GroupSize[2];
+    Node.Threads = Graphics ? Graphics->MeshThreads
+                            : GroupSize[0] * GroupSize[1] * GroupSize[2];
     switch (In.Launch) {
+    case FeMeWarpNodeLaunch::Mesh:
+      if (In.OutputCount || In.MaxRecursionDepth)
+        return Invalid("mesh node with outputs or recursion");
+      [[fallthrough]];
     case FeMeWarpNodeLaunch::Broadcasting:
       if (In.GridComponents > 3 ||
           (In.GridComponents && In.GridBits != 16 && In.GridBits != 32) ||
@@ -4349,7 +4364,13 @@ std::int32_t FeMeWarpCreateWorkGraph(const FeMeWarpWorkGraphDesc *Desc,
     if (In.MaxRecursionDepth >= WorkGraphMaxLevels ||
         (In.OutputCount && !In.Outputs))
       return Invalid("invalid recursion depth or outputs");
-    UsesNativeHeap |= Compiled->Storage->UsesNativeImageOrSamplerHeap;
+    if (Graphics) {
+      void *Retained = nullptr;
+      if (auto Result =
+              FeMeWarpRetainGraphicsPipeline(In.GraphicsPipeline, &Retained))
+        return Result;
+      Node.Graphics.reset(Retained, FeMeWarpDestroyGraphicsPipeline);
+    }
     Node.MaxRecursionDepth = In.MaxRecursionDepth;
     for (const auto &Out : llvm::ArrayRef(In.Outputs, In.OutputCount)) {
       if (!Out.ArraySize || !Out.Targets ||
@@ -4366,21 +4387,29 @@ std::int32_t FeMeWarpCreateWorkGraph(const FeMeWarpWorkGraphDesc *Desc,
                             : In.Outputs[Out.SharedWith].MaxRecords;
       Output.Targets.assign(Out.Targets, Out.Targets + Out.ArraySize);
     }
-    // Union the nodes' bindings, leaving out the scheduler's own.
-    auto Bindings = Compiled->Storage->getBindings();
-    for (std::size_t I = 0; I < Bindings.Count; ++I) {
-      auto Binding = Bindings.Get(Bindings.Context, I);
-      if (Binding.Root.Space == node::BindingSpace)
+    // Union the nodes' bindings, a mesh node's pixel stage's included,
+    // leaving out the scheduler's own.
+    for (const SharedShader *Stage :
+         {Compiled->Storage.get(),
+          Graphics ? Graphics->Pixel.get() : nullptr}) {
+      if (!Stage)
         continue;
-      auto Found = llvm::find_if(State->Bindings, [&](const auto &Other) {
-        return Other.Root.Class == Binding.Root.Class &&
-               Other.Root.Space == Binding.Root.Space &&
-               Other.Root.Register == Binding.Root.Register;
-      });
-      if (Found == State->Bindings.end())
-        State->Bindings.push_back(Binding);
-      else if (!sameRequirement(*Found, Binding))
-        return Invalid("conflicting node bindings");
+      UsesNativeHeap |= Stage->UsesNativeImageOrSamplerHeap;
+      auto Bindings = Stage->getBindings();
+      for (std::size_t I = 0; I < Bindings.Count; ++I) {
+        auto Binding = Bindings.Get(Bindings.Context, I);
+        if (Binding.Root.Space == node::BindingSpace)
+          continue;
+        auto Found = llvm::find_if(State->Bindings, [&](const auto &Other) {
+          return Other.Root.Class == Binding.Root.Class &&
+                 Other.Root.Space == Binding.Root.Space &&
+                 Other.Root.Register == Binding.Root.Register;
+        });
+        if (Found == State->Bindings.end())
+          State->Bindings.push_back(Binding);
+        else if (!sameRequirement(*Found, Binding))
+          return Invalid("conflicting node bindings");
+      }
     }
   }
   const auto NodeCount = static_cast<std::uint32_t>(State->Nodes.size());
@@ -4513,6 +4542,8 @@ struct NodeLaunchBindings {
   std::vector<FeMeWarpRuntimeBindingExtent> Extents;
   NodeBufferAccess Access{};
   FeMeWarpDispatchDesc Desc;
+  /// A mesh node's pixel-stage bindings.
+  FeMeWarpDispatchDesc Pixel;
   std::optional<feme::cpu::PreparedDispatch> Prepared;
   std::unique_ptr<std::uint8_t[]> SharedAllocation;
   void *Shared = nullptr;
@@ -4544,7 +4575,10 @@ static std::int32_t dispatchGraph(const WorkGraphState &State,
       (Graph->InputCount && !Graph->Inputs) ||
       (Graph->NodeBindingCount &&
        (Graph->NodeBindingCount != NodeCount || !Graph->NodeBindings)) ||
-      (!Graph->Backing && Graph->BackingSize)) {
+      (!Graph->Backing && Graph->BackingSize) ||
+      (Graph->Draw &&
+       (Graph->Draw->Size != sizeof(*Graph->Draw) ||
+        Graph->Draw->Version != FeMeWarpCompilerBridgeVersion))) {
     llvm::errs() << "FeMe WARP dispatch graph: invalid descriptor or ABI\n";
     return InvalidArgument;
   }
@@ -4650,6 +4684,19 @@ static std::int32_t dispatchGraph(const WorkGraphState &State,
     Bindings->Desc.ExecutionFlags = 0;
     Bindings->Desc.ValidateDescriptorBinding = nullptr;
     Bindings->Desc.DescriptorBindingContext = nullptr;
+    if (Node.Graphics) {
+      // A mesh node's draw binds and validates its stages itself; its pixel
+      // stage takes the node's bindings without the scheduler's.
+      Bindings->Pixel = *Source;
+      Bindings->Pixel.Graph = nullptr;
+      Bindings->Pixel.ExecutionFlags = 0;
+      Bindings->Pixel.ValidateDescriptorBinding = nullptr;
+      Bindings->Pixel.DescriptorBindingContext = nullptr;
+      Bindings->Desc.RuntimeExtents = Source->RuntimeExtents;
+      Bindings->Desc.RuntimeExtentCount = Source->RuntimeExtentCount;
+      Launches[Index] = std::move(Bindings);
+      return 0;
+    }
     feme::cpu::DispatchResources Bound;
     if (auto Result =
             prepareStageBindings(Info, &Bindings->Desc, nullptr,
@@ -4760,7 +4807,8 @@ static std::int32_t dispatchGraph(const WorkGraphState &State,
                     Record, Node.RecordSize);
       }
       Batch.Cursor += Count;
-      if (Node.Launch == FeMeWarpNodeLaunch::Broadcasting) {
+      if (Node.Launch == FeMeWarpNodeLaunch::Broadcasting ||
+          Node.Launch == FeMeWarpNodeLaunch::Mesh) {
         for (unsigned I = 0; I < 3; ++I) {
           std::uint32_t Size = Node.Grid[I];
           if (I < Node.GridComponents) {
@@ -4836,6 +4884,23 @@ static std::int32_t dispatchGraph(const WorkGraphState &State,
         std::uint64_t{Launch.Count} * Node.RecordSize;
     const auto Frame = Launch.Offset;
     std::memcpy(Backing + Node.Input, Backing + Frame, FrameBytes);
+    if (Node.Graphics) {
+      // A mesh node's launch is one DispatchMesh of its grid, rasterized
+      // into the dispatch's targets before the graph moves on.
+      Launch.NextGroup = Groups;
+      FeMeWarpDrawDesc Draw = Graph->Draw ? *Graph->Draw : FeMeWarpDrawDesc{};
+      std::copy(Launch.Grid.begin(), Launch.Grid.end(), Draw.MeshGroupCount);
+      Draw.MeshBindings = &Bindings.Desc;
+      Draw.PixelBindings = &Bindings.Pixel;
+      Draw.VertexBindings = Draw.GeometryBindings = Draw.HullBindings =
+          Draw.HullPatchConstantBindings = Draw.DomainBindings =
+              Draw.AmplificationBindings = nullptr;
+      if (auto Result = FeMeWarpDrawGraphics(Node.Graphics.get(), &Draw))
+        return Result;
+      if (auto Result = ExecutionStatus())
+        return Result;
+      continue;
+    }
     {
       const auto &Stage = *Node.Shader->Storage->Stage;
       if (Bindings.SharedBytes)
