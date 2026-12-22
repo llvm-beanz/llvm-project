@@ -829,6 +829,11 @@ private:
   // Composites with OpUndef constituents, built as spirv.CompositeConstruct.
   DenseMap<uint32_t, std::pair<Type, SmallVector<uint32_t>>> undefCompositeMap;
 
+  // The next <id> past the module header's bound, for constants the
+  // deserializer itself synthesizes (e.g. a cooperative matrix
+  // OpConstantNull's zero element).
+  uint32_t nextSyntheticID = 0;
+
   // Constant and undef ops already materialized in a block of the current
   // function or graph.
   DenseMap<std::pair<Block *, uint32_t>, Value> blockConstantMap;

@@ -2745,6 +2745,11 @@ def SPIRV_D_CacheControlStoreINTEL             : I32EnumAttrCase<"CacheControlSt
     Capability<[SPIRV_C_CacheControlsINTEL]>
   ];
 }
+def SPIRV_D_SaturatedToLargestFloat8NormalConversionEXT : I32EnumAttrCase<"SaturatedToLargestFloat8NormalConversionEXT", 4216> {
+  list<Availability> availability = [
+    Capability<[SPIRV_C_Float8EXT]>
+  ];
+}
 
 def SPIRV_DecorationAttr :
     SPIRV_I32EnumAttr<"Decoration", "valid SPIR-V Decoration", "decoration", [
@@ -2781,7 +2786,8 @@ def SPIRV_DecorationAttr :
       SPIRV_D_BufferLocationINTEL, SPIRV_D_IOPipeStorageINTEL,
       SPIRV_D_FunctionFloatingPointModeINTEL, SPIRV_D_SingleElementVectorINTEL,
       SPIRV_D_VectorComputeCallableFunctionINTEL, SPIRV_D_MediaBlockIOINTEL,
-      SPIRV_D_CacheControlLoadINTEL, SPIRV_D_CacheControlStoreINTEL
+      SPIRV_D_CacheControlLoadINTEL, SPIRV_D_CacheControlStoreINTEL,
+      SPIRV_D_SaturatedToLargestFloat8NormalConversionEXT
     ]>;
 
 def SPIRV_D_1D          : I32EnumAttrCase<"Dim1D", 0> {
@@ -4518,9 +4524,9 @@ class SPIRV_VectorOf<Type type> :
 class SPIRV_ScalarOrVectorOf<Type type> :
     AnyTypeOf<[type, SPIRV_VectorOf<type>]>;
 
-class SPIRV_ScalarOrVectorOrCoopMatrixOf<Type type> :
+class SPIRV_ScalarOrVectorOrCoopMatrixOf<Type type, Type coopType = type> :
     AnyTypeOf<[type, SPIRV_VectorOf<type>,
-               SPIRV_CoopMatrixOfType<[type]>]>;
+               SPIRV_CoopMatrixOfType<[coopType]>]>;
 
 class SPIRV_MatrixOrCoopMatrixOf<Type type> :
     AnyTypeOf<[SPIRV_AnyMatrix,

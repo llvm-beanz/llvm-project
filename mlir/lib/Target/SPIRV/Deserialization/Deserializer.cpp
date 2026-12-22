@@ -172,7 +172,8 @@ LogicalResult spirv::Deserializer::processHeader() {
            << majorVersion;
   }
 
-  // TODO: generator number, bound, schema
+  // TODO: generator number, schema
+  nextSyntheticID = binary[3];
   curOffset = spirv::kHeaderWordCount;
   return success();
 }
@@ -412,6 +413,7 @@ LogicalResult spirv::Deserializer::processDecoration(ArrayRef<uint32_t> words) {
   case spirv::Decoration::Sample:
   case spirv::Decoration::Volatile:
   case spirv::Decoration::SaturatedConversion:
+  case spirv::Decoration::SaturatedToLargestFloat8NormalConversionEXT:
     if (words.size() != 2) {
       return emitError(unknownLoc, "OpDecorate with ")
              << decorationName << " needs a single target <id>";
@@ -2381,7 +2383,11 @@ spirv::Deserializer::processConstantComposite(ArrayRef<uint32_t> operands) {
   }
 
   auto resultID = operands[1];
-  if (elements.size() != constituents.size()) {
+  // A cooperative matrix has no `spirv.Constant` attribute form, so it is
+  // materialized at each use as a `spirv.CompositeConstruct` of its
+  // constituent, exactly like a composite with undefined constituents.
+  if (elements.size() != constituents.size() ||
+      isa<spirv::CooperativeMatrixType>(resultType)) {
     undefCompositeMap.try_emplace(resultID, resultType,
                                   SmallVector<uint32_t>(constituents));
     return success();
@@ -2783,6 +2789,24 @@ spirv::Deserializer::processConstantNull(ArrayRef<uint32_t> operands) {
   }
 
   auto resultID = operands[1];
+
+  // A cooperative matrix has no `spirv.Constant` attribute form; like one of
+  // its OpConstantComposites, it is materialized at each use as a
+  // `spirv.CompositeConstruct` of a (synthetic, past the module's <id>
+  // bound) zero element constant.
+  if (auto coopType = dyn_cast<spirv::CooperativeMatrixType>(resultType)) {
+    Type elementType = coopType.getElementType();
+    Attribute elementAttr = opBuilder.getZeroAttr(elementType);
+    if (!elementAttr)
+      return emitError(unknownLoc, "unsupported OpConstantNull type: ")
+             << resultType;
+    uint32_t elementID = nextSyntheticID++;
+    constantMap.try_emplace(elementID, elementAttr, elementType);
+    undefCompositeMap.try_emplace(resultID, resultType,
+                                  SmallVector<uint32_t>{elementID});
+    return success();
+  }
+
   Attribute attr = getNullAttrForType(resultType);
 
   if (attr) {

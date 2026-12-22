@@ -175,13 +175,18 @@ def SPIRV_MatrixTimesScalarOp : SPIRV_Op<"MatrixTimesScalar", [
     Capability<[SPIRV_C_Matrix]>
   ];
 
+  // SPV_KHR_cooperative_matrix also allows an integer component type when
+  // Matrix is a cooperative matrix, and BFloat16CooperativeMatrixKHR/
+  // Float8CooperativeMatrixEXT extend that to their component types.
   let arguments = (ins
-    SPIRV_MatrixOrCoopMatrixOf<SPIRV_Float>:$matrix,
-    SPIRV_Float:$scalar
+    AnyTypeOf<[SPIRV_AnyMatrix,
+               SPIRV_CoopMatrixOfType<[SPIRV_AnyFloat, SPIRV_Integer]>]>:$matrix,
+    AnyTypeOf<[SPIRV_AnyFloat, SPIRV_Integer]>:$scalar
   );
 
   let results = (outs
-    SPIRV_MatrixOrCoopMatrixOf<SPIRV_Float>:$result
+    AnyTypeOf<[SPIRV_AnyMatrix,
+               SPIRV_CoopMatrixOfType<[SPIRV_AnyFloat, SPIRV_Integer]>]>:$result
   );
 
   let assemblyFormat = [{
