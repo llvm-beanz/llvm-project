@@ -17,6 +17,7 @@
 #include "feme/Transforms/CPU/GeometryWrapper.h"
 #include "feme/Transforms/CPU/HullWrapper.h"
 #include "feme/Transforms/CPU/InlineHelperFunctions.h"
+#include "feme/Transforms/CPU/LinAlgLowering.h"
 #include "feme/Transforms/CPU/Linearize.h"
 #include "feme/Transforms/CPU/LocalNarrowVectorArrayInit.h"
 #include "feme/Transforms/CPU/LocalizePrivateGlobals.h"
@@ -511,6 +512,10 @@ Expected<PipelineResult> runPipeline(Module &M,
     bool IsRayStage = feme::isRayTracingStage(Opts.Stage);
     if (Error E = runAndCheck("lowering ray-tracing operations for",
                               RayLoweringPass(IsRayStage ? 1 : Opts.WaveSize)))
+      return std::move(E);
+    if (Error E = runAndCheck(
+            "lowering linear algebra for",
+            LinAlgLoweringPass(IsRayStage ? 1 : Opts.WaveSize, IsRayStage)))
       return std::move(E);
     if (IsRayStage) {
       if (Error E = runAndCheck("wrapping", RayStageWrapperPass()))

@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "feme/Transforms/DXIL/OpRaising.h"
+#include "feme/Transforms/DXIL/LinAlgOps.h"
 #include "feme/Transforms/DXIL/NodeRaising.h"
 
 #include "ResourceMetadata.h"
@@ -4332,6 +4333,38 @@ bool raiseVectorReduceCall(CallInst &CI, uint64_t Opcode) {
   return true;
 }
 
+/// Raises linear-algebra op \p Opcode (322-342) to a `feme.linalg.*` call;
+/// see LinAlgOps.h.
+bool raiseLinAlgCall(CallInst &CI, unsigned Opcode) {
+  if (CI.arg_size() != 1 + getLinAlgOperandCount(Opcode))
+    return false;
+  SmallVector<Value *, 6> Args(drop_begin(CI.args()));
+  if (std::optional<unsigned> HandleIdx = getLinAlgHandleOperand(Opcode)) {
+    Value *Handle = lookThroughCastHandle(Args[*HandleIdx]);
+    if (!Handle)
+      return false;
+    Args[*HandleIdx] = Handle;
+  }
+
+  // Keep the DXIL overload suffix so each overload stays its own declaration.
+  StringRef Suffix =
+      CI.getCalledFunction()->getName().drop_front(StringRef("dx.op.").size());
+  Suffix = Suffix.drop_until([](char C) { return C == '.'; });
+  SmallVector<Type *, 6> ArgTys;
+  for (Value *Arg : Args)
+    ArgTys.push_back(Arg->getType());
+  Module &M = *CI.getModule();
+  FunctionCallee Callee = M.getOrInsertFunction(
+      (RaisedLinAlgPrefix + getLinAlgOpName(Opcode) + Suffix).str(),
+      FunctionType::get(CI.getType(), ArgTys, /*isVarArg=*/false));
+  IRBuilder<> Builder(&CI);
+  CallInst *New = Builder.CreateCall(Callee, Args);
+  New->takeName(&CI);
+  CI.replaceAllUsesWith(New);
+  CI.eraseFromParent();
+  return true;
+}
+
 /// Raises the SM 6.10 `DebugBreak` (343) and `IsDebuggingEnabled` (344).
 /// Stock WARP's default (conditional) break mode breaks only when a debugger
 /// is attached, and `IsDebuggingEnabled` reports whether one is. FeMe's
@@ -4412,6 +4445,11 @@ PreservedAnalyses OpRaisingPass::run(Module &M, ModuleAnalysisManager &AM) {
 
       if (Opcode == 312 || Opcode == 313) { // GetGroupWaveIndex, ...Count
         Changed |= raiseGroupWaveCall(*CI, Opcode);
+        continue;
+      }
+
+      if (isLinAlgOpcode(Opcode)) {
+        Changed |= raiseLinAlgCall(*CI, Opcode);
         continue;
       }
 

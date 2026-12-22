@@ -33,6 +33,7 @@
 #include "feme/Transforms/CPU/BoundResourceNormalization.h"
 #include "feme/Transforms/CPU/EntryWrapper.h"
 #include "feme/Transforms/CPU/FragmentWrapper.h"
+#include "feme/Transforms/CPU/LinAlgLowering.h"
 #include "feme/Transforms/CPU/Linearize.h"
 #include "feme/Transforms/CPU/LocalizePrivateGlobals.h"
 #include "feme/Transforms/CPU/MeshOutputWrapper.h"
@@ -306,6 +307,20 @@ void registerFeMePasses(PassBuilder &PB) {
           return false;
         MPM.addPass(feme::cpu::RayLoweringPass(WaveSizeOpt ? WaveSizeOpt : 1));
         return true;
+      });
+  PB.registerPipelineParsingCallback(
+      [](StringRef Name, ModulePassManager &MPM,
+         ArrayRef<PassBuilder::PipelineElement>) {
+        if (Name == feme::cpu::LinAlgLoweringPass::name()) {
+          MPM.addPass(
+              feme::cpu::LinAlgLoweringPass(WaveSizeOpt ? WaveSizeOpt : 1));
+          return true;
+        }
+        if (Name == "feme-cpu-linalg-lowering-direct") {
+          MPM.addPass(feme::cpu::LinAlgLoweringPass(1, /*DirectCalls=*/true));
+          return true;
+        }
+        return false;
       });
   PB.registerPipelineParsingCallback(
       [](StringRef Name, ModulePassManager &MPM,

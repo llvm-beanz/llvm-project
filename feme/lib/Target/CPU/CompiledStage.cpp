@@ -18,6 +18,7 @@
 #include "feme/Target/CPU/WaveSize.h"
 #include "feme/Transforms/CPU/BoundResourceNormalization.h"
 #include "feme/Transforms/CPU/EntryWrapper.h"
+#include "feme/Transforms/CPU/LinAlgLowering.h"
 #include "feme/Transforms/CPU/Prepare.h"
 #include "feme/Transforms/CPU/RayLowering.h"
 #include "feme/Transforms/CPU/ReferenceEntryWrapper.h"
@@ -355,6 +356,7 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
     ModulePassManager MPM;
     MPM.addPass(ResourceLoweringPass());
     MPM.addPass(RayLoweringPass());
+    MPM.addPass(LinAlgLoweringPass(1, /*DirectCalls=*/true));
     MPM.addPass(ReferenceLoweringPass());
     MPM.addPass(ReferenceEntryWrapperPass());
     MPM.run(Mod, MAM);

@@ -9375,7 +9375,7 @@ The preview stock binary is built without them.
 | B7 | `AllocateRayQuery2` (258; ShaderInstructions.cpp:5667) | DX-A | Covered. It is raised like `AllocateRayQuery`; the micromap and cluster query flags have no effect. `warp-compiler-sm610-raytracing.hlsl` |
 | B8 | `ClusterID`, `RayQuery_CandidateClusterID` and `RayQuery_CommittedClusterID` (314-316; ShaderInstructions.cpp:5723-5725) | DX-A | Covered. Each returns `CLUSTER_ID_INVALID`, as on a device without clustered geometry. `warp-compiler-sm610-raytracing.hlsl` |
 | B9 | `TriangleObjectPosition` and the two `RayQuery_*TriangleObjectPosition` variants (318-320; ShaderInstructions.cpp:5727-5729) | DX-A | Covered. They reuse the ray engine's position fetch. `warp-compiler-sm610-raytracing.hlsl` |
-| B10 | Ops that stock leaves null (305-308) and the ops of later phases | DX-A | Covered. These ops stay unraised, so the CPU target refuses them with a diagnostic that names the op. `sm610-reject-unsupported.hlsl` checks this for a linear algebra op. HitObject ops and ops 305-308 take the same path |
+| B10 | Ops that stock leaves null (305-308) and the ops of later phases | DX-A | Covered. These ops stay unraised, so the CPU target refuses them with a diagnostic that names the op. HitObject ops and ops 305-308 take this path. DX-B raised the linear algebra ops (C1) |
 | C1 | Linear algebra ops 322-342 (ShaderInstructions.cpp:5731-5758) | DX-B | Gap |
 | C2 | The LinAlg DDI table `D3D12DDI_TABLE_TYPE_0115_LINEAR_ALGEBRA` (Adapter.cpp:1358) and its extended feature | DX-B | Gap. FeMe does not advertise the feature |
 | C3 | `LINEAR_ALGEBRA_TIER` 1.0, matrix operation support, query forms and operation enumeration (Adapter.cpp:4736-5028) | DX-B | Gap. FeMe reports the tier as not supported, and fails matrix operation support with `E_UNEXPECTED` |
@@ -9391,9 +9391,10 @@ The preview stock binary is built without them.
 
 - `dxil-raise-sm610.hlsl`, `warp-compiler-sm610-raytracing.hlsl`,
   `feme-run/HLSL/sm69-long-vectors.hlsl`, `sm610-group-wave.hlsl` and
-  `sm610-reject-unsupported.hlsl` in `check-feme`. They need the `dxc-sm610`
-  lit feature (`%dxc_sm610`, set by `FEME_DXC_SM610` or the environment) and
-  are UNSUPPORTED without it.
+  `sm610-linalg-storage-limit.hlsl` (formerly
+  `sm610-reject-unsupported.hlsl`) in `check-feme`. They need the
+  `dxc-sm610` lit feature (`%dxc_sm610`, set by `FEME_DXC_SM610` or the
+  environment) and are UNSUPPORTED without it.
 - `testDDIRevisions` in `feme-warp-compiler-test --ddi`.
 - The six `-graphics-sm610-*` package probes, registered only when
   `FEME_DXC_SM610` (or `FEME_DXC_EXECUTABLE`) compiles `cs_6_10`. Their

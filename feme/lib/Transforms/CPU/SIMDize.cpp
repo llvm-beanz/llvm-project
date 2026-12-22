@@ -80,6 +80,7 @@
 #include "feme/Transforms/CPU/BoundResourceNormalization.h"
 #include "feme/Transforms/CPU/BuiltinCalls.h"
 #include "feme/Transforms/CPU/ImageCalls.h"
+#include "feme/Transforms/CPU/LinAlgLowering.h"
 #include "feme/Transforms/CPU/MaskIntrinsics.h"
 #include "feme/Transforms/CPU/RayCalls.h"
 #include "feme/Transforms/CPU/ResourceCalls.h"
@@ -1030,6 +1031,7 @@ private:
   void widenImageCall(CallInst &CI, const MatchedImageCall &Matched,
                       IRBuilder<> &Builder);
   void widenRayQueryCall(CallInst &CI, RayQueryOp Op, IRBuilder<> &Builder);
+  void widenLinAlgCall(CallInst &CI, StringRef Op, IRBuilder<> &Builder);
   void widenMaskAny(CallInst &CI, IRBuilder<> &Builder);
   void widenMaskedLoad(CallInst &CI, const MatchedMaskedMemOp &Matched,
                        IRBuilder<> &Builder);
@@ -1357,12 +1359,13 @@ bool FunctionWidener::checkVectorDecompositionSupported() {
       // A `feme.cpu.image.*` sample/load returns `<4 x float>` and is
       // decomposed into per-component wide vectors exactly like a typed
       // buffer load (see `widenImageCall`).
-      if ((Matched && !Matched->StoredValue) || matchImageCall(*CI)) {
+      if ((Matched && !Matched->StoredValue) || matchImageCall(*CI) ||
+          matchLoweredLinAlgCall(*CI)) {
         IsSupportedProducer = true;
       } else if (Function *BallotCallee = CI->getCalledFunction();
-                 BallotCallee && classifyWaveCall(
-                                     BallotCallee->getIntrinsicID()) ==
-                                     WaveCallKind::Ballot) {
+                 BallotCallee &&
+                 classifyWaveCall(BallotCallee->getIntrinsicID()) ==
+                     WaveCallKind::Ballot) {
         // (Roadmap L85) A SPIR-V-origin `llvm.spv.subgroup.ballot` call's
         // own `<4 x i32>` result: unlike every other vector-typed
         // producer case here, it is control-flow-*dependent* (its
@@ -1394,8 +1397,7 @@ bool FunctionWidener::checkVectorDecompositionSupported() {
         // per-component gathers sharing one lane index (see its comment).
         IsSupportedProducer = true;
       } else if (Function *ScanCallee = CI->getCalledFunction();
-                 ScanCallee &&
-                 classifyWaveCall(ScanCallee->getIntrinsicID()) &&
+                 ScanCallee && classifyWaveCall(ScanCallee->getIntrinsicID()) &&
                  isVectorOperandPrefixScanKind(
                      *classifyWaveCall(ScanCallee->getIntrinsicID()))) {
         // (Roadmap H127) A vector-typed `WavePrefixSum`/`WavePrefixProduct`
@@ -1625,6 +1627,10 @@ bool FunctionWidener::checkVectorDecompositionSupported() {
             classifyWaveCall(Callee->getIntrinsicID()) ==
                 WaveCallKind::AllEqual &&
             UserCI->getArgOperand(0) == &I)
+          continue;
+        // A lowered `feme.cpu.linalg.*` call spills each vector operand
+        // component-major into a per-lane buffer (see `widenLinAlgCall`).
+        if (matchLoweredLinAlgCall(*UserCI))
           continue;
         // (Roadmap L89d) A vector-typed `subgroupClusteredRotate`/
         // `subgroupShuffle`-family gather's own value operand -- the
@@ -3655,6 +3661,95 @@ void FunctionWidener::widenRayQueryCall(CallInst &CI, RayQueryOp Op,
   }
   if (Result)
     Widened[&CI] = Result;
+  ToErase.push_back(&CI);
+}
+
+void FunctionWidener::widenLinAlgCall(CallInst &CI, StringRef Op,
+                                      IRBuilder<> &Builder) {
+  // A lowered `feme.cpu.linalg.*` call (`feme::cpu::LinAlgLoweringPass`)
+  // becomes one runtime call for the whole wave: every per-lane `i32`
+  // operand is spilled to a `[W x i32]` buffer, a `<K x i32>` operand to a
+  // component-major `[K*W x i32]` buffer, and the result is read back the
+  // same way. Pointer and `i64` operands (matrix storage, groupshared and
+  // descriptor-heap bases) are wave-invariant and passed through.
+  IRBuilder<> EntryB(&*NewF->getEntryBlock().getFirstInsertionPt());
+  Type *I32 = Builder.getInt32Ty();
+  auto spillVector = [&](unsigned K, const Twine &Name) {
+    AllocaInst *A =
+        EntryB.CreateAlloca(ArrayType::get(I32, K * WaveSize), nullptr, Name);
+    A->setAlignment(Align(16));
+    return A;
+  };
+  auto componentPtr = [&](AllocaInst *A, unsigned K) {
+    return Builder.CreateConstInBoundsGEP1_32(I32, A, K * WaveSize);
+  };
+
+  unsigned MaskIdx = CI.arg_size() - 1;
+  SmallVector<Value *, 12> Args;
+  AllocaInst *Out = nullptr;
+  unsigned OutK = 0;
+  if (!CI.getType()->isVoidTy()) {
+    auto *VT = dyn_cast<FixedVectorType>(CI.getType());
+    OutK = VT ? VT->getNumElements() : 1;
+    Out = spillVector(OutK, "linalg.out");
+    Args.push_back(Out);
+  }
+  for (unsigned I = 0; I != MaskIdx; ++I) {
+    Value *A = CI.getArgOperand(I);
+    Type *T = A->getType();
+    if (T->isPointerTy() || T->isIntegerTy(64)) {
+      if (Widened.count(A)) {
+        Ctx.emitError("feme-cpu-simdize: function '" + NewF->getName() +
+                      "' passes a per-lane matrix, groupshared or "
+                      "descriptor-heap base to '" +
+                      CI.getCalledFunction()->getName() +
+                      "'; it must be wave-invariant");
+        HadError = true;
+        return;
+      }
+      Args.push_back(A);
+      continue;
+    }
+    if (auto *VT = dyn_cast<FixedVectorType>(T)) {
+      SmallVector<Value *, 4> Comps = getVectorComponents(A, Builder);
+      AllocaInst *Spill = spillVector(VT->getNumElements(), "linalg.arg");
+      for (unsigned K = 0, E = Comps.size(); K != E; ++K)
+        Builder.CreateAlignedStore(Comps[K], componentPtr(Spill, K), Align(4));
+      Args.push_back(Spill);
+      continue;
+    }
+    AllocaInst *Spill = spillVector(1, "linalg.arg");
+    Builder.CreateAlignedStore(getWidened(A, Builder), Spill, Align(4));
+    Args.push_back(Spill);
+  }
+
+  Value *Mask = isLinAlgSideEffectOp(Op) ? Env.SideEffectMask : Env.EntryMask;
+  Value *CallMask = CI.getArgOperand(MaskIdx);
+  if (CallMask != Builder.getTrue())
+    Mask =
+        Builder.CreateAnd(Mask, getWidened(CallMask, Builder), "linalg.mask");
+  AllocaInst *MaskSpill = spillVector(1, "linalg.mask");
+  Builder.CreateAlignedStore(
+      Builder.CreateZExt(Mask, FixedVectorType::get(I32, WaveSize)), MaskSpill,
+      Align(4));
+  Args.push_back(MaskSpill);
+  Args.push_back(Builder.getInt32(WaveSize));
+  Builder.CreateCall(getLinAlgRuntimeCallee(CI), Args);
+
+  if (Out) {
+    auto *WideTy = FixedVectorType::get(I32, WaveSize);
+    if (CI.getType()->isVectorTy()) {
+      SmallVector<Value *, 4> Comps;
+      for (unsigned K = 0; K != OutK; ++K)
+        Comps.push_back(
+            Builder.CreateAlignedLoad(WideTy, componentPtr(Out, K), Align(4),
+                                      CI.getName() + ".c" + Twine(K)));
+      WidenedVectorComponents[&CI] = std::move(Comps);
+    } else {
+      Widened[&CI] =
+          Builder.CreateAlignedLoad(WideTy, Out, Align(4), CI.getName());
+    }
+  }
   ToErase.push_back(&CI);
 }
 
@@ -5708,6 +5803,10 @@ bool FunctionWidener::widenInstruction(Instruction &I, IRBuilder<> &Builder) {
     }
     if (std::optional<RayQueryOp> Op = matchLoweredRayQueryCall(*CI)) {
       widenRayQueryCall(*CI, *Op, Builder);
+      return true;
+    }
+    if (std::optional<StringRef> Op = matchLoweredLinAlgCall(*CI)) {
+      widenLinAlgCall(*CI, *Op, Builder);
       return true;
     }
     if (isMaskAnyCall(*CI)) {

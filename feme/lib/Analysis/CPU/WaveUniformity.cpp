@@ -119,6 +119,12 @@ ValueUniformity WaveTTIImpl::getValueUniformity(const Value *V) const {
                    Callee->getName().starts_with("feme.ray.query.")))
       return ValueUniformity::NeverUniform;
 
+    // A lowered linear-algebra call's result reads per-lane matrix storage
+    // (see `feme::cpu::LinAlgLoweringPass`), even when every operand (the
+    // storage pointer and constants) is uniform.
+    if (Callee && Callee->getName().starts_with("feme.cpu.linalg."))
+      return ValueUniformity::NeverUniform;
+
     StageOpKind Kind;
     if (Callee && feme::isStageOpCall(*CI, &Kind)) {
       switch (Kind) {

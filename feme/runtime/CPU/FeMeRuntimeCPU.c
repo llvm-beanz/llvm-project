@@ -14802,3 +14802,1204 @@ femeCpuResourceAtomicCompareExchangeTypedI64(
     return 0;
   return femeRTAtomicCompareExchangeI64(Addr, Comparator, Value);
 }
+
+//===----------------------------------------------------------------------===//
+// Linear algebra (SM 6.10 LinAlg; "Linear algebra" in
+// feme/docs/FeMeCPUDesign.md)
+//===----------------------------------------------------------------------===//
+//
+// `feme::cpu::LinAlgLoweringPass` gives every LinAlg matrix value its own
+// storage: W lanes of S 32-bit slots, lane L's slots at `Base + L * S`. A
+// float element (F32, F16 or F8) holds its f32 value, an integer element its
+// sign- or zero-extended value. A thread-scope matrix keeps its M x N
+// elements row-major in each lane; a wave- or group-scope matrix is spread
+// over the wave the way stock WARP spreads it (see `femeRTLACoord`).
+//
+// The `feme.cpu.rt.linalg.*` entry points each process a whole wave:
+// `feme::cpu::SIMDizePass` spills every per-lane operand into a W-element
+// array of 32-bit values (a vector operand into one W-element row per
+// component) and passes `Mask`, the lanes executing the operation, last
+// but one. Thread-scope operations run only the masked lanes. Wave- and
+// group-scope operations are collective: they run for every lane whenever
+// any lane executes them, except that a store or accumulation writes only
+// the executing lanes' elements, as stock WARP's exec-masked stores do.
+//
+// The scalar conversion, f8 and matrix-multiply helpers are generic over a
+// `FemeRTLAMat` description so that other matrix front ends (e.g. SPIR-V
+// cooperative matrices) can share them. The entry points are `noinline`:
+// every operand that could specialize them is already a runtime value.
+
+#pragma STDC FP_CONTRACT OFF
+
+enum {
+  FemeRTLAI16 = 2,
+  FemeRTLAU16 = 3,
+  FemeRTLAI32 = 4,
+  FemeRTLAU32 = 5,
+  FemeRTLAF16 = 8,
+  FemeRTLAF32 = 9,
+  FemeRTLAPackedS8 = 17,
+  FemeRTLAPackedU8 = 18,
+  FemeRTLAI8 = 19,
+  FemeRTLAU8 = 20,
+  FemeRTLAF8E4M3 = 21,
+  FemeRTLAF8E5M2 = 22,
+};
+
+enum { FemeRTLAUseA = 0 };
+
+enum {
+  FemeRTLALayoutRow = 0,
+  FemeRTLALayoutCol = 1,
+  FemeRTLALayoutMulOpt = 2,
+  FemeRTLALayoutMulOptT = 3,
+  FemeRTLALayoutOuterOpt = 4,
+  FemeRTLALayoutOuterOptT = 5,
+};
+
+// How a scalar's 32 bits are read: an f32, or a signed or unsigned integer.
+enum {
+  FemeRTLAKindFloat = 0,
+  FemeRTLAKindSigned = 1,
+  FemeRTLAKindUnsigned = 2
+};
+
+// One matrix type at one wave width. `Desc` packs the component type, use
+// and scope into its low 32 bits (8 bits each) and M and N into its high 32
+// bits (16 bits each). `Per` is a wave- or group-scope matrix's rows (use A)
+// or columns (use B and accumulator) per lane.
+typedef struct {
+  uint32_t Comp, Use, Scope, M, N, S, Per, W;
+} FemeRTLAMat;
+
+__attribute__((always_inline)) static FemeRTLAMat femeRTLADecode(uint64_t Desc,
+                                                                 uint32_t W) {
+  FemeRTLAMat X;
+  X.Comp = (uint32_t)Desc & 0xFFu;
+  X.Use = ((uint32_t)Desc >> 8) & 0xFFu;
+  X.Scope = ((uint32_t)Desc >> 16) & 0xFFu;
+  X.M = (uint32_t)(Desc >> 32) & 0xFFFFu;
+  X.N = (uint32_t)(Desc >> 48) & 0xFFFFu;
+  X.W = W;
+  if (!X.Scope) {
+    X.Per = 0;
+    X.S = X.M * X.N;
+  } else if (X.Use == FemeRTLAUseA) {
+    X.Per = (X.M + W - 1) / W;
+    X.S = X.Per * X.N;
+  } else {
+    X.Per = (X.N + W - 1) / W;
+    X.S = X.M * X.Per;
+  }
+  return X;
+}
+
+__attribute__((always_inline)) static uint32_t femeRTLAAsBits(float F) {
+  uint32_t B;
+  __builtin_memcpy(&B, &F, sizeof(B));
+  return B;
+}
+
+__attribute__((always_inline)) static float femeRTLAAsFloat(uint32_t B) {
+  float F;
+  __builtin_memcpy(&F, &B, sizeof(F));
+  return F;
+}
+
+__attribute__((always_inline)) static _Bool femeRTLAIsFloat(uint32_t Comp) {
+  return Comp == FemeRTLAF16 || Comp == FemeRTLAF32 || Comp == FemeRTLAF8E4M3 ||
+         Comp == FemeRTLAF8E5M2;
+}
+
+__attribute__((always_inline)) static _Bool femeRTLAIsF8(uint32_t Comp) {
+  return Comp == FemeRTLAF8E4M3 || Comp == FemeRTLAF8E5M2;
+}
+
+__attribute__((always_inline)) static _Bool femeRTLAIsSigned(uint32_t Comp) {
+  return Comp == FemeRTLAI16 || Comp == FemeRTLAI32 ||
+         Comp == FemeRTLAPackedS8 || Comp == FemeRTLAI8;
+}
+
+__attribute__((always_inline)) static _Bool femeRTLAIs8Bit(uint32_t Comp) {
+  return Comp == FemeRTLAPackedS8 || Comp == FemeRTLAPackedU8 ||
+         Comp == FemeRTLAI8 || Comp == FemeRTLAU8;
+}
+
+__attribute__((always_inline)) static uint32_t femeRTLAKind(uint32_t Comp) {
+  return femeRTLAIsFloat(Comp)    ? FemeRTLAKindFloat
+         : femeRTLAIsSigned(Comp) ? FemeRTLAKindSigned
+                                  : FemeRTLAKindUnsigned;
+}
+
+// log2 of an element's bytes in memory. Stock WARP stores f8 matrices as
+// f16 in memory.
+__attribute__((always_inline)) static uint32_t
+femeRTLABytesLog2(uint32_t Comp) {
+  if (femeRTLAIs8Bit(Comp))
+    return 0;
+  if (Comp == FemeRTLAI16 || Comp == FemeRTLAU16 || Comp == FemeRTLAF16 ||
+      femeRTLAIsF8(Comp))
+    return 1;
+  return 2;
+}
+
+// f32 to f16 bits, rounding to nearest even. A NaN keeps its sign and
+// folds its f32 fraction into the f16 one the way stock WARP narrows floats.
+__attribute__((always_inline)) static uint16_t femeRTLAF32ToF16(float F) {
+  uint32_t B = femeRTLAAsBits(F);
+  if ((B & 0x7FFFFFFFu) > 0x7F800000u) {
+    uint32_t Frac = B & 0x7FFFFFu, Fold = Frac | Frac >> 13 | Frac >> 3;
+    return (uint16_t)(((B >> 16) & 0x8000u) | 0x7C00u | (Fold & 0x3FFu));
+  }
+  return femeRTFloatToHalf(F);
+}
+
+__attribute__((always_inline)) static uint32_t femeRTLAQuantizeF16(uint32_t B) {
+  return femeRTLAAsBits(
+      femeRTHalfToFloat(femeRTLAF32ToF16(femeRTLAAsFloat(B))));
+}
+
+// An 8-bit float (E4M3FN or E5M2) in the low byte of `Byte` as f32 bits.
+__attribute__((always_inline)) static uint32_t femeRTLAF8ToF32(uint32_t Byte,
+                                                               _Bool E5M2) {
+  Byte &= 0xFFu;
+  if (E5M2)
+    // E5M2 is the high byte of an f16 with the same exponent bias.
+    return femeRTLAAsBits(femeRTHalfToFloat((uint16_t)(Byte << 8)));
+  uint32_t Sign = (Byte & 0x80u) << 24;
+  uint32_t Abs = Byte & 0x7Fu;
+  if (Abs == 0x7Fu)
+    return Sign | 0x7FFFFFFFu; // E4M3FN's only NaN encoding.
+  uint32_t Exp = Abs >> 3, Frac = Abs & 7u;
+  if (!Exp)
+    return Sign | femeRTLAAsBits((float)Frac * (1.0f / 512.0f));
+  return Sign | ((Exp + 120u) << 23) | (Frac << 20);
+}
+
+// f32 bits to an 8-bit float, rounding to nearest even. E4M3FN has no
+// infinity: overflow (including infinity) saturates to +/-448 and NaN
+// becomes 0x7F. E5M2 overflow rounds to its largest finite value below the
+// midpoint to the next binade and to infinity from there, and NaN keeps a
+// payload folded from the f32 fraction.
+__attribute__((always_inline)) static uint32_t femeRTLAF32ToF8(uint32_t Bits,
+                                                               _Bool E5M2) {
+  uint32_t Sign = (Bits >> 24) & 0x80u;
+  uint32_t Abs = Bits & 0x7FFFFFFFu;
+  uint32_t FracBits = E5M2 ? 2 : 3;
+  uint32_t Bias = E5M2 ? 15 : 7;
+  if (Abs > 0x7F800000u) {
+    if (!E5M2)
+      return Sign | 0x7Fu;
+    uint32_t Frac = Abs & 0x7FFFFFu, Fold = Frac;
+    for (uint32_t Shift = 21; Shift; Shift -= 2)
+      Fold |= Frac >> Shift;
+    return Sign | 0x7Cu | (Fold & 3u);
+  }
+  // 448.0f (E4M3FN) and 57344.0f (E5M2): the largest finite values.
+  uint32_t MaxBits = E5M2 ? 0x47600000u : 0x43E00000u;
+  if (Abs > MaxBits) {
+    if (!E5M2)
+      return Sign | 0x7Eu;
+    // 61440.0f is the midpoint between 57344 and 65536.
+    return Sign | (Abs >= 0x47700000u ? 0x7Cu : 0x7Bu);
+  }
+  // The smallest normal: 2^-6 (E4M3FN) or 2^-14 (E5M2).
+  uint32_t MinNormBits = E5M2 ? 0x38800000u : 0x3C800000u;
+  if (Abs >= MinNormBits) {
+    uint32_t Shift = 23 - FracBits;
+    uint32_t N = (Abs >> Shift) - ((127u - Bias) << FracBits);
+    uint32_t Rest = Abs & ((1u << Shift) - 1u);
+    uint32_t HalfWay = 1u << (Shift - 1);
+    if (Rest > HalfWay || (Rest == HalfWay && (N & 1u)))
+      ++N;
+    return Sign | N;
+  }
+  // A denormal counts units of the smallest denormal, 2^-9 or 2^-16; the
+  // scaled value is exact in f32 and below 2^FracBits.
+  float Scaled = femeRTLAAsFloat(Abs) * (E5M2 ? 65536.0f : 512.0f);
+  return Sign | (uint32_t)__builtin_rintf(Scaled);
+}
+
+// `cvtps2dq`: round to nearest even, with NaN and out-of-range values
+// becoming INT32_MIN.
+__attribute__((always_inline)) static int32_t femeRTLAF32ToI32(float F) {
+  if (!(F >= -2147483648.0f && F < 2147483648.0f))
+    return (int32_t)0x80000000u;
+  return (int32_t)__builtin_rintf(F);
+}
+
+// Converts one scalar of kind `SrcKind` to component type `Dst` as stock
+// WARP's LinAlg conversions do. A float result is f32 bits (any f16
+// quantization is the caller's); a float source saturates to an integer
+// destination's range (NaN becomes 0) and rounds to nearest even; an integer
+// source saturates to the destination's range, from a signed or an
+// unsigned source.
+__attribute__((always_inline)) static uint32_t
+femeRTLAConvertScalar(uint32_t Bits, uint32_t SrcKind, uint32_t Dst) {
+  if (femeRTLAIsFloat(Dst)) {
+    if (SrcKind == FemeRTLAKindFloat)
+      return Bits;
+    return femeRTLAAsBits(SrcKind == FemeRTLAKindSigned ? (float)(int32_t)Bits
+                                                        : (float)Bits);
+  }
+  if (SrcKind == FemeRTLAKindFloat) {
+    float F = femeRTLAAsFloat(Bits);
+    if (F != F)
+      return 0;
+    float Lo, Hi;
+    switch (Dst) {
+    case FemeRTLAI8:
+    case FemeRTLAPackedS8:
+      Lo = -128.0f, Hi = 127.0f;
+      break;
+    case FemeRTLAU8:
+    case FemeRTLAPackedU8:
+      Lo = 0.0f, Hi = 255.0f;
+      break;
+    case FemeRTLAI16:
+      Lo = -32768.0f, Hi = 32767.0f;
+      break;
+    case FemeRTLAU16:
+      Lo = 0.0f, Hi = 65535.0f;
+      break;
+    case FemeRTLAI32:
+      // (float)INT32_MAX is 2^31, which `cvtps2dq` turns into INT32_MIN.
+      Lo = -2147483648.0f, Hi = 2147483648.0f;
+      break;
+    default:
+      return (uint32_t)femeRTLAF32ToI32(F);
+    }
+    F = F < Lo ? Lo : F > Hi ? Hi : F;
+    return (uint32_t)femeRTLAF32ToI32(F);
+  }
+  if (SrcKind == FemeRTLAKindSigned) {
+    int32_t V = (int32_t)Bits, Lo, Hi;
+    switch (Dst) {
+    case FemeRTLAI8:
+    case FemeRTLAPackedS8:
+      Lo = -128, Hi = 127;
+      break;
+    case FemeRTLAU8:
+    case FemeRTLAPackedU8:
+      Lo = 0, Hi = 255;
+      break;
+    case FemeRTLAI16:
+      Lo = -32768, Hi = 32767;
+      break;
+    case FemeRTLAU16:
+      Lo = 0, Hi = 65535;
+      break;
+    case FemeRTLAU32:
+      Lo = 0, Hi = 2147483647;
+      break;
+    default:
+      return Bits;
+    }
+    return (uint32_t)(V < Lo ? Lo : V > Hi ? Hi : V);
+  }
+  uint32_t Hi;
+  switch (Dst) {
+  case FemeRTLAI8:
+  case FemeRTLAPackedS8:
+    Hi = 127;
+    break;
+  case FemeRTLAU8:
+  case FemeRTLAPackedU8:
+    Hi = 255;
+    break;
+  case FemeRTLAI16:
+    Hi = 32767;
+    break;
+  case FemeRTLAU16:
+    Hi = 65535;
+    break;
+  case FemeRTLAI32:
+    Hi = 2147483647u;
+    break;
+  default:
+    return Bits;
+  }
+  return Bits > Hi ? Hi : Bits;
+}
+
+// A scalar of kind `Kind` as a float, or as a (wrapping) integer.
+__attribute__((always_inline)) static float femeRTLAToFloat(uint32_t Bits,
+                                                            uint32_t Kind) {
+  return Kind == FemeRTLAKindFloat    ? femeRTLAAsFloat(Bits)
+         : Kind == FemeRTLAKindSigned ? (float)(int32_t)Bits
+                                      : (float)Bits;
+}
+
+__attribute__((always_inline)) static uint32_t femeRTLAToInt(uint32_t Bits,
+                                                             uint32_t Kind) {
+  return Kind == FemeRTLAKindFloat
+             ? (uint32_t)femeRTLAF32ToI32(femeRTLAAsFloat(Bits))
+             : Bits;
+}
+
+// A memory element's raw bits (zero-extended) as a slot value, and back.
+__attribute__((always_inline)) static uint32_t
+femeRTLAUnpackElement(uint32_t Comp, uint32_t Raw) {
+  switch (Comp) {
+  case FemeRTLAF16:
+  case FemeRTLAF8E4M3:
+  case FemeRTLAF8E5M2:
+    return femeRTLAAsBits(femeRTHalfToFloat((uint16_t)Raw));
+  case FemeRTLAI16:
+    return (uint32_t)(int32_t)(int16_t)Raw;
+  case FemeRTLAU16:
+    return Raw & 0xFFFFu;
+  case FemeRTLAI8:
+  case FemeRTLAPackedS8:
+    return (uint32_t)(int32_t)(int8_t)Raw;
+  case FemeRTLAU8:
+  case FemeRTLAPackedU8:
+    return Raw & 0xFFu;
+  default:
+    return Raw;
+  }
+}
+
+__attribute__((always_inline)) static uint32_t
+femeRTLAPackElement(uint32_t Comp, uint32_t V) {
+  if (Comp == FemeRTLAF16 || femeRTLAIsF8(Comp))
+    return femeRTLAF32ToF16(femeRTLAAsFloat(V));
+  return V;
+}
+
+// The (row, column) slot `I` of lane `Lane` holds. A use-A matrix spreads
+// its rows over the lanes (slot I is column I / Per, row Lane + (I % Per) *
+// W); a use-B or accumulator matrix spreads its columns (slot I is row I /
+// Per, column Lane + (I % Per) * W). Rows or columns past M or N are padding
+// slots, which loads and stores still address like stock WARP's.
+__attribute__((always_inline)) static void
+femeRTLACoord(const FemeRTLAMat *X, uint32_t Lane, uint32_t I, uint32_t *Row,
+              uint32_t *Col) {
+  if (!X->Scope) {
+    *Row = I / X->N;
+    *Col = I % X->N;
+  } else if (X->Use == FemeRTLAUseA) {
+    *Col = I / X->Per;
+    *Row = Lane + (I % X->Per) * X->W;
+  } else {
+    *Row = I / X->Per;
+    *Col = Lane + (I % X->Per) * X->W;
+  }
+}
+
+// The slot (`Lane * S + slot`) holding element (Row, Col), or UINT32_MAX
+// when no slot does. `Lane` is only used for a thread-scope matrix.
+__attribute__((always_inline)) static uint32_t
+femeRTLALocate(const FemeRTLAMat *X, uint32_t Lane, uint32_t Row,
+               uint32_t Col) {
+  uint32_t OwnerLane, Slot;
+  if (!X->Scope) {
+    if (Row >= X->M || Col >= X->N)
+      return UINT32_MAX;
+    OwnerLane = Lane;
+    Slot = Row * X->N + Col;
+  } else if (X->Use == FemeRTLAUseA) {
+    if (Col >= X->N || Row / X->W >= X->Per)
+      return UINT32_MAX;
+    OwnerLane = Row % X->W;
+    Slot = Col * X->Per + Row / X->W;
+  } else {
+    if (Row >= X->M || Col / X->W >= X->Per)
+      return UINT32_MAX;
+    OwnerLane = Col % X->W;
+    Slot = Row * X->Per + Col / X->W;
+  }
+  return OwnerLane * X->S + Slot;
+}
+
+__attribute__((always_inline)) static _Bool femeRTLAAny(const uint32_t *Mask,
+                                                        uint32_t W) {
+  for (uint32_t L = 0; L != W; ++L)
+    if (Mask[L])
+      return 1;
+  return 0;
+}
+
+// Whether lane `L` runs an operation on matrix `X`: masked lanes for thread
+// scope, every lane of an executing wave for wave and group scope.
+__attribute__((always_inline)) static _Bool
+femeRTLALaneRuns(const FemeRTLAMat *X, const uint32_t *Mask, _Bool Any,
+                 uint32_t L) {
+  return X->Scope ? Any : Mask[L] != 0;
+}
+
+// Reads the (1 << Log2)-byte element at `Offset` of a raw or structured
+// buffer, or 0 when out of bounds.
+__attribute__((always_inline)) static uint32_t
+femeRTLAReadBuffer(FemeRTLoaded D, uint64_t Offset, uint32_t Log2) {
+  uint32_t Size = 1u << Log2;
+  _Bool Ok = femeRTCheckAccess(D.Kind, /*ResourceKind::Raw=*/3, D.SizeInBytes,
+                               D.Flags, Offset, Size) ||
+             femeRTCheckAccess(D.Kind, /*ResourceKind::Structured=*/2,
+                               D.SizeInBytes, D.Flags, Offset, Size);
+  if (!Ok || !femeRTValidateBufferAccess(D, Offset, Size, 0))
+    return 0;
+  uint32_t V = 0;
+  __builtin_memcpy(&V, (const unsigned char *)D.Data + Offset, Size);
+  return V;
+}
+
+// The address of the writable (1 << Log2)-byte element at `Offset`, or null
+// when out of bounds or not a UAV.
+__attribute__((always_inline)) static unsigned char *
+femeRTLAWritableBuffer(FemeRTLoaded D, uint64_t Offset, uint32_t Log2) {
+  uint32_t Size = 1u << Log2;
+  _Bool Ok = femeRTCheckAccess(D.Kind, /*ResourceKind::Raw=*/3, D.SizeInBytes,
+                               D.Flags, Offset, Size) ||
+             femeRTCheckAccess(D.Kind, /*ResourceKind::Structured=*/2,
+                               D.SizeInBytes, D.Flags, Offset, Size);
+  if (!Ok || !(D.Flags & 1u) || // FEME_DESCRIPTOR_UAV.
+      !femeRTValidateBufferAccess(D, Offset, Size, 0))
+    return (unsigned char *)0;
+  return (unsigned char *)D.Data + Offset;
+}
+
+// Atomically adds slot value `V` of component type `Comp` to the element at
+// `P`: a float add for float types (an f16 element is read, added in f32
+// and rounded back to nearest even), a wrapping add for integers. 8-bit
+// elements are not accumulated, as stock WARP requires 16-bit or wider.
+__attribute__((always_inline)) static void
+femeRTLAAtomicAdd(unsigned char *P, uint32_t Comp, uint32_t V) {
+  uint32_t Log2 = femeRTLABytesLog2(Comp);
+  if (!P || Log2 == 0)
+    return;
+  if (Log2 == 2) {
+    uint32_t *P32 = (uint32_t *)P;
+    if (!femeRTLAIsFloat(Comp)) {
+      __atomic_fetch_add(P32, V, __ATOMIC_SEQ_CST);
+      return;
+    }
+    uint32_t Old = __atomic_load_n(P32, __ATOMIC_RELAXED), New;
+    do {
+      float Sum = femeRTLAAsFloat(Old) + femeRTLAAsFloat(V);
+      New = femeRTLAAsBits(Sum);
+    } while (!__atomic_compare_exchange_n(P32, &Old, New, 0, __ATOMIC_SEQ_CST,
+                                          __ATOMIC_RELAXED));
+    return;
+  }
+  uint16_t *P16 = (uint16_t *)P;
+  if (!femeRTLAIsFloat(Comp)) {
+    __atomic_fetch_add(P16, (uint16_t)V, __ATOMIC_SEQ_CST);
+    return;
+  }
+  uint16_t Old = __atomic_load_n(P16, __ATOMIC_RELAXED), New;
+  do {
+    float Sum = femeRTHalfToFloat(Old) + femeRTLAAsFloat(V);
+    New = femeRTLAF32ToF16(Sum);
+  } while (!__atomic_compare_exchange_n(P16, &Old, New, 0, __ATOMIC_SEQ_CST,
+                                        __ATOMIC_RELAXED));
+}
+
+static uint32_t femeRTLAAlign4(uint32_t V) { return (V + 3u) & ~3u; }
+
+// The byte offset of element (Row, Col) for a descriptor load or store, all
+// in wrapping 32-bit arithmetic like stock WARP's. A thread-scope access
+// aligns the offset and stride down to 4 bytes; the optimal layouts are
+// row-major (or, transposed, column-major) with rows padded to 4 bytes.
+__attribute__((always_inline)) static uint32_t
+femeRTLADescOffset(const FemeRTLAMat *X, uint32_t Layout, uint32_t Offset,
+                   uint32_t Stride, uint32_t Row, uint32_t Col) {
+  uint32_t Bytes = 1u << femeRTLABytesLog2(X->Comp);
+  if (!X->Scope) {
+    Offset &= ~3u;
+    Stride &= ~3u;
+    if (Layout == FemeRTLALayoutMulOpt || Layout == FemeRTLALayoutOuterOpt)
+      Stride = femeRTLAAlign4(Bytes * X->N);
+    else if (Layout == FemeRTLALayoutMulOptT ||
+             Layout == FemeRTLALayoutOuterOptT)
+      Stride = femeRTLAAlign4(Bytes * X->M);
+  }
+  _Bool ColMajor = Layout == FemeRTLALayoutCol ||
+                   Layout == FemeRTLALayoutMulOptT ||
+                   Layout == FemeRTLALayoutOuterOptT;
+  return ColMajor ? Offset + Col * Stride + Row * Bytes
+                  : Offset + Row * Stride + Col * Bytes;
+}
+
+// The element index of (Row, Col) in a groupshared array: `Offset` and
+// `Stride` count elements, and the index wraps within the array.
+__attribute__((always_inline)) static uint32_t
+femeRTLAMemIndex(uint32_t Layout, uint32_t Offset, uint32_t Stride,
+                 uint32_t Row, uint32_t Col, uint32_t Count) {
+  uint32_t Pos = Layout == FemeRTLALayoutCol ? Offset + Col * Stride + Row
+                                             : Offset + Row * Stride + Col;
+  return Pos & (Count - 1u);
+}
+
+void femeCpuLinAlgFill(uint32_t *Res, uint64_t Desc, uint64_t Kind,
+                       const uint32_t *Value, const uint32_t *Mask,
+                       uint32_t W) asm("feme.cpu.rt.linalg.fill");
+
+__attribute__((noinline)) void
+femeCpuLinAlgFill(uint32_t *Res, uint64_t Desc, uint64_t Kind,
+                  const uint32_t *Value, const uint32_t *Mask, uint32_t W) {
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  _Bool Any = femeRTLAAny(Mask, W);
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!femeRTLALaneRuns(&X, Mask, Any, L))
+      continue;
+    // A wave fills with lane 0's value, as stock WARP does.
+    uint32_t V =
+        femeRTLAConvertScalar(Value[X.Scope ? 0 : L], (uint32_t)Kind, X.Comp);
+    if (X.Comp == FemeRTLAF16)
+      V = femeRTLAQuantizeF16(V);
+    for (uint32_t I = 0; I != X.S; ++I)
+      Res[L * X.S + I] = V;
+  }
+}
+
+void femeCpuLinAlgZero(uint32_t *Res, uint64_t Desc, const uint32_t *Mask,
+                       uint32_t W) asm("feme.cpu.rt.linalg.zero");
+
+__attribute__((noinline)) void femeCpuLinAlgZero(uint32_t *Res, uint64_t Desc,
+                                                 const uint32_t *Mask,
+                                                 uint32_t W) {
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  _Bool Any = femeRTLAAny(Mask, W);
+  for (uint32_t L = 0; L != W; ++L)
+    if (femeRTLALaneRuns(&X, Mask, Any, L))
+      for (uint32_t I = 0; I != X.S; ++I)
+        Res[L * X.S + I] = 0;
+}
+
+void femeCpuLinAlgCopy(uint32_t *Res, const uint32_t *Src, uint64_t Desc,
+                       const uint32_t *Mask,
+                       uint32_t W) asm("feme.cpu.rt.linalg.copy");
+
+__attribute__((noinline)) void
+femeCpuLinAlgCopy(uint32_t *Res, const uint32_t *Src, uint64_t Desc,
+                  const uint32_t *Mask, uint32_t W) {
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  _Bool Any = femeRTLAAny(Mask, W);
+  for (uint32_t L = 0; L != W; ++L)
+    if (femeRTLALaneRuns(&X, Mask, Any, L))
+      for (uint32_t I = 0; I != X.S; ++I)
+        Res[L * X.S + I] = Src[L * X.S + I];
+}
+
+void femeCpuLinAlgSelect(uint32_t *Res, const uint32_t *A, const uint32_t *B,
+                         uint64_t Desc, const uint32_t *Cond,
+                         const uint32_t *Mask,
+                         uint32_t W) asm("feme.cpu.rt.linalg.select");
+
+__attribute__((noinline)) void
+femeCpuLinAlgSelect(uint32_t *Res, const uint32_t *A, const uint32_t *B,
+                    uint64_t Desc, const uint32_t *Cond, const uint32_t *Mask,
+                    uint32_t W) {
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  _Bool Any = femeRTLAAny(Mask, W);
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!femeRTLALaneRuns(&X, Mask, Any, L))
+      continue;
+    const uint32_t *Src = Cond[L] ? A : B;
+    for (uint32_t I = 0; I != X.S; ++I)
+      Res[L * X.S + I] = Src[L * X.S + I];
+  }
+}
+
+void femeCpuLinAlgGet(uint32_t *Out, const uint32_t *Src, uint64_t Desc,
+                      const uint32_t *Index, const uint32_t *Mask,
+                      uint32_t W) asm("feme.cpu.rt.linalg.get");
+
+__attribute__((noinline)) void
+femeCpuLinAlgGet(uint32_t *Out, const uint32_t *Src, uint64_t Desc,
+                 const uint32_t *Index, const uint32_t *Mask, uint32_t W) {
+  // Every lane reads, so a wave's lanes may read each other's slots.
+  (void)Mask;
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  for (uint32_t L = 0; L != W; ++L)
+    Out[L] = Index[L] < X.S ? Src[L * X.S + Index[L]] : 0;
+}
+
+void femeCpuLinAlgSet(uint32_t *Res, const uint32_t *Src, uint64_t Desc,
+                      const uint32_t *Index, const uint32_t *Value,
+                      const uint32_t *Mask,
+                      uint32_t W) asm("feme.cpu.rt.linalg.set");
+
+__attribute__((noinline)) void
+femeCpuLinAlgSet(uint32_t *Res, const uint32_t *Src, uint64_t Desc,
+                 const uint32_t *Index, const uint32_t *Value,
+                 const uint32_t *Mask, uint32_t W) {
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  _Bool Any = femeRTLAAny(Mask, W);
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!femeRTLALaneRuns(&X, Mask, Any, L))
+      continue;
+    for (uint32_t I = 0; I != X.S; ++I)
+      Res[L * X.S + I] = Src[L * X.S + I];
+    // The value is stored as given, without f16 quantization.
+    if (Index[L] < X.S)
+      Res[L * X.S + Index[L]] = Value[L];
+  }
+}
+
+void femeCpuLinAlgCoord(uint32_t *Out, uint64_t Desc, const uint32_t *Index,
+                        const uint32_t *Mask,
+                        uint32_t W) asm("feme.cpu.rt.linalg.coord");
+
+__attribute__((noinline)) void femeCpuLinAlgCoord(uint32_t *Out, uint64_t Desc,
+                                                  const uint32_t *Index,
+                                                  const uint32_t *Mask,
+                                                  uint32_t W) {
+  (void)Mask;
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  for (uint32_t L = 0; L != W; ++L) {
+    uint32_t Row = UINT32_MAX, Col = UINT32_MAX;
+    if (Index[L] < X.S)
+      femeRTLACoord(&X, L, Index[L], &Row, &Col);
+    Out[L] = Row;
+    Out[W + L] = Col;
+  }
+}
+
+void femeCpuLinAlgLoadDesc(uint32_t *Res, uint64_t Desc,
+                           const FemeRTDescriptor *Heap, uint64_t HeapCount,
+                           uint64_t Layout, const uint32_t *Index,
+                           const uint32_t *Offset, const uint32_t *Stride,
+                           const uint32_t *Mask,
+                           uint32_t W) asm("feme.cpu.rt.linalg.load_desc");
+
+__attribute__((noinline)) void
+femeCpuLinAlgLoadDesc(uint32_t *Res, uint64_t Desc,
+                      const FemeRTDescriptor *Heap, uint64_t HeapCount,
+                      uint64_t Layout, const uint32_t *Index,
+                      const uint32_t *Offset, const uint32_t *Stride,
+                      const uint32_t *Mask, uint32_t W) {
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  _Bool Any = femeRTLAAny(Mask, W);
+  uint32_t Log2 = femeRTLABytesLog2(X.Comp);
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!femeRTLALaneRuns(&X, Mask, Any, L))
+      continue;
+    // A wave reads through lane 0's descriptor, as stock WARP does.
+    FemeRTLoaded D =
+        femeRTLoadDescriptor(Heap, (uint32_t)HeapCount, Index[X.Scope ? 0 : L]);
+    for (uint32_t I = 0; I != X.S; ++I) {
+      uint32_t Row, Col;
+      femeRTLACoord(&X, L, I, &Row, &Col);
+      uint32_t Byte = femeRTLADescOffset(&X, (uint32_t)Layout, Offset[L],
+                                         Stride[L], Row, Col);
+      uint64_t At = (uint64_t)(Byte >> Log2) << Log2;
+      Res[L * X.S + I] =
+          femeRTLAUnpackElement(X.Comp, femeRTLAReadBuffer(D, At, Log2));
+    }
+  }
+}
+
+void femeCpuLinAlgStoreDesc(const uint32_t *Src, uint64_t Desc,
+                            const FemeRTDescriptor *Heap, uint64_t HeapCount,
+                            uint64_t Layout, const uint32_t *Index,
+                            const uint32_t *Offset, const uint32_t *Stride,
+                            const uint32_t *Mask,
+                            uint32_t W) asm("feme.cpu.rt.linalg.store_desc");
+
+__attribute__((noinline)) void
+femeCpuLinAlgStoreDesc(const uint32_t *Src, uint64_t Desc,
+                       const FemeRTDescriptor *Heap, uint64_t HeapCount,
+                       uint64_t Layout, const uint32_t *Index,
+                       const uint32_t *Offset, const uint32_t *Stride,
+                       const uint32_t *Mask, uint32_t W) {
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  uint32_t Log2 = femeRTLABytesLog2(X.Comp);
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!Mask[L])
+      continue;
+    FemeRTLoaded D =
+        femeRTLoadDescriptor(Heap, (uint32_t)HeapCount, Index[X.Scope ? 0 : L]);
+    for (uint32_t I = 0; I != X.S; ++I) {
+      uint32_t Row, Col;
+      femeRTLACoord(&X, L, I, &Row, &Col);
+      uint32_t Byte = femeRTLADescOffset(&X, (uint32_t)Layout, Offset[L],
+                                         Stride[L], Row, Col);
+      unsigned char *P =
+          femeRTLAWritableBuffer(D, (uint64_t)(Byte >> Log2) << Log2, Log2);
+      if (!P)
+        continue;
+      uint32_t V = femeRTLAPackElement(X.Comp, Src[L * X.S + I]);
+      __builtin_memcpy(P, &V, 1u << Log2);
+    }
+  }
+}
+
+void femeCpuLinAlgAccumDesc(const uint32_t *Src, uint64_t Desc,
+                            const FemeRTDescriptor *Heap, uint64_t HeapCount,
+                            uint64_t Layout, const uint32_t *Index,
+                            const uint32_t *Offset, const uint32_t *Stride,
+                            const uint32_t *Mask,
+                            uint32_t W) asm("feme.cpu.rt.linalg.accum_desc");
+
+__attribute__((noinline)) void
+femeCpuLinAlgAccumDesc(const uint32_t *Src, uint64_t Desc,
+                       const FemeRTDescriptor *Heap, uint64_t HeapCount,
+                       uint64_t Layout, const uint32_t *Index,
+                       const uint32_t *Offset, const uint32_t *Stride,
+                       const uint32_t *Mask, uint32_t W) {
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  uint32_t Log2 = femeRTLABytesLog2(X.Comp);
+  uint32_t Bytes = 1u << Log2;
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!Mask[L])
+      continue;
+    FemeRTLoaded D =
+        femeRTLoadDescriptor(Heap, (uint32_t)HeapCount, Index[X.Scope ? 0 : L]);
+    for (uint32_t I = 0; I != X.S; ++I) {
+      uint32_t Row, Col;
+      femeRTLACoord(&X, L, I, &Row, &Col);
+      uint32_t Pos;
+      if (X.Scope) {
+        Pos = femeRTLADescOffset(&X, (uint32_t)Layout, Offset[L], Stride[L],
+                                 Row, Col) >>
+              Log2;
+      } else {
+        // A thread-scope accumulation counts in elements from the offset;
+        // the outer-product-optimal layout pads its rows to 4 bytes.
+        uint32_t RowStride = Stride[L];
+        _Bool ColMajor = Layout == FemeRTLALayoutCol ||
+                         Layout == FemeRTLALayoutMulOptT ||
+                         Layout == FemeRTLALayoutOuterOptT;
+        if (Layout == FemeRTLALayoutMulOpt || Layout == FemeRTLALayoutOuterOpt)
+          RowStride = femeRTLAAlign4(Bytes * X.N);
+        else if (ColMajor && Layout != FemeRTLALayoutCol)
+          RowStride = femeRTLAAlign4(Bytes * X.M);
+        RowStride >>= Log2;
+        Pos = (Offset[L] >> Log2) +
+              (ColMajor ? Col * RowStride + Row : Row * RowStride + Col);
+      }
+      femeRTLAAtomicAdd(femeRTLAWritableBuffer(D, (uint64_t)Pos << Log2, Log2),
+                        X.Comp, Src[L * X.S + I]);
+    }
+  }
+}
+
+void femeCpuLinAlgLoadMem(uint32_t *Res, uint64_t Desc, uint64_t Base,
+                          uint64_t Bytes, uint64_t Layout,
+                          const uint32_t *Offset, const uint32_t *Stride,
+                          const uint32_t *Mask,
+                          uint32_t W) asm("feme.cpu.rt.linalg.load_mem");
+
+__attribute__((noinline)) void
+femeCpuLinAlgLoadMem(uint32_t *Res, uint64_t Desc, uint64_t Base,
+                     uint64_t Bytes, uint64_t Layout, const uint32_t *Offset,
+                     const uint32_t *Stride, const uint32_t *Mask, uint32_t W) {
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  _Bool Any = femeRTLAAny(Mask, W);
+  uint32_t Log2 = femeRTLABytesLog2(X.Comp);
+  uint32_t Count = (uint32_t)(Bytes >> Log2);
+  const unsigned char *P = (const unsigned char *)(uintptr_t)Base;
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!Count || !femeRTLALaneRuns(&X, Mask, Any, L))
+      continue;
+    for (uint32_t I = 0; I != X.S; ++I) {
+      uint32_t Row, Col, V = 0;
+      femeRTLACoord(&X, L, I, &Row, &Col);
+      uint32_t Pos = femeRTLAMemIndex((uint32_t)Layout, Offset[L], Stride[L],
+                                      Row, Col, Count);
+      __builtin_memcpy(&V, P + ((uint64_t)Pos << Log2), 1u << Log2);
+      Res[L * X.S + I] = femeRTLAUnpackElement(X.Comp, V);
+    }
+  }
+}
+
+void femeCpuLinAlgStoreMem(const uint32_t *Src, uint64_t Desc, uint64_t Base,
+                           uint64_t Bytes, uint64_t Layout,
+                           const uint32_t *Offset, const uint32_t *Stride,
+                           const uint32_t *Mask,
+                           uint32_t W) asm("feme.cpu.rt.linalg.store_mem");
+
+__attribute__((noinline)) void
+femeCpuLinAlgStoreMem(const uint32_t *Src, uint64_t Desc, uint64_t Base,
+                      uint64_t Bytes, uint64_t Layout, const uint32_t *Offset,
+                      const uint32_t *Stride, const uint32_t *Mask,
+                      uint32_t W) {
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  uint32_t Log2 = femeRTLABytesLog2(X.Comp);
+  uint32_t Count = (uint32_t)(Bytes >> Log2);
+  unsigned char *P = (unsigned char *)(uintptr_t)Base;
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!Count || !Mask[L])
+      continue;
+    for (uint32_t I = 0; I != X.S; ++I) {
+      uint32_t Row, Col;
+      femeRTLACoord(&X, L, I, &Row, &Col);
+      uint32_t Pos = femeRTLAMemIndex((uint32_t)Layout, Offset[L], Stride[L],
+                                      Row, Col, Count);
+      uint32_t V = femeRTLAPackElement(X.Comp, Src[L * X.S + I]);
+      __builtin_memcpy(P + ((uint64_t)Pos << Log2), &V, 1u << Log2);
+    }
+  }
+}
+
+void femeCpuLinAlgAccumMem(const uint32_t *Src, uint64_t Desc, uint64_t Base,
+                           uint64_t Bytes, uint64_t Layout,
+                           const uint32_t *Offset, const uint32_t *Stride,
+                           const uint32_t *Mask,
+                           uint32_t W) asm("feme.cpu.rt.linalg.accum_mem");
+
+__attribute__((noinline)) void
+femeCpuLinAlgAccumMem(const uint32_t *Src, uint64_t Desc, uint64_t Base,
+                      uint64_t Bytes, uint64_t Layout, const uint32_t *Offset,
+                      const uint32_t *Stride, const uint32_t *Mask,
+                      uint32_t W) {
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  uint32_t Log2 = femeRTLABytesLog2(X.Comp);
+  uint32_t Count = (uint32_t)(Bytes >> Log2);
+  unsigned char *P = (unsigned char *)(uintptr_t)Base;
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!Count || !Mask[L])
+      continue;
+    for (uint32_t I = 0; I != X.S; ++I) {
+      uint32_t Row, Col;
+      femeRTLACoord(&X, L, I, &Row, &Col);
+      uint32_t Pos = femeRTLAMemIndex((uint32_t)Layout, Offset[L], Stride[L],
+                                      Row, Col, Count);
+      femeRTLAAtomicAdd(P + ((uint64_t)Pos << Log2), X.Comp, Src[L * X.S + I]);
+    }
+  }
+}
+
+// Res = C + A * B (C null: Res = A * B), element by element with each sum
+// accumulated over k in order and unfused, as stock WARP's wave-scope
+// multiply does. A float result sums in f32 without f16 quantization; an
+// integer result wraps.
+__attribute__((noinline)) static void
+femeRTLAMatMul(uint32_t *Res, const FemeRTLAMat *R, const uint32_t *A,
+               const FemeRTLAMat *AM, const uint32_t *B, const FemeRTLAMat *BM,
+               const uint32_t *C, const uint32_t *Mask, _Bool Any) {
+  _Bool IsFloat = femeRTLAIsFloat(R->Comp);
+  uint32_t AKind = femeRTLAKind(AM->Comp), BKind = femeRTLAKind(BM->Comp);
+  uint32_t K = AM->N;
+  for (uint32_t L = 0; L != R->W; ++L) {
+    if (!femeRTLALaneRuns(R, Mask, Any, L))
+      continue;
+    for (uint32_t I = 0; I != R->S; ++I) {
+      uint32_t Row, Col;
+      femeRTLACoord(R, L, I, &Row, &Col);
+      uint32_t Acc = C ? C[L * R->S + I] : 0;
+      if (Row < R->M) {
+        float FAcc = femeRTLAAsFloat(Acc);
+        for (uint32_t Kk = 0; Kk != K; ++Kk) {
+          uint32_t AI = femeRTLALocate(AM, L, Row, Kk);
+          uint32_t BI = femeRTLALocate(BM, L, Kk, Col);
+          uint32_t AV = AI == UINT32_MAX ? 0 : A[AI];
+          uint32_t BV = BI == UINT32_MAX ? 0 : B[BI];
+          if (IsFloat) {
+            float P = femeRTLAToFloat(AV, AKind) * femeRTLAToFloat(BV, BKind);
+            FAcc = FAcc + P;
+          } else {
+            Acc += femeRTLAToInt(AV, AKind) * femeRTLAToInt(BV, BKind);
+          }
+        }
+        if (IsFloat)
+          Acc = femeRTLAAsBits(FAcc);
+      }
+      Res[L * R->S + I] = Acc;
+    }
+  }
+}
+
+void femeCpuLinAlgMatMul(uint32_t *Res, uint64_t RDesc, const uint32_t *A,
+                         uint64_t ADesc, const uint32_t *B, uint64_t BDesc,
+                         const uint32_t *C, const uint32_t *Mask,
+                         uint32_t W) asm("feme.cpu.rt.linalg.mma");
+
+__attribute__((noinline)) void
+femeCpuLinAlgMatMul(uint32_t *Res, uint64_t RDesc, const uint32_t *A,
+                    uint64_t ADesc, const uint32_t *B, uint64_t BDesc,
+                    const uint32_t *C, const uint32_t *Mask, uint32_t W) {
+  FemeRTLAMat R = femeRTLADecode(RDesc, W);
+  FemeRTLAMat AM = femeRTLADecode(ADesc, W);
+  FemeRTLAMat BM = femeRTLADecode(BDesc, W);
+  femeRTLAMatMul(Res, &R, A, &AM, B, &BM, C, Mask, femeRTLAAny(Mask, W));
+}
+
+// Res = LHS + RHS element by element. LHS has the result's type; RHS has
+// the same shape and component type but may have another use. Stock WARP
+// adds storage slot by slot, which is the same thing when the two uses share
+// a wave layout; across layouts (use A against use B or accumulator) the
+// slots hold different elements, so each RHS element is found by its
+// coordinate instead.
+void femeCpuLinAlgAccumulate(uint32_t *Res, uint64_t Desc, const uint32_t *LHS,
+                             const uint32_t *RHS, uint64_t RDesc,
+                             const uint32_t *Mask,
+                             uint32_t W) asm("feme.cpu.rt.linalg.accumulate");
+
+__attribute__((noinline)) void
+femeCpuLinAlgAccumulate(uint32_t *Res, uint64_t Desc, const uint32_t *LHS,
+                        const uint32_t *RHS, uint64_t RDesc,
+                        const uint32_t *Mask, uint32_t W) {
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  FemeRTLAMat RM = femeRTLADecode(RDesc, W);
+  _Bool Any = femeRTLAAny(Mask, W);
+  _Bool IsFloat = femeRTLAIsFloat(X.Comp);
+  _Bool SlotWise = (X.Use == FemeRTLAUseA) == (RM.Use == FemeRTLAUseA);
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!femeRTLALaneRuns(&X, Mask, Any, L))
+      continue;
+    for (uint32_t I = 0; I != X.S; ++I) {
+      uint32_t From;
+      if (SlotWise) {
+        From = I < RM.S ? L * RM.S + I : UINT32_MAX;
+      } else {
+        uint32_t Row, Col;
+        femeRTLACoord(&X, L, I, &Row, &Col);
+        From = femeRTLALocate(&RM, L, Row, Col);
+      }
+      uint32_t A = LHS[L * X.S + I], B = From == UINT32_MAX ? 0 : RHS[From];
+      Res[L * X.S + I] =
+          IsFloat ? femeRTLAAsBits(femeRTLAAsFloat(A) + femeRTLAAsFloat(B))
+                  : A + B;
+    }
+  }
+}
+
+// Copies `Src` into `Res`, converting the component type, and transposing
+// when `Transpose` is set. Between a use-A matrix and another use, the
+// elements also move between the two wave layouts.
+void femeCpuLinAlgCopyConvert(
+    uint32_t *Res, uint64_t RDesc, const uint32_t *Src, uint64_t SDesc,
+    uint64_t Transpose, const uint32_t *Mask,
+    uint32_t W) asm("feme.cpu.rt.linalg.copy_convert");
+
+__attribute__((noinline)) void
+femeCpuLinAlgCopyConvert(uint32_t *Res, uint64_t RDesc, const uint32_t *Src,
+                         uint64_t SDesc, uint64_t Transpose,
+                         const uint32_t *Mask, uint32_t W) {
+  FemeRTLAMat R = femeRTLADecode(RDesc, W);
+  FemeRTLAMat SM = femeRTLADecode(SDesc, W);
+  _Bool Any = femeRTLAAny(Mask, W);
+  uint32_t SrcKind = femeRTLAKind(SM.Comp);
+  // Float to float rounds only f32 to f16; anything else reaching an f16
+  // matrix through an integer is rounded too.
+  _Bool Quantize = R.Comp == FemeRTLAF16 &&
+                   (SrcKind != FemeRTLAKindFloat || SM.Comp == FemeRTLAF32);
+  _Bool LayoutSwap = (SM.Use == FemeRTLAUseA) != (R.Use == FemeRTLAUseA);
+  _Bool SlotWise = R.Scope && SM.Scope && !((Transpose != 0) ^ LayoutSwap);
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!femeRTLALaneRuns(&R, Mask, Any, L))
+      continue;
+    for (uint32_t I = 0; I != R.S; ++I) {
+      uint32_t From;
+      if (SlotWise) {
+        From = I < SM.S ? L * SM.S + I : UINT32_MAX;
+      } else {
+        uint32_t Row, Col;
+        femeRTLACoord(&R, L, I, &Row, &Col);
+        From = Transpose ? femeRTLALocate(&SM, L, Col, Row)
+                         : femeRTLALocate(&SM, L, Row, Col);
+      }
+      uint32_t V = From == UINT32_MAX ? 0 : Src[From];
+      V = femeRTLAConvertScalar(V, SrcKind, R.Comp);
+      if (Quantize)
+        V = femeRTLAQuantizeF16(V);
+      Res[L * R.S + I] = V;
+    }
+  }
+}
+
+// Unpacks element `E` of a per-lane vector of `Count` 32-bit values (row
+// stride `W`) under interpretation `Interp`: an f8 or 8-bit integer
+// interpretation packs four elements per value, low byte first. `NativeKind`
+// is how an unpacked value reads. Returns the value and sets `*Kind`.
+__attribute__((always_inline)) static uint32_t
+femeRTLAVectorElement(const uint32_t *V, uint32_t Count, uint32_t W, uint32_t L,
+                      uint32_t Interp, uint32_t NativeKind, uint32_t E,
+                      uint32_t *Kind) {
+  if (femeRTLAIsF8(Interp) || femeRTLAIs8Bit(Interp)) {
+    if (E / 4 >= Count) {
+      *Kind = femeRTLAKind(Interp);
+      return 0;
+    }
+    uint32_t Byte = (V[(E / 4) * W + L] >> (8 * (E % 4))) & 0xFFu;
+    *Kind = femeRTLAKind(Interp);
+    if (femeRTLAIsF8(Interp))
+      return femeRTLAF8ToF32(Byte, Interp == FemeRTLAF8E5M2);
+    return femeRTLAIsSigned(Interp) ? (uint32_t)(int32_t)(int8_t)Byte : Byte;
+  }
+  *Kind = NativeKind;
+  return E < Count ? V[E * W + L] : 0;
+}
+
+// Out = Mat * In (+ Bias) for a thread-scope matrix: each sum starts at 0
+// and accumulates over k in order, unfused, before the bias is added.
+__attribute__((noinline)) static void
+femeRTLAMatVec(uint32_t *Out, const uint32_t *Mat, uint64_t MDesc,
+               uint64_t Flags, uint64_t Counts, const uint32_t *In,
+               const uint32_t *Bias, const uint32_t *Mask, uint32_t W) {
+  FemeRTLAMat X = femeRTLADecode(MDesc, W);
+  uint32_t Interp = (uint32_t)Flags & 0xFFu;
+  uint32_t InKind = ((uint32_t)Flags >> 8) & 0xFFu;
+  uint32_t BiasKind = ((uint32_t)Flags >> 16) & 0xFFu;
+  uint32_t NumIn = (uint32_t)Counts, NumOut = (uint32_t)(Counts >> 32);
+  _Bool IsFloat = femeRTLAIsFloat(X.Comp);
+  uint32_t MatKind = femeRTLAKind(X.Comp);
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!Mask[L])
+      continue;
+    for (uint32_t Mm = 0; Mm != NumOut; ++Mm) {
+      uint32_t Acc = 0;
+      if (Mm < X.M) {
+        float FAcc = 0.0f;
+        for (uint32_t Kk = 0; Kk != X.N; ++Kk) {
+          uint32_t Kind;
+          uint32_t V =
+              femeRTLAVectorElement(In, NumIn, W, L, Interp, InKind, Kk, &Kind);
+          uint32_t AV = Mat[L * X.S + Mm * X.N + Kk];
+          if (IsFloat) {
+            float P = femeRTLAToFloat(AV, MatKind) * femeRTLAToFloat(V, Kind);
+            FAcc = FAcc + P;
+          } else {
+            Acc += femeRTLAToInt(AV, MatKind) * femeRTLAToInt(V, Kind);
+          }
+        }
+        if (IsFloat) {
+          if (Bias)
+            FAcc = FAcc + femeRTLAToFloat(Bias[Mm * W + L], BiasKind);
+          Acc = femeRTLAAsBits(FAcc);
+        } else if (Bias) {
+          Acc += femeRTLAToInt(Bias[Mm * W + L], BiasKind);
+        }
+      }
+      Out[Mm * W + L] = Acc;
+    }
+  }
+}
+
+void femeCpuLinAlgMatVec(uint32_t *Out, const uint32_t *Mat, uint64_t MDesc,
+                         uint64_t Flags, uint64_t Counts, const uint32_t *In,
+                         const uint32_t *Mask,
+                         uint32_t W) asm("feme.cpu.rt.linalg.matvec");
+
+__attribute__((noinline)) void
+femeCpuLinAlgMatVec(uint32_t *Out, const uint32_t *Mat, uint64_t MDesc,
+                    uint64_t Flags, uint64_t Counts, const uint32_t *In,
+                    const uint32_t *Mask, uint32_t W) {
+  femeRTLAMatVec(Out, Mat, MDesc, Flags, Counts, In, (const uint32_t *)0, Mask,
+                 W);
+}
+
+void femeCpuLinAlgMatVecAdd(uint32_t *Out, const uint32_t *Mat, uint64_t MDesc,
+                            uint64_t Flags, uint64_t Counts, const uint32_t *In,
+                            const uint32_t *Bias, const uint32_t *Mask,
+                            uint32_t W) asm("feme.cpu.rt.linalg.matvec_add");
+
+__attribute__((noinline)) void
+femeCpuLinAlgMatVecAdd(uint32_t *Out, const uint32_t *Mat, uint64_t MDesc,
+                       uint64_t Flags, uint64_t Counts, const uint32_t *In,
+                       const uint32_t *Bias, const uint32_t *Mask, uint32_t W) {
+  femeRTLAMatVec(Out, Mat, MDesc, Flags, Counts, In, Bias, Mask, W);
+}
+
+// Res[i][j] = A[i] * B[j], with `Kind` how the vectors' values read.
+void femeCpuLinAlgOuter(uint32_t *Res, uint64_t Desc, uint64_t Kind,
+                        const uint32_t *A, const uint32_t *B,
+                        const uint32_t *Mask,
+                        uint32_t W) asm("feme.cpu.rt.linalg.outer");
+
+__attribute__((noinline)) void
+femeCpuLinAlgOuter(uint32_t *Res, uint64_t Desc, uint64_t Kind,
+                   const uint32_t *A, const uint32_t *B, const uint32_t *Mask,
+                   uint32_t W) {
+  FemeRTLAMat X = femeRTLADecode(Desc, W);
+  _Bool Any = femeRTLAAny(Mask, W);
+  _Bool IsFloat = femeRTLAIsFloat(X.Comp);
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!femeRTLALaneRuns(&X, Mask, Any, L))
+      continue;
+    for (uint32_t I = 0; I != X.S; ++I) {
+      uint32_t Row, Col;
+      femeRTLACoord(&X, L, I, &Row, &Col);
+      uint32_t AV = Row < X.M ? A[Row * W + L] : 0;
+      uint32_t BV = Col < X.N ? B[Col * W + L] : 0;
+      Res[L * X.S + I] =
+          IsFloat ? femeRTLAAsBits(femeRTLAToFloat(AV, (uint32_t)Kind) *
+                                   femeRTLAToFloat(BV, (uint32_t)Kind))
+                  : femeRTLAToInt(AV, (uint32_t)Kind) *
+                        femeRTLAToInt(BV, (uint32_t)Kind);
+    }
+  }
+}
+
+// Converts a per-lane vector between interpretations. `Flags` holds the
+// input interpretation, the output interpretation, how an unpacked input
+// value reads (`FemeRTLAKind*`) and whether the output is an f16 bit
+// pattern rather than an f32 value, a byte each; `Counts` the input and
+// output vector lengths. f8 and 8-bit integer interpretations pack four
+// elements per value. Output elements past the converted ones are 0.
+void femeCpuLinAlgConvert(uint32_t *Out, uint64_t Flags, uint64_t Counts,
+                          const uint32_t *In, const uint32_t *Mask,
+                          uint32_t W) asm("feme.cpu.rt.linalg.convert");
+
+__attribute__((noinline)) void
+femeCpuLinAlgConvert(uint32_t *Out, uint64_t Flags, uint64_t Counts,
+                     const uint32_t *In, const uint32_t *Mask, uint32_t W) {
+  uint32_t InInterp = (uint32_t)Flags & 0xFFu;
+  uint32_t OutInterp = ((uint32_t)Flags >> 8) & 0xFFu;
+  uint32_t InKind = ((uint32_t)Flags >> 16) & 0xFFu;
+  _Bool OutHalfBits = ((uint32_t)Flags >> 24) & 1u;
+  uint32_t NumIn = (uint32_t)Counts, NumOut = (uint32_t)(Counts >> 32);
+  _Bool InPacked = femeRTLAIsF8(InInterp) || femeRTLAIs8Bit(InInterp);
+  _Bool OutPacked = femeRTLAIsF8(OutInterp) || femeRTLAIs8Bit(OutInterp);
+  uint32_t InElems = InPacked ? NumIn * 4 : NumIn;
+  uint32_t OutElems = OutPacked ? NumOut * 4 : NumOut;
+  uint32_t Logical = InElems < OutElems ? InElems : OutElems;
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!Mask[L])
+      continue;
+    for (uint32_t I = 0; I != NumOut; ++I)
+      Out[I * W + L] = 0;
+    for (uint32_t E = 0; E != Logical; ++E) {
+      uint32_t Kind;
+      uint32_t V =
+          femeRTLAVectorElement(In, NumIn, W, L, InInterp, InKind, E, &Kind);
+      V = femeRTLAConvertScalar(V, Kind, OutInterp);
+      if (femeRTLAIsF8(OutInterp)) {
+        V = femeRTLAF32ToF8(V, OutInterp == FemeRTLAF8E5M2);
+      } else if (OutInterp == FemeRTLAF16) {
+        V = OutHalfBits ? femeRTLAF32ToF16(femeRTLAAsFloat(V))
+                        : femeRTLAQuantizeF16(V);
+      }
+      if (OutPacked)
+        Out[(E / 4) * W + L] |= (V & 0xFFu) << (8 * (E % 4));
+      else
+        Out[E * W + L] = V;
+    }
+  }
+}
+
+// Atomically adds a per-lane vector to consecutive elements of a buffer,
+// starting at the element containing byte `Offset`. `Flags` holds whether
+// the elements are floats and log2 of their bytes.
+void femeCpuLinAlgVecAccum(const FemeRTDescriptor *Heap, uint64_t HeapCount,
+                           uint64_t Flags, uint64_t Count,
+                           const uint32_t *Index, const uint32_t *Offset,
+                           const uint32_t *Value, const uint32_t *Mask,
+                           uint32_t W) asm("feme.cpu.rt.linalg.vec_accum");
+
+__attribute__((noinline)) void
+femeCpuLinAlgVecAccum(const FemeRTDescriptor *Heap, uint64_t HeapCount,
+                      uint64_t Flags, uint64_t Count, const uint32_t *Index,
+                      const uint32_t *Offset, const uint32_t *Value,
+                      const uint32_t *Mask, uint32_t W) {
+  _Bool IsFloat = Flags & 1u;
+  uint32_t Log2 = ((uint32_t)Flags >> 8) & 0xFFu;
+  // Pick the component type whose element size and arithmetic match.
+  uint32_t Comp = Log2 == 1 ? (IsFloat ? FemeRTLAF16 : FemeRTLAU16)
+                            : (IsFloat ? FemeRTLAF32 : FemeRTLAU32);
+  if (Log2 != 1 && Log2 != 2)
+    return;
+  for (uint32_t L = 0; L != W; ++L) {
+    if (!Mask[L])
+      continue;
+    FemeRTLoaded D = femeRTLoadDescriptor(Heap, (uint32_t)HeapCount, Index[L]);
+    uint32_t Pos = Offset[L] >> Log2;
+    for (uint32_t I = 0; I != (uint32_t)Count; ++I)
+      femeRTLAAtomicAdd(
+          femeRTLAWritableBuffer(D, (uint64_t)(Pos + I) << Log2, Log2), Comp,
+          Value[I * W + L]);
+  }
+}

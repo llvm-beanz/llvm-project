@@ -50,6 +50,7 @@
 #include "feme/Core/ShaderStage.h"
 #include "feme/Core/StageOps.h"
 #include "feme/Transforms/CPU/ImageCalls.h"
+#include "feme/Transforms/CPU/LinAlgLowering.h"
 #include "feme/Transforms/CPU/MaskIntrinsics.h"
 #include "feme/Transforms/CPU/RayCalls.h"
 #include "feme/Transforms/CPU/ResourceCalls.h"
@@ -368,6 +369,14 @@ static void renarrowAlreadyMaskedOp(CallInst *Call, Value *OldLive,
   if (matchLoweredRayQueryCall(*Call)) {
     if (Call->getArgOperand(Call->arg_size() - 1) == OldLive)
       Call->setArgOperand(Call->arg_size() - 1, NewLive);
+    return;
+  }
+  if (std::optional<StringRef> Op = matchLoweredLinAlgCall(*Call)) {
+    bool SideEffect = isLinAlgSideEffectOp(*Op);
+    if (Call->getArgOperand(Call->arg_size() - 1) ==
+        (SideEffect ? OldSideEffect : OldLive))
+      Call->setArgOperand(Call->arg_size() - 1,
+                          SideEffect ? NewSideEffect : NewLive);
   }
 }
 
@@ -1087,6 +1096,13 @@ void applyStageMasks(BasicBlock::iterator Begin, BasicBlock::iterator End,
       // the lanes live at this point.
       if (matchLoweredRayQueryCall(*Call))
         narrowCallMask(Call, Call->arg_size() - 1, Masks.Live);
+      // A lowered linear-algebra call (eme::cpu::LinAlgLoweringPass)
+      // writes memory other than its own matrix only for a store or an
+      // accumulation, which must not touch helper lanes.
+      if (std::optional<StringRef> Op = matchLoweredLinAlgCall(*Call))
+        narrowCallMask(Call, Call->arg_size() - 1,
+                       isLinAlgSideEffectOp(*Op) ? Masks.SideEffect
+                                                 : Masks.Live);
       // (roadmap L85) `WaveActiveBallot`/`subgroupBallot`'s own predicate
       // operand (operand 0) must reflect exactly the invocations that are
       // both requesting a `true` bit *and* still active at this exact
@@ -2574,6 +2590,10 @@ public:
         } else if (std::optional<RayQueryOp> RQ =
                        matchLoweredRayQueryCall(*Call)) {
           if (*RQ != RayQueryOp::GetU32 && *RQ != RayQueryOp::GetF32)
+            return true;
+        } else if (std::optional<StringRef> LA =
+                       matchLoweredLinAlgCall(*Call)) {
+          if (!isLinAlgReadOnlyOp(*LA))
             return true;
         }
       }
@@ -6957,7 +6977,7 @@ bool LoopLinearizer::cycleHasMaskOps(CycleRef C) const {
            Kind == feme::StageOpKind::EmitMeshTasks))
         return true;
       if (matchResourceCall(*Call) || matchImageCall(*Call) ||
-          matchLoweredRayQueryCall(*Call))
+          matchLoweredRayQueryCall(*Call) || matchLoweredLinAlgCall(*Call))
         return true;
     }
   }
@@ -10628,7 +10648,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
         // graphics.writes_single_buffer_frag`'s own uniformly-offset
         // buffer-readback mismatch to this exact gap).
         if (matchResourceCall(*Call) || matchImageCall(*Call) ||
-            matchLoweredRayQueryCall(*Call)) {
+            matchLoweredRayQueryCall(*Call) || matchLoweredLinAlgCall(*Call)) {
           CycleHasMaskOps = true;
           break;
         }

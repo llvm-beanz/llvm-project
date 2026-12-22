@@ -10,6 +10,7 @@
 
 #include "feme/Core/ShaderStage.h"
 #include "feme/Transforms/CPU/ImageCalls.h"
+#include "feme/Transforms/CPU/LinAlgLowering.h"
 #include "feme/Transforms/CPU/ResourceCalls.h"
 #include "feme/Transforms/CPU/RootConstantLowering.h"
 #include "llvm/ADT/STLExtras.h"
@@ -178,6 +179,11 @@ bool hasOnlySupportedUses(const CallInst &Handle, Family Kind) {
     const auto *CI = dyn_cast<CallInst>(U);
     if (!CI)
       return false;
+    if (isRaisedLinAlgCall(*CI)) {
+      if (Kind != Family::Raw)
+        return false;
+      continue;
+    }
     Intrinsic::ID ID = getIntrinsicID(CI);
     if (ID == Intrinsic::dx_resource_updatecounter) {
       auto *RawType = dyn_cast<dxil::RawBufferExtType>(Handle.getType());
@@ -607,6 +613,11 @@ void lowerAccesses(const HandleInfo &Info, const ResourceCallEnv &Env,
   for (User *U : llvm::make_early_inc_range(Info.Handle->users())) {
     auto *Access = cast<CallInst>(U);
     IRBuilder<> Builder(Access);
+    if (isRaisedLinAlgCall(*Access)) {
+      lowerLinAlgHandleUses(*Access, Info.Handle, Env.ResourceHeap,
+                            Env.ResourceHeapCount, DescriptorIndex);
+      continue;
+    }
     Intrinsic::ID ID = getIntrinsicID(Access);
     if (ID == Intrinsic::dx_resource_updatecounter) {
       Value *Delta =

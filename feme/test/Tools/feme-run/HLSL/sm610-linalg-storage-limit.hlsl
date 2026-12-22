@@ -5,19 +5,20 @@
 // RUN: not feme-run --heap=%t/heap.yaml %t/shader.dxil 2>&1 | FileCheck %s
 // clang-format on
 
-// SM 6.10 ops FeMe does not implement yet -- here the linear-algebra ops
-// (DX-B in "W8 Shader Model 6.9/6.10" of feme/docs/WARPRoadmap.md) -- stay
-// unraised and reach the FeMe CPU target's unsupported-operation check,
-// which rejects the shader instead of miscompiling it.
+// SM 6.10 linear-algebra matrices live in per-wave stack storage (see
+// "Linear algebra" in feme/docs/FeMeCPUDesign.md). A shader whose matrices
+// need more than FeMe's 1 MiB storage budget -- here one 1024 x 1024 f32
+// wave-scope matrix -- is rejected at compile time instead of overflowing
+// the stack.
 
-// CHECK: unsupported raised operation: 'dx.op.linAlgFillMatrix.{{.*}}' was not raised to idiomatic LLVM IR before reaching the FeMe CPU target
+// CHECK: feme-cpu-linalg-lowering: 'main': linear-algebra matrix storage exceeds 1048576 bytes
 
 //--- shader.hlsl
 RWByteAddressBuffer Out : register(u0);
 
 [numthreads(1, 1, 1)]
 void main() {
-  __builtin_LinAlgMatrix [[__LinAlgMatrix_Attributes(4, 5, 4, 1, 2)]] Mat;
+  __builtin_LinAlgMatrix [[__LinAlgMatrix_Attributes(9, 1024, 1024, 2, 1)]] Mat;
   dx::__builtin_LinAlg_FillMatrix(Mat, true, 1);
   Out.Store(0, dx::__builtin_LinAlg_MatrixLength(Mat));
 }

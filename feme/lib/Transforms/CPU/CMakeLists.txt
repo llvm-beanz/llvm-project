@@ -13,6 +13,7 @@ add_feme_library(FeMeTransformsCPU
   HullWrapper.cpp
   ImageCalls.cpp
   InlineHelperFunctions.cpp
+  LinAlgLowering.cpp
   Linearize.cpp
   LocalNarrowVectorArrayInit.cpp
   LocalizePrivateGlobals.cpp
