@@ -806,6 +806,26 @@ bool testRefusedListWork(D3D12DDI_HDEVICE Device,
     Good &= LastError == E_INVALIDARG;
     LastError = S_OK;
     Lists.pfnCloseCommandList(List);
+#ifdef FEME_WARP_DDI_0122
+    // From 0114 the runtime passes its own list object; the bypass header
+    // names the driver list.
+    D3D12DDI_COMMAND_LIST_FUNCS_3D_0114 Bypassed{};
+    D3D12DDI_RUNTIME_BYPASS_HEADER Header{nullptr, List.pDrvPrivate};
+    Good &= feme::probe::fillWarpPrototypeTable(
+                D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D, &Bypassed,
+                sizeof(Bypassed), 0, D3D12DDI_SUPPORTED_0114) == S_OK &&
+            Bypassed.pfnCloseCommandList == Lists.pfnCloseCommandList;
+    Lists.pfnResetCommandList(List, &Reset);
+    LastError = S_OK;
+    Bypassed.pfnSetProgram({&Header}, &Generic);
+    Good &= LastError == E_NOTIMPL;
+    // A null object has no header to read, and no list to report to.
+    LastError = S_OK;
+    Bypassed.pfnSetProgram({nullptr}, &Generic);
+    Good &= LastError == S_OK;
+    LastError = S_OK;
+    Lists.pfnCloseCommandList(List);
+#endif
     // Enhanced barriers record; a missing barrier array is invalid.
     Lists.pfnResetCommandList(List, &Reset);
     LastError = S_OK;
@@ -2753,6 +2773,251 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
                                   EmptySentinel, BufferInput, ImageInput,
                                   BufferKind, Comparison);
 }
+
+#ifdef FEME_WARP_DDI_0122
+// DDI 0111-0122 tables adapt their revised entries to the 0110 ones, and the
+// SM 6.9/6.10 opt-in gates the versions and caps that reach them.
+bool testDDIRevisions(D3D12DDI_HDEVICE Device,
+                      const D3D12DDI_DEVICE_FUNCS_CORE_0109 &Core) {
+  auto &Owner =
+      *static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  bool Good = true;
+  auto Check = [&](bool Passed, int Line) {
+    if (!Passed)
+      std::fprintf(stderr, "DDI revision check at line %d failed\n", Line);
+    Good &= Passed;
+  };
+  auto Fill = [](D3D12DDI_TABLE_TYPE Type, auto &Table, UINT64 Version,
+                 SIZE_T Delta = 0, UINT Index = 0) {
+    return feme::probe::fillWarpPrototypeTable(
+        Type, &Table, sizeof(Table) - Delta, Index, Version);
+  };
+  // Each revision publishes exactly its own table size, and 0110 is
+  // unchanged.
+  D3D12DDI_DEVICE_FUNCS_CORE_0109 Legacy{};
+  D3D12DDI_DEVICE_FUNCS_CORE_0111 Core0111{};
+  D3D12DDI_DEVICE_FUNCS_CORE_0112 Core0112{};
+  D3D12DDI_DEVICE_FUNCS_CORE_0113 Core0113{};
+  D3D12DDI_DEVICE_FUNCS_CORE_0116 Core0116{};
+  D3D12DDI_DEVICE_FUNCS_CORE_0119 Core0119{};
+  D3D12DDI_DEVICE_FUNCS_CORE_0121 Core0121{};
+  Check(Fill(D3D12DDI_TABLE_TYPE_DEVICE_CORE, Legacy,
+             D3D12DDI_SUPPORTED_0110) == S_OK &&
+            !std::memcmp(&Legacy, &Core, sizeof(Core)),
+        __LINE__);
+  Check(Fill(D3D12DDI_TABLE_TYPE_DEVICE_CORE, Core0111,
+             D3D12DDI_SUPPORTED_0111) == S_OK &&
+            Fill(D3D12DDI_TABLE_TYPE_DEVICE_CORE, Core0112,
+                 D3D12DDI_SUPPORTED_0112) == S_OK &&
+            Fill(D3D12DDI_TABLE_TYPE_DEVICE_CORE, Core0113,
+                 D3D12DDI_SUPPORTED_0115) == S_OK &&
+            Fill(D3D12DDI_TABLE_TYPE_DEVICE_CORE, Core0116,
+                 D3D12DDI_SUPPORTED_0118) == S_OK &&
+            Fill(D3D12DDI_TABLE_TYPE_DEVICE_CORE, Core0119,
+                 D3D12DDI_SUPPORTED_0120) == S_OK &&
+            Fill(D3D12DDI_TABLE_TYPE_DEVICE_CORE, Core0121,
+                 D3D12DDI_SUPPORTED_0122) == S_OK,
+        __LINE__);
+  Check(Fill(D3D12DDI_TABLE_TYPE_DEVICE_CORE, Core0121, D3D12DDI_SUPPORTED_0122,
+             1) == E_INVALIDARG &&
+            Fill(D3D12DDI_TABLE_TYPE_DEVICE_CORE, Core0113,
+                 D3D12DDI_SUPPORTED_0113, 1) == E_INVALIDARG,
+        __LINE__);
+  Check(Core0121.pfnDestroyFence == Core.pfnDestroyFence &&
+            Core0121.pfnCreateFence != nullptr &&
+            Core0121.pfnGetTextureLayouts != nullptr &&
+            Core0121.pfnGetApplicationSpecificDriverStateBlobSize != nullptr,
+        __LINE__);
+  D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Lists{}, Lists0113{};
+  D3D12DDI_COMMAND_LIST_FUNCS_3D_0114 Lists0122{};
+  Check(Fill(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D, Lists,
+             D3D12DDI_SUPPORTED_0110) == S_OK &&
+            Fill(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D, Lists0113,
+                 D3D12DDI_SUPPORTED_0113) == S_OK &&
+            !std::memcmp(&Lists, &Lists0113, sizeof(Lists)),
+        __LINE__);
+  Check(Fill(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D, Lists0122,
+             D3D12DDI_SUPPORTED_0122, 0, 1) == S_OK &&
+            Fill(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D, Lists0122,
+                 D3D12DDI_SUPPORTED_0122, 0, 2) == E_INVALIDARG &&
+            Fill(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D, Lists0122,
+                 D3D12DDI_SUPPORTED_0122, 1) == E_INVALIDARG,
+        __LINE__);
+  if (!Good)
+    return false;
+
+  // Resources: no GUID layouts, so a GUID layout is invalid and an ordinary
+  // 0111 description matches its 0109 answer.
+  UINT NumGuids = 5;
+  Core0121.pfnGetTextureLayouts(Device, nullptr, {}, {}, &NumGuids, nullptr);
+  Check(NumGuids == 0, __LINE__);
+  D3D12DDIARG_CREATERESOURCE_0111 Buffer{};
+  Buffer.ResourceType = D3D12DDI_RT_BUFFER;
+  Buffer.Width = 4096;
+  Buffer.Height = Buffer.DepthOrArraySize = Buffer.MipLevels = 1;
+  Buffer.SampleDesc.Count = 1;
+  Buffer.Layout = D3D12DDI_TL_ROW_MAJOR;
+  D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 Revised{}, Original{};
+  LastError = S_OK;
+  Core0121.pfnCheckResourceAllocationInfo(
+      Device, &Buffer, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1,
+      &Revised);
+  Core.pfnCheckResourceAllocationInfo(
+      Device,
+      reinterpret_cast<const D3D12DDIARG_CREATERESOURCE_0109 *>(&Buffer),
+      D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Original);
+  Check(LastError == S_OK && Revised.ResourceDataSize >= 4096 &&
+            Revised.ResourceDataSize == Original.ResourceDataSize &&
+            Revised.ResourceDataAlignment == Original.ResourceDataAlignment,
+        __LINE__);
+  Buffer.Layout = D3D12DDI_TL_GUID;
+  Core0121.pfnCheckResourceAllocationInfo(
+      Device, &Buffer, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1,
+      &Revised);
+  Check(LastError == E_INVALIDARG, __LINE__);
+  LastError = S_OK;
+  Check(
+      !Core0121.pfnCalcPrivateHeapAndResourceSizes(Device, nullptr, &Buffer, {})
+              .Resource &&
+          LastError == E_INVALIDARG,
+      __LINE__);
+  LastError = S_OK;
+  Check(Core0121.pfnCreateHeapAndResource(Device, nullptr, {}, {}, &Buffer,
+                                          nullptr, {}, {}) == E_INVALIDARG,
+        __LINE__);
+  Check(Core0121.pfnGetApplicationSpecificDriverBlobStatus(Device) ==
+                D3D12DDI_APPLICATION_SPECIFIC_DRIVER_BLOB_UNKNOWN &&
+            !Core0121.pfnGetApplicationSpecificDriverStateBlobSize(Device),
+        __LINE__);
+
+  // Fences: monitored fences reach the 0110 path; native fences are not
+  // reported, so they are not implemented.
+  D3D12DDIARG_CREATE_FENCE_0116 Fence{};
+  Fence.FenceType = D3D12DDI_FENCE_TYPE_MONITORED;
+  Fence.MonitoredFenceArgs.FenceValue.BaseAddress = 16;
+  Fence.MonitoredFenceArgs.Flags = D3D12DDI_FENCE_FLAG_BOTTOM_OF_PIPE;
+  D3D12DDI_HFENCE FenceHandle{};
+  UINT LiveBefore = Owner.LiveFences;
+  D3D12DDIARG_CREATE_FENCE Monitored{1, &Fence.MonitoredFenceArgs};
+  LastError = S_OK;
+  Check(Core0121.pfnCalcPrivateFenceSize(Device, &Fence) ==
+                Core.pfnCalcPrivateFenceSize(Device, &Monitored) &&
+            Core0121.pfnCreateFence(Device, FenceHandle, {}, &Fence) == S_OK &&
+            Owner.LiveFences == LiveBefore + 1 && LastError == S_OK,
+        __LINE__);
+  Core0121.pfnDestroyFence(Device, FenceHandle);
+  Check(Owner.LiveFences == LiveBefore && LastError == S_OK, __LINE__);
+  D3D12DDIARG_CREATE_FENCE_0112 Native{};
+  Native.FenceType = D3D12DDI_FENCE_TYPE_NATIVE;
+  Check(Core0112.pfnCreateFence(Device, FenceHandle, {}, &Native) ==
+                E_NOTIMPL &&
+            Owner.LiveFences == LiveBefore,
+        __LINE__);
+  Check(!Core0112.pfnCalcPrivateFenceSize(Device, &Native) &&
+            LastError == E_NOTIMPL,
+        __LINE__);
+  LastError = S_OK;
+
+  // Views at a byte offset are not reported, so they are not implemented.
+  D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0121 UAV{};
+  UAV.ResourceDimension = D3D12DDI_RD_BUFFER_BYTE_OFFSET_0121;
+  Core0121.pfnCreateUnorderedAccessView(Device, &UAV, {});
+  Check(LastError == E_NOTIMPL, __LINE__);
+  LastError = S_OK;
+  D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 SRV{};
+  SRV.ResourceDimension = D3D12DDI_RD_BUFFER_BYTE_OFFSET_0121;
+  SRV.Shader4ComponentMapping = FeMeWarpDefaultComponentMapping;
+  Core0121.pfnCreateShaderResourceView(Device, &SRV, {});
+  Check(LastError == E_NOTIMPL, __LINE__);
+  LastError = S_OK;
+
+  // Versions and caps stay at 0110's answers without the opt-in.
+  constexpr const char *OptIn = "FEME_WARP_EXPERIMENTAL_SM610";
+  char Saved[8]{};
+  bool WasSet = GetEnvironmentVariableA(OptIn, Saved, sizeof(Saved)) != 0;
+  UINT64 Versions[16]{};
+  D3D12DDI_SHADER_MODEL Models[16]{};
+  UINT NumModels = 16;
+  D3D12DDI_D3D12_SHADER_MODELS_DATA_0011 ModelData{&NumModels, Models};
+  D3D12DDIARG_GETCAPS Caps{};
+  Caps.Type = D3D12DDICAPS_TYPE_0011_SHADER_MODELS;
+  Caps.pData = &ModelData;
+  Caps.DataSize = sizeof(ModelData);
+  HRESULT Result = S_OK;
+  for (const char *Value : {static_cast<const char *>(nullptr), "0", "11"}) {
+    SetEnvironmentVariableA(OptIn, Value);
+    Check(!feme::probe::warpExperimentalSM610() &&
+              feme::probe::warpSupportedDDIVersions(Versions, 16) == 1 &&
+              Versions[0] == D3D12DDI_SUPPORTED_0110 &&
+              !feme::probe::warpPreviewCaps(Caps, Result),
+          __LINE__);
+  }
+  SetEnvironmentVariableA(OptIn, "1");
+  Check(feme::probe::warpExperimentalSM610() &&
+            feme::probe::warpSupportedDDIVersions(nullptr, 0) == 12 &&
+            feme::probe::warpSupportedDDIVersions(Versions, 16) == 12 &&
+            Versions[0] == D3D12DDI_SUPPORTED_0110 &&
+            Versions[10] == D3D12DDI_SUPPORTED_0120 &&
+            Versions[11] == D3D12DDI_SUPPORTED_0122,
+        __LINE__);
+  Check(feme::probe::warpPreviewCaps(Caps, Result) && Result == S_OK &&
+            NumModels == 12 &&
+            Models[9] == D3D12DDI_SHADER_MODEL_6_8_RELEASE_0108 &&
+            Models[10] == D3D12DDI_SHADER_MODEL_6_9_RELEASE_0120 &&
+            Models[11] == D3D12DDI_SHADER_MODEL_6_10_RELEASE_0120,
+        __LINE__);
+  NumModels = 11;
+  Check(feme::probe::warpPreviewCaps(Caps, Result) &&
+            Result == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) &&
+            NumModels == 12,
+        __LINE__);
+  auto Query = [&](D3D12DDICAPS_TYPE Type, auto &Data, SIZE_T Delta = 0) {
+    D3D12DDIARG_GETCAPS Args{};
+    Args.Type = Type;
+    Args.pData = &Data;
+    Args.DataSize = UINT(sizeof(Data) - Delta);
+    HRESULT Answer = E_FAIL;
+    return feme::probe::warpPreviewCaps(Args, Answer) ? Answer : E_FAIL;
+  };
+  D3D12DDI_OPTIONS_DATA_0122 Options{};
+  D3D12DDI_FEATURE_DATA_DEBUG_BREAK_0122 Break{TRUE, TRUE, TRUE};
+  D3D12DDI_OPTIONS_DATA_0118 Reorder{TRUE};
+  D3D12DDI_LINEAR_ALGEBRA_TIER_0115 LinAlg = D3D12DDI_LINEAR_ALGEBRA_TIER_1_0;
+  D3D12DDI_VARIABLE_GROUPSHARED_LIMITS_DATA Shared{};
+  D3D12DDICAPS_NATIVE_FENCE_SUPPORT_DATA_0112 NativeFence{TRUE};
+  D3D12DDI_TIGHT_ALIGNMENT_TIER_DATA_0111 Tight{};
+  Check(Query(D3D12DDICAPS_TYPE_OPTIONS_0122, Options) == S_OK &&
+            Options.Max1DDispatchSize == 65535 &&
+            Options.Max1DDispatchMeshSize == 65535 &&
+            !Options.ViewCreationByteOffsetSupported,
+        __LINE__);
+  Check(Query(D3D12DDICAPS_TYPE_OPTIONS_0122, Options, 1) == E_UNEXPECTED,
+        __LINE__);
+  Check(Query(D3D12DDICAPS_TYPE_DEBUG_BREAK, Break) == S_OK &&
+            !Break.HaltSupported && !Break.LiveDebuggingSupported &&
+            !Break.CpuSupported,
+        __LINE__);
+  Check(Query(D3D12DDICAPS_TYPE_OPTIONS_0118, Reorder) == S_OK &&
+            !Reorder.ShaderExecutionReorderingActuallyReorders,
+        __LINE__);
+  Check(Query(D3D12DDICAPS_TYPE_LINEAR_ALGEBRA_TIER, LinAlg) == S_OK &&
+            LinAlg == D3D12DDI_LINEAR_ALGEBRA_TIER_NOT_SUPPORTED,
+        __LINE__);
+  Check(Query(D3D12DDICAPS_TYPE_VARIABLE_GROUPSHARED_LIMITS, Shared) == S_OK &&
+            Shared.MaxGroupSharedMemoryPerGroupCS == 32768,
+        __LINE__);
+  Check(Query(D3D12DDICAPS_TYPE_0112_NATIVE_FENCE_SUPPORT, NativeFence) ==
+                S_OK &&
+            !NativeFence.NativeGpuFenceSupported,
+        __LINE__);
+  Check(Query(D3D12DDICAPS_TYPE_TIGHT_ALIGNMENT_TIER_0111, Tight) == S_OK &&
+            Tight.SupportTier == D3D12DDI_TIGHT_ALIGNMENT_TIER_NOT_SUPPORTED,
+        __LINE__);
+  Check(Query(D3D12DDICAPS_TYPE_D3D12_OPTIONS, Options) == E_FAIL, __LINE__);
+  SetEnvironmentVariableA(OptIn, WasSet ? Saved : nullptr);
+  return Good;
+}
+#endif
 
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   if (!testKernelQueueOrdering())
@@ -4850,6 +5115,9 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Good &= Owner.LiveImmutableStates == 0;
   Good &= testSamplerDescriptors(Device, OtherDevice, Core);
   Good &= testRefusedListWork(Device, Core);
+#ifdef FEME_WARP_DDI_0122
+  Good &= testDDIRevisions(Device, Core);
+#endif
   Good &= testNormalizedRootLayouts(Device, Core);
   Good &= testStaticSamplers(Device, Core);
   Good &= testRootMemoryAdmission(Device, Core);

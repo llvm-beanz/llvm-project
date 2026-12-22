@@ -127,6 +127,8 @@ target_compile_definitions(feme-warp-compiler-test PRIVATE
   FEME_WARP_HEAP_TEST_LIBRARY=1)
 target_link_libraries(feme-warp-compiler-test PRIVATE
   feme_warp_compiler FeMeImage LLVMObject d3d12)
+include(FeMePreviewDDI)
+feme_use_preview_ddi(feme-warp-compiler-test)
 
 add_llvm_executable(feme-warp-compiler-isolation-test
   PARTIAL_SOURCES_INTENDED WarpCompilerIsolationTest.cpp
@@ -183,4 +185,5 @@ target_compile_definitions(feme-warp-native-service-test PRIVATE
   FEME_BOOTSTRAP_WARP_COMPILER_SERVICE=1)
 target_link_libraries(feme-warp-native-service-test PRIVATE
   feme_warp_runtime FeMeImage d3d12)
+feme_use_preview_ddi(feme-warp-native-service-test)
 add_dependencies(feme-warp-native-service-test feme-warp-compiler-worker)

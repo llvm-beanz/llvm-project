@@ -2403,6 +2403,13 @@ createSRV(D3D12DDI_HDEVICE Device,
     reportError(Device, E_INVALIDARG);
     return;
   }
+#ifdef FEME_WARP_PREVIEW_DDI
+  // 0121 byte-offset buffer views are not implemented yet.
+  if (Desc->ResourceDimension == D3D12DDI_RD_BUFFER_BYTE_OFFSET_0121) {
+    reportError(Device, E_NOTIMPL);
+    return;
+  }
+#endif
   DescriptorSlot Value;
   HRESULT Result;
   if (Desc->ResourceDimension == D3D12DDI_RD_BUFFER) {
@@ -12673,122 +12680,633 @@ const FeMeWarpMemoryCallbacks &feme::probe::getWarpCompilerMemoryCallbacks() {
 }
 #endif
 
-HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
-                                            void *Destination, SIZE_T Size,
-                                            UINT TableIndex) {
-  if (Type != D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D && TableIndex)
-    return E_INVALIDARG;
-  switch (Type) {
-  case D3D12DDI_TABLE_TYPE_DEVICE_CORE: {
-    D3D12DDI_DEVICE_FUNCS_CORE_0109 Table{};
+namespace {
+using namespace feme::probe;
+
+void buildCoreTable(D3D12DDI_DEVICE_FUNCS_CORE_0109 &Table) {
 #define WARP_CORE_DDI(Name)                                                    \
   Table.Name = UnsupportedDDI<decltype(Table.Name), Name##Entry>::call;
 #define WARP_LIST_DDI(Name)
 #include "WarpTableEntries.def"
 #undef WARP_CORE_DDI
 #undef WARP_LIST_DDI
-    populateWarpHeapDDIs(Table);
-    Table.pfnQueryNodeMap = queryNodeMap;
-    Table.pfnGetImplicitPhysicalAdapterMask = implicitAdapterMask;
-    Table.pfnCheckFormatSupport = checkFormat;
-    Table.pfnCheckMultisampleQualityLevels = checkMultisample;
-    Table.pfnCalcPrivateBlendStateSize = BlendState::size;
-    Table.pfnCreateBlendState = BlendState::create;
-    Table.pfnDestroyBlendState = BlendState::destroy;
-    Table.pfnCalcPrivateDepthStencilStateSize = DepthState::size;
-    Table.pfnCreateDepthStencilState = DepthState::create;
-    Table.pfnDestroyDepthStencilState = DepthState::destroy;
-    Table.pfnCalcPrivateRasterizerStateSize = RasterState::size;
-    Table.pfnCreateRasterizerState = RasterState::create;
-    Table.pfnDestroyRasterizerState = RasterState::destroy;
-    Table.pfnCalcPrivateRootSignatureSize = rootSize;
-    Table.pfnCreateRootSignature = createRoot;
-    Table.pfnDestroyRootSignature = destroyRoot;
-    Table.pfnCalcPrivateShaderSize = shaderSize;
-    Table.pfnCalcPrivateTessellationShaderSize = shaderSize;
-    Table.pfnCreateVertexShader = createShader<1>;
-    Table.pfnCreatePixelShader = createShader<0>;
-    Table.pfnCreateGeometryShader = createShader<2>;
-    Table.pfnCalcPrivateGeometryShaderWithStreamOutput = streamOutputShaderSize;
-    Table.pfnCreateGeometryShaderWithStreamOutput = createStreamOutputShader;
-    Table.pfnCreateComputeShader = createShader<5>;
-    Table.pfnCreateHullShader = createShader<3>;
-    Table.pfnCreateDomainShader = createShader<4>;
-    Table.pfnDestroyShader = destroyShader;
+  populateWarpHeapDDIs(Table);
+  Table.pfnQueryNodeMap = queryNodeMap;
+  Table.pfnGetImplicitPhysicalAdapterMask = implicitAdapterMask;
+  Table.pfnCheckFormatSupport = checkFormat;
+  Table.pfnCheckMultisampleQualityLevels = checkMultisample;
+  Table.pfnCalcPrivateBlendStateSize = BlendState::size;
+  Table.pfnCreateBlendState = BlendState::create;
+  Table.pfnDestroyBlendState = BlendState::destroy;
+  Table.pfnCalcPrivateDepthStencilStateSize = DepthState::size;
+  Table.pfnCreateDepthStencilState = DepthState::create;
+  Table.pfnDestroyDepthStencilState = DepthState::destroy;
+  Table.pfnCalcPrivateRasterizerStateSize = RasterState::size;
+  Table.pfnCreateRasterizerState = RasterState::create;
+  Table.pfnDestroyRasterizerState = RasterState::destroy;
+  Table.pfnCalcPrivateRootSignatureSize = rootSize;
+  Table.pfnCreateRootSignature = createRoot;
+  Table.pfnDestroyRootSignature = destroyRoot;
+  Table.pfnCalcPrivateShaderSize = shaderSize;
+  Table.pfnCalcPrivateTessellationShaderSize = shaderSize;
+  Table.pfnCreateVertexShader = createShader<1>;
+  Table.pfnCreatePixelShader = createShader<0>;
+  Table.pfnCreateGeometryShader = createShader<2>;
+  Table.pfnCalcPrivateGeometryShaderWithStreamOutput = streamOutputShaderSize;
+  Table.pfnCreateGeometryShaderWithStreamOutput = createStreamOutputShader;
+  Table.pfnCreateComputeShader = createShader<5>;
+  Table.pfnCreateHullShader = createShader<3>;
+  Table.pfnCreateDomainShader = createShader<4>;
+  Table.pfnDestroyShader = destroyShader;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-    Table.pfnCalcPrivateMeshShaderSize = shaderSize;
-    Table.pfnCreateMeshShader = createShader<13>;
-    Table.pfnCreateAmplificationShader = createShader<14>;
+  Table.pfnCalcPrivateMeshShaderSize = shaderSize;
+  Table.pfnCreateMeshShader = createShader<13>;
+  Table.pfnCreateAmplificationShader = createShader<14>;
 #endif
-    // Like stock, no implicit shader cache: the runtime skips a null entry.
-    Table.pfnImplicitShaderCacheControl = nullptr;
+  // Like stock, no implicit shader cache: the runtime skips a null entry.
+  Table.pfnImplicitShaderCacheControl = nullptr;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-    Table.pfnCalcPrivateCommandPoolSize = commandPoolSize;
-    Table.pfnCreateCommandPool = createCommandPool;
-    Table.pfnDestroyCommandPool = destroyCommandPool;
-    Table.pfnResetCommandPool = resetCommandPool;
-    Table.pfnGetDescriptorSizeInBytes = descriptorSize;
-    Table.pfnCalcPrivateDescriptorHeapSize = descriptorHeapSize;
-    Table.pfnCreateDescriptorHeap = createDescriptorHeap;
-    Table.pfnDestroyDescriptorHeap = destroyDescriptorHeap;
-    Table.pfnGetCPUDescriptorHandleForHeapStart = descriptorCPUStart;
-    Table.pfnGetGPUDescriptorHandleForHeapStart = descriptorGPUStart;
-    Table.pfnCreateConstantBufferView = createCBV;
-    Table.pfnCreateShaderResourceView = createSRV;
-    Table.pfnCreateUnorderedAccessView = createUAV;
-    Table.pfnCreateSamplerFeedbackUnorderedAccessView = createFeedbackUAV;
-    Table.pfnCreateSampler = createSampler;
-    Table.pfnCreateRenderTargetView = createRTV;
-    Table.pfnCreateDepthStencilView = createDSV;
-    Table.pfnCalcPrivateElementLayoutSize = ElementLayoutState::size;
-    Table.pfnCreateElementLayout = ElementLayoutState::create;
-    Table.pfnDestroyElementLayout = ElementLayoutState::destroy;
-    Table.pfnCopyDescriptors = copyDescriptors;
-    Table.pfnCopyDescriptorsSimple = copyDescriptorsSimple;
-    Table.pfnCalcPrivatePipelineStateSize = pipelineSize;
-    Table.pfnCreatePipelineState = createPipeline;
-    Table.pfnDestroyPipelineState = destroyPipeline;
-    Table.pfnCalcPrivatePipelineLibrarySize = pipelineLibrarySize;
-    Table.pfnCreatePipelineLibrary = createPipelineLibrary;
-    Table.pfnDestroyPipelineLibrary = destroyPipelineLibrary;
-    Table.pfnAddPipelineStateToLibrary = addPipelineToLibrary;
-    Table.pfnCalcSerializedLibrarySize = serializedLibrarySize;
-    Table.pfnSerializeLibrary = serializeLibrary;
-    Table.pfnCalcPrivateCommandQueueSize = queueSize;
-    Table.pfnCreateCommandQueue = createQueue;
-    Table.pfnDestroyCommandQueue = destroyQueue;
-    Table.pfnCalcPrivateCommandRecorderSize = recorderSize;
-    Table.pfnCreateCommandRecorder = createRecorder;
-    Table.pfnDestroyCommandRecorder = destroyRecorder;
-    Table.pfnCommandRecorderSetCommandPoolAsTarget = recorderTarget;
-    Table.pfnCalcPrivateCommandListSize = listSize;
-    Table.pfnCreateCommandList = createList;
-    Table.pfnDestroyCommandList = destroyList;
-    Table.pfnCalcPrivateFenceSize = fenceSize;
-    Table.pfnCreateFence = createFence;
-    Table.pfnDestroyFence = destroyFence;
-    Table.pfnCalcPrivateCommandSignatureSize = commandSignatureSize;
-    Table.pfnCreateCommandSignature = createCommandSignature;
-    Table.pfnDestroyCommandSignature = destroyCommandSignature;
-    Table.pfnCalcPrivateQueryHeapSize = queryHeapSize;
-    Table.pfnCreateQueryHeap = createQueryHeap;
-    Table.pfnDestroyQueryHeap = destroyQueryHeap;
-    Table.pfnGetPresentPrivateDriverDataSize = presentDataSize;
-    // Ray tracing tier 1.1, as stock reports.
-    Table.pfnGetRaytracingAccelerationStructurePrebuildInfo = asPrebuildInfo;
-    Table.pfnCheckDriverMatchingIdentifier = asCheckDriverMatchingIdentifier;
-    Table.pfnCalcPrivateStateObjectSize = stateObjectSize;
-    Table.pfnCreateStateObject = createStateObject;
-    Table.pfnDestroyStateObject = destroyStateObject;
-    Table.pfnGetShaderIdentifier = getShaderIdentifier;
-    Table.pfnGetShaderStackSize = getShaderStackSize;
-    Table.pfnGetPipelineStackSize = getPipelineStackSize;
-    Table.pfnSetPipelineStackSize = setPipelineStackSize;
-    Table.pfnCalcPrivateAddToStateObjectSize = addToStateObjectSize;
-    Table.pfnAddToStateObject = addToStateObject;
-    Table.pfnGetProgramIdentifier = getProgramIdentifier;
-    Table.pfnGetWorkGraphMemoryRequirements = getWorkGraphMemoryRequirements;
+  Table.pfnCalcPrivateCommandPoolSize = commandPoolSize;
+  Table.pfnCreateCommandPool = createCommandPool;
+  Table.pfnDestroyCommandPool = destroyCommandPool;
+  Table.pfnResetCommandPool = resetCommandPool;
+  Table.pfnGetDescriptorSizeInBytes = descriptorSize;
+  Table.pfnCalcPrivateDescriptorHeapSize = descriptorHeapSize;
+  Table.pfnCreateDescriptorHeap = createDescriptorHeap;
+  Table.pfnDestroyDescriptorHeap = destroyDescriptorHeap;
+  Table.pfnGetCPUDescriptorHandleForHeapStart = descriptorCPUStart;
+  Table.pfnGetGPUDescriptorHandleForHeapStart = descriptorGPUStart;
+  Table.pfnCreateConstantBufferView = createCBV;
+  Table.pfnCreateShaderResourceView = createSRV;
+  Table.pfnCreateUnorderedAccessView = createUAV;
+  Table.pfnCreateSamplerFeedbackUnorderedAccessView = createFeedbackUAV;
+  Table.pfnCreateSampler = createSampler;
+  Table.pfnCreateRenderTargetView = createRTV;
+  Table.pfnCreateDepthStencilView = createDSV;
+  Table.pfnCalcPrivateElementLayoutSize = ElementLayoutState::size;
+  Table.pfnCreateElementLayout = ElementLayoutState::create;
+  Table.pfnDestroyElementLayout = ElementLayoutState::destroy;
+  Table.pfnCopyDescriptors = copyDescriptors;
+  Table.pfnCopyDescriptorsSimple = copyDescriptorsSimple;
+  Table.pfnCalcPrivatePipelineStateSize = pipelineSize;
+  Table.pfnCreatePipelineState = createPipeline;
+  Table.pfnDestroyPipelineState = destroyPipeline;
+  Table.pfnCalcPrivatePipelineLibrarySize = pipelineLibrarySize;
+  Table.pfnCreatePipelineLibrary = createPipelineLibrary;
+  Table.pfnDestroyPipelineLibrary = destroyPipelineLibrary;
+  Table.pfnAddPipelineStateToLibrary = addPipelineToLibrary;
+  Table.pfnCalcSerializedLibrarySize = serializedLibrarySize;
+  Table.pfnSerializeLibrary = serializeLibrary;
+  Table.pfnCalcPrivateCommandQueueSize = queueSize;
+  Table.pfnCreateCommandQueue = createQueue;
+  Table.pfnDestroyCommandQueue = destroyQueue;
+  Table.pfnCalcPrivateCommandRecorderSize = recorderSize;
+  Table.pfnCreateCommandRecorder = createRecorder;
+  Table.pfnDestroyCommandRecorder = destroyRecorder;
+  Table.pfnCommandRecorderSetCommandPoolAsTarget = recorderTarget;
+  Table.pfnCalcPrivateCommandListSize = listSize;
+  Table.pfnCreateCommandList = createList;
+  Table.pfnDestroyCommandList = destroyList;
+  Table.pfnCalcPrivateFenceSize = fenceSize;
+  Table.pfnCreateFence = createFence;
+  Table.pfnDestroyFence = destroyFence;
+  Table.pfnCalcPrivateCommandSignatureSize = commandSignatureSize;
+  Table.pfnCreateCommandSignature = createCommandSignature;
+  Table.pfnDestroyCommandSignature = destroyCommandSignature;
+  Table.pfnCalcPrivateQueryHeapSize = queryHeapSize;
+  Table.pfnCreateQueryHeap = createQueryHeap;
+  Table.pfnDestroyQueryHeap = destroyQueryHeap;
+  Table.pfnGetPresentPrivateDriverDataSize = presentDataSize;
+  // Ray tracing tier 1.1, as stock reports.
+  Table.pfnGetRaytracingAccelerationStructurePrebuildInfo = asPrebuildInfo;
+  Table.pfnCheckDriverMatchingIdentifier = asCheckDriverMatchingIdentifier;
+  Table.pfnCalcPrivateStateObjectSize = stateObjectSize;
+  Table.pfnCreateStateObject = createStateObject;
+  Table.pfnDestroyStateObject = destroyStateObject;
+  Table.pfnGetShaderIdentifier = getShaderIdentifier;
+  Table.pfnGetShaderStackSize = getShaderStackSize;
+  Table.pfnGetPipelineStackSize = getPipelineStackSize;
+  Table.pfnSetPipelineStackSize = setPipelineStackSize;
+  Table.pfnCalcPrivateAddToStateObjectSize = addToStateObjectSize;
+  Table.pfnAddToStateObject = addToStateObject;
+  Table.pfnGetProgramIdentifier = getProgramIdentifier;
+  Table.pfnGetWorkGraphMemoryRequirements = getWorkGraphMemoryRequirements;
 #endif
+}
+
+void buildListTable(D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 &Table,
+                    [[maybe_unused]] UINT TableIndex) {
+#define WARP_CORE_DDI(Name)
+#define WARP_LIST_DDI(Name)                                                    \
+  Table.Name = UnsupportedDDI<decltype(Table.Name), Name##ListEntry>::call;
+#include "WarpTableEntries.def"
+#undef WARP_CORE_DDI
+#undef WARP_LIST_DDI
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  Table.pfnCloseCommandList = closeList;
+  Table.pfnResetCommandList = resetList;
+  Table.pfnSetPipelineState = setPipeline;
+  Table.pfnSetComputeRootSignature = setComputeRoot;
+  Table.pfnSetComputeRootUnorderedAccessView = setRootView<false, 2>;
+  Table.pfnSetComputeRootShaderResourceView = setRootView<false, 1>;
+  Table.pfnSetComputeRootConstantBufferView = setRootView<false, 3>;
+  Table.pfnSetComputeRoot32BitConstant = setRootConstant<false>;
+  Table.pfnSetComputeRoot32BitConstants = setRootConstantsFor<false>;
+  Table.pfnSetComputeRootDescriptorTable = setRootTable<false>;
+  Table.pfnSetGraphicsRootUnorderedAccessView = setRootView<true, 2>;
+  Table.pfnSetGraphicsRootShaderResourceView = setRootView<true, 1>;
+  Table.pfnSetGraphicsRootConstantBufferView = setRootView<true, 3>;
+  Table.pfnSetGraphicsRoot32BitConstant = setRootConstant<true>;
+  Table.pfnSetGraphicsRoot32BitConstants = setRootConstantsFor<true>;
+  Table.pfnSetGraphicsRootDescriptorTable = setRootTable<true>;
+  Table.pfnDispatch = dispatch;
+  Table.pfnSetGraphicsRootSignature = setGraphicsRoot;
+  Table.pfnDrawInstanced = drawInstanced;
+  Table.pfnDrawIndexedInstanced = drawIndexedInstanced;
+  Table.pfnDispatchMesh = dispatchMesh;
+  Table.pfnClearRenderTargetView = clearRTV;
+  Table.pfnClearDepthStencilView = clearDSV;
+  Table.pfnClearUnorderedAccessViewFloat = clearUAVFloat;
+  Table.pfnClearUnorderedAccessViewUint = clearUAVUint;
+  Table.pfnExecuteIndirect = executeIndirect;
+  Table.pfnCopyBufferRegion = copyBuffer;
+  Table.pfnResourceCopy = copyResource;
+  Table.pfnAtomicCopyBufferRegion = atomicCopyBuffer;
+  Table.pfnCopyTiles = copyTiles;
+  Table.pfnCopyTextureRegion = copyTextureRegion;
+  Table.pfnResourceResolveSubresource = resolveSubresource;
+  Table.pfnResourceResolveSubresourceRegion = resolveSubresourceRegion;
+  Table.pfnResourceBarrier = resourceBarrier;
+  Table.pfnSetMarker = setMarker;
+  Table.pfnDiscardResource = discardResource;
+  Table.pfnClearRootArguments = clearRootArguments;
+  Table.pfnIaSetTopology = setTopology;
+  Table.pfnSetDescriptorHeaps = setDescriptorHeaps;
+  Table.pfnRsSetViewports = setViewports;
+  Table.pfnRsSetScissorRects = setScissors;
+  Table.pfnOmSetBlendFactor = setBlend;
+  Table.pfnOmSetStencilRef = setStencil;
+  Table.pfnOmSetFrontAndBackStencilRef = setFrontAndBackStencil;
+  Table.pfnOMSetDepthBounds = setDepthBounds;
+  Table.pfnSetViewInstanceMask = setViewInstanceMask;
+  Table.pfnRSSetShadingRate = setShadingRate;
+  Table.pfnRSSetDepthBias = setDepthBias;
+  Table.pfnIASetIndexBufferStripCutValue = setStripCut;
+  Table.pfnSetSamplePositions = setSamplePositions;
+  Table.pfnIASetIndexBuffer = setIndexBuffer;
+  Table.pfnIASetVertexBuffers = setVertexBuffers;
+  Table.pfnSOSetTargets = setStreamOutput;
+  Table.pfnOMSetRenderTargets = setRenderTargets;
+  Table.pfnSetPredication = setPredication;
+  Table.pfnBeginQuery = beginQuery;
+  Table.pfnEndQuery = endQuery;
+  Table.pfnResolveQueryData = resolveQueries;
+  Table.pfnWriteBufferImmediate = writeBufferImmediate;
+  Table.pfnExecuteBundle = executeBundle;
+  Table.pfnPresent = presentList;
+  Table.pfnBlt = bltList;
+#define WARP_REFUSED_LIST_WORK(Name)                                           \
+  Table.Name = RefusedListWork<decltype(Table.Name), Name##ListEntry>::call;
+#define WARP_REFUSED_LIST_WORK_ENTRIES                                         \
+  WARP_REFUSED_LIST_WORK(pfnSetProgram)                                        \
+  WARP_REFUSED_LIST_WORK(pfnDispatchGraph)
+  WARP_REFUSED_LIST_WORK_ENTRIES
+  Table.pfnBarrier = barrier;
+  if (TableIndex != D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
+    Table.pfnBuildRaytracingAccelerationStructure = asBuild;
+    Table.pfnEmitRaytracingAccelerationStructurePostbuildInfo =
+        asEmitPostbuildInfo;
+    Table.pfnCopyRaytracingAccelerationStructure = asCopy;
+    Table.pfnSetPipelineState1 = setPipelineState1;
+    Table.pfnDispatchRays = dispatchRays;
+    Table.pfnSetProgram = setProgram;
+    Table.pfnDispatchGraph = dispatchGraph;
+  }
+  if (TableIndex == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
+    // Bundles log their state and work for replay into the calling list;
+    // other DDIs remain explicitly unsupported.
+#define WARP_CORE_DDI(Name)
+#define WARP_LIST_DDI(Name)                                                    \
+  Table.Name = UnsupportedDDI<decltype(Table.Name), Name##ListEntry>::call;
+#include "WarpTableEntries.def"
+#undef WARP_CORE_DDI
+#undef WARP_LIST_DDI
+    Table.pfnCloseCommandList = closeList;
+    Table.pfnResetCommandList = resetList;
+    WARP_REFUSED_LIST_WORK_ENTRIES
+    // Bundles may not record barriers.
+    WARP_REFUSED_LIST_WORK(pfnBarrier)
+    Table.pfnSetPipelineState = BundleLogged<setPipeline>::call;
+    Table.pfnSetComputeRootSignature = BundleLogged<setComputeRoot>::call;
+    Table.pfnSetComputeRootUnorderedAccessView =
+        BundleLogged<setRootView<false, 2>>::call;
+    Table.pfnSetComputeRootShaderResourceView =
+        BundleLogged<setRootView<false, 1>>::call;
+    Table.pfnSetComputeRootConstantBufferView =
+        BundleLogged<setRootView<false, 3>>::call;
+    Table.pfnSetComputeRoot32BitConstant =
+        BundleLogged<setRootConstant<false>>::call;
+    Table.pfnSetComputeRoot32BitConstants = bundleSetRootConstants<false>;
+    Table.pfnSetComputeRootDescriptorTable =
+        BundleLogged<setRootTable<false>>::call;
+    Table.pfnSetGraphicsRootSignature = BundleLogged<setGraphicsRoot>::call;
+    Table.pfnSetGraphicsRootUnorderedAccessView =
+        BundleLogged<setRootView<true, 2>>::call;
+    Table.pfnSetGraphicsRootShaderResourceView =
+        BundleLogged<setRootView<true, 1>>::call;
+    Table.pfnSetGraphicsRootConstantBufferView =
+        BundleLogged<setRootView<true, 3>>::call;
+    Table.pfnSetGraphicsRoot32BitConstant =
+        BundleLogged<setRootConstant<true>>::call;
+    Table.pfnSetGraphicsRoot32BitConstants = bundleSetRootConstants<true>;
+    Table.pfnSetGraphicsRootDescriptorTable =
+        BundleLogged<setRootTable<true>>::call;
+    Table.pfnDispatch = BundleLogged<dispatch>::call;
+    Table.pfnDrawInstanced = BundleLogged<drawInstanced>::call;
+    Table.pfnDrawIndexedInstanced = BundleLogged<drawIndexedInstanced>::call;
+    Table.pfnDispatchMesh = BundleLogged<dispatchMesh>::call;
+    Table.pfnExecuteIndirect = BundleLogged<executeIndirect>::call;
+    Table.pfnSetPipelineState1 = BundleLogged<setPipelineState1>::call;
+    Table.pfnDispatchRays = bundleDispatchRays;
+    Table.pfnSetProgram = bundleSetProgram;
+    Table.pfnDispatchGraph = bundleDispatchGraph;
+    Table.pfnSetDescriptorHeaps = bundleSetDescriptorHeaps;
+    Table.pfnSetMarker = BundleLogged<setMarker>::call;
+    Table.pfnClearRootArguments = BundleLogged<clearRootArguments>::call;
+    Table.pfnIaSetTopology = BundleLogged<setTopology>::call;
+    Table.pfnOmSetBlendFactor = bundleSetBlend;
+    Table.pfnOmSetStencilRef = BundleLogged<setStencil>::call;
+    Table.pfnOmSetFrontAndBackStencilRef =
+        BundleLogged<setFrontAndBackStencil>::call;
+    Table.pfnOMSetDepthBounds = BundleLogged<setDepthBounds>::call;
+    Table.pfnSetViewInstanceMask = BundleLogged<setViewInstanceMask>::call;
+    Table.pfnRSSetShadingRate = BundleLogged<setShadingRate>::call;
+    Table.pfnRSSetDepthBias = bundleSetDepthBias;
+    Table.pfnIASetIndexBufferStripCutValue = bundleSetStripCut;
+    Table.pfnIASetIndexBuffer = bundleSetIndexBuffer;
+    Table.pfnIASetVertexBuffers = bundleSetVertexBuffers;
+    Table.pfnWriteBufferImmediate = bundleWriteBufferImmediate;
+    // Bundles inherit the caller's rasterizer and output state; only the
+    // runtime's neutral initialization reaches these DDIs.
+    Table.pfnRsSetViewports = setViewports;
+    Table.pfnRsSetScissorRects = setScissors;
+    Table.pfnSetSamplePositions = setSamplePositions;
+    Table.pfnSOSetTargets = setStreamOutput;
+    Table.pfnOMSetRenderTargets = setRenderTargets;
+  }
+#undef WARP_REFUSED_LIST_WORK_ENTRIES
+#undef WARP_REFUSED_LIST_WORK
+#endif
+}
+
+#ifdef FEME_WARP_DDI_0122
+// Later DDI revisions keep the 0110 entries and change a few argument
+// layouts. Each revised entry adapts its arguments to the 0110 entry.
+const D3D12DDI_DEVICE_FUNCS_CORE_0109 &legacyCore() {
+  static const D3D12DDI_DEVICE_FUNCS_CORE_0109 Table = [] {
+    D3D12DDI_DEVICE_FUNCS_CORE_0109 Value{};
+    buildCoreTable(Value);
+    return Value;
+  }();
+  return Table;
+}
+
+const D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 &legacyList(UINT TableIndex) {
+  static const std::array<D3D12DDI_COMMAND_LIST_FUNCS_3D_0108, 2> Tables = [] {
+    std::array<D3D12DDI_COMMAND_LIST_FUNCS_3D_0108, 2> Value{};
+    buildListTable(Value[0], 0);
+    buildListTable(Value[1], 1);
+    return Value;
+  }();
+  return Tables[TableIndex];
+}
+
+// Resources: 0111 appends LayoutGuid. FeMe reports no GUID layouts.
+static_assert(offsetof(D3D12DDIARG_CREATERESOURCE_0111,
+                       CreateAtVirtualAddress) ==
+              offsetof(D3D12DDIARG_CREATERESOURCE_0109,
+                       CreateAtVirtualAddress));
+
+const D3D12DDIARG_CREATERESOURCE_0109 *
+legacyResource(const D3D12DDIARG_CREATERESOURCE_0111 *Resource) {
+  return reinterpret_cast<const D3D12DDIARG_CREATERESOURCE_0109 *>(Resource);
+}
+
+D3D12DDI_HEAP_AND_RESOURCE_SIZES APIENTRY revisedHeapAndResourceSizes(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATEHEAP_0001 *Heap,
+    const D3D12DDIARG_CREATERESOURCE_0111 *Resource,
+    D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Session) {
+  if (Resource && Resource->Layout == D3D12DDI_TL_GUID) {
+    reportError(Device, E_INVALIDARG);
+    return {};
+  }
+  return legacyCore().pfnCalcPrivateHeapAndResourceSizes(
+      Device, Heap, legacyResource(Resource), Session);
+}
+
+HRESULT APIENTRY revisedHeapAndResource(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATEHEAP_0001 *HeapArgs,
+    D3D12DDI_HHEAP Heap, D3D12DDI_HRTRESOURCE RTResource,
+    const D3D12DDIARG_CREATERESOURCE_0111 *Resource,
+    const D3D12DDI_CLEAR_VALUES *Clear,
+    D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Session,
+    D3D12DDI_HRESOURCE Handle) {
+  if (Resource && Resource->Layout == D3D12DDI_TL_GUID)
+    return E_INVALIDARG;
+  return legacyCore().pfnCreateHeapAndResource(
+      Device, HeapArgs, Heap, RTResource, legacyResource(Resource), Clear,
+      Session, Handle);
+}
+
+void APIENTRY revisedAllocationInfo(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATERESOURCE_0111 *Resource,
+    D3D12DDI_RESOURCE_OPTIMIZATION_FLAGS Flags, UINT32 AlignmentRestriction,
+    UINT VisibleNodeMask, D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 *Info) {
+  if (Resource && Resource->Layout == D3D12DDI_TL_GUID) {
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
+  legacyCore().pfnCheckResourceAllocationInfo(Device, legacyResource(Resource),
+                                              Flags, AlignmentRestriction,
+                                              VisibleNodeMask, Info);
+}
+
+// Like stock, no device-specific layouts are offered.
+void APIENTRY textureLayouts(D3D12DDI_HDEVICE,
+                             const D3D12DDIARG_CREATERESOURCE_0111 *,
+                             D3D12DDI_BARRIER_ACCESS, D3D12DDI_BARRIER_ACCESS,
+                             UINT *NumGuids, GUID *) {
+  if (NumGuids)
+    *NumGuids = 0;
+}
+
+// Application-specific driver state is unsupported, with stock's answers.
+HRESULT APIENTRY applicationState(D3D12DDI_HDEVICE, void *, UINT) {
+  return S_OK;
+}
+
+D3D12DDI_APPLICATION_SPECIFIC_DRIVER_BLOB_STATUS APIENTRY
+applicationBlobStatus(D3D12DDI_HDEVICE) {
+  return D3D12DDI_APPLICATION_SPECIFIC_DRIVER_BLOB_UNKNOWN;
+}
+
+UINT APIENTRY applicationStateSize(D3D12DDI_HDEVICE) { return 0; }
+
+// Fences: 0112 and 0116 select a fence type. FeMe reports no native fences,
+// so only monitored fences reach the 0110 path.
+template <typename Args>
+HRESULT legacyFence(const Args *Fence, D3D12DDIARG_CREATE_FENCE &Legacy) {
+  if (!Fence)
+    return E_INVALIDARG;
+  if (Fence->FenceType != D3D12DDI_FENCE_TYPE_MONITORED)
+    return E_NOTIMPL;
+  Legacy.FenceCount = 1;
+  Legacy.Fences = const_cast<D3D12DDI_FENCE *>(&Fence->MonitoredFenceArgs);
+  return S_OK;
+}
+
+template <typename Args>
+SIZE_T revisedFenceSize(D3D12DDI_HDEVICE Device, const Args *Fence) {
+  D3D12DDIARG_CREATE_FENCE Legacy{};
+  HRESULT Result = legacyFence(Fence, Legacy);
+  if (FAILED(Result)) {
+    reportError(Device, Result);
+    return 0;
+  }
+  return fenceSize(Device, &Legacy);
+}
+
+template <typename Args>
+HRESULT revisedCreateFence(D3D12DDI_HDEVICE Device, D3D12DDI_HFENCE Handle,
+                           const Args *Fence) {
+  D3D12DDIARG_CREATE_FENCE Legacy{};
+  HRESULT Result = legacyFence(Fence, Legacy);
+  return FAILED(Result) ? Result : createFence(Device, Handle, &Legacy);
+}
+
+SIZE_T APIENTRY fenceSize(D3D12DDI_HDEVICE Device,
+                          const D3D12DDIARG_CREATE_FENCE_0112 *Fence) {
+  return revisedFenceSize(Device, Fence);
+}
+
+SIZE_T APIENTRY fenceSize(D3D12DDI_HDEVICE Device,
+                          const D3D12DDIARG_CREATE_FENCE_0116 *Fence) {
+  return revisedFenceSize(Device, Fence);
+}
+
+HRESULT APIENTRY createFence(D3D12DDI_HDEVICE Device, D3D12DDI_HFENCE Handle,
+                             D3D12DDI_HRTFENCE,
+                             const D3D12DDIARG_CREATE_FENCE_0112 *Fence) {
+  return revisedCreateFence(Device, Handle, Fence);
+}
+
+HRESULT APIENTRY createFence(D3D12DDI_HDEVICE Device, D3D12DDI_HFENCE Handle,
+                             D3D12DDI_HRTFENCE,
+                             const D3D12DDIARG_CREATE_FENCE_0116 *Fence) {
+  return revisedCreateFence(Device, Handle, Fence);
+}
+
+// Pipelines: 0119 appends shader code pointers after the 0099 fields.
+static_assert(offsetof(D3D12DDIARG_CREATE_PIPELINE_STATE_0119, Flags) ==
+              offsetof(D3D12DDIARG_CREATE_PIPELINE_STATE_0099, Flags));
+
+SIZE_T APIENTRY
+pipelineSize(D3D12DDI_HDEVICE Device,
+             const D3D12DDIARG_CREATE_PIPELINE_STATE_0119 *Args) {
+  return pipelineSize(
+      Device,
+      reinterpret_cast<const D3D12DDIARG_CREATE_PIPELINE_STATE_0099 *>(Args));
+}
+
+HRESULT APIENTRY createPipeline(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATE_PIPELINE_STATE_0119 *Args,
+    D3D12DDI_HPIPELINESTATE Pipeline, D3D12DDI_HRTPIPELINESTATE RTPipeline) {
+  return createPipeline(
+      Device,
+      reinterpret_cast<const D3D12DDIARG_CREATE_PIPELINE_STATE_0099 *>(Args),
+      Pipeline, RTPipeline);
+}
+
+// UAVs: 0121 adds byte-offset buffer views, which FeMe reports unsupported.
+static_assert(sizeof(D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0121) ==
+              sizeof(D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002));
+static_assert(offsetof(D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0121, Buffer) ==
+              offsetof(D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002, Buffer));
+
+void APIENTRY
+createUAV(D3D12DDI_HDEVICE Device,
+          const D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0121 *Desc,
+          D3D12DDI_CPU_DESCRIPTOR_HANDLE Destination) {
+  if (Desc && Desc->ResourceDimension == D3D12DDI_RD_BUFFER_BYTE_OFFSET_0121) {
+    reportError(Device, E_NOTIMPL);
+    return;
+  }
+  createUAV(
+      Device,
+      reinterpret_cast<const D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 *>(
+          Desc),
+      Destination);
+}
+
+template <typename T, typename = void>
+struct HasApplicationState : std::false_type {};
+template <typename T>
+struct HasApplicationState<
+    T, std::void_t<decltype(&T::pfnGetApplicationSpecificDriverState)>>
+    : std::true_type {};
+
+// Every revised core table starts with the 0109 entries.
+template <typename Table> HRESULT publishCore(void *Destination, SIZE_T Size) {
+  static_assert(offsetof(Table, pfnGetTextureLayouts) ==
+                sizeof(D3D12DDI_DEVICE_FUNCS_CORE_0109));
+  Table Revised{};
+  std::memcpy(&Revised, &legacyCore(), sizeof(D3D12DDI_DEVICE_FUNCS_CORE_0109));
+  Revised.pfnCalcPrivateHeapAndResourceSizes = revisedHeapAndResourceSizes;
+  Revised.pfnCreateHeapAndResource = revisedHeapAndResource;
+  Revised.pfnCheckResourceAllocationInfo = revisedAllocationInfo;
+  Revised.pfnGetTextureLayouts = textureLayouts;
+  // Each revision's entry types select the matching overload.
+  Revised.pfnCalcPrivateFenceSize = fenceSize;
+  Revised.pfnCreateFence = createFence;
+  Revised.pfnCalcPrivatePipelineStateSize = pipelineSize;
+  Revised.pfnCreatePipelineState = createPipeline;
+  Revised.pfnCreateUnorderedAccessView = createUAV;
+  if constexpr (HasApplicationState<Table>::value) {
+    Revised.pfnGetApplicationSpecificDriverState = applicationState;
+    Revised.pfnGetApplicationSpecificDriverBlobStatus = applicationBlobStatus;
+    Revised.pfnGetApplicationSpecificDriverStateBlobSize = applicationStateSize;
+  }
+  return publish(Destination, Size, Revised, 0);
+}
+
+// Command lists: 0114 passes application objects to the entries the runtime
+// lets applications call directly. Their bypass headers name the driver
+// objects.
+void *bypassedObject(void *Application) {
+  auto *Header = static_cast<D3D12DDI_RUNTIME_BYPASS_HEADER *>(Application);
+  return Header ? Header->pDriverObject : nullptr;
+}
+
+D3D12DDI_HCOMMANDLIST toDriver(D3D12DDI_API_HCOMMANDLIST Handle) {
+  return {bypassedObject(Handle.pDrvPrivate)};
+}
+D3D12DDI_HPIPELINESTATE toDriver(D3D12DDI_API_HPIPELINESTATE Handle) {
+  return {bypassedObject(Handle.pDrvPrivate)};
+}
+D3D12DDI_HROOTSIGNATURE toDriver(D3D12DDI_API_HROOTSIGNATURE Handle) {
+  return {bypassedObject(Handle.pDrvPrivate)};
+}
+D3D12DDI_HSTATEOBJECT_0054 toDriver(D3D12DDI_API_HSTATEOBJECT Handle) {
+  return {bypassedObject(Handle.pDrvPrivate)};
+}
+template <typename T> T toDriver(T Value) { return Value; }
+
+template <typename Function, UINT TableIndex, auto Entry> struct BypassedList;
+template <UINT TableIndex, auto Entry, typename... Args>
+struct BypassedList<void(APIENTRY *)(D3D12DDI_API_HCOMMANDLIST, Args...),
+                    TableIndex, Entry> {
+  static void APIENTRY call(D3D12DDI_API_HCOMMANDLIST List, Args... Values) {
+    (legacyList(TableIndex).*Entry)(toDriver(List), toDriver(Values)...);
+  }
+};
+
+HRESULT publishList(void *Destination, SIZE_T Size, UINT TableIndex) {
+  using Legacy = D3D12DDI_COMMAND_LIST_FUNCS_3D_0108;
+  using Revised = D3D12DDI_COMMAND_LIST_FUNCS_3D_0114;
+  static_assert(sizeof(Revised) == sizeof(Legacy));
+  Revised Table{};
+  std::memcpy(&Table, &legacyList(TableIndex), sizeof(Table));
+#define WARP_BYPASSED_LIST_DDI(Name)                                           \
+  static_assert(offsetof(Revised, Name) == offsetof(Legacy, Name));            \
+  Table.Name =                                                                 \
+      TableIndex ? BypassedList<decltype(Table.Name), 1, &Legacy::Name>::call  \
+                 : BypassedList<decltype(Table.Name), 0, &Legacy::Name>::call;
+  WARP_BYPASSED_LIST_DDI(pfnDrawInstanced)
+  WARP_BYPASSED_LIST_DDI(pfnDrawIndexedInstanced)
+  WARP_BYPASSED_LIST_DDI(pfnDispatch)
+  WARP_BYPASSED_LIST_DDI(pfnIaSetTopology)
+  WARP_BYPASSED_LIST_DDI(pfnRsSetViewports)
+  WARP_BYPASSED_LIST_DDI(pfnRsSetScissorRects)
+  WARP_BYPASSED_LIST_DDI(pfnOmSetBlendFactor)
+  WARP_BYPASSED_LIST_DDI(pfnOmSetStencilRef)
+  WARP_BYPASSED_LIST_DDI(pfnSetPipelineState)
+  WARP_BYPASSED_LIST_DDI(pfnSetComputeRootSignature)
+  WARP_BYPASSED_LIST_DDI(pfnSetGraphicsRootSignature)
+  WARP_BYPASSED_LIST_DDI(pfnSetComputeRootDescriptorTable)
+  WARP_BYPASSED_LIST_DDI(pfnSetGraphicsRootDescriptorTable)
+  WARP_BYPASSED_LIST_DDI(pfnSetComputeRoot32BitConstant)
+  WARP_BYPASSED_LIST_DDI(pfnSetGraphicsRoot32BitConstant)
+  WARP_BYPASSED_LIST_DDI(pfnSetComputeRoot32BitConstants)
+  WARP_BYPASSED_LIST_DDI(pfnSetGraphicsRoot32BitConstants)
+  WARP_BYPASSED_LIST_DDI(pfnSetComputeRootConstantBufferView)
+  WARP_BYPASSED_LIST_DDI(pfnSetGraphicsRootConstantBufferView)
+  WARP_BYPASSED_LIST_DDI(pfnSetComputeRootShaderResourceView)
+  WARP_BYPASSED_LIST_DDI(pfnSetGraphicsRootShaderResourceView)
+  WARP_BYPASSED_LIST_DDI(pfnSetComputeRootUnorderedAccessView)
+  WARP_BYPASSED_LIST_DDI(pfnSetGraphicsRootUnorderedAccessView)
+  WARP_BYPASSED_LIST_DDI(pfnIASetIndexBuffer)
+  WARP_BYPASSED_LIST_DDI(pfnIASetVertexBuffers)
+  WARP_BYPASSED_LIST_DDI(pfnSOSetTargets)
+  WARP_BYPASSED_LIST_DDI(pfnOMSetRenderTargets)
+  WARP_BYPASSED_LIST_DDI(pfnOMSetDepthBounds)
+  WARP_BYPASSED_LIST_DDI(pfnSetSamplePositions)
+  WARP_BYPASSED_LIST_DDI(pfnSetViewInstanceMask)
+  WARP_BYPASSED_LIST_DDI(pfnSetPipelineState1)
+  WARP_BYPASSED_LIST_DDI(pfnDispatchRays)
+  WARP_BYPASSED_LIST_DDI(pfnRSSetShadingRate)
+  WARP_BYPASSED_LIST_DDI(pfnDispatchMesh)
+  WARP_BYPASSED_LIST_DDI(pfnOmSetFrontAndBackStencilRef)
+  WARP_BYPASSED_LIST_DDI(pfnRSSetDepthBias)
+  WARP_BYPASSED_LIST_DDI(pfnIASetIndexBufferStripCutValue)
+  WARP_BYPASSED_LIST_DDI(pfnSetProgram)
+  WARP_BYPASSED_LIST_DDI(pfnDispatchGraph)
+#undef WARP_BYPASSED_LIST_DDI
+  return publish(Destination, Size, Table, 2);
+}
+
+HRESULT fillRevisedTable(D3D12DDI_TABLE_TYPE Type, void *Destination,
+                         SIZE_T Size, UINT TableIndex, UINT64 Version) {
+  if (Type == D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D) {
+    if (TableIndex >= 2)
+      return E_INVALIDARG;
+    if (Version < D3D12DDI_SUPPORTED_0114) {
+      D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Table = legacyList(TableIndex);
+      return publish(Destination, Size, Table, 2);
+    }
+    return publishList(Destination, Size, TableIndex);
+  }
+  if (Version >= D3D12DDI_SUPPORTED_0121)
+    return publishCore<D3D12DDI_DEVICE_FUNCS_CORE_0121>(Destination, Size);
+  if (Version >= D3D12DDI_SUPPORTED_0119)
+    return publishCore<D3D12DDI_DEVICE_FUNCS_CORE_0119>(Destination, Size);
+  if (Version >= D3D12DDI_SUPPORTED_0116)
+    return publishCore<D3D12DDI_DEVICE_FUNCS_CORE_0116>(Destination, Size);
+  if (Version >= D3D12DDI_SUPPORTED_0113)
+    return publishCore<D3D12DDI_DEVICE_FUNCS_CORE_0113>(Destination, Size);
+  if (Version >= D3D12DDI_SUPPORTED_0112)
+    return publishCore<D3D12DDI_DEVICE_FUNCS_CORE_0112>(Destination, Size);
+  return publishCore<D3D12DDI_DEVICE_FUNCS_CORE_0111>(Destination, Size);
+}
+#endif
+} // namespace
+
+HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
+                                            void *Destination, SIZE_T Size,
+                                            UINT TableIndex, UINT64 Version) {
+  if (Type != D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D && TableIndex)
+    return E_INVALIDARG;
+#ifdef FEME_WARP_DDI_0122
+  if (Version > D3D12DDI_SUPPORTED_0110 &&
+      (Type == D3D12DDI_TABLE_TYPE_DEVICE_CORE ||
+       Type == D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D))
+    return fillRevisedTable(Type, Destination, Size, TableIndex, Version);
+#else
+  (void)Version;
+#endif
+  switch (Type) {
+  case D3D12DDI_TABLE_TYPE_DEVICE_CORE: {
+    D3D12DDI_DEVICE_FUNCS_CORE_0109 Table{};
+    buildCoreTable(Table);
     return publish(Destination, Size, Table, 0);
   }
   case D3D12DDI_TABLE_TYPE_COMMAND_QUEUE_3D: {
@@ -12817,167 +13335,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     if (TableIndex >= 2)
       return E_INVALIDARG;
     D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Table{};
-#define WARP_CORE_DDI(Name)
-#define WARP_LIST_DDI(Name)                                                    \
-  Table.Name = UnsupportedDDI<decltype(Table.Name), Name##ListEntry>::call;
-#include "WarpTableEntries.def"
-#undef WARP_CORE_DDI
-#undef WARP_LIST_DDI
-#ifdef FEME_BOOTSTRAP_WARP_COMPILER
-    Table.pfnCloseCommandList = closeList;
-    Table.pfnResetCommandList = resetList;
-    Table.pfnSetPipelineState = setPipeline;
-    Table.pfnSetComputeRootSignature = setComputeRoot;
-    Table.pfnSetComputeRootUnorderedAccessView = setRootView<false, 2>;
-    Table.pfnSetComputeRootShaderResourceView = setRootView<false, 1>;
-    Table.pfnSetComputeRootConstantBufferView = setRootView<false, 3>;
-    Table.pfnSetComputeRoot32BitConstant = setRootConstant<false>;
-    Table.pfnSetComputeRoot32BitConstants = setRootConstantsFor<false>;
-    Table.pfnSetComputeRootDescriptorTable = setRootTable<false>;
-    Table.pfnSetGraphicsRootUnorderedAccessView = setRootView<true, 2>;
-    Table.pfnSetGraphicsRootShaderResourceView = setRootView<true, 1>;
-    Table.pfnSetGraphicsRootConstantBufferView = setRootView<true, 3>;
-    Table.pfnSetGraphicsRoot32BitConstant = setRootConstant<true>;
-    Table.pfnSetGraphicsRoot32BitConstants = setRootConstantsFor<true>;
-    Table.pfnSetGraphicsRootDescriptorTable = setRootTable<true>;
-    Table.pfnDispatch = dispatch;
-    Table.pfnSetGraphicsRootSignature = setGraphicsRoot;
-    Table.pfnDrawInstanced = drawInstanced;
-    Table.pfnDrawIndexedInstanced = drawIndexedInstanced;
-    Table.pfnDispatchMesh = dispatchMesh;
-    Table.pfnClearRenderTargetView = clearRTV;
-    Table.pfnClearDepthStencilView = clearDSV;
-    Table.pfnClearUnorderedAccessViewFloat = clearUAVFloat;
-    Table.pfnClearUnorderedAccessViewUint = clearUAVUint;
-    Table.pfnExecuteIndirect = executeIndirect;
-    Table.pfnCopyBufferRegion = copyBuffer;
-    Table.pfnResourceCopy = copyResource;
-    Table.pfnAtomicCopyBufferRegion = atomicCopyBuffer;
-    Table.pfnCopyTiles = copyTiles;
-    Table.pfnCopyTextureRegion = copyTextureRegion;
-    Table.pfnResourceResolveSubresource = resolveSubresource;
-    Table.pfnResourceResolveSubresourceRegion = resolveSubresourceRegion;
-    Table.pfnResourceBarrier = resourceBarrier;
-    Table.pfnSetMarker = setMarker;
-    Table.pfnDiscardResource = discardResource;
-    Table.pfnClearRootArguments = clearRootArguments;
-    Table.pfnIaSetTopology = setTopology;
-    Table.pfnSetDescriptorHeaps = setDescriptorHeaps;
-    Table.pfnRsSetViewports = setViewports;
-    Table.pfnRsSetScissorRects = setScissors;
-    Table.pfnOmSetBlendFactor = setBlend;
-    Table.pfnOmSetStencilRef = setStencil;
-    Table.pfnOmSetFrontAndBackStencilRef = setFrontAndBackStencil;
-    Table.pfnOMSetDepthBounds = setDepthBounds;
-    Table.pfnSetViewInstanceMask = setViewInstanceMask;
-    Table.pfnRSSetShadingRate = setShadingRate;
-    Table.pfnRSSetDepthBias = setDepthBias;
-    Table.pfnIASetIndexBufferStripCutValue = setStripCut;
-    Table.pfnSetSamplePositions = setSamplePositions;
-    Table.pfnIASetIndexBuffer = setIndexBuffer;
-    Table.pfnIASetVertexBuffers = setVertexBuffers;
-    Table.pfnSOSetTargets = setStreamOutput;
-    Table.pfnOMSetRenderTargets = setRenderTargets;
-    Table.pfnSetPredication = setPredication;
-    Table.pfnBeginQuery = beginQuery;
-    Table.pfnEndQuery = endQuery;
-    Table.pfnResolveQueryData = resolveQueries;
-    Table.pfnWriteBufferImmediate = writeBufferImmediate;
-    Table.pfnExecuteBundle = executeBundle;
-    Table.pfnPresent = presentList;
-    Table.pfnBlt = bltList;
-#define WARP_REFUSED_LIST_WORK(Name)                                           \
-  Table.Name = RefusedListWork<decltype(Table.Name), Name##ListEntry>::call;
-#define WARP_REFUSED_LIST_WORK_ENTRIES                                         \
-  WARP_REFUSED_LIST_WORK(pfnSetProgram)                                        \
-  WARP_REFUSED_LIST_WORK(pfnDispatchGraph)
-    WARP_REFUSED_LIST_WORK_ENTRIES
-    Table.pfnBarrier = barrier;
-    if (TableIndex != D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
-      Table.pfnBuildRaytracingAccelerationStructure = asBuild;
-      Table.pfnEmitRaytracingAccelerationStructurePostbuildInfo =
-          asEmitPostbuildInfo;
-      Table.pfnCopyRaytracingAccelerationStructure = asCopy;
-      Table.pfnSetPipelineState1 = setPipelineState1;
-      Table.pfnDispatchRays = dispatchRays;
-      Table.pfnSetProgram = setProgram;
-      Table.pfnDispatchGraph = dispatchGraph;
-    }
-    if (TableIndex == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
-      // Bundles log their state and work for replay into the calling list;
-      // other DDIs remain explicitly unsupported.
-#define WARP_CORE_DDI(Name)
-#define WARP_LIST_DDI(Name)                                                    \
-  Table.Name = UnsupportedDDI<decltype(Table.Name), Name##ListEntry>::call;
-#include "WarpTableEntries.def"
-#undef WARP_CORE_DDI
-#undef WARP_LIST_DDI
-      Table.pfnCloseCommandList = closeList;
-      Table.pfnResetCommandList = resetList;
-      WARP_REFUSED_LIST_WORK_ENTRIES
-      // Bundles may not record barriers.
-      WARP_REFUSED_LIST_WORK(pfnBarrier)
-      Table.pfnSetPipelineState = BundleLogged<setPipeline>::call;
-      Table.pfnSetComputeRootSignature = BundleLogged<setComputeRoot>::call;
-      Table.pfnSetComputeRootUnorderedAccessView =
-          BundleLogged<setRootView<false, 2>>::call;
-      Table.pfnSetComputeRootShaderResourceView =
-          BundleLogged<setRootView<false, 1>>::call;
-      Table.pfnSetComputeRootConstantBufferView =
-          BundleLogged<setRootView<false, 3>>::call;
-      Table.pfnSetComputeRoot32BitConstant =
-          BundleLogged<setRootConstant<false>>::call;
-      Table.pfnSetComputeRoot32BitConstants = bundleSetRootConstants<false>;
-      Table.pfnSetComputeRootDescriptorTable =
-          BundleLogged<setRootTable<false>>::call;
-      Table.pfnSetGraphicsRootSignature = BundleLogged<setGraphicsRoot>::call;
-      Table.pfnSetGraphicsRootUnorderedAccessView =
-          BundleLogged<setRootView<true, 2>>::call;
-      Table.pfnSetGraphicsRootShaderResourceView =
-          BundleLogged<setRootView<true, 1>>::call;
-      Table.pfnSetGraphicsRootConstantBufferView =
-          BundleLogged<setRootView<true, 3>>::call;
-      Table.pfnSetGraphicsRoot32BitConstant =
-          BundleLogged<setRootConstant<true>>::call;
-      Table.pfnSetGraphicsRoot32BitConstants = bundleSetRootConstants<true>;
-      Table.pfnSetGraphicsRootDescriptorTable =
-          BundleLogged<setRootTable<true>>::call;
-      Table.pfnDispatch = BundleLogged<dispatch>::call;
-      Table.pfnDrawInstanced = BundleLogged<drawInstanced>::call;
-      Table.pfnDrawIndexedInstanced = BundleLogged<drawIndexedInstanced>::call;
-      Table.pfnDispatchMesh = BundleLogged<dispatchMesh>::call;
-      Table.pfnExecuteIndirect = BundleLogged<executeIndirect>::call;
-      Table.pfnSetPipelineState1 = BundleLogged<setPipelineState1>::call;
-      Table.pfnDispatchRays = bundleDispatchRays;
-      Table.pfnSetProgram = bundleSetProgram;
-      Table.pfnDispatchGraph = bundleDispatchGraph;
-      Table.pfnSetDescriptorHeaps = bundleSetDescriptorHeaps;
-      Table.pfnSetMarker = BundleLogged<setMarker>::call;
-      Table.pfnClearRootArguments = BundleLogged<clearRootArguments>::call;
-      Table.pfnIaSetTopology = BundleLogged<setTopology>::call;
-      Table.pfnOmSetBlendFactor = bundleSetBlend;
-      Table.pfnOmSetStencilRef = BundleLogged<setStencil>::call;
-      Table.pfnOmSetFrontAndBackStencilRef =
-          BundleLogged<setFrontAndBackStencil>::call;
-      Table.pfnOMSetDepthBounds = BundleLogged<setDepthBounds>::call;
-      Table.pfnSetViewInstanceMask = BundleLogged<setViewInstanceMask>::call;
-      Table.pfnRSSetShadingRate = BundleLogged<setShadingRate>::call;
-      Table.pfnRSSetDepthBias = bundleSetDepthBias;
-      Table.pfnIASetIndexBufferStripCutValue = bundleSetStripCut;
-      Table.pfnIASetIndexBuffer = bundleSetIndexBuffer;
-      Table.pfnIASetVertexBuffers = bundleSetVertexBuffers;
-      Table.pfnWriteBufferImmediate = bundleWriteBufferImmediate;
-      // Bundles inherit the caller's rasterizer and output state; only the
-      // runtime's neutral initialization reaches these DDIs.
-      Table.pfnRsSetViewports = setViewports;
-      Table.pfnRsSetScissorRects = setScissors;
-      Table.pfnSetSamplePositions = setSamplePositions;
-      Table.pfnSOSetTargets = setStreamOutput;
-      Table.pfnOMSetRenderTargets = setRenderTargets;
-    }
-#undef WARP_REFUSED_LIST_WORK_ENTRIES
-#undef WARP_REFUSED_LIST_WORK
-#endif
+    buildListTable(Table, TableIndex);
     return publish(Destination, Size, Table, 2);
   }
   case D3D12DDI_TABLE_TYPE_DXGI: {
@@ -13016,6 +13374,166 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     return E_NOTIMPL;
   }
 }
+
+#ifdef FEME_WARP_DDI_0122
+bool feme::probe::warpExperimentalSM610() {
+  char Value[2]{};
+  DWORD Length =
+      GetEnvironmentVariableA("FEME_WARP_EXPERIMENTAL_SM610", Value, 2);
+  return Length == 1 && Value[0] == '1';
+}
+
+UINT32 feme::probe::warpSupportedDDIVersions(UINT64 *Versions,
+                                             UINT32 Capacity) {
+  // Stock negotiates 0110 to 0120 and then 0122; FeMe stops at 0122, the
+  // last revision whose tables it adapts.
+  static constexpr UINT64 Supported[] = {
+      D3D12DDI_SUPPORTED_0110, D3D12DDI_SUPPORTED_0111,
+      D3D12DDI_SUPPORTED_0112, D3D12DDI_SUPPORTED_0113,
+      D3D12DDI_SUPPORTED_0114, D3D12DDI_SUPPORTED_0115,
+      D3D12DDI_SUPPORTED_0116, D3D12DDI_SUPPORTED_0117,
+      D3D12DDI_SUPPORTED_0118, D3D12DDI_SUPPORTED_0119,
+      D3D12DDI_SUPPORTED_0120, D3D12DDI_SUPPORTED_0122};
+  UINT32 Count = warpExperimentalSM610() ? UINT32(std::size(Supported)) : 1;
+  for (UINT32 Index = 0; Versions && Index < Count && Index < Capacity; ++Index)
+    Versions[Index] = Supported[Index];
+  return Count;
+}
+
+bool feme::probe::warpPreviewCaps(const D3D12DDIARG_GETCAPS &Args,
+                                  HRESULT &Result) {
+  if (!warpExperimentalSM610())
+    return false;
+  // Like stock, every answer requires the exact data size.
+  auto Answer = [&](auto Value) {
+    if (!Args.pData || Args.DataSize != sizeof(Value)) {
+      Result = E_UNEXPECTED;
+      return true;
+    }
+    std::memcpy(Args.pData, &Value, sizeof(Value));
+    Result = S_OK;
+    return true;
+  };
+  switch (Args.Type) {
+  case D3D12DDICAPS_TYPE_0011_SHADER_MODELS: {
+    if (!Args.pData ||
+        Args.DataSize != sizeof(D3D12DDI_D3D12_SHADER_MODELS_DATA_0011)) {
+      Result = E_INVALIDARG;
+      return true;
+    }
+    static constexpr D3D12DDI_SHADER_MODEL Models[] = {
+        D3D12DDI_SHADER_MODEL_5_1_RELEASE_0011,
+        D3D12DDI_SHADER_MODEL_6_0_RELEASE_0011,
+        D3D12DDI_SHADER_MODEL_6_1_RELEASE_0033,
+        D3D12DDI_SHADER_MODEL_6_2_RELEASE_0042,
+        D3D12DDI_SHADER_MODEL_6_3_RELEASE_0054,
+        D3D12DDI_SHADER_MODEL_6_4_RELEASE_0062,
+        D3D12DDI_SHADER_MODEL_6_5_RELEASE_0071,
+        D3D12DDI_SHADER_MODEL_6_6_RELEASE_0082,
+        D3D12DDI_SHADER_MODEL_6_7_RELEASE_0093,
+        D3D12DDI_SHADER_MODEL_6_8_RELEASE_0108,
+        D3D12DDI_SHADER_MODEL_6_9_RELEASE_0120,
+        D3D12DDI_SHADER_MODEL_6_10_RELEASE_0120};
+    auto *Data =
+        static_cast<D3D12DDI_D3D12_SHADER_MODELS_DATA_0011 *>(Args.pData);
+    if (!Data->pNumShaderModelsSupported) {
+      Result = E_INVALIDARG;
+      return true;
+    }
+    UINT Capacity =
+        Data->pShaderModelsSupported ? *Data->pNumShaderModelsSupported : 0;
+    *Data->pNumShaderModelsSupported = UINT(std::size(Models));
+    Result = S_OK;
+    if (Data->pShaderModelsSupported) {
+      if (Capacity < std::size(Models))
+        Result = HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+      else
+        std::memcpy(Data->pShaderModelsSupported, Models, sizeof(Models));
+    }
+    return true;
+  }
+  case D3D12DDICAPS_TYPE_TIGHT_ALIGNMENT_TIER_0111:
+    return Answer(D3D12DDI_TIGHT_ALIGNMENT_TIER_DATA_0111{
+        D3D12DDI_TIGHT_ALIGNMENT_TIER_NOT_SUPPORTED});
+  case D3D12DDICAPS_TYPE_GUID_TEXTURE_LAYOUT_TIER_0111:
+    return Answer(D3D12DDI_GUID_TEXTURE_LAYOUT_TIER_DATA_0111{
+        D3D12DDI_GUID_TEXTURE_LAYOUT_TIER_NOT_SUPPORTED});
+  case D3D12DDICAPS_TYPE_GUID_TEXTURE_LAYOUT_GUID_SUPPORT_0111:
+    if (!Args.pData ||
+        Args.DataSize !=
+            sizeof(D3D12DDI_GUID_TEXTURE_LAYOUT_GUID_SUPPORT_DATA_0111))
+      Result = E_UNEXPECTED;
+    else {
+      static_cast<D3D12DDI_GUID_TEXTURE_LAYOUT_GUID_SUPPORT_DATA_0111 *>(
+          Args.pData)
+          ->GuidSupported = FALSE;
+      Result = S_OK;
+    }
+    return true;
+  case D3D12DDICAPS_TYPE_GUID_TEXTURE_LAYOUT_GUID_SUPPORT_0118:
+    if (!Args.pData ||
+        Args.DataSize !=
+            sizeof(D3D12DDI_GUID_TEXTURE_LAYOUT_GUID_SUPPORT_DATA_0118))
+      Result = E_UNEXPECTED;
+    else {
+      auto *Data =
+          static_cast<D3D12DDI_GUID_TEXTURE_LAYOUT_GUID_SUPPORT_DATA_0118 *>(
+              Args.pData);
+      Data->Support1 = D3D12DDI_LAYOUT_SUPPORT1_NONE;
+      Data->Support2 = D3D12DDI_LAYOUT_SUPPORT2_NONE;
+      Data->GuidSupported = FALSE;
+      Result = S_OK;
+    }
+    return true;
+  case D3D12DDICAPS_TYPE_0112_NATIVE_FENCE_SUPPORT:
+    return Answer(D3D12DDICAPS_NATIVE_FENCE_SUPPORT_DATA_0112{FALSE});
+  case D3D12DDI_APPLICATION_SPECIFIC_DRIVER_STATE_113:
+    return Answer(
+        D3D12DDI_FEATURE_DATA_APPLICATION_SPECIFIC_DRIVER_STATE_113{FALSE});
+  case D3D12DDI_CAPS_TYPE_DUMP_FILE:
+    return Answer(D3D12DDI_FEATURE_DATA_DUMP_FILE_0121{
+        D3D12DDI_DUMP_FILE_TIER_NOT_SUPPORTED, 0});
+  case D3D12DDICAPS_TYPE_VARIABLE_GROUPSHARED_LIMITS:
+    // Stock reports 64 KiB. FeMe's CPU lowering is validated to the 32 KiB
+    // fixed limit it already reports, so the variable limit stays there.
+    return Answer(
+        D3D12DDI_VARIABLE_GROUPSHARED_LIMITS_DATA{32768, 32768, 32768});
+  case D3D12DDICAPS_TYPE_OPTIONS_0122:
+    // Dispatch enforces the 65535 group limit per dimension, and views at a
+    // byte offset are not implemented.
+    return Answer(D3D12DDI_OPTIONS_DATA_0122{65535, 65535, FALSE});
+  case D3D12DDICAPS_TYPE_DEBUG_BREAK:
+    // Stock reports CPU breakpoints. FeMe lowers DebugBreak to a no-op, so
+    // no break mode is supported.
+    return Answer(D3D12DDI_FEATURE_DATA_DEBUG_BREAK_0122{FALSE, FALSE, FALSE});
+  case D3D12DDICAPS_TYPE_0123_USERMODE_SUBMISSION_SUPPORT:
+    if (!Args.pData ||
+        Args.DataSize !=
+            sizeof(D3D12DDICAPS_USERMODE_SUBMISSION_SUPPORT_DATA_0123))
+      Result = E_UNEXPECTED;
+    else {
+      static_cast<D3D12DDICAPS_USERMODE_SUBMISSION_SUPPORT_DATA_0123 *>(
+          Args.pData)
+          ->UserModeSubmissionSupportFlags =
+          D3D12DDICAPS_USERMODE_SUBMISSION_SUPPORT_FLAG_0123_NONE;
+      Result = S_OK;
+    }
+    return true;
+  // Shader execution reordering and linear algebra are not implemented yet:
+  // nothing reorders, and the linear algebra tier is not supported, so the
+  // runtime has no matrix operations to query.
+  case D3D12DDICAPS_TYPE_OPTIONS_0118:
+    return Answer(D3D12DDI_OPTIONS_DATA_0118{FALSE});
+  case D3D12DDICAPS_TYPE_LINEAR_ALGEBRA_TIER:
+    return Answer(D3D12DDI_LINEAR_ALGEBRA_TIER_NOT_SUPPORTED);
+  case D3D12DDICAPS_TYPE_LINEAR_ALGEBRA_MATRIX_OPERATION_SUPPORT:
+    Result = E_UNEXPECTED;
+    return true;
+  default:
+    return false;
+  }
+}
+#endif
 
 extern "C" __declspec(dllexport) const char *APIENTRY
 FeMeWarpGetLastUnsupportedDDI() {

@@ -1906,7 +1906,10 @@ HRESULT validateHeap(const D3D12DDIARG_CREATEHEAP_0001 *Args) {
     return E_NOTIMPL;
   // Tier 2 heaps arrive with every attribution flag; resource validation
   // still rejects unsupported render-target and depth-stencil resources.
-  constexpr UINT AllowedFlags = D3D12DDI_HEAP_FLAG_BUFFERS
+  // From DDI 0115 the runtime also marks the heaps of committed resources
+  // implicit; the mark changes nothing for FeMe.
+  constexpr UINT AllowedFlags = D3D12DDI_HEAP_FLAG_BUFFERS |
+                                D3D12DDI_HEAP_FLAG_0115_IMPLICIT
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
                                 | D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES |
                                 D3D12DDI_HEAP_FLAG_RT_DS_TEXTURES
@@ -4014,6 +4017,9 @@ HRESULT WarpBufferAccess::imageView(
     break;
   case D3D12DDI_RD_BUFFER:
   case D3D12DDI_RD_RAYTRACING_ACCELERATION_STRUCTURE_0042:
+#ifdef FEME_WARP_PREVIEW_DDI
+  case D3D12DDI_RD_BUFFER_BYTE_OFFSET_0121:
+#endif
     return E_NOTIMPL;
   }
   if (View.ResourceDimension < D3D12DDI_RD_TEXTURE1D ||
@@ -4221,6 +4227,9 @@ HRESULT WarpBufferAccess::imageView(
   case D3D12DDI_RD_TEXTURECUBE:
   case D3D12DDI_RD_BUFFER:
   case D3D12DDI_RD_RAYTRACING_ACCELERATION_STRUCTURE_0042:
+#ifdef FEME_WARP_PREVIEW_DDI
+  case D3D12DDI_RD_BUFFER_BYTE_OFFSET_0121:
+#endif
     return E_NOTIMPL;
   }
   HRESULT Result = imageView(Selected, Image, Layouts, true);

@@ -101,6 +101,10 @@ struct Counters {
 Counters GCalls;
 HANDLE GWarpRuntimeAdapter = nullptr;
 D3D12DDI_HRTTABLE GCommandListTables[2] = {};
+#ifdef FEME_WARP_DDI_0122
+// Like stock, CreateDevice records the negotiated version for FillDDITable.
+UINT64 GNegotiatedVersion = D3D12DDI_SUPPORTED_0110;
+#endif
 
 // W0(g)'s audit evidence: which public D3D12DDICAPS_TYPE values GetCaps is
 // queried with, and whether CreateDevice's publicly documented thunk-service
@@ -1140,6 +1144,11 @@ APIENTRY calcPrivateDeviceSize(D3D12DDI_HADAPTER,
 HRESULT APIENTRY createDevice(D3D12DDI_HADAPTER,
                               CONST D3D12DDIARG_CREATEDEVICE_0003 *Args) {
   InterlockedIncrement(&GCalls.CreateDevice);
+#ifdef FEME_WARP_DDI_0122
+  if (Args)
+    GNegotiatedVersion =
+        (static_cast<UINT64>(Args->Interface) << 32) | Args->Version;
+#endif
   if (Args && !InterlockedCompareExchange(&GCreateDeviceAudit.Captured, 1, 0)) {
     GCreateDeviceAudit.Interface = Args->Interface;
     GCreateDeviceAudit.Version = Args->Version;
@@ -1239,6 +1248,15 @@ HRESULT APIENTRY getSupportedVersions(D3D12DDI_HADAPTER, UINT32 *EntryCount,
 #ifndef FEME_BOOTSTRAP_PINNED_VERSION
   (void)Versions;
 #endif
+#ifdef FEME_WARP_DDI_0122
+  // The SM 6.9/6.10 opt-in adds the revisions up to 0122; otherwise only the
+  // pinned 0110 below is offered.
+  if (feme::probe::warpExperimentalSM610()) {
+    UINT32 Capacity = Versions ? *EntryCount : 0;
+    *EntryCount = feme::probe::warpSupportedDDIVersions(Versions, Capacity);
+    return S_OK;
+  }
+#endif
 #ifdef FEME_BOOTSTRAP_PINNED_VERSION
   // W0(g)'s audit pins exactly one publicly documented interface version so
   // the stock runtime can proceed past negotiation; this still implements no
@@ -1268,6 +1286,11 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
 
   if (!Args)
     return RecordResult(E_NOTIMPL);
+#ifdef FEME_WARP_DDI_0122
+  HRESULT PreviewResult = S_OK;
+  if (feme::probe::warpPreviewCaps(*Args, PreviewResult))
+    return RecordResult(PreviewResult);
+#endif
 
   if (Args->Type == D3D12DDICAPS_TYPE_GPUVA_CAPS) {
     if (!Args->pData || Args->DataSize != sizeof(D3D12DDI_GPUVA_CAPS_0004))
@@ -1745,8 +1768,13 @@ HRESULT APIENTRY fillDDITable(D3D12DDI_HADAPTER, D3D12DDI_TABLE_TYPE TableType,
   GWarpDeviceContextProbe.FillTableType = TableType;
   GWarpDeviceContextProbe.FillTableSize = TableSize;
 #ifdef FEME_BOOTSTRAP_WARP_PROTOTYPE
+#ifdef FEME_WARP_DDI_0122
+  HRESULT Result = feme::probe::fillWarpPrototypeTable(
+      TableType, Table, TableSize, TableIndex, GNegotiatedVersion);
+#else
   HRESULT Result = feme::probe::fillWarpPrototypeTable(TableType, Table,
                                                        TableSize, TableIndex);
+#endif
   if (SUCCEEDED(Result) && TableType == D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D &&
       TableIndex < 2)
     GCommandListTables[TableIndex] = RTTable;
