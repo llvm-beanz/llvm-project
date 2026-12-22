@@ -6,6 +6,13 @@ llvm_canonicalize_cmake_booleans()
 set(FEME_DXC_SM610 "" CACHE FILEPATH
   "Path to a dxc.exe able to compile Shader Model 6.10 (optional)")
 
+# No released dxc compiles work-graph mesh nodes (NodeLaunch("mesh")). Tests
+# needing one use `REQUIRES: dxc-mesh-nodes` and `%dxc_mesh_nodes`, such as
+# the v1.8.2405-mesh-nodes-preview release; FEME_DXC_MESH_NODES in the
+# environment overrides this at lit time.
+set(FEME_DXC_MESH_NODES "" CACHE FILEPATH
+  "Path to a dxc.exe able to compile work-graph mesh nodes (optional)")
+
 configure_lit_site_cfg(
   ${CMAKE_CURRENT_SOURCE_DIR}/lit.site.cfg.py.in
   ${CMAKE_CURRENT_BINARY_DIR}/lit.site.cfg.py

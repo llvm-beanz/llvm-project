@@ -244,6 +244,45 @@ if _dxc_sm610 and os.path.isfile(_dxc_sm610):
     except (OSError, subprocess.TimeoutExpired):
         pass
 
+# Work-graph mesh nodes (NodeLaunch("mesh"), tier 1.1) need dxc's
+# mesh-nodes-preview build, which `FEME_DXC_MESH_NODES` names like
+# `FEME_DXC_SM610` above. Its validator rejects the metadata it emits, so the
+# probe and the tests compile with -Vd.
+_dxc_mesh_nodes = os.environ.get("FEME_DXC_MESH_NODES") or getattr(
+    config, "feme_dxc_mesh_nodes", ""
+)
+if _dxc_mesh_nodes and os.path.isfile(_dxc_mesh_nodes):
+    _probe_dir = os.path.join(config.feme_obj_root, "test")
+    _probe_src = os.path.join(_probe_dir, "dxc-mesh-nodes-probe.hlsl")
+    try:
+        os.makedirs(_probe_dir, exist_ok=True)
+        with open(_probe_src, "w") as _f:
+            _f.write(
+                "struct R { uint X; };\n"
+                "struct V { float4 P : SV_Position; };\n"
+                '[Shader("node")] [NodeLaunch("mesh")] [NodeDispatchGrid(1,1,1)]\n'
+                '[NumThreads(1,1,1)] [OutputTopology("triangle")]\n'
+                "void main(DispatchNodeInputRecord<R> In,\n"
+                "          out vertices V Verts[3], out indices uint3 Tris[1]) {\n"
+                "  SetMeshOutputCounts(0, 0);\n"
+                "}\n"
+            )
+        if (
+            subprocess.run(
+                [_dxc_mesh_nodes, "-T", "lib_6_8", "-Vd", "-Fo", os.devnull, _probe_src],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+            ).returncode
+            == 0
+        ):
+            config.available_features.add("dxc-mesh-nodes")
+            config.substitutions.append(
+                ("%dxc_mesh_nodes", "'%s'" % _dxc_mesh_nodes)
+            )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
 # `spirv-as` (SPIRV-Tools' own textual-SPIR-V assembler) is another external
 # tool this tree does not build, gated the same way `system-dxc` is above --
 # it is the only way this tree can produce a real SPIR-V *binary* carrying an

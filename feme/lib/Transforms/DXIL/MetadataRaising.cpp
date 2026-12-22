@@ -56,11 +56,16 @@ enum EntryPropTag : unsigned {
   // interpret the blob here; the separate checked binding-plan reader does.
   EntryRootSigTag = 12,
   // SM 6.8 node shaders: their launch type (1 broadcasting, 2 coalescing,
-  // 3 thread).
+  // 3 thread, and 4 for work graphs tier 1.1 mesh nodes).
   NodeLaunchTypeTag = 13,
   // `DxilMDHelper::kDxilRangedWaveSizeTag`: SM 6.8's (min, max, preferred)
   // `[WaveSize]` range; SM 6.6's single size stays under `WaveSizeTag`.
   RangedWaveSizeTag = 23,
+  // Mesh nodes keep their mesh state in separate tags offset by 0x10000. DXC
+  // writes the maximum primitive count's tag as 655368, not 65538.
+  MeshNodeOutputTopologyTag = 65536,
+  MeshNodeMaxVertexCountTag = 65537,
+  MeshNodeMaxPrimitiveCountTag = 655368,
 };
 
 /// Maps a DXIL shader model profile string (the first operand of
@@ -312,6 +317,7 @@ std::optional<Triple::EnvironmentType> applyEntryProps(Function &F,
   if (!Props)
     return Env;
 
+  bool MeshNode = false;
   for (unsigned I = 0, E = Props->getNumOperands(); I + 1 < E; I += 2) {
     std::optional<uint64_t> Tag = getMDInt(Props->getOperand(I));
     if (!Tag)
@@ -342,11 +348,34 @@ std::optional<Triple::EnvironmentType> applyEntryProps(Function &F,
 
     if (*Tag == NodeLaunchTypeTag) {
       std::optional<uint64_t> Launch = getMDInt(Value);
-      if (Launch && *Launch >= 1 && *Launch <= 3)
+      if (Launch && *Launch >= 1 && *Launch <= 4)
         F.addFnAttr(feme::dxil::node::getLaunchAttrName(),
                     *Launch == 1   ? "broadcasting"
                     : *Launch == 2 ? "coalescing"
-                                   : "thread");
+                    : *Launch == 3 ? "thread"
+                                   : "mesh");
+      // A mesh node is a mesh shader without a payload whose input is the
+      // node's input record; it raises as a mesh entry.
+      MeshNode |= Launch == 4u;
+      continue;
+    }
+
+    if (*Tag == MeshNodeOutputTopologyTag ||
+        *Tag == MeshNodeMaxVertexCountTag ||
+        *Tag == MeshNodeMaxPrimitiveCountTag) {
+      std::optional<uint64_t> Count = getMDInt(Value);
+      if (!Count)
+        continue;
+      if (*Tag == MeshNodeOutputTopologyTag) {
+        if (*Count == 1 || *Count == 2)
+          F.addFnAttr("feme.mesh.output_topology",
+                      *Count == 1 ? "lines" : "triangles");
+      } else {
+        F.addFnAttr(*Tag == MeshNodeMaxVertexCountTag
+                        ? "feme.mesh.max_output_vertices"
+                        : "feme.mesh.max_output_primitives",
+                    utostr(*Count));
+      }
       continue;
     }
 
@@ -426,6 +455,10 @@ std::optional<Triple::EnvironmentType> applyEntryProps(Function &F,
       }
       continue;
     }
+  }
+  if (MeshNode && Env == Triple::Compute) {
+    F.addFnAttr(feme::dxil::getPayloadBytesAttrName(), "0");
+    Env = Triple::Mesh;
   }
   return Env;
 }
