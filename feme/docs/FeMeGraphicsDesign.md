@@ -4662,6 +4662,60 @@ frontend uses it yet.
 - **Not done (RT-D2).** DXIL and SPIR-V raising into the contract, and the
   D3D and Vulkan API objects (pipelines, shader tables, dispatch).
 
+#### Opacity micromaps
+
+Status (DX-C): the engine implements DXR 1.2 opacity micromaps (OMMs), using
+the same data model as `VK_EXT_opacity_micromap`. Only the D3D12 frontend
+uses them so far.
+
+- **OMM array blob.** `OpacityMicromap.h` defines it. It is a versioned,
+  position-independent blob:
+  - a 64-byte header (magic `FMOM`, version, count, used size, section
+    offsets and an FNV-1a header check);
+  - 8-byte descriptor records (byte offset, subdivision level, format);
+  - the packed OC1 2-state or 4-state bits in bird-curve order.
+
+  A build stores the invalid format 0 for any unusable input descriptor:
+  unreadable, an unknown format or level, bits outside the input buffer, or
+  more than the histogram budget. A triangle that references such an entry
+  keeps its geometry opacity. The API leaves these inputs undefined, so this
+  is a FeMe choice. All sizes use checked arithmetic. Prebuild, build, clone,
+  compaction and pointer-free serialization are supported.
+- **OMM-linked BLAS (blob version 2).** A triangle geometry may link an OMM
+  array. The BLAS then gains an OMM section holding:
+  - the array address of each geometry;
+  - one resolved OMM index per primitive record, from 8-, 16- or 32-bit
+    index buffers plus `BaseLocation`, or a special index (fully
+    transparent, opaque, unknown-transparent or unknown-opaque).
+
+  Builds, refits and serialization carry this section. Serialization records
+  OMM-array pointers next to BLAS pointers, so a frontend can write the
+  matching D3D `HEADER_0110` blocks.
+- **Traversal.** OMMs are evaluated only behind an explicit allow switch:
+  the D3D pipeline flag, or the ray-query flag `ALLOW_OPACITY_MICROMAPS`.
+  When they apply (an OMM geometry in an instance without `DISABLE_OMMS`):
+  - the geometry `OPAQUE` flag is ignored;
+  - the state at the hit barycentrics decides the opacity;
+  - with the ray or instance `FORCE_OMM_2_STATE` flag, only the state's low
+    bit is used;
+  - transparent produces no candidate, opaque is opaque, and unknown is
+    non-opaque;
+  - the force-opacity flags and opacity culls then apply in spec order.
+
+  Stock WARP applies the OMM test after its opacity culls. The observable
+  difference is limited to the cull flags combined with OMMs.
+  `Traversal.h` documents the exact rules.
+- **Tests.** `OpacityMicromapTest.cpp` covers:
+  - builds;
+  - validation corruptions;
+  - every state and special index;
+  - 2-state and 4-state reduction;
+  - instance and ray flags;
+  - the allow switch;
+  - refit and serialization round trips.
+
+  The fuzzer `feme-rt-blob-fuzzer` has OMM-array and OMM-linked build modes.
+
 ### Tiling and scheduling
 
 Tiles are fixed-size implementation units chosen by benchmark after the

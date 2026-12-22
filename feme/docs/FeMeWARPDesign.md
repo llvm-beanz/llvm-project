@@ -5914,7 +5914,38 @@ Phase DX-A built the DDI, caps and compiler foundation:
 
 Later phases add their pieces in the same places:
 
-- **DX-C (SER and micromaps).** Set OPTIONS_0118 and `RaytracingTier` 1.2.
+- **DX-C (SER and micromaps).** Done. Everything is behind the same
+  opt-in:
+  - The HitObject DXIL ops are covered in "Hit objects" in FeMeCPUDesign.md.
+    `MaybeReorderThread` does not reorder, so OPTIONS_0118 reports
+    `ShaderExecutionReorderingActuallyReorders` FALSE. The preview stock
+    WARP reports TRUE.
+  - OPTIONS5 reports `RaytracingTier` 1.2.
+  - Opacity micromap arrays and `OMM_TRIANGLES` geometry go through the
+    existing build, prebuild, postbuild and copy entries using the 0110
+    input types, so no new DDI table entries are needed.
+    - Builds deep-copy the OMM linkage and histogram when the command is
+      recorded.
+    - Serialization writes `HEADER_0110` with an `OPACITY_MICROMAPS` block
+      listing the referenced arrays. Deserialization parses the blocks with
+      bounds checks.
+    - The serialization postbuild pointer count is the block count, as in
+      stock.
+  - The driver-matching identifier is version 2. Serialized version 1
+    blobs still match.
+  - The state object's `ALLOW_OPACITY_MICROMAPS` pipeline flag reaches
+    `TraceRay` and `HitObject::TraceRay`. Inline queries use
+    `AllocateRayQuery2`'s query flag.
+  - Not honored:
+    - state-object flag 0x800 and pipeline-state flag 0x80, which enable
+      OMMs for ray queries in pre-6.9 shaders;
+    - the clustered-geometry and partitioned-TLAS features. Stock's 0118
+      RAYTRACING2 table exists only in its `DIRECT3D_RAYTRACING2` build.
+  - Deserialization does not cross-check a payload's kind against its
+    postamble. This is still memory safe.
+  - The inbox runtime (DDI 0118) passes tier 1.2 and OMM acceleration
+    structure calls through, so `-graphics-sm610-rt-omm` checks OMMs
+    through the public API with lib_6_3 shaders.
 - **DX-D (mesh nodes).** Set `WorkGraphsTier` 1.1.
 
 ## Testing Strategy

@@ -5091,7 +5091,7 @@ Importers must present stage data this way:
 | `ObjectRayOrigin`, `ObjectRayDirection`, `RayFlags` | sysval 6, 7, 8 |
 | `InstanceIndex`, `InstanceID`, `GeometryIndex`, `PrimitiveIndex`, `HitKind` | sysval 10, 11, 12, 13, 14 |
 | `ObjectToWorld`, `WorldToObject` (3x4 and 4x3) | sysval 15, 16 |
-| `AllocateRayQuery2(constRayFlags, constRayQueryFlags)` | `query.allocate(constRayFlags)`; the opacity-micromap and clustered-geometry query flags have no effect |
+| `AllocateRayQuery2(constRayFlags, constRayQueryFlags)` | `query.allocate(constRayFlags)`, with query flag bit 1 (`ALLOW_OPACITY_MICROMAPS`) adding the runtime flag `FemeRayQueryFlagAllowOpacityMicromaps` (0x8000), so the query evaluates opacity micromaps; the clustered-geometry query flag has no effect |
 | `ClusterID`, `RayQuery_CandidateClusterID`, `RayQuery_CommittedClusterID` | the constant `CLUSTER_ID_INVALID` (no clustered geometry) |
 | `TriangleObjectPosition` | nine `sysval` `TrianglePositions` reads, element `vertex * 3 + component` |
 | `RayQuery_CandidateTriangleObjectPosition`, `RayQuery_CommittedTriangleObjectPosition` | nine `get.f32` `TrianglePositions` reads (candidate or committed), the same element order |
@@ -5153,6 +5153,12 @@ and `invokeHitObject`, which runs the closest-hit or miss shader from it.
   not reorder. OPTIONS_0118 reports
   `ShaderExecutionReorderingActuallyReorders` FALSE, unlike the preview
   stock WARP.
+
+`TraceRay` and `HitObject_TraceRay` evaluate opacity micromaps only when the
+pipeline allows them. The D3D frontend passes the state object's
+`ALLOW_OPACITY_MICROMAPS` pipeline flag to `dispatchRays`. An inline query
+uses only its own query flag. "Opacity micromaps" in FeMeGraphicsDesign.md
+covers the traversal rules.
 
 ### SPIR-V mapping
 
