@@ -73,6 +73,8 @@ public:
   llvm::MutableArrayRef<feme::SignatureElementView> SignatureElements;
   llvm::MutableArrayRef<std::uint32_t> SignatureIDs;
   bool Sealed = false;
+  /// Code sections are made executable by the worker (parent under ACG).
+  bool RemoteProtection = false;
 
   explicit CompilerArtifact(const FeMeWarpMemoryCallbacks &Memory,
                             unsigned *CleanupCounter = nullptr);

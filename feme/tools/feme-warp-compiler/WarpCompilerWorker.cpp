@@ -120,6 +120,7 @@ class RemoteMemoryManager final : public llvm::RTDyldMemoryManager {
     std::uint64_t Remote;
     std::uint32_t Index;
     SIZE_T Size;
+    Request Kind;
     bool Described = false;
   };
   Message &M;
@@ -163,7 +164,7 @@ class RemoteMemoryManager final : public llvm::RTDyldMemoryManager {
       return nullptr;
     }
     Sections[SectionCount++] = {Local, M.Transfer.Address, M.Transfer.Section,
-                                Size};
+                                Size, Kind};
     return static_cast<std::uint8_t *>(Local);
   }
 
@@ -283,6 +284,25 @@ public:
         if (!request(P))
           return Fail();
         Offset += Bytes;
+      }
+    }
+    // A parent under Arbitrary Code Guard cannot make its own pages
+    // executable; protection changes from another process are permitted.
+    if (M.ClientProcess) {
+      auto Client =
+          reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(M.ClientProcess));
+      for (const auto &S : mappedSections()) {
+        if (S.Kind != Request::Code)
+          continue;
+        auto *Address =
+            reinterpret_cast<void *>(static_cast<ULONG_PTR>(S.Remote));
+        DWORD Previous = 0;
+        if (!VirtualProtectEx(Client, Address, S.Size, PAGE_EXECUTE_READ,
+                              &Previous) ||
+            !FlushInstructionCache(Client, Address, S.Size)) {
+          error("Protect parent code section");
+          return Fail();
+        }
       }
     }
     Packet P;
@@ -619,8 +639,16 @@ int persistentWorker(HANDLE ControlMapping, HANDLE Ready, HANDLE Go,
     {
       View Shared;
       Shared.Data = MapViewOfFile(Transport, FILE_MAP_ALL_ACCESS, 0, 0, 0);
-      if (Shared.Data)
-        Result = serve(*static_cast<Message *>(Shared.Data), Ready, Go, Done);
+      if (Shared.Data) {
+        auto &Job = *static_cast<Message *>(Shared.Data);
+        Result = serve(Job, Ready, Go, Done);
+        if (auto Client = reinterpret_cast<HANDLE>(
+                static_cast<ULONG_PTR>(Job.ClientProcess));
+            Client && !CloseHandle(Client)) {
+          error("Close persistent job parent handle");
+          ++CleanupFailures;
+        }
+      }
       WorkerMessage = nullptr;
     }
     if (!CloseHandle(Transport)) {

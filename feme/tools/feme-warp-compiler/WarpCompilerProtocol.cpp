@@ -13,6 +13,14 @@
 
 #include <cstring>
 
+bool feme::warp::transport::dynamicCodeProhibited() {
+  PROCESS_MITIGATION_DYNAMIC_CODE_POLICY Policy{};
+  return GetProcessMitigationPolicy(GetCurrentProcess(),
+                                    ProcessDynamicCodePolicy, &Policy,
+                                    sizeof(Policy)) &&
+         Policy.ProhibitDynamicCode;
+}
+
 std::int32_t feme::warp::transport::compilerExitResult(
     const Message &M, DWORD Exit, bool TimedOut, std::int32_t TransferResult) {
   if (M.Signature != Magic || M.Version != ProtocolVersion ||

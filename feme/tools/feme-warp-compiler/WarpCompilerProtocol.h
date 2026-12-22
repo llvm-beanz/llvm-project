@@ -28,7 +28,7 @@ constexpr DWORD WorkerFailure = 37;
 constexpr std::uint32_t Magic = 0x464a4f42;
 constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
 constexpr std::uint32_t PacketSize = 65536;
-constexpr std::uint32_t ProtocolVersion = 16;
+constexpr std::uint32_t ProtocolVersion = 17;
 
 enum class Control : std::uint32_t {
   Calibrate,
@@ -105,6 +105,10 @@ struct Message {
   std::uint64_t Entry = 0;
   std::uint32_t ExecutionFlags = 0;
   LONG AdmissionCalls = 0;
+  /// Worker-side handle (PROCESS_VM_OPERATION) to the parent, published only
+  /// when the parent prohibits dynamic code (ACG). The worker then makes code
+  /// sections executable remotely before Finalize; the worker closes it.
+  std::uint64_t ClientProcess = 0;
   RemoteReflection Reflection;
   Packet Transfer;
   std::array<unsigned char, PacketSize> Payload{};
@@ -120,6 +124,10 @@ struct PersistentControl {
   LONG Started = 0;
   LONG Jobs = 0;
 };
+
+/// Whether this process prohibits dynamic code (Arbitrary Code Guard), so
+/// transported code must be made executable by the worker.
+bool dynamicCodeProhibited();
 
 /// Classify a joined worker without treating an unrelated exit as OOM.
 /// Successful shader replies and artifacts require separate validation.

@@ -5594,6 +5594,31 @@ int wmain(int Argc, wchar_t **Argv) {
     return testCompilerTransactionResults(Words, Count) && !CleanupFailures ? 0
                                                                             : 1;
   }
+  if (Argc == 4 && !std::wcscmp(Argv[2], L"--compile-service") &&
+      !std::wcscmp(Argv[3], L"--acg")) {
+    // Arbitrary Code Guard hosts (such as the D3D conformance harness) cannot
+    // make code executable themselves; the worker must do it for them.
+    PROCESS_MITIGATION_DYNAMIC_CODE_POLICY Policy{};
+    Policy.ProhibitDynamicCode = 1;
+    if (!SetProcessMitigationPolicy(ProcessDynamicCodePolicy, &Policy,
+                                    sizeof(Policy)) ||
+        !feme::warp::transport::dynamicCodeProhibited()) {
+      std::fputs("Enable Arbitrary Code Guard failed\n", stderr);
+      return 1;
+    }
+    Handle File, Mapping;
+    View Mapped;
+    const std::uint32_t *Words = nullptr;
+    std::uint32_t Count = 0;
+    if (!readInput(Argv[1], false, File, Mapping, Mapped, Words, Count)) {
+      std::fputs("Invalid compiler service fixture\n", stderr);
+      return 2;
+    }
+    bool Good = testCompilerService(Words, Count, false) && !CleanupFailures;
+    std::printf("Compiler compute service under ACG: %s\n",
+                Good ? "PASS" : "FAIL");
+    return Good ? 0 : 1;
+  }
   if ((Argc == 3 || (Argc == 4 && !std::wcscmp(Argv[3], L"--dxil"))) &&
       (!std::wcscmp(Argv[2], L"--compile-service") ||
        !std::wcscmp(Argv[2], L"--compile-stage"))) {

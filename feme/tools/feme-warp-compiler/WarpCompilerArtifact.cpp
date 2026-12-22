@@ -566,9 +566,20 @@ std::int32_t CompilerArtifact::transfer(Message &M) {
     DWORD Protection = S.Kind == Request::Code        ? PAGE_EXECUTE_READ
                        : S.Kind == Request::ReadWrite ? PAGE_READWRITE
                                                       : PAGE_READONLY;
-    if (!VirtualProtect(Address, S.Size, Protection, &Previous) ||
-        (S.Kind == Request::Code &&
-         !FlushInstructionCache(GetCurrentProcess(), Address, S.Size)))
+    if (S.Kind == Request::Code && RemoteProtection) {
+      // The worker already protected this range; verify it, since this
+      // process cannot change it under Arbitrary Code Guard.
+      MEMORY_BASIC_INFORMATION Memory{};
+      if (VirtualQuery(Address, &Memory, sizeof(Memory)) != sizeof(Memory) ||
+          Memory.Protect != PAGE_EXECUTE_READ ||
+          static_cast<unsigned char *>(Memory.BaseAddress) + Memory.RegionSize <
+              Address + S.Size)
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+      if (!FlushInstructionCache(GetCurrentProcess(), Address, S.Size))
+        return HRESULT_FROM_WIN32(GetLastError());
+    } else if (!VirtualProtect(Address, S.Size, Protection, &Previous) ||
+               (S.Kind == Request::Code &&
+                !FlushInstructionCache(GetCurrentProcess(), Address, S.Size)))
       return HRESULT_FROM_WIN32(GetLastError());
 #ifdef _WIN64
     if (S.Kind == Request::Unwind) {

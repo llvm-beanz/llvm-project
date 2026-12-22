@@ -66,6 +66,21 @@ HRESULT openWorkerDiagnostics(SECURITY_ATTRIBUTES &Security, HANDLE &Out) {
   return nativeFailure("Open worker diagnostic handle");
 }
 
+// Under Arbitrary Code Guard this process cannot make transported code
+// executable, so the worker receives a handle limited to protection changes.
+HRESULT shareParentForCodeProtection(CompilerArtifact &Artifact, HANDLE Worker,
+                                     Message &M) {
+  if (!dynamicCodeProhibited())
+    return S_OK;
+  HANDLE Remote = nullptr;
+  if (!DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), Worker,
+                       &Remote, PROCESS_VM_OPERATION, FALSE, 0))
+    return nativeFailure("Share parent code protection with worker");
+  M.ClientProcess = reinterpret_cast<ULONG_PTR>(Remote);
+  Artifact.RemoteProtection = true;
+  return S_OK;
+}
+
 HRESULT verifyStartup(const PROCESS_INFORMATION &Process,
                       const CompilerStartupImage &Image,
                       const wchar_t *ExpectedName,
@@ -489,6 +504,9 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
           CompilerWorkerLimitFlags ||
       Observed.BasicLimitInformation.ActiveProcessLimit != 1)
     return imageFailure("Verify creation-time memory limits");
+  Result = shareParentForCodeProtection(Artifact, Process.Process.Value, M);
+  if (Result)
+    return Result;
   if (ResumeThread(Process.Thread.Value) == DWORD(-1))
     return nativeFailure("ResumeThread");
   HANDLE ReadyOrExit[]{Ready.Value, Process.Process.Value};
@@ -912,6 +930,9 @@ HRESULT runPersistentImpl(CompilerArtifact &Artifact,
   if (!DuplicateHandle(GetCurrentProcess(), Shared.Mapping, S.Process.Value,
                        &Remote, 0, FALSE, DUPLICATE_SAME_ACCESS))
     return nativeFailure("Share compiler transport with worker");
+  Result = shareParentForCodeProtection(Artifact, S.Process.Value, M);
+  if (Result)
+    return Result;
   auto Jobs = S.Control->Jobs;
   InterlockedExchange64(reinterpret_cast<LONG64 *>(&S.Control->Transport),
                         LONG64(reinterpret_cast<ULONG_PTR>(Remote)));

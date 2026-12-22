@@ -9,6 +9,7 @@
 // RUN: dxbc-as %s -o %t.dxbc
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-native-service-test %t.dxbc | FileCheck %s --check-prefix=NATIVE
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --compile-service | FileCheck %s --check-prefix=SERVICE
+// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --compile-service --acg | FileCheck %s --check-prefixes=SERVICE,ACG
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --transaction-result | FileCheck %s --check-prefix=RESULT
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc | FileCheck %s
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --owned | FileCheck %s --check-prefixes=OWNED,OWNED-ZERO
@@ -33,6 +34,7 @@ ret
 // SERVICE: Compiler compute service case=4 result=0x80070005 retired=1: PASS
 // SERVICE: Compiler compute service persistent reused=1 relaunched=1 retired=1: PASS
 // SERVICE: Compiler compute service generic-owner=1 snapshot=1 workspace-only=1 cancelled=1 recovery=1 adoption=1 late-cleanup=1 primary=1 restored=1: PASS
+// ACG: Compiler compute service under ACG: PASS
 
 // RESULT: Generic compiler supervisor input=6 scratch=2 cleanup=1 primary=1 counter-free=1 positive=1 restored=1: PASS
 // RESULT: Verified worker retirement late-queries=0: PASS
