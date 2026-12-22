@@ -16,18 +16,23 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Analysis/ConstantFolding.h"
+#include "llvm/Analysis/LoopInfo.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/CFG.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/Dominators.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Module.h"
+#include "llvm/IR/ValueHandle.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
+#include "llvm/Transforms/Utils/Local.h"
 
 #include <array>
 #include <string>
@@ -211,6 +216,10 @@ private:
   DenseMap<CallInst *, CallInst *> F8Producers;
   SmallVector<Instruction *, 16> MatrixValues;
   SmallVector<CallInst *, 16> RaisedCalls;
+  /// Users of a `MatrixLength` replaced by its constant.
+  SmallVector<WeakVH, 8> FoldCandidates;
+
+  void foldConstantUsers();
 
   void fail(const Twine &Msg) {
     if (!Failed)
@@ -607,6 +616,9 @@ void FunctionLowering::lowerCall(CallInst &CI, unsigned Opcode) {
     std::optional<MatType> Mat = getMat(Arg(0));
     if (!Mat)
       return;
+    for (User *U : CI.users())
+      if (auto *I = dyn_cast<Instruction>(U))
+        FoldCandidates.push_back(I);
     CI.replaceAllUsesWith(ConstantInt::get(CI.getType(), Mat->getSlots(W)));
     return;
   }
@@ -834,7 +846,18 @@ void FunctionLowering::lowerPhis() {
   for (Instruction *I : MatrixValues)
     if (auto *Phi = dyn_cast<PHINode>(I))
       ByBlock[Phi->getParent()].push_back(Phi);
+  DominatorTree DT(F);
+  LoopInfo LI(DT);
   for (auto &[BB, Phis] : ByBlock) {
+    // A loop header's phis whose every use is inside the loop are dead once
+    // the loop exits.
+    Loop *L = LI.getLoopFor(BB);
+    bool UsedOnlyInLoop =
+        L && L->getHeader() == BB && all_of(Phis, [&](PHINode *Phi) {
+          return all_of(Phi->users(), [&](User *U) {
+            return L->contains(cast<Instruction>(U)->getParent());
+          });
+        });
     SmallPtrSet<BasicBlock *, 4> Seen;
     for (BasicBlock *Pred : predecessors(BB)) {
       if (!Seen.insert(Pred).second)
@@ -842,7 +865,22 @@ void FunctionLowering::lowerPhis() {
       // A matrix phi's copy happens at the end of each incoming edge. The
       // copies on one edge are parallel, so an incoming value that is
       // itself a phi of this block is first copied to a temporary.
-      IRBuilder<> B(Pred->getTerminator());
+      //
+      // A backedge through an empty relay block copies at the end of the
+      // relay's predecessor instead, which also runs when the loop exits.
+      // That keeps the relay empty, so `feme::cpu::LinearizePass` can still
+      // treat the predecessor's branch as the loop's exit check.
+      Instruction *InsertPt = Pred->getTerminator();
+      BasicBlock *Latch = Pred->getUniquePredecessor();
+      if (UsedOnlyInLoop && Latch && L->contains(Latch) &&
+          &Pred->front() == Pred->getTerminator() &&
+          Pred->getTerminator()->getNumSuccessors() == 1 &&
+          Latch->getTerminator()->getNumSuccessors() > 1 &&
+          all_of(successors(Latch), [&](BasicBlock *Succ) {
+            return Succ == Pred || !L->contains(Succ);
+          }))
+        InsertPt = Latch->getTerminator();
+      IRBuilder<> B(InsertPt);
       DenseMap<Value *, Value *> Temps;
       for (PHINode *Phi : Phis) {
         auto *In = dyn_cast<PHINode>(Phi->getIncomingValueForBlock(Pred));
@@ -1004,7 +1042,46 @@ bool FunctionLowering::run() {
   for (Instruction *I : MatrixValues)
     if (!isa<CallInst>(I))
       I->eraseFromParent();
+  foldConstantUsers();
   return true;
+}
+
+// A loop over `Length()` elements often keeps a `Length() != 0` guard in its
+// header. Folding the guard away lets `feme::cpu::LinearizePass` see the
+// loop's real uniform exit check. A backedge keeps its branch: the
+// linearizer lowers a constant loop condition itself.
+void FunctionLowering::foldConstantUsers() {
+  SmallVector<BasicBlock *, 4> ConstantBranches;
+  while (!FoldCandidates.empty()) {
+    auto *I = dyn_cast_or_null<Instruction>(FoldCandidates.pop_back_val());
+    if (!I)
+      continue;
+    if (auto *Br = dyn_cast<CondBrInst>(I)) {
+      if (isa<ConstantInt>(Br->getCondition()))
+        ConstantBranches.push_back(Br->getParent());
+      continue;
+    }
+    Constant *C = ConstantFoldInstruction(I, DL);
+    if (!C)
+      continue;
+    for (User *U : I->users())
+      if (auto *UI = dyn_cast<Instruction>(U))
+        FoldCandidates.push_back(UI);
+    I->replaceAllUsesWith(C);
+    I->eraseFromParent();
+  }
+  if (ConstantBranches.empty())
+    return;
+  DominatorTree DT(F);
+  bool Folded = false;
+  for (BasicBlock *BB : ConstantBranches) {
+    if (any_of(successors(BB),
+               [&](BasicBlock *Succ) { return DT.dominates(Succ, BB); }))
+      continue;
+    Folded |= ConstantFoldTerminator(BB, /*DeleteDeadConditions=*/true);
+  }
+  if (Folded)
+    removeUnreachableBlocks(F);
 }
 
 } // namespace
