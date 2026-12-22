@@ -3648,9 +3648,9 @@ entrypoint records, node-local and shared inputs, output record allocation,
 recursion/depth limits, and dispatch modes explicitly. Graph scheduling reuses
 the queue worker pool but must preserve the ordering and forward-progress rules
 of the reported Work Graphs tier. W6 E6 implements tier 1.0. Released
-runtimes refuse generic programs before the driver, so the driver answers
-them only with bounded refusals; later graph revisions are added only when
-their separately versioned DDI and shader semantics are implemented.
+runtimes refuse generic programs before the driver, so without the W8 opt-in
+the driver answers them only with bounded refusals. W8 DX-D adds tier 1.1
+(mesh nodes) behind the opt-in; see the DX-D entry under the W8 phases.
 
 ## Presentation and DXGI Interoperability
 
@@ -5946,8 +5946,47 @@ Later phases add their pieces in the same places:
   - The inbox runtime (DDI 0118) passes tier 1.2 and OMM acceleration
     structure calls through, so `-graphics-sm610-rt-omm` checks OMMs
     through the public API with lib_6_3 shaders.
-- **DX-D (mesh nodes).** Set `WorkGraphsTier` 1.1.
-
+- **DX-D (mesh nodes).** Done, behind the opt-in. OPTIONS1 reports
+  `WorkGraphsTier` 1.1, as stock's preview build does.
+  - Mesh nodes. A mesh node is a library mesh shader with
+    `NodeLaunch("mesh")`. It raises to a mesh stage whose input record
+    comes from the graph's record buffer, like a broadcasting node's.
+  - State objects. `GENERIC_PROGRAM` subobjects pair a mesh-node export
+    with a pixel shader and graphics state: rasterizer, blend,
+    depth-stencil, render-target formats and topology. The program builds
+    a retained mesh graphics pipeline. Work graphs accept
+    `D3D12DDI_NODE_TYPE_PROGRAM_0110` nodes whose mesh-launch properties
+    name such a program.
+    - A mesh node has no outputs and no recursion.
+    - Generic programs outside an executable state object are refused, as
+      are compute exports in them, render targets without a pixel shader,
+      and nodes that name no program.
+    - The preview headers lack the PROGRAM node, mesh-launch and tier 1.1
+      types, so `WarpTables.h` defines their layouts.
+  - Execution.
+    - `SetProgram` clears the graphics pipeline.
+    - `DispatchGraph` of a graph with mesh nodes needs a direct list with
+      the 3D flag. It snapshots the bound render targets, viewports and
+      scissors.
+    - The scheduler reads a mesh launch's dispatch grid like a
+      broadcasting node's: it is clamped to `MaxDispatchGrid`, and a zero
+      grid drops the record.
+    - It draws each launch through the normal mesh rasterization path,
+      with the record bound to the mesh stage. Each launch finishes
+      rasterizing before the next one starts, so the rasterize-in-order
+      graph flag needs no extra work.
+  - A mesh node's dispatch grid field must fit in its declared record size.
+    The check uses 64-bit arithmetic. Entry records, counts and strides go
+    through the tier 1.0 checks.
+  - The 0110 state objects experiment is published as stock publishes it:
+    extended feature 13, version 1, listed ahead of linear algebra, and
+    table type 26 holding two functions that do nothing.
+  - Not done:
+    - the inbox runtime keeps tier 1.1 only when the application enables
+      the state objects experiment, which needs Developer Mode (W8-D3), so
+      no public-API mesh-node test runs yet;
+    - `SetWorkGraphMaximumGPUInputRecords` is runtime-only;
+    - the MLIR graph path is outside the preview stock's scope.
 ## Testing Strategy
 
 Each milestone has five layers:

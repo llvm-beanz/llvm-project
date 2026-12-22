@@ -517,7 +517,7 @@ exceptions.
 | ~~W5 — DXR 1.1~~ | **Complete** | Closed 2026-12-18 against the [finite acceptance list](#w5-finite-acceptance-list-from-stock-warp) derived from stock WARP: ray tracing tier 1.1 reported by default like stock, acceleration structures (builds, updates, postbuild info, copies, serialization and visualization), inline `RayQuery` in compute, pixel, vertex, mesh and amplification shaders, state objects with collections, local root arguments and `AddToStateObject`, `DispatchRays` direct, in bundles and through `ExecuteIndirect`, every ray shader stage and DXIL ray op of tier 1.1, the W5 gap report and an off-screen ray tracing corpus are Covered with owned and stock-reference controls ([W5 caps, corpus, gap report and close](#w5-caps-corpus-gap-report-and-close)). The development gate is removed. Opacity micromaps and shader execution reordering are excluded because the installed stock does not expose them (W5-D1); stock bugs and invalid-usage differences are accepted deviations in the gap report. |
 | ~~W6 — Presentation and modern options~~ | **Complete** | Closed 2026-12-17 against the [finite acceptance list](#w6-finite-acceptance-list-from-stock-warp) derived from stock WARP: enhanced barriers with layouts, queues and relaxed casting, DXGI presentation, shader models 6.6 to 6.8 without DXR, the W6 gap report and an off-screen W6 corpus are Covered with owned and stock-reference controls ([W6 caps, corpus, gap report and close](#w6-caps-corpus-gap-report-and-close)). Work graphs (E6) followed W5 (W6-D2) and closed 2026-12-19 against the [E6 finite acceptance list](#w6-e6-finite-work-graph-acceptance-list-from-stock-warp): tier 1.0 reported by default like stock, every launch type, dispatch mode and node op, limits and invalid input, and an off-screen work-graph corpus that matches stock ([W6 E6 work graphs](#w6-e6-work-graphs)); generic programs are refused by released runtimes before the driver. DXR operations stay W5; feature level 12_x reporting, the OPTIONS13 fields and the 0102 heap sizes stay W7. |
 | W7 — Product/conformance evidence | **Open** | No complete capability profile, applicable Direct3D conformance result, or release evidence. |
-| W8 — Shader models 6.9 and 6.10 | **Open** | Opened against the [W8 finite acceptance list](#w8-finite-acceptance-list-from-stock-warp), derived from the preview stock WARP. DX-A is Covered behind `FEME_WARP_EXPERIMENTAL_SM610=1`: DDI 0111-0122 with the optional preview-WDK headers, the new caps types, SM 6.9/6.10 reporting, long vectors and the DXIL 1.9/1.10 ops that need no new object model. DX-B (linear algebra) is Covered behind the same opt-in, except that no test runs a DDI matrix conversion on a queue (C2). DX-C is Covered behind the same opt-in: HitObject ops, opacity micromaps and `RaytracingTier` 1.2. Its one deviation is that `MaybeReorderThread` does not reorder, so FeMe reports `ShaderExecutionReorderingActuallyReorders` FALSE (D2). Mesh nodes (DX-D) and the close (DX-E) remain. Stock twins and public-API execution wait for a runtime that knows 6.9 (W8-D3). |
+| W8 — Shader models 6.9 and 6.10 | **Open** | Opened against the [W8 finite acceptance list](#w8-finite-acceptance-list-from-stock-warp), derived from the preview stock WARP. DX-A is Covered behind `FEME_WARP_EXPERIMENTAL_SM610=1`: DDI 0111-0122 with the optional preview-WDK headers, the new caps types, SM 6.9/6.10 reporting, long vectors and the DXIL 1.9/1.10 ops that need no new object model. DX-B (linear algebra) is Covered behind the same opt-in, except that no test runs a DDI matrix conversion on a queue (C2). DX-C is Covered behind the same opt-in: HitObject ops, opacity micromaps and `RaytracingTier` 1.2. Its one deviation is that `MaybeReorderThread` does not reorder, so FeMe reports `ShaderExecutionReorderingActuallyReorders` FALSE (D2). DX-D is Covered at the DDI behind the same opt-in: work graphs tier 1.1, with mesh nodes drawn through the mesh rasterization path, and the state objects experiment table (E1). The close (DX-E) remains. Stock twins and public-API execution wait for a runtime that knows 6.9 (W8-D3). |
 
 Shared extractions WS0-WS3 (image mechanics, task execution, and regression
 gates) are recorded as complete in the implementation log. They are
@@ -9387,7 +9387,7 @@ The preview stock binary is built without them.
 | D1 | HitObject ops 262-289, `HitObject_ClusterID` (317) and `HitObject_TriangleObjectPosition` (321) (ShaderInstructions.cpp:5671-5698, 5726, 5730) | DX-C | Covered. A hit object is a 64-dword record; trace, ray-query, invoke, local-root and reorder ops call the ray engine, the rest are inline (see "Hit objects" in FeMeCPUDesign.md). `HitObject_ClusterID` is `CLUSTER_ID_INVALID`. `dxil-raise-sm69-ser.hlsl` and `warp-compiler-sm69-ser.hlsl`, which runs every op with analytic oracles. Public-API execution waits for W8-D3 (F3) |
 | D2 | OPTIONS_0118 `ShaderExecutionReorderingActuallyReorders` TRUE (Adapter.cpp:5064-5097) | DX-C | Partial. Accepted deviation: `MaybeReorderThread` does not reorder, so FeMe honestly reports FALSE. FeMe ray stages run one invocation per thread, and the DXR specification allows an implementation that does not reorder. F2 reconciles it |
 | D3 | `RaytracingTier` 1.2: opacity micromaps in acceleration structure inputs and traversal (Adapter.cpp:3756, 3836, 3880), and the 0118 ray tracing table (Adapter.cpp:1253) | DX-C | Covered (opt-in). OPTIONS5 reports tier 1.2. The ray engine builds OMM arrays and OMM-linked BLASes, and traverses 2- and 4-state OMMs, special indices, `RAY_FLAG_FORCE_OMM_2_STATE`, the instance flags `FORCE_OMM_2_STATE` and `DISABLE_OMMS`, and the pipeline and ray-query allow flags (see "Opacity micromaps" in FeMeGraphicsDesign.md). The driver covers OMM array builds, prebuild and postbuild info, copy, compaction, visualization, and `HEADER_0110` serialization and deserialization through the existing entries. The 0118 ray tracing table is the RAYTRACING2 table, which exists only in stock's cluster build, so FeMe does not publish it (cluster acceleration structures are out of scope). Deviations (FeMeWARPDesign.md): the OMM opacity rules apply in spec order, the state-object flag 0x800 and pipeline-state flag 0x80 (OMMs for pre-6.9 ray queries) are not honored, and no OMM-linked trace runs on stock |
-| E1 | `WorkGraphsTier` 1.1 with mesh nodes (Adapter.cpp:4140, in preview builds) | DX-D | Gap |
+| E1 | `WorkGraphsTier` 1.1 with mesh nodes (Adapter.cpp:4139-4145, in preview builds): mesh-node library exports, generic programs with graphics state, PROGRAM nodes with mesh-launch properties (UMDriver\DeviceFunctions.cpp:181, 4465), `SetProgram` keeping the pixel stage (Context.cpp:6753), and the 0110 state objects experiment feature and table (Adapter.cpp:1306) | DX-D | Covered at the DDI (opt-in). OPTIONS1 reports tier 1.1. The state objects experiment (feature 13, version 1) and its table of two no-ops are published. Mesh-node exports raise to mesh stages that read the node input record (`dxil-raise-mesh-node.hlsl`). State objects accept `GENERIC_PROGRAM` subobjects that pair a mesh node with a pixel shader and rasterizer, blend, depth-stencil, render-target-format and topology state, and PROGRAM nodes that name them. `DispatchGraph` on a direct list with the 3D flag draws each mesh launch through the mesh rasterization path into the bound targets (see "Mesh nodes" in FeMeWARPDesign.md). `warp-compiler-mesh-node-graph.hlsl` (harness) and `warp-compiler-mesh-node-graph-ddi.test` (DDIs) render a compute node feeding a mesh node plus a mesh entry node, and check every pixel against analytic rectangles, record passing, grid clamping and dropping, the backing memory size and the refusals. Public-API execution and the twin wait for F3: the inbox runtime keeps tier 1.1 only with the state objects experiment enabled, which needs Developer Mode, so `-graphics-sm610-caps` sees 1.0 (W8-D3). No released dxc compiles mesh nodes; the lit tests use the optional `FEME_DXC_MESH_NODES` preview compiler and are UNSUPPORTED without it |
 | F1 | Remove the development gate and report by default (W8-D1) | DX-E | Gap |
 | F2 | Reconcile the A3 deviations with stock, or record them as accepted deviations | DX-E | Gap |
 | F3 | Stock twins and owned public-API execution on a runtime that knows 6.9 and 6.10 (W8-D3) | DX-E | Blocked. The `os-routed-warp-compiler-{owned,reference}-graphics-sm610-{caps,long-vectors,group-wave}` probes exist. The owned caps probe passes. The other probes skip cleanly with the blocker named. `-graphics-sm610-rt-omm` runs on the inbox runtime because it needs no 6.9 shaders |
@@ -9461,6 +9461,34 @@ The DX-C tests are:
   - Dropping the pipeline allow-flag mapping in `WarpTables.cpp` fails
     `-graphics-sm610-rt-omm`.
 
+The DX-D tests are:
+
+- `dxil-raise-mesh-node.hlsl`, which raises a mesh-node export to a mesh
+  stage with its output topology, maximum counts and record loads.
+- `warp-compiler-mesh-node-graph.hlsl` (`--dxil-mesh-node-graph`). A compute
+  entry node sends records to a broadcasting mesh node, and a mesh entry node
+  draws from its own records. It checks every pixel of the render target
+  against the analytic rectangles, the mesh statistics, record passing, grid
+  clamping and dropping, and seven create-time refusals.
+- `warp-compiler-mesh-node-graph-ddi.test` (`--dxil-ddi-mesh-node-graph`,
+  lit feature `feme-warp-preview-ddi`). It runs the same graph through the
+  state object, `SetProgram`, backing memory and `DispatchGraph` DDIs into a
+  16x16 target, checks every pixel, and checks eight refusals.
+- `testLinearAlgebraDDIs` and `testDDIRevisions` check the state objects
+  experiment feature, its table and the tier 1.1 answer, with and without
+  the opt-in.
+- `-graphics-sm610-caps` prints the work graphs tier the runtime passes on
+  and accepts 1.0 or 1.1. The inbox runtime reports 1.0. The W6 `-wg-*`
+  probes still pass at tier 1.0.
+- Deliberate breaks:
+  - Dropping the mesh-node metadata raising fails `dxil-raise-mesh-node.hlsl`.
+  - Skipping the grid clamp for mesh launches fails the harness test's
+    statistics check.
+  - Not passing the snapshotted draw state to the queue fails the DDI test
+    with 138 pixel mismatches.
+  - Accepting a list without the 3D flag fails the DDI test.
+  - Dropping the experiment feature or reporting tier 1.0 under the opt-in
+    fails `--ddi`.
 ```text
 WS0 -> WS1 --------------------------> W2
 WS2 --------------------------------> W1

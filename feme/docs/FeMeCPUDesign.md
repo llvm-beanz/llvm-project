@@ -5346,6 +5346,19 @@ memory:
   frame and the largest group output. Exhausting the backing memory, the
   claim table or the log fails the dispatch instead of overrunning it.
 
+Mesh nodes (work graphs tier 1.1) are library mesh shaders with
+`NodeLaunch("mesh")` (launch type 4). `feme-dxil-raise-metadata` raises them
+as mesh stages, with the output topology and maximum vertex and primitive
+counts as the usual `feme.mesh.*` attributes, no payload and
+`feme.node.launch` `mesh`. Node raising maps their input-record reads onto
+register 1, as for any node. The scheduler treats a mesh launch like a
+broadcasting launch with no outputs. It does not run the group as compute.
+It draws the grid through the graphics executor's mesh path with the
+dispatch's render state: the record buffer is bound to the mesh stage, and
+the pixel shader comes from the node's generic program. Each launch's
+rasterization finishes before the next launch starts. Without render state,
+a mesh launch draws nothing.
+
 ## Accounting for Graphics
 
 Compute was this document's own v1 scope, and graphics stages were designed
