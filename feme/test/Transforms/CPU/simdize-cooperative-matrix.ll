@@ -6,23 +6,30 @@
 ; `feme.coopmat.*` calls SPIR-V -> LLVM produced:
 ;  * `splat` of a per-lane (divergent) scalar shuffles the widened scalar so
 ;    element k takes lane k % W's value; a uniform scalar is a plain splat.
-;  * `load`/`store` become one <R*C> gather/scatter whose byte offsets encode
-;    the layout: row-major (r, c) is at r*stride + c*size, column-major at
-;    c*stride + r*size.
+;  * `load`/`store` copy between memory and a packed row-major entry-block
+;    alloca through `feme.cpu.rt.coopmat.copy(packed, addr, stride, rows,
+;    cols, colmajor, elemsize, tomemory, active)`, then load (or after
+;    storing) the whole vector there. A <R*C> gather/scatter would encode the
+;    same layout, but X86 instruction selection of one takes seconds to
+;    minutes at the sizes cooperative matrices use.
 ;  * A base or stride the analysis thinks is divergent (here: masked-loaded
 ;    under a divergent branch) is read from the first active lane, and the
 ;    whole access is enabled iff any lane is active.
 
 ; CHECK-LABEL: define void @uniform(
+; CHECK: alloca float, i32 256, align 4
+; CHECK: alloca float, i32 256, align 4
 ; CHECK: %s.wide = sitofp <4 x i32> %{{.*}} to <4 x float>
 ; CHECK: %m = shufflevector <4 x float> %s.wide, <4 x float> poison, <256 x i32> <i32 0, i32 1, i32 2, i32 3, i32 0, i32 1, i32 2, i32 3,
-; CHECK: %[[CM:.*]] = getelementptr i8, ptr %shared.flat, <256 x i64> <i64 0, i64 64, i64 128, i64 192,
-; CHECK-SAME: i64 960, i64 4, i64 68,
-; CHECK: %v{{[0-9]*}} = call <256 x float> @llvm.masked.gather.v256f32.v256p0(<256 x ptr> align 4 %[[CM]], <256 x i1> splat (i1 true), <256 x float> poison)
-; CHECK: %a = fadd <256 x float> %v{{[0-9]*}}, %m
+; CHECK: %[[ADDR:.*]] = ptrtoint ptr %shared.flat to i64
+; CHECK: call void @feme.cpu.rt.coopmat.copy(ptr %[[LDP:[^,]+]], i64 %[[ADDR]], i64 64, i32 16, i32 16, i32 1, i32 4, i32 0, i32 1)
+; CHECK: %v = load <256 x float>, ptr %[[LDP]], align 4
+; CHECK: %a = fadd <256 x float> %v, %m
 ; CHECK: %b = fmul <256 x float> %a, splat (float 2.000000e+00)
-; CHECK: %[[RM:.*]] = getelementptr i8, ptr %shared.flat{{[0-9]*}}, <256 x i64> <i64 0, i64 4, i64 8, i64 12,
-; CHECK: call void @llvm.masked.scatter.v256f32.v256p0(<256 x float> %b, <256 x ptr> align 4 %[[RM]], <256 x i1> splat (i1 true))
+; CHECK: store <256 x float> %b, ptr %[[STP:[^,]+]], align 4
+; CHECK: call void @feme.cpu.rt.coopmat.copy(ptr %[[STP]], i64 %[[ADDR]], i64 64, i32 16, i32 16, i32 0, i32 4, i32 1, i32 1)
+; CHECK-NOT: @llvm.masked.gather
+; CHECK-NOT: @llvm.masked.scatter
 define void @uniform() #0 {
 entry:
   %tid = call i32 @llvm.dx.thread.id.in.group(i32 0)
@@ -43,11 +50,10 @@ entry:
 ; CHECK: %[[FIRST:.*]] = call i4 @llvm.cttz.i4(i4 %[[BITS]], i1 false)
 ; CHECK: %[[LANE:.*]] = and i4 %[[FIRST]], 3
 ; CHECK: %[[STRIDE:.*]] = extractelement <4 x i64> %sd.wide, i4 %[[LANE]]
-; CHECK: insertelement <256 x i64> poison, i64 %[[STRIDE]], i64 0
 ; CHECK: %[[ANY:.*]] = call i1 @llvm.vector.reduce.or.v4i1(
-; CHECK: %[[ANYS:.*]] = insertelement <256 x i1> poison, i1 %[[ANY]], i64 0
-; CHECK: call <256 x float> @llvm.masked.gather.v256f32.v256p0(
-; CHECK: call void @llvm.masked.scatter.v256f32.v256p0(
+; CHECK: %[[ANYI:.*]] = zext i1 %[[ANY]] to i32
+; CHECK: call void @feme.cpu.rt.coopmat.copy(ptr %{{.*}}, i64 %{{.*}}, i64 %[[STRIDE]], i32 16, i32 16, i32 0, i32 4, i32 0, i32 %[[ANYI]])
+; CHECK: call void @feme.cpu.rt.coopmat.copy(ptr %{{.*}}, i64 %{{.*}}, i64 64, i32 16, i32 16, i32 0, i32 4, i32 1, i32 %{{.*}})
 define void @divergent_stride() #0 {
 entry:
   %tid = call i32 @llvm.dx.thread.id.in.group(i32 0)

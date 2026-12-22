@@ -3724,8 +3724,9 @@ bool FunctionWidener::widenCoopMatCall(CallInst &CI, IRBuilder<> &Builder) {
     return true;
   }
   // A whole-matrix load or store (see `CoopMatLoadPattern` in
-  // feme/lib/Conversion/SPIRVToLLVM/CooperativeMatrix.cpp): one gather or
-  // scatter of every element, performed if any lane is active.
+  // feme/lib/Conversion/SPIRVToLLVM/CooperativeMatrix.cpp): one
+  // `feme.cpu.rt.coopmat.copy` of every element, performed if any lane is
+  // active.
   if (bool IsLoad = Name.starts_with("feme.coopmat.load.");
       IsLoad || Name.starts_with("feme.coopmat.store.")) {
     unsigned PtrIdx = IsLoad ? 0 : 1;
@@ -3772,32 +3773,37 @@ bool FunctionWidener::widenCoopMatCall(CallInst &CI, IRBuilder<> &Builder) {
     Type *ElemTy = VecTy->getElementType();
     uint64_t ElemSize =
         CI.getModule()->getDataLayout().getTypeStoreSize(ElemTy);
-    SmallVector<Constant *, 64> Major, Minor;
+    // The copy is a runtime helper over a packed row-major stack buffer
+    // rather than a masked gather or scatter: X86 instruction selection of
+    // those takes seconds for a 1024-element vector and does not finish for
+    // a 768-element one.
+    IRBuilder<> EntryBuilder(&*NewF->getEntryBlock().getFirstInsertionPt());
+    AllocaInst *Packed = EntryBuilder.CreateAlloca(
+        ElemTy, EntryBuilder.getInt32(VecTy->getNumElements()),
+        "coopmat.packed");
+    Packed->setAlignment(Align(ElemSize));
+    Value *Active = getAnyActive(CI.getArgOperand(CI.arg_size() - 1), Builder);
+    if (!IsLoad)
+      Builder.CreateAlignedStore(CI.getArgOperand(0), Packed, Align(ElemSize));
+    // The address is passed as an integer: a `ptrtoint` is a use
+    // `rewriteGroupSharedGlobals` retargets in place, whatever `Base`'s
+    // address space.
+    Type *I32 = Builder.getInt32Ty();
     Type *I64 = Builder.getInt64Ty();
-    for (unsigned R = 0; R != Rows; ++R)
-      for (unsigned C = 0; C != Cols; ++C) {
-        Major.push_back(ConstantInt::get(I64, ColMajor ? C : R));
-        Minor.push_back(ConstantInt::get(I64, (ColMajor ? R : C) * ElemSize));
-      }
-    ElementCount EC = VecTy->getElementCount();
-    Value *Offsets = Builder.CreateAdd(
-        Builder.CreateMul(Builder.CreateVectorSplat(
-                              EC, Builder.CreateSExtOrTrunc(StrideBytes, I64)),
-                          ConstantVector::get(Major)),
-        ConstantVector::get(Minor));
-    Value *Ptrs =
-        Builder.CreateGEP(Builder.getInt8Ty(), Base, Offsets, "coopmat.ptrs");
-    Value *Mask = Builder.CreateVectorSplat(
-        EC, getAnyActive(CI.getArgOperand(CI.arg_size() - 1), Builder));
-    Align ElemAlign(ElemSize);
+    FunctionCallee Copy = NewF->getParent()->getOrInsertFunction(
+        "feme.cpu.rt.coopmat.copy", Builder.getVoidTy(), Builder.getPtrTy(),
+        I64, I64, I32, I32, I32, I32, I32, I32);
+    Builder.CreateCall(
+        Copy, {Packed, Builder.CreatePtrToInt(Base, I64),
+               Builder.CreateSExtOrTrunc(StrideBytes, I64),
+               Builder.getInt32(Rows), Builder.getInt32(Cols),
+               Builder.getInt32(ColMajor), Builder.getInt32(ElemSize),
+               Builder.getInt32(!IsLoad), Builder.CreateZExt(Active, I32)});
     if (IsLoad) {
-      Value *Load = Builder.CreateMaskedGather(VecTy, Ptrs, ElemAlign, Mask,
-                                               PoisonValue::get(VecTy));
+      Value *Load = Builder.CreateAlignedLoad(VecTy, Packed, Align(ElemSize));
       Load->takeName(&CI);
       CI.replaceAllUsesWith(Load);
       UniformReplacements.insert(Load);
-    } else {
-      Builder.CreateMaskedScatter(CI.getArgOperand(0), Ptrs, ElemAlign, Mask);
     }
     ToErase.push_back(&CI);
     return true;

@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <limits>
 #include <thread>
 
@@ -2393,6 +2394,55 @@ TEST_F(RuntimeCPUTest, RawLoadStoreRoundTripV4I16) {
 // this row only needs to confirm each new width's own descriptor-offset
 // size (`sizeof(FemeRTv2f32)`/etc.) and its call name are wired up
 // correctly, which the round-trip tests above already do.
+
+// `feme.cpu.rt.coopmat.copy`: the whole-matrix load/store SIMDize emits.
+class CoopMatCopyTest : public RuntimeCPUJITTest {
+protected:
+  using CopyFn = void (*)(void *, uint64_t, int64_t, uint32_t, uint32_t,
+                          uint32_t, uint32_t, uint32_t, uint32_t);
+  CopyFn get() {
+    Function *F = getRuntimeFunction(*M, "feme.cpu.rt.coopmat.copy");
+    EXPECT_TRUE(F);
+    return F ? resolve<CopyFn>(F) : nullptr;
+  }
+};
+
+TEST_F(CoopMatCopyTest, RowMajorLoadHonorsStride) {
+  CopyFn Copy = get();
+  ASSERT_TRUE(Copy);
+  // A 2x3 matrix of uint16_t with a 4-element (8-byte) row stride.
+  uint16_t Mem[8] = {1, 2, 3, 99, 4, 5, 6, 99};
+  uint16_t Packed[6] = {};
+  Copy(Packed, reinterpret_cast<uintptr_t>(Mem), 8, 2, 3, 0, 2, 0, 1);
+  const uint16_t Expected[6] = {1, 2, 3, 4, 5, 6};
+  for (unsigned I = 0; I != 6; ++I)
+    EXPECT_EQ(Packed[I], Expected[I]) << I;
+}
+
+TEST_F(CoopMatCopyTest, ColumnMajorStoreHonorsStride) {
+  CopyFn Copy = get();
+  ASSERT_TRUE(Copy);
+  // Row-major 2x3 floats stored column-major, 3 floats (12 bytes) per column:
+  // element (r, c) lands at c * 3 + r; the third slot of each column is
+  // untouched.
+  float Packed[6] = {1, 2, 3, 4, 5, 6};
+  float Mem[9];
+  std::fill(std::begin(Mem), std::end(Mem), -1.0f);
+  Copy(Packed, reinterpret_cast<uintptr_t>(Mem), 12, 2, 3, 1, 4, 1, 1);
+  const float Expected[9] = {1, 4, -1, 2, 5, -1, 3, 6, -1};
+  for (unsigned I = 0; I != 9; ++I)
+    EXPECT_EQ(Mem[I], Expected[I]) << I;
+}
+
+TEST_F(CoopMatCopyTest, InactiveCopiesNothing) {
+  CopyFn Copy = get();
+  ASSERT_TRUE(Copy);
+  uint8_t Packed[4] = {1, 2, 3, 4};
+  uint8_t Mem[4] = {};
+  Copy(Packed, reinterpret_cast<uintptr_t>(Mem), 2, 2, 2, 0, 1, 1, 0);
+  for (uint8_t V : Mem)
+    EXPECT_EQ(V, 0);
+}
 
 // `feme.cpu.rt.coopmat.muladd` (see "Cooperative matrices" in
 // feme/docs/FeMeVulkanDesign.md): `TypeCodes` packs A | B << 4 | C << 8 |

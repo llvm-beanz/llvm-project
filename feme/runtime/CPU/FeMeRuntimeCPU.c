@@ -2925,6 +2925,50 @@ static int64_t femeRTCMLoadInt(const void *P, uint32_t Code, uint32_t Index,
   return (int64_t)V;
 }
 
+// Copies a whole cooperative matrix between `Packed`, its `Rows` x `Cols`
+// elements of `ElemSize` bytes in row-major order, and memory at address
+// `MemAddr` (an integer, see `widenCoopMatCall` in SIMDize.cpp), where
+// element (r, c) is at `r * StrideBytes + c * ElemSize` (row-major) or
+// `c * StrideBytes + r * ElemSize` (`ColMajor`). `ToMemory` selects the
+// direction; nothing is copied unless `Active` (some invocation of the
+// subgroup is executing the load or store).
+void femeRTCoopMatCopy(void *Packed, uint64_t MemAddr, int64_t StrideBytes,
+                       uint32_t Rows, uint32_t Cols, uint32_t ColMajor,
+                       uint32_t ElemSize, uint32_t ToMemory,
+                       uint32_t Active) asm("feme.cpu.rt.coopmat.copy");
+
+__attribute__((noinline)) void
+femeRTCoopMatCopy(void *Packed, uint64_t MemAddr, int64_t StrideBytes,
+                  uint32_t Rows, uint32_t Cols, uint32_t ColMajor,
+                  uint32_t ElemSize, uint32_t ToMemory, uint32_t Active) {
+  if (!Active)
+    return;
+  unsigned char *P = (unsigned char *)Packed;
+  unsigned char *B = (unsigned char *)(uintptr_t)MemAddr;
+  for (uint32_t R = 0; R != Rows; ++R)
+    for (uint32_t C = 0; C != Cols; ++C) {
+      int64_t Major = ColMajor ? C : R, Minor = ColMajor ? R : C;
+      unsigned char *E = B + Major * StrideBytes + Minor * (int64_t)ElemSize;
+      unsigned char *Q = P + ((uint64_t)R * Cols + C) * ElemSize;
+      unsigned char *Dst = ToMemory ? E : Q;
+      const unsigned char *Src = ToMemory ? Q : E;
+      switch (ElemSize) {
+      case 1:
+        *Dst = *Src;
+        break;
+      case 2:
+        __builtin_memcpy(Dst, Src, 2);
+        break;
+      case 4:
+        __builtin_memcpy(Dst, Src, 4);
+        break;
+      default:
+        __builtin_memcpy(Dst, Src, 8);
+        break;
+      }
+    }
+}
+
 void femeRTCoopMatMulAdd(void *D, const void *A, const void *B, const void *C,
                          uint32_t M, uint32_t N, uint32_t K, uint32_t TypeCodes,
                          uint32_t Flags) asm("feme.cpu.rt.coopmat.muladd");
