@@ -411,6 +411,81 @@ bool sharedBufferImport() {
                         "successful import releases its kernel resource once");
 }
 
+bool crossAdapterHeaps() {
+  // Cross-adapter heaps arrive system-wide coherent, and their backing buffer
+  // keeps the application's unrounded width.
+  Fixture F;
+  F.HeapArgs.Flags = static_cast<D3D12DDI_HEAP_FLAGS>(
+      D3D12DDI_HEAP_FLAG_BUFFERS | D3D12DDI_HEAP_FLAG_COHERENT_SYSTEMWIDE);
+  F.ResourceArgs.Width = 24;
+  F.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0003_CROSS_ADAPTER;
+  bool Valid = check(F.create() == S_OK, "create a cross-adapter heap");
+  if (!F.Created)
+    return false;
+  auto Args = F.ResourceArgs;
+  Args.Width = 65536;
+  Args.ReuseBufferGPUVA.BaseAddress.UMD = {F.Resource, 0};
+  auto Sizes =
+      F.Table.pfnCalcPrivateHeapAndResourceSizes(F.Device, nullptr, &Args, {});
+  D3D12DDI_HRESOURCE Placed{};
+  Placed.pDrvPrivate =
+      HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Sizes.Resource);
+  if (!Placed.pDrvPrivate)
+    return false;
+  Valid &= check(Sizes.Resource && F.Table.pfnCreateHeapAndResource(
+                                       F.Device, nullptr, {}, {}, &Args,
+                                       nullptr, {}, Placed) == S_OK,
+                 "placements span the whole rounded cross-adapter heap");
+  if (F.State.LiveResources == 2)
+    F.Table.pfnDestroyHeapAndResource(F.Device, {}, Placed);
+  HeapFree(GetProcessHeap(), 0, Placed.pDrvPrivate);
+  return Valid;
+}
+
+bool existingMemoryImport() {
+  // The KMD describes OpenExistingHeapFrom{Address,FileMapping} storage as a
+  // write-combined cross-adapter buffer.
+  Fixture F;
+  auto &Errors = F.Errors;
+  F.RuntimeResource.handle = &Errors;
+  Errors.Resource = F.RuntimeResource.handle;
+  feme::probe::WarpKmdAllocationInfo Info{};
+  Info.ResourceDimension = D3D10DDIRESOURCE_BUFFER;
+  Info.Width = Info.Pitch = Info.TotalSize = Errors.ExpectedSize;
+  Info.Height = Info.Depth = Info.ArraySize = Info.MipLevels = 1;
+  Info.SampleDesc.Count = 1;
+  Info.Flags = feme::probe::WarpAllocationFlagStandardSurface |
+               feme::probe::WarpAllocationFlagCrossAdapter |
+               feme::probe::WarpAllocationFlagWriteCombine;
+  D3DDDI_OPENALLOCATIONINFO Allocation{};
+  Allocation.hAllocation = Errors.AllocationHandle;
+  Allocation.pPrivateDriverData = &Info;
+  Allocation.PrivateDriverDataSize = sizeof(Info);
+  D3D12DDIARG_OPENHEAP_0003 Args{};
+  Args.NumAllocations = 1;
+  Args.pOpenAllocationInfo = &Allocation;
+  auto Sizes = [&] {
+    return F.Table.pfnCalcPrivateOpenedHeapAndResourceSizes(F.Device, &Args,
+                                                            {});
+  };
+  Info.ResourceDimension = D3D10DDIRESOURCE_TEXTURE2D;
+  bool Valid = check(!Sizes().Resource,
+                     "existing-memory allocations describe only buffers");
+  Info.ResourceDimension = D3D10DDIRESOURCE_BUFFER;
+  Valid &= check(Sizes().Resource != 0, "size an existing-memory heap");
+  Errors.Memory = VirtualAlloc(nullptr, Info.TotalSize,
+                               MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  if (!check(Errors.Memory, "provide existing memory"))
+    return false;
+  HRESULT Result = F.Table.pfnOpenHeapAndResource(
+      F.Device, &Args, F.Heap, F.RuntimeResource, {}, F.Resource);
+  F.Created = Result == S_OK;
+  Valid &= check(Result == S_OK, "open an existing-memory heap");
+  if (F.Created)
+    F.destroy();
+  return Valid;
+}
+
 bool splitTransitions(Fixture &F, UINT Count) {
   feme::probe::WarpBufferAccess Access(&F.State);
   D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 Transition{};
@@ -1859,9 +1934,9 @@ bool runHeapScenario(const wchar_t *Name) {
   else if (std::wcscmp(Name, L"residency") == 0)
     Passed = residency() && removalCallbacks() && removedResourceOperations();
   else if (std::wcscmp(Name, L"placement") == 0)
-    Passed = placement();
+    Passed = placement() && crossAdapterHeaps();
   else if (std::wcscmp(Name, L"shared-buffer-import") == 0)
-    Passed = sharedBufferImport();
+    Passed = sharedBufferImport() && existingMemoryImport();
   else if (std::wcscmp(Name, L"memory-admission") == 0)
     Passed = memoryAdmission();
   else {
@@ -3413,8 +3488,9 @@ bool sharedTextureLayoutImport(
   std::memcpy(&Original, Bytes.data() + Producer.Errors.ExpectedSize,
               sizeof(Original));
   Producer.destroy();
-  bool SampledOnly =
-      Planar || Block > 1 || Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  // Formats with no typed-UAV member in their cast family; sRGB imports keep
+  // the allocation's UAV permission like stock.
+  bool SampledOnly = Planar || Block > 1;
   if (SampledOnly)
     Info.BindFlags |= D3D11_DDI_BIND_UNORDERED_ACCESS;
   if (Kind == SharedTextureLayoutKind::Legacy ||

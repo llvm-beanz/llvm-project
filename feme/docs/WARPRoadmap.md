@@ -1519,6 +1519,29 @@ corresponding tiled layout. FeMe opens both since W4 slice 4
 ([W4 tiled resources](#w4-tiled-resources)), and both are gated in every
 route.
 
+### W2 cross-adapter heaps (HLK CrossAdapterResource)
+
+The HLK `CrossAdapterResource` class (D3D12Conf, ge_616) passes 151/151 on
+stock WARP. FeMe initially passed 1/151. The first FeMe error removed the
+device, so most of the failures were cascades. Each fix below matches stock:
+
+- Heaps accept `COHERENT_SYSTEMWIDE`, and resources accept `CROSS_ADAPTER`.
+  FeMe storage is already shareable as is.
+- `OpenExistingHeapFromAddress`/`FileMapping` opens arrive as cross-adapter
+  buffer allocations. The traced flags are 0xa08: bits 3, 9 and 11. FeMe opens
+  these as row-major buffers.
+- A cross-adapter heap's backing buffer keeps the application's unrounded
+  width. Placements may use the whole 64KB-rounded heap.
+- `R10G10B10_XR_BIAS_A2_UNORM` joins the 10:10:10:2 cast family.
+- RGBA8/BGRA8 sRGB resources may carry UAV permission. sRGB UAV views are
+  still rejected.
+- Block-compressed and 4:2:2 pair textures may be 3D. Pair formats may use
+  committed and placed 64KB layouts without the TILED format bit. Reserved
+  resources still need it.
+
+After these fixes FeMe passes 151/151. One gap remains: SRVs of 3D BC and 3D
+pair textures are still refused, so only their creation and copies are covered.
+
 ### W2 worker job-bounded memory (routing A)
 
 Under compiler routing decision A, the worker's job limit bounds the worker's

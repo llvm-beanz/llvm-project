@@ -173,6 +173,9 @@ DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format) {
   case DXGI_FORMAT_R10G10B10A2_TYPELESS:
   case DXGI_FORMAT_R10G10B10A2_UNORM:
   case DXGI_FORMAT_R10G10B10A2_UINT:
+  // Like stock, XR_BIAS shares the 10:10:10:2 cast set; D3D12 creates and
+  // copies it but exposes no views.
+  case DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM:
     return DXGI_FORMAT_R10G10B10A2_TYPELESS;
   case DXGI_FORMAT_B8G8R8A8_TYPELESS:
   case DXGI_FORMAT_B8G8R8A8_UNORM:
@@ -338,6 +341,14 @@ static bool isSampledOnlyFormat(DXGI_FORMAT Format) {
          Format == DXGI_FORMAT_R32G32B32_FLOAT ||
          Format == DXGI_FORMAT_R32G32B32_UINT ||
          Format == DXGI_FORMAT_R32G32B32_SINT;
+}
+
+// Like stock, a resource may carry UAV permission when a member of its cast
+// family has typed UAVs; the sRGB views themselves stay sampled-only.
+static bool rejectsUAVPermission(DXGI_FORMAT Format) {
+  return isSampledOnlyFormat(Format) &&
+         Format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB &&
+         Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 }
 
 bool warpTextureViewFormatCompatible(DXGI_FORMAT Resource, DXGI_FORMAT View) {
@@ -823,14 +834,19 @@ UINT64 countTiles(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
   return Count;
 }
 
-/// Refuse tiled textures stock refuses: tiled resources need a stock TILED
+/// Refuse tiled textures stock refuses: reserved resources need a stock TILED
 /// format, the standard swizzle is single-sample, and reserved textures use
 /// the undefined swizzle. Every mip owns whole tiles, so reserved arrays may
 /// have mips; the runtime refuses them below tiled resources tier 4.
 HRESULT validateTiledDesc(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
                           bool Reserved) {
+  // Like stock, placed and committed 64KB layouts also hold 4:2:2 pixel
+  // pairs, one 2x1 block per tile element; only reserved resources need the
+  // runtime's TILED format bit.
+  bool PairBlocks = !Reserved && warpTextureBlockWidth(Desc.Format) == 2 &&
+                    warpTextureBlockExtent(Desc.Format) == 1;
   if (Desc.ResourceType == D3D12DDI_RT_TEXTURE1D ||
-      !warpTiledFormat(Desc.Format) || Desc.pRowMajorLayout ||
+      (!warpTiledFormat(Desc.Format) && !PairBlocks) || Desc.pRowMajorLayout ||
       (Desc.Layout == D3D12DDI_TL_64KB_TILE_STANDARD_SWIZZLE &&
        Desc.SampleDesc.Count > 1))
     return E_INVALIDARG;
@@ -1655,9 +1671,12 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
   if (!Args->ReuseBufferGPUVA.BaseAddress.UMD.hResource.pDrvPrivate &&
       Args->ReuseBufferGPUVA.BaseAddress.UMD.Offset)
     return E_INVALIDARG;
+  // Cross-adapter resources need no special storage: FeMe memory is already
+  // shareable as is.
   constexpr UINT AllowedFlags =
       D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE |
       D3D12DDI_RESOURCE_FLAG_0003_SIMULTANEOUS_ACCESS |
+      D3D12DDI_RESOURCE_FLAG_0003_CROSS_ADAPTER |
       D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
       | D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET |
@@ -1765,17 +1784,18 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     // A block-compressed resource castable to an uncompressed format may be
     // written through that format, one block per texel.
     bool BlockWrites = castsToUncompressed(Args->Format);
+    // Block-compressed textures are 2D or 3D, each depth slice in 4x4 blocks.
     if (Block > 1 &&
-        (Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->Width % Block ||
+        (Args->ResourceType == D3D12DDI_RT_TEXTURE1D || Args->Width % Block ||
          Args->Height % Block ||
          (!BlockWrites &&
           (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))))
       return E_INVALIDARG;
-    // Packed 4:2:2 pixel pairs keep their stock row geometry in 2D only.
+    // Packed 4:2:2 pixel pairs keep their stock row geometry in 2D and 3D.
     if (BlockWidth != Block &&
-        (Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->Width % 2))
+        (Args->ResourceType == D3D12DDI_RT_TEXTURE1D || Args->Width % 2))
       return E_INVALIDARG;
-    if (isSampledOnlyFormat(Args->Format) &&
+    if (rejectsUAVPermission(Args->Format) &&
         (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
       return E_INVALIDARG;
     if (isInterleavedDepthStencil(Args->Format) &&
@@ -1906,8 +1926,10 @@ HRESULT validateHeap(const D3D12DDIARG_CREATEHEAP_0001 *Args) {
   // Tier 2 heaps arrive with every attribution flag; resource validation
   // still rejects unsupported render-target and depth-stencil resources.
   // From DDI 0115 the runtime also marks the heaps of committed resources
-  // implicit; the mark changes nothing for FeMe.
+  // implicit; the mark changes nothing for FeMe. Cross-adapter heaps arrive
+  // system-wide coherent, which all FeMe storage already is.
   constexpr UINT AllowedFlags = D3D12DDI_HEAP_FLAG_BUFFERS |
+                                D3D12DDI_HEAP_FLAG_COHERENT_SYSTEMWIDE |
                                 D3D12DDI_HEAP_FLAG_0115_IMPLICIT
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
                                 | D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES |
@@ -2018,9 +2040,15 @@ HRESULT validatePlacement(WarpDeviceState *Owner,
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
       Backing->Tiled ||
 #endif
-      !Backing->Heap->Locked || !Backing->Heap->Memory ||
-      Placement.Offset > Backing->Desc.Width ||
-      Size > Backing->Desc.Width - Placement.Offset ||
+      !Backing->Heap->Locked || !Backing->Heap->Memory)
+    return E_INVALIDARG;
+  // Cross-adapter heaps describe their backing buffer with the application's
+  // unrounded size; placements may use the whole 64KB-rounded heap.
+  UINT64 Extent = Backing->Desc.Width;
+  if (Backing->Heap->ByteSize > Backing->Offset)
+    Extent =
+        std::max<UINT64>(Extent, Backing->Heap->ByteSize - Backing->Offset);
+  if (Placement.Offset > Extent || Size > Extent - Placement.Offset ||
       (Backing->Offset + Placement.Offset) % Alignment)
     return E_INVALIDARG;
   Offset = Backing->Offset + Placement.Offset;
@@ -2694,6 +2722,16 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   // Stock and FeMe 64KB-tiled exports carry the layout in the flags.
   const UINT32 StorageLayout =
       (Info.Flags & WarpAllocationLayoutMask) >> WarpAllocationLayoutShift;
+  // The KMD describes existing-memory heaps as cross-adapter buffers. Stock
+  // reads only their size and CPU visibility.
+  constexpr UINT32 StandardFlags =
+      WarpAllocationFlagStandardSurface | WarpAllocationFlagExistingSysMem |
+      WarpAllocationFlagInAperture | WarpAllocationFlagCrossAdapter |
+      WarpAllocationFlagWriteCombine | WarpAllocationFlagShared |
+      WarpAllocationFlagCpuVisible;
+  const bool Standard = Info.ResourceDimension == D3D10DDIRESOURCE_BUFFER &&
+                        (Info.Flags & WarpAllocationFlagCrossAdapter) &&
+                        !(Info.Flags & ~StandardFlags);
   const bool Tiled =
       (Info.Flags & ~WarpAllocationLayoutMask) == RequiredFlags &&
       (StorageLayout == WarpAllocationLayout64KBTiles ||
@@ -2708,7 +2746,8 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   constexpr UINT32 AllowedBindings =
       D3D10_DDI_BIND_SHADER_RESOURCE | D3D11_DDI_BIND_UNORDERED_ACCESS |
       D3D10_DDI_BIND_RENDER_TARGET | D3D10_DDI_BIND_DEPTH_STENCIL;
-  if ((Info.Flags != RequiredFlags && !CrossAdapter && !Tiled && !Quads) ||
+  if ((Info.Flags != RequiredFlags && !CrossAdapter && !Tiled && !Quads &&
+       !Standard) ||
       !Info.TotalSize || Info.TotalSize % BufferAlignment || Info.Usage ||
       Info.Depth > 2048 || Info.ArraySize > 2048 ||
       Info.MipLevels > WarpSharedTextureLayout::MaxMips ||
@@ -2758,18 +2797,18 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
       ((Info.BindFlags & D3D11_DDI_BIND_UNORDERED_ACCESS)
            ? D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS
            : 0));
-  // Stock allocations can permit UAV binding even for sampled-only formats.
-  // Keep the imported resource's format restrictions, not that extra
-  // permission.
+  // Stock allocations can permit UAV binding even for formats whose cast
+  // family has no typed UAVs. Keep the imported resource's format
+  // restrictions, not that extra permission.
   if (warpTextureBlockExtent(Desc.Format) > 1 ||
       planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN ||
       isInterleavedDepthStencil(Desc.Format) ||
-      isSampledOnlyFormat(Desc.Format) || Quads)
+      rejectsUAVPermission(Desc.Format) || Quads)
     Desc.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(
         Desc.Flags & ~D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS);
   if ((Desc.ResourceType == D3D12DDI_RT_TEXTURE3D && Info.ArraySize != 1) ||
       (Desc.ResourceType != D3D12DDI_RT_TEXTURE3D && Info.Depth != 1) ||
-      (CrossAdapter &&
+      (CrossAdapter && Desc.ResourceType != D3D12DDI_RT_BUFFER &&
        (Desc.ResourceType != D3D12DDI_RT_TEXTURE2D || Info.MipLevels != 1 ||
         Info.ArraySize != 1 || warpTextureBlockWidth(Desc.Format) > 1 ||
         planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN ||
@@ -3209,11 +3248,13 @@ void APIENTRY checkAllocationInfo(
     if (Args)
       std::fprintf(
           stderr,
-          "FeMe WARP allocation info: type=%u width=%llu layout=%u "
+          "FeMe WARP allocation info: type=%u width=%llu height=%u "
+          "format=%u layout=%u "
           "flags=0x%x optimizations=0x%x align=%u nodes=%u "
           "rowMajor=%u reuse=%u\n",
-          Args->ResourceType, Args->Width, Args->Layout, Args->Flags, Flags,
-          Alignment, VisibleNodeMask, Args->pRowMajorLayout != nullptr,
+          Args->ResourceType, Args->Width, Args->Height, Args->Format,
+          Args->Layout, Args->Flags, Flags, Alignment, VisibleNodeMask,
+          Args->pRowMajorLayout != nullptr,
           Args->ReuseBufferGPUVA.BaseAddress.UMD.hResource.pDrvPrivate !=
               nullptr);
     reportError(deviceState(Device), Result);

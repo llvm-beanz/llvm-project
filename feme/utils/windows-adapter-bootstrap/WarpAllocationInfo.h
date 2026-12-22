@@ -55,7 +55,13 @@ struct WarpKmdAllocationInfo {
 
 static_assert(sizeof(WarpKmdAllocationInfo) == 96);
 static_assert(offsetof(WarpKmdAllocationInfo, Flags) == 88);
+/// The KMD marks the standard allocations behind existing-memory heaps
+/// (OpenExistingHeapFromAddress/FileMapping) with bits 3, 9 and 11 (observed
+/// 0xa08). Bit 5 is stock's existing-system-memory bit, accepted if present.
+constexpr UINT32 WarpAllocationFlagStandardSurface = 1u << 3;
+constexpr UINT32 WarpAllocationFlagExistingSysMem = 1u << 5;
 constexpr UINT32 WarpAllocationFlagInAperture = 1u << 7;
+constexpr UINT32 WarpAllocationFlagCrossAdapter = 1u << 9;
 constexpr UINT32 WarpAllocationFlagTilePool = 1u << 10;
 constexpr UINT32 WarpAllocationFlagWriteCombine = 1u << 11;
 constexpr UINT32 WarpAllocationFlagShared = 1u << 19;

@@ -413,11 +413,36 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
       Device, &BCDesc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
   Good &= LastError == E_INVALIDARG;
   BCDesc.Flags = {};
+  // Like stock, block-compressed and 4:2:2 textures may be 3D but not 1D.
   BCDesc.ResourceType = D3D12DDI_RT_TEXTURE3D;
+  BCDesc.Width = BCDesc.Height = 64;
+  BCDesc.DepthOrArraySize = 4;
+  BCDesc.MipLevels = 1;
+  for (auto Format : {DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_YUY2}) {
+    BCDesc.Format = Format;
+    LastError = S_OK;
+    Core.pfnCheckResourceAllocationInfo(
+        Device, &BCDesc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
+    Good &= LastError == S_OK && Info.ResourceDataSize;
+  }
+  BCDesc.ResourceType = D3D12DDI_RT_TEXTURE1D;
+  BCDesc.Height = BCDesc.DepthOrArraySize = 1;
+  for (auto Format : {DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_YUY2}) {
+    BCDesc.Format = Format;
+    LastError = S_OK;
+    Core.pfnCheckResourceAllocationInfo(
+        Device, &BCDesc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
+    Good &= LastError == E_INVALIDARG;
+  }
+  // Placed standard-swizzle 4:2:2 textures need no TILED format bit.
+  BCDesc.ResourceType = D3D12DDI_RT_TEXTURE2D;
+  BCDesc.Format = DXGI_FORMAT_YUY2;
+  BCDesc.Height = 64;
+  BCDesc.Layout = D3D12DDI_TL_64KB_TILE_STANDARD_SWIZZLE;
   LastError = S_OK;
   Core.pfnCheckResourceAllocationInfo(
       Device, &BCDesc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
-  Good &= LastError == E_INVALIDARG;
+  Good &= LastError == S_OK && Info.ResourceDataSize;
   Good &=
       feme::probe::warpTextureCopyFormatsCompatible(
           DXGI_FORMAT_BC1_TYPELESS, DXGI_FORMAT_BC1_UNORM_SRGB) &&
@@ -576,11 +601,27 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
   Core.pfnCheckResourceAllocationInfo(
       Device, &Desc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
   Good &= LastError == S_OK && Info.ResourceDataSize == 65536;
-  Desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  // Like stock, sRGB RGBA8/BGRA8 resources may carry UAV permission through
+  // their typeless family; other sampled-only formats may not.
+  for (auto Format :
+       {DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB}) {
+    Desc.Format = Format;
+    LastError = S_OK;
+    Core.pfnCheckResourceAllocationInfo(
+        Device, &Desc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
+    Good &= LastError == S_OK && Info.ResourceDataSize == 65536;
+  }
+  Good &= feme::probe::warpTextureCopyFormatsCompatible(
+              DXGI_FORMAT_R10G10B10A2_UNORM,
+              DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM) &&
+          feme::probe::warpTextureElementSize(
+              DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM) == 4;
+  Desc.Format = DXGI_FORMAT_B8G8R8X8_UNORM_SRGB;
   LastError = S_OK;
   Core.pfnCheckResourceAllocationInfo(
       Device, &Desc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
   Good &= LastError == E_INVALIDARG;
+  Desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
   Desc.Flags = D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE;
   LastError = S_OK;
   Core.pfnCheckResourceAllocationInfo(

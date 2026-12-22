@@ -4062,7 +4062,10 @@ The four sampled-only stock allocations additionally permit UAV binding
 That permission must not become an unsupported resource UAV flag. Foreign
 description construction reuses the existing sampled-only predicate alongside
 the BC restriction, retaining the original allocation and data while narrowing
-logical resource permissions. Native canonical and legacy-packed controls
+logical resource permissions. RGBA8/BGRA8 SRGB imports are the exception: like
+stock, those resources keep UAV permission through their typeless family, and
+only the sRGB UAV views themselves are rejected. Native canonical and
+legacy-packed controls
 include these permissive allocations, reject initial UAV states and later UAV
 transitions, and preserve the malformed-header and original-mapping checks.
 The192 independent guarded measurements establish the new twelve-format
@@ -4677,8 +4680,9 @@ sRGB transfer-function oracle, including both sides of the decoding breakpoint,
 point/linear wrap/clamp samples, null/OOB loads, changed source bytes and
 replayed bindings. Every pitched source and output guard remains intact.
 Native texture allocation and exact-format pitched copies now use texture byte
-geometry independently of typed-buffer admission. sRGB resource UAV flags and
-UAV descriptions are rejected before materialization. Eight owned/reference
+geometry independently of typed-buffer admission. Like stock, RGBA8/BGRA8 sRGB
+resources accept the UAV permission flag; sRGB UAV descriptions are rejected
+before materialization. Eight owned/reference
 2D-array dynamic/static sampler controls reuse selected mip/layer views,
 post-record descriptor copies, point/linear clamp/border sampling, nulls, replay
 and held recording
