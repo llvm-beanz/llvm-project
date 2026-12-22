@@ -1219,7 +1219,10 @@ static bool testMeshDraw(const std::vector<std::uint32_t> &Mesh,
 
 // Links every ray tracing export of a DXIL library into a pipeline (one
 // group per general shader, one hit group of the closest-hit and any-hit
-// shaders) and dispatches it over 4x4 rays against a one-triangle scene.
+// shaders) and dispatches it over 4x4 rays against a one-triangle scene:
+// instance 0 (InstanceID 6, mask 0xff) at identity, and instance 1
+// (InstanceID 9, mask 0x02, hit group contribution 1) scaled by 2 in x and
+// moved 10 along x, beyond every ray of the first.
 static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
   std::vector<void *> Exports;
   std::vector<std::string> Names;
@@ -1340,11 +1343,17 @@ static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
   Instance.InstanceID = 6;
   Instance.InstanceMask = 0xff;
   Instance.AccelerationStructure = BLASAddress;
+  D3D12_RAYTRACING_INSTANCE_DESC Instances[2] = {Instance, Instance};
+  Instances[1].Transform[0][0] = 2;
+  Instances[1].Transform[0][3] = 10;
+  Instances[1].InstanceID = 9;
+  Instances[1].InstanceMask = 0x02;
+  Instances[1].InstanceContributionToHitGroupIndex = 1;
   FeMeWarpRTBuildInputs Top;
   Top.Kind = 2;
-  Top.InstanceData = reinterpret_cast<const std::uint8_t *>(&Instance);
-  Top.InstanceDataSize = sizeof(Instance);
-  Top.InstanceCount = 1;
+  Top.InstanceData = reinterpret_cast<const std::uint8_t *>(Instances);
+  Top.InstanceDataSize = sizeof(Instances);
+  Top.InstanceCount = 2;
   if (FeMeWarpRTGetPrebuildInfo(&Top, Sizes))
     return false;
   TLAS.resize(Sizes[0]);
@@ -1353,9 +1362,23 @@ static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
     return false;
 
   // Shader tables: one 32-byte identifier per record, the first eight bytes
-  // naming a group. The hit group record carries 32 bytes of unused local data.
-  std::array<std::uint64_t, 4> RayGenTable{1}, MissTable{2}, CallableTable{4};
-  std::array<std::uint64_t, 8> HitTable{3};
+  // naming a group. The two hit group and two miss records carry 32 bytes of
+  // local data each: the dwords 0x100 + I in hit record 0, 0x200 + I in hit
+  // record 1, 0x300 + I and 0x400 + I in the miss records.
+  std::array<std::uint64_t, 4> RayGenTable{1}, CallableTable{4};
+  std::array<std::uint64_t, 16> HitTable{3}, MissTable{2};
+  HitTable[8] = 3;
+  MissTable[8] = 2;
+  auto FillLocal = [](std::array<std::uint64_t, 16> &Records,
+                      std::uint32_t Record, std::uint32_t Base) {
+    for (std::uint32_t I = 0; I < 8; I += 2)
+      Records[Record * 8 + 4 + I / 2] =
+          (std::uint64_t(Base + I + 1) << 32) | (Base + I);
+  };
+  FillLocal(HitTable, 0, 0x100);
+  FillLocal(HitTable, 1, 0x200);
+  FillLocal(MissTable, 0, 0x300);
+  FillLocal(MissTable, 1, 0x400);
   FeMeWarpDispatchRaysDesc Rays;
   auto Table = [](const auto &Records, std::uint64_t Stride) {
     return FeMeWarpRayTable{
@@ -1363,7 +1386,7 @@ static bool testRayDispatch(const std::vector<std::uint32_t> &Library) {
         sizeof(Records)};
   };
   Rays.RayGeneration = Table(RayGenTable, 32);
-  Rays.Miss = Table(MissTable, 32);
+  Rays.Miss = Table(MissTable, 64);
   Rays.HitGroup = Table(HitTable, 64);
   Rays.Callable = Table(CallableTable, 32);
   Rays.Width = Rays.Height = 4;

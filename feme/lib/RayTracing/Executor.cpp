@@ -187,6 +187,71 @@ float queryGetF32(const FemeRayContext *Ctx, void *State, uint32_t Active,
   return bit_cast<float>(queryGetU32(Ctx, State, Active, Field, Index));
 }
 
+template <size_t N> void copyFloats(float *Dst, const std::array<float, N> &A) {
+  std::copy(A.begin(), A.end(), Dst);
+}
+
+// The ray half of a hit object: everything a miss also defines.
+void fillHitObjectRay(FemeHitObject &H, HitObjectKind Kind, uint32_t RayFlags,
+                      uint32_t CullMask, const Ray &R, float TCurrent) {
+  std::memset(&H, 0, sizeof(H));
+  H.Kind = static_cast<uint32_t>(Kind);
+  H.RayFlags = RayFlags;
+  H.CullMask = CullMask;
+  H.RayTMin = R.TMin;
+  H.RayTCurrent = TCurrent;
+  copyFloats(H.WorldRayOrigin, R.Origin);
+  copyFloats(H.WorldRayDirection, R.Direction);
+  // A miss has no instance, so its object-space ray is the world ray.
+  copyFloats(H.ObjectRayOrigin, R.Origin);
+  copyFloats(H.ObjectRayDirection, R.Direction);
+}
+
+// The hit half: \p Attributes (\p AttributeSize bytes, at most the hit
+// object's 32) for a procedural hit, the barycentrics for a triangle.
+void fillHitObjectHit(FemeHitObject &H, const HitState &Hit, bool Triangle,
+                      const void *Attributes, uint32_t AttributeSize) {
+  H.RayTCurrent = Hit.T;
+  copyFloats(H.ObjectRayOrigin, Hit.ObjectRayOrigin);
+  copyFloats(H.ObjectRayDirection, Hit.ObjectRayDirection);
+  copyFloats(H.ObjectToWorld, Hit.ObjectToWorld);
+  copyFloats(H.WorldToObject, Hit.WorldToObject);
+  H.GeometryIndex = Hit.GeometryIndex;
+  H.InstanceIndex = Hit.InstanceIndex;
+  H.PrimitiveIndex = Hit.PrimitiveIndex;
+  H.InstanceId = Hit.InstanceId;
+  H.HitKind = Hit.HitKind;
+  for (unsigned V = 0; V != 3; ++V)
+    std::copy(Hit.Positions[V].begin(), Hit.Positions[V].end(),
+              H.TrianglePositions + V * 3);
+  if (Triangle) {
+    std::memcpy(H.Attributes, Hit.Barycentrics.data(),
+                sizeof(Hit.Barycentrics));
+  } else if (Attributes) {
+    std::memcpy(H.Attributes, Attributes,
+                std::min<uint32_t>(AttributeSize, sizeof(H.Attributes)));
+  }
+}
+
+// `HitObject::FromRayQuery[WithAttrs]`: nothing committed gives a NOP; a
+// hit gets shader table index 0 until `SetShaderTableIndex`.
+void hitObjectFromQuery(const FemeRayContext *, void *State, FemeHitObject *Out,
+                        uint32_t HitKind, const void *Attributes,
+                        uint32_t AttributeSize) {
+  std::memset(Out, 0, sizeof(*Out));
+  RayQuery *Q = getQuery(State);
+  if (!Q || Q->getCommittedStatus() == CommittedStatus::Nothing)
+    return;
+  bool Triangle = Q->getCommittedStatus() == CommittedStatus::TriangleHit;
+  fillHitObjectRay(*Out, HitObjectKind::Hit, Q->getRayFlags(), Q->getCullMask(),
+                   Q->getWorldRay(), Q->getCurrentT());
+  Out->Kind |= FEME_HIT_OBJECT_NO_SHADER_TABLE_INDEX;
+  fillHitObjectHit(*Out, Q->getCommitted(), Triangle, Attributes,
+                   AttributeSize);
+  if (!Triangle)
+    Out->HitKind = HitKind;
+}
+
 void initQueryTable(FemeRayContext &Ctx, const AddressResolver *const *Host) {
   std::memset(&Ctx, 0, sizeof(Ctx));
   Ctx.AbiVersion = RayAbiVersion;
@@ -199,6 +264,7 @@ void initQueryTable(FemeRayContext &Ctx, const AddressResolver *const *Host) {
   Ctx.QueryCommitProcedural = queryCommitProcedural;
   Ctx.QueryGetU32 = queryGetU32;
   Ctx.QueryGetF32 = queryGetF32;
+  Ctx.HitObjectFromQuery = hitObjectFromQuery;
 }
 
 //===----------------------------------------------------------------------===//
@@ -432,80 +498,223 @@ Frame &getFrame(FemeRayStageArgs *Caller) {
   return *static_cast<Frame *>(Caller->HostFrame);
 }
 
-void traceRayThunk(const FemeRayContext *, FemeRayStageArgs *Caller,
-                   uint64_t AS, uint32_t RayFlags, uint32_t CullMask,
-                   uint32_t SbtOffset, uint32_t SbtStride, uint32_t MissIndex,
-                   float OriginX, float OriginY, float OriginZ, float TMin,
-                   float DirectionX, float DirectionY, float DirectionZ,
-                   float TMax, void *Payload, uint32_t) {
-  Frame &F = getFrame(Caller);
+// The checks every call that may run another closest-hit or miss stage
+// makes first.
+bool canRecurse(Frame &F, const char *What) {
   TraceState &S = *F.State;
   if (F.Depth >= S.Pipeline.Limits.MaxRecursionDepth) {
-    S.fail("TraceRay exceeds the pipeline's maximum recursion depth of " +
+    S.fail(Twine(What) + " exceeds the pipeline's maximum recursion depth of " +
            Twine(S.Pipeline.Limits.MaxRecursionDepth));
-    return;
+    return false;
   }
-  if (!S.checkStack(F))
-    return;
+  return S.checkStack(F);
+}
 
-  Ray R;
-  R.Origin = {OriginX, OriginY, OriginZ};
-  R.TMin = TMin;
-  R.Direction = {DirectionX, DirectionY, DirectionZ};
-  R.TMax = TMax;
+// The system values every stage a ray reaches shares: the caller's launch
+// index and size, and the incoming ray flags.
+FemeRaySystemValues makeLaunch(const TraceState &S,
+                               const FemeRayStageArgs &Caller,
+                               uint32_t RayFlags) {
   FemeRaySystemValues Launch = {};
   Launch.IncomingRayFlags = RayFlags;
-  RayFlags |= S.Pipeline.RayFlags;
   if (S.Pipeline.IncomingRayFlagsIncludePipelineFlags)
-    Launch.IncomingRayFlags = RayFlags;
+    Launch.IncomingRayFlags |= S.Pipeline.RayFlags;
+  std::copy(std::begin(Caller.SystemValues.LaunchIndex),
+            std::end(Caller.SystemValues.LaunchIndex), Launch.LaunchIndex);
+  std::copy(std::begin(Caller.SystemValues.LaunchSize),
+            std::end(Caller.SystemValues.LaunchSize), Launch.LaunchSize);
+  return Launch;
+}
+
+// Traverses one `TraceRay`/`HitObject::TraceRay`, running any-hit and
+// intersection stages, and records the committed hit or miss in \p Out.
+// Returns false (leaving a NOP) when the call is refused.
+bool traceToHitObject(FemeRayStageArgs *Caller, FemeHitObject &Out, uint64_t AS,
+                      uint32_t RayFlags, uint32_t CullMask, uint32_t SbtOffset,
+                      uint32_t SbtStride, uint32_t MissIndex, const Ray &R,
+                      void *Payload, const char *What) {
+  std::memset(&Out, 0, sizeof(Out));
+  Frame &F = getFrame(Caller);
+  TraceState &S = *F.State;
+  if (!canRecurse(F, What))
+    return false;
+
+  FemeRaySystemValues Launch = makeLaunch(S, *Caller, RayFlags);
   RayQuery Query;
-  Query.initialize(resolveAS(S.Resolver, AS), S.Resolver, RayFlags,
-                   CullMask & 0xFF, R);
-
-  // Launch index/size carry through every stage the ray reaches.
-  std::copy(std::begin(Caller->SystemValues.LaunchIndex),
-            std::end(Caller->SystemValues.LaunchIndex), Launch.LaunchIndex);
-  std::copy(std::begin(Caller->SystemValues.LaunchSize),
-            std::end(Caller->SystemValues.LaunchSize), Launch.LaunchSize);
-
+  Query.initialize(resolveAS(S.Resolver, AS), S.Resolver,
+                   RayFlags | S.Pipeline.RayFlags, CullMask & 0xFF, R);
   Callbacks CB(F, Launch, Payload, SbtOffset, SbtStride);
   traceRay(Query, CB);
+
+  CommittedStatus Status = Query.getCommittedStatus();
+  if (Status == CommittedStatus::Nothing) {
+    fillHitObjectRay(Out, HitObjectKind::Miss, Launch.IncomingRayFlags,
+                     Query.getCullMask(), R, R.TMax);
+    Out.ShaderTableIndex = MissIndex;
+    return true;
+  }
+  const HitState &H = Query.getCommitted();
+  fillHitObjectRay(Out, HitObjectKind::Hit, Launch.IncomingRayFlags,
+                   Query.getCullMask(), R, H.T);
+  fillHitObjectHit(Out, H, Status == CommittedStatus::TriangleHit,
+                   CB.CommittedAttributes, sizeof(CB.CommittedAttributes));
+  // The hit group index TraceRay's closest-hit lookup uses (the D3D
+  // shader table indexing formula; see `Callbacks::hitGroup`).
+  Out.ShaderTableIndex =
+      static_cast<uint32_t>(uint64_t(SbtOffset & 0xF) +
+                            uint64_t(H.GeometryIndex) * (SbtStride & 0xF) +
+                            (H.SbtRecordOffset & 0xFFFFFF));
+  return true;
+}
+
+// Runs \p H's closest-hit or miss stage (nothing for a NOP), as `TraceRay`
+// does after traversal and `HitObject::Invoke` does on its own.
+void invokeHitObject(FemeRayStageArgs *Caller, const FemeHitObject &H,
+                     void *Payload) {
+  Frame &F = getFrame(Caller);
+  TraceState &S = *F.State;
+  auto Kind = static_cast<HitObjectKind>(H.Kind & FEME_HIT_OBJECT_KIND_MASK);
+  if (Kind != HitObjectKind::Hit && Kind != HitObjectKind::Miss)
+    return;
+  if (Kind == HitObjectKind::Hit &&
+      ((H.RayFlags | S.Pipeline.RayFlags) & RayFlagSkipClosestHitShader))
+    return;
+
+  const void *Data = nullptr;
+  const RayShaderGroup *G =
+      Kind == HitObjectKind::Hit
+          ? S.lookup(S.Trace.HitGroup, H.ShaderTableIndex, "hit group", Data)
+          : S.lookup(S.Trace.Miss, H.ShaderTableIndex & 0xFFFF, "miss", Data,
+                     RayGeneralKind::Miss);
+  RayStageEntryFn Entry = !G                           ? nullptr
+                          : Kind == HitObjectKind::Hit ? G->ClosestHit
+                                                       : G->General;
+  if (!Entry)
+    return;
 
   Frame Next = F;
   Next.Depth = F.Depth + 1;
   Next.Reporting = nullptr;
   Next.Reporter = nullptr;
   FemeRayStageArgs Args;
-  const void *Data = nullptr;
-  if (Query.getCommittedStatus() != CommittedStatus::Nothing) {
-    if (RayFlags & RayFlagSkipClosestHitShader)
-      return;
-    const HitState &H = Query.getCommitted();
-    const RayShaderGroup *G = CB.hitGroup(H, Data);
-    if (!G || !G->ClosestHit)
-      return;
-    const void *Attributes = CB.CommittedAttributes;
-    if (Query.getCommittedStatus() == CommittedStatus::TriangleHit)
-      Attributes = H.Barycentrics.data();
-    S.initArgs(Args, Next, Data, Payload, Attributes, G->ClosestHitResources);
-    Args.SystemValues = Launch;
-    setRay(Args.SystemValues, Query);
-    setHit(Args.SystemValues, H);
-    Args.SystemValues.RayTCurrent = H.T;
-    G->ClosestHit(&Args);
-    return;
+  S.initArgs(Args, Next, Data, Payload,
+             Kind == HitObjectKind::Hit ? H.Attributes : nullptr,
+             Kind == HitObjectKind::Hit ? G->ClosestHitResources
+                                        : G->GeneralResources);
+  FemeRaySystemValues &SV = Args.SystemValues;
+  std::copy(std::begin(Caller->SystemValues.LaunchIndex),
+            std::end(Caller->SystemValues.LaunchIndex), SV.LaunchIndex);
+  std::copy(std::begin(Caller->SystemValues.LaunchSize),
+            std::end(Caller->SystemValues.LaunchSize), SV.LaunchSize);
+  SV.IncomingRayFlags = H.RayFlags;
+  SV.CullMask = H.CullMask;
+  SV.RayTMin = H.RayTMin;
+  SV.RayTCurrent = H.RayTCurrent;
+  std::copy(std::begin(H.WorldRayOrigin), std::end(H.WorldRayOrigin),
+            SV.WorldRayOrigin);
+  std::copy(std::begin(H.WorldRayDirection), std::end(H.WorldRayDirection),
+            SV.WorldRayDirection);
+  if (Kind == HitObjectKind::Hit) {
+    std::copy(std::begin(H.ObjectRayOrigin), std::end(H.ObjectRayOrigin),
+              SV.ObjectRayOrigin);
+    std::copy(std::begin(H.ObjectRayDirection), std::end(H.ObjectRayDirection),
+              SV.ObjectRayDirection);
+    SV.InstanceIndex = H.InstanceIndex;
+    SV.InstanceId = H.InstanceId;
+    SV.GeometryIndex = H.GeometryIndex;
+    SV.PrimitiveIndex = H.PrimitiveIndex;
+    SV.HitKind = H.HitKind;
+    std::copy(std::begin(H.ObjectToWorld), std::end(H.ObjectToWorld),
+              SV.ObjectToWorld);
+    std::copy(std::begin(H.WorldToObject), std::end(H.WorldToObject),
+              SV.WorldToObject);
+    std::copy(std::begin(H.TrianglePositions), std::end(H.TrianglePositions),
+              SV.TrianglePositions);
   }
-  const RayShaderGroup *G = S.lookup(S.Trace.Miss, MissIndex & 0xFFFF, "miss",
-                                     Data, RayGeneralKind::Miss);
-  if (!G || !G->General)
-    return;
-  S.initArgs(Args, Next, Data, Payload, nullptr, G->GeneralResources);
-  Args.SystemValues = Launch;
-  setRay(Args.SystemValues, Query);
-  Args.SystemValues.RayTCurrent = TMax;
-  G->General(&Args);
+  Entry(&Args);
 }
 
+Ray makeRay(float OriginX, float OriginY, float OriginZ, float TMin,
+            float DirectionX, float DirectionY, float DirectionZ, float TMax) {
+  Ray R;
+  R.Origin = {OriginX, OriginY, OriginZ};
+  R.TMin = TMin;
+  R.Direction = {DirectionX, DirectionY, DirectionZ};
+  R.TMax = TMax;
+  return R;
+}
+
+void traceRayThunk(const FemeRayContext *, FemeRayStageArgs *Caller,
+                   uint64_t AS, uint32_t RayFlags, uint32_t CullMask,
+                   uint32_t SbtOffset, uint32_t SbtStride, uint32_t MissIndex,
+                   float OriginX, float OriginY, float OriginZ, float TMin,
+                   float DirectionX, float DirectionY, float DirectionZ,
+                   float TMax, void *Payload, uint32_t) {
+  FemeHitObject H;
+  if (traceToHitObject(Caller, H, AS, RayFlags, CullMask, SbtOffset, SbtStride,
+                       MissIndex,
+                       makeRay(OriginX, OriginY, OriginZ, TMin, DirectionX,
+                               DirectionY, DirectionZ, TMax),
+                       Payload, "TraceRay"))
+    invokeHitObject(Caller, H, Payload);
+}
+
+void hitObjectTraceRayThunk(const FemeRayContext *, FemeRayStageArgs *Caller,
+                            FemeHitObject *Out, uint64_t AS, uint32_t RayFlags,
+                            uint32_t CullMask, uint32_t SbtOffset,
+                            uint32_t SbtStride, uint32_t MissIndex,
+                            float OriginX, float OriginY, float OriginZ,
+                            float TMin, float DirectionX, float DirectionY,
+                            float DirectionZ, float TMax, void *Payload,
+                            uint32_t) {
+  traceToHitObject(Caller, *Out, AS, RayFlags, CullMask, SbtOffset, SbtStride,
+                   MissIndex,
+                   makeRay(OriginX, OriginY, OriginZ, TMin, DirectionX,
+                           DirectionY, DirectionZ, TMax),
+                   Payload, "HitObject::TraceRay");
+}
+
+void hitObjectInvokeThunk(const FemeRayContext *, FemeRayStageArgs *Caller,
+                          const FemeHitObject *H, void *Payload, uint32_t) {
+  auto Kind = static_cast<HitObjectKind>(H->Kind & FEME_HIT_OBJECT_KIND_MASK);
+  if (Kind != HitObjectKind::Hit && Kind != HitObjectKind::Miss)
+    return;
+  if (canRecurse(getFrame(Caller), "HitObject::Invoke"))
+    invokeHitObject(Caller, *H, Payload);
+}
+
+// Reads the 32-bit local root argument at byte \p Offset of \p H's shader
+// record. A NOP, a hit object without a shader table index, or a read
+// outside the record or the shader table gives zero.
+uint32_t hitObjectLoadLocalRootTableConstantThunk(const FemeRayContext *,
+                                                  FemeRayStageArgs *Caller,
+                                                  const FemeHitObject *H,
+                                                  uint32_t Offset) {
+  auto Kind = static_cast<HitObjectKind>(H->Kind & FEME_HIT_OBJECT_KIND_MASK);
+  if ((Kind != HitObjectKind::Hit && Kind != HitObjectKind::Miss) ||
+      (H->Kind & FEME_HIT_OBJECT_NO_SHADER_TABLE_INDEX))
+    return 0;
+  const TraceState &S = *getFrame(Caller).State;
+  const ShaderTableRegion &Region =
+      Kind == HitObjectKind::Hit ? S.Trace.HitGroup : S.Trace.Miss;
+  uint64_t Index = Kind == HitObjectKind::Hit ? H->ShaderTableIndex
+                                              : H->ShaderTableIndex & 0xFFFF;
+  // Index < 2^32 and Stride, Offset and RecordDataOffset are bounded by
+  // their 64-bit/32-bit types, so the products below cannot wrap.
+  uint64_t RecordOffset = Index * Region.Stride;
+  if (!Region.Base || (Region.Stride && RecordOffset / Region.Stride != Index))
+    return 0;
+  uint64_t Field = uint64_t(S.Trace.RecordDataOffset) + Offset;
+  if ((Region.Stride && Field + 4 > Region.Stride) ||
+      RecordOffset > Region.Size || Region.Size - RecordOffset < Field + 4)
+    return 0;
+  uint32_t Value;
+  std::memcpy(&Value, Region.Base + RecordOffset + Field, sizeof(Value));
+  return Value;
+}
+
+void maybeReorderThreadThunk(const FemeRayContext *, FemeRayStageArgs *,
+                             const FemeHitObject *, uint32_t, uint32_t) {}
 uint32_t reportHitThunk(const FemeRayContext *, FemeRayStageArgs *Caller,
                         float T, uint32_t HitKind, const void *Attributes,
                         uint32_t AttributeSize) {
@@ -573,6 +782,11 @@ Error feme::raytracing::dispatchRays(const RayPipeline &Pipeline,
   S.Ctx.TraceRay = traceRayThunk;
   S.Ctx.ReportHit = reportHitThunk;
   S.Ctx.CallShader = callShaderThunk;
+  S.Ctx.HitObjectTraceRay = hitObjectTraceRayThunk;
+  S.Ctx.HitObjectInvoke = hitObjectInvokeThunk;
+  S.Ctx.HitObjectLoadLocalRootTableConstant =
+      hitObjectLoadLocalRootTableConstantThunk;
+  S.Ctx.MaybeReorderThread = maybeReorderThreadThunk;
 
   const void *RayGenRecord = nullptr;
   const RayShaderGroup *RayGen =

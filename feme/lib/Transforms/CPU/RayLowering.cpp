@@ -69,7 +69,17 @@ unsigned getRayPipelineOperandCount(RayPipelineOp Op) {
   case RayPipelineOp::SystemValueF32:
     return 2;
   case RayPipelineOp::Incoming:
+  case RayPipelineOp::HitObjectFromQuery:
     return 1;
+  case RayPipelineOp::HitObjectLoadLocalRootTableConstant:
+    return 2;
+  case RayPipelineOp::HitObjectInvoke:
+  case RayPipelineOp::MaybeReorderThread:
+    return 3;
+  case RayPipelineOp::HitObjectFromQueryWithAttributes:
+    return 4;
+  case RayPipelineOp::HitObjectTraceRay:
+    return 16;
   }
   llvm_unreachable("unknown RayPipelineOp");
 }
@@ -133,10 +143,30 @@ struct RayFunctionLowering {
   Value *Ctx = nullptr;
   Value *Args = nullptr;
   Value *State = nullptr;
+  /// The `FemeHitObject` hit-object calls pass to and from the host.
+  AllocaInst *HitObject = nullptr;
 
   bool lowerQuery(CallInst &CI, RayQueryOp Op);
   bool lowerPipeline(CallInst &CI, RayPipelineOp Op);
+  Value *getHitObjectSlot();
 };
+
+Value *RayFunctionLowering::getHitObjectSlot() {
+  if (!HitObject) {
+    IRBuilder<> EB(&*F->getEntryBlock().getFirstInsertionPt());
+    HitObject =
+        EB.CreateAlloca(ArrayType::get(EB.getInt32Ty(), FemeHitObjectWords),
+                        nullptr, "ray.hitobject");
+    HitObject->setAlignment(Align(alignof(FemeHitObject)));
+  }
+  return HitObject;
+}
+
+bool isHitObjectValue(const Value *V) {
+  const auto *Ty = dyn_cast<ArrayType>(V->getType());
+  return Ty && Ty->getNumElements() == FemeHitObjectWords &&
+         Ty->getElementType()->isIntegerTy(32);
+}
 
 bool RayFunctionLowering::lowerQuery(CallInst &CI, RayQueryOp Op) {
   IRBuilder<> B(&CI);
@@ -247,6 +277,84 @@ bool RayFunctionLowering::lowerPipeline(CallInst &CI, RayPipelineOp Op) {
     append_range(CallArgs, CI.args());
     B.CreateCall(FunctionType::get(B.getVoidTy(), Params, false),
                  loadContextFn(B, Ctx, RayContextFn::TraceRay), CallArgs);
+    break;
+  }
+  case RayPipelineOp::HitObjectTraceRay:
+  case RayPipelineOp::HitObjectFromQuery:
+  case RayPipelineOp::HitObjectFromQueryWithAttributes:
+  case RayPipelineOp::HitObjectInvoke:
+  case RayPipelineOp::HitObjectLoadLocalRootTableConstant:
+  case RayPipelineOp::MaybeReorderThread: {
+    // MaybeReorderThread is ray generation only; everything else on hit
+    // objects is also valid in closest-hit and miss.
+    if (Op == RayPipelineOp::MaybeReorderThread
+            ? !requireStage({ShaderStage::RayGeneration})
+            : !requireStage({ShaderStage::RayGeneration,
+                             ShaderStage::ClosestHit, ShaderStage::Miss}))
+      return false;
+    bool Produces = Op == RayPipelineOp::HitObjectTraceRay ||
+                    Op == RayPipelineOp::HitObjectFromQuery ||
+                    Op == RayPipelineOp::HitObjectFromQueryWithAttributes;
+    if (Produces ? !isHitObjectValue(&CI)
+                 : !isHitObjectValue(CI.getArgOperand(0))) {
+      diagnose(*F, "malformed '" + Name + "' call");
+      return false;
+    }
+    Value *Slot = getHitObjectSlot();
+    if (!Produces)
+      B.CreateStore(CI.getArgOperand(0), Slot);
+    SmallVector<Type *, 20> Params;
+    SmallVector<Value *, 20> CallArgs;
+    Type *RetTy = B.getVoidTy();
+    RayContextFn Fn;
+    switch (Op) {
+    case RayPipelineOp::HitObjectTraceRay:
+      Fn = RayContextFn::HitObjectTraceRay;
+      Params = {PtrTy, PtrTy, PtrTy, B.getInt64Ty()};
+      Params.append(5, I32Ty);
+      Params.append(8, FloatTy);
+      Params.append({PtrTy, I32Ty});
+      CallArgs = {Ctx, Args, Slot};
+      append_range(CallArgs, CI.args());
+      break;
+    case RayPipelineOp::HitObjectFromQuery:
+    case RayPipelineOp::HitObjectFromQueryWithAttributes: {
+      Fn = RayContextFn::HitObjectFromQuery;
+      Params = {PtrTy, PtrTy, PtrTy, I32Ty, PtrTy, I32Ty};
+      bool WithAttributes =
+          Op == RayPipelineOp::HitObjectFromQueryWithAttributes;
+      CallArgs = {Ctx,
+                  emitRayQueryStatePtr(B, State, CI.getArgOperand(0), 1, 0),
+                  Slot,
+                  WithAttributes ? CI.getArgOperand(1) : B.getInt32(0),
+                  WithAttributes ? CI.getArgOperand(2)
+                                 : ConstantPointerNull::get(B.getPtrTy()),
+                  WithAttributes ? CI.getArgOperand(3) : B.getInt32(0)};
+      break;
+    }
+    case RayPipelineOp::HitObjectInvoke:
+      Fn = RayContextFn::HitObjectInvoke;
+      Params = {PtrTy, PtrTy, PtrTy, PtrTy, I32Ty};
+      CallArgs = {Ctx, Args, Slot, CI.getArgOperand(1), CI.getArgOperand(2)};
+      break;
+    case RayPipelineOp::HitObjectLoadLocalRootTableConstant:
+      Fn = RayContextFn::HitObjectLoadLocalRootTableConstant;
+      Params = {PtrTy, PtrTy, PtrTy, I32Ty};
+      CallArgs = {Ctx, Args, Slot, CI.getArgOperand(1)};
+      RetTy = I32Ty;
+      break;
+    default:
+      Fn = RayContextFn::MaybeReorderThread;
+      Params = {PtrTy, PtrTy, PtrTy, I32Ty, I32Ty};
+      CallArgs = {Ctx, Args, Slot, CI.getArgOperand(1), CI.getArgOperand(2)};
+      break;
+    }
+    Value *Result = B.CreateCall(FunctionType::get(RetTy, Params, false),
+                                 loadContextFn(B, Ctx, Fn), CallArgs);
+    if (Produces)
+      Result = B.CreateLoad(CI.getType(), Slot, "ray.hitobject.value");
+    if (!CI.getType()->isVoidTy())
+      CI.replaceAllUsesWith(Result);
     break;
   }
   case RayPipelineOp::CallShader: {
@@ -383,6 +491,11 @@ bool lowerFunction(Function &F, unsigned WaveSize) {
     CI->replaceAllUsesWith(ConstantInt::get(CI->getType(), Handle));
     CI->eraseFromParent();
   }
+  // HitObject::FromRayQuery reads a query's state.
+  HasQueryOps |= any_of(PipelineOps, [](auto Entry) {
+    return Entry.second == RayPipelineOp::HitObjectFromQuery ||
+           Entry.second == RayPipelineOp::HitObjectFromQueryWithAttributes;
+  });
   if (HasQueryOps && NumSlots == 0)
     NumSlots = 1;
   uint64_t StateBytes = uint64_t(NumSlots) * W * FemeRayQueryStateSize;

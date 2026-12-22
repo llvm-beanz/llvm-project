@@ -83,6 +83,18 @@ StringRef getRayPipelineCallName(RayPipelineOp Op) {
     return "feme.ray.sysval.f32";
   case RayPipelineOp::Incoming:
     return "feme.ray.incoming";
+  case RayPipelineOp::HitObjectTraceRay:
+    return "feme.ray.hitobject.trace";
+  case RayPipelineOp::HitObjectFromQuery:
+    return "feme.ray.hitobject.from_query";
+  case RayPipelineOp::HitObjectFromQueryWithAttributes:
+    return "feme.ray.hitobject.from_query_attrs";
+  case RayPipelineOp::HitObjectInvoke:
+    return "feme.ray.hitobject.invoke";
+  case RayPipelineOp::HitObjectLoadLocalRootTableConstant:
+    return "feme.ray.hitobject.load_local_root";
+  case RayPipelineOp::MaybeReorderThread:
+    return "feme.ray.hitobject.reorder";
   }
   llvm_unreachable("unknown RayPipelineOp");
 }
@@ -137,6 +149,14 @@ std::optional<RayPipelineOp> matchRayPipelineCall(const CallInst &CI) {
       .Case("sysval.i32", RayPipelineOp::SystemValueU32)
       .Case("sysval.f32", RayPipelineOp::SystemValueF32)
       .Case("incoming", RayPipelineOp::Incoming)
+      .Case("hitobject.trace", RayPipelineOp::HitObjectTraceRay)
+      .Case("hitobject.from_query", RayPipelineOp::HitObjectFromQuery)
+      .Case("hitobject.from_query_attrs",
+            RayPipelineOp::HitObjectFromQueryWithAttributes)
+      .Case("hitobject.invoke", RayPipelineOp::HitObjectInvoke)
+      .Case("hitobject.load_local_root",
+            RayPipelineOp::HitObjectLoadLocalRootTableConstant)
+      .Case("hitobject.reorder", RayPipelineOp::MaybeReorderThread)
       .Default(std::nullopt);
 }
 

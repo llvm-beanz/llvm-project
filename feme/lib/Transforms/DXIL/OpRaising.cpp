@@ -13,13 +13,17 @@
 #include "ResourceMetadata.h"
 #include "feme/Target/CPU/RuntimeABI.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/FloatingPointMode.h"
+#include "llvm/ADT/PostOrderIterator.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Analysis/DXILResource.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/IntrinsicsDirectX.h"
 #include "llvm/IR/Module.h"
@@ -4217,11 +4221,546 @@ bool raiseRayCall(CallInst &CI, uint64_t Opcode) {
 }
 
 bool isRayOpcode(uint64_t Opcode) {
-  // HitObject_ClusterID (317) and HitObject_TriangleObjectPosition (321)
-  // need hit-object support and stay unraised.
+  // The HitObject ops (262-289, 317, 321) are raised by `raiseHitObjects`
+  // before the per-call loop; any left over had a form it refused, and
+  // `raiseRayCall` leaves them unraised too.
   return (Opcode >= 141 && Opcode <= 161 && Opcode != 160) ||
          (Opcode >= 178 && Opcode <= 215) || Opcode == 258 ||
-         (Opcode >= 314 && Opcode <= 320 && Opcode != 317);
+         (Opcode >= 262 && Opcode <= 289) || (Opcode >= 314 && Opcode <= 321);
+}
+
+//===----------------------------------------------------------------------===//
+// Shader execution reordering: `%dx.types.HitObject` values become
+// `[FemeHitObjectWords x i32]` aggregates laid out as `FemeHitObject`.
+//===----------------------------------------------------------------------===//
+
+using feme::cpu::FemeHitObject;
+using feme::cpu::FemeHitObjectWords;
+using feme::cpu::HitObjectKind;
+
+bool isHitObjectType(const Type *Ty) {
+  const auto *ST = dyn_cast<StructType>(Ty);
+  return ST && ST->hasName() && ST->getName().starts_with("dx.types.HitObject");
+}
+
+ArrayType *getHitObjectRecordType(LLVMContext &Ctx) {
+  return ArrayType::get(Type::getInt32Ty(Ctx), FemeHitObjectWords);
+}
+
+/// A `HitObject_State*` getter: the `FemeHitObject` word its element 0 is
+/// at, how its operands select an element, and its result type.
+struct HitObjectGetter {
+  unsigned Opcode;
+  uint32_t Word;
+  RayGetterShape Shape;
+  bool IsFloat;
+};
+
+// clang-format off
+static const HitObjectGetter HitObjectGetters[] = {
+    {272, FEME_HIT_OBJECT_WORD(RayFlags), RayGetterShape::Scalar, false},
+    {273, FEME_HIT_OBJECT_WORD(RayTMin), RayGetterShape::Scalar, true},
+    {274, FEME_HIT_OBJECT_WORD(RayTCurrent), RayGetterShape::Scalar, true},
+    {275, FEME_HIT_OBJECT_WORD(WorldRayOrigin), RayGetterShape::Vector, true},
+    {276, FEME_HIT_OBJECT_WORD(WorldRayDirection), RayGetterShape::Vector, true},
+    {277, FEME_HIT_OBJECT_WORD(ObjectRayOrigin), RayGetterShape::Vector, true},
+    {278, FEME_HIT_OBJECT_WORD(ObjectRayDirection), RayGetterShape::Vector, true},
+    {279, FEME_HIT_OBJECT_WORD(ObjectToWorld), RayGetterShape::Matrix, true},
+    {280, FEME_HIT_OBJECT_WORD(WorldToObject), RayGetterShape::Matrix, true},
+    {281, FEME_HIT_OBJECT_WORD(GeometryIndex), RayGetterShape::Scalar, false},
+    {282, FEME_HIT_OBJECT_WORD(InstanceIndex), RayGetterShape::Scalar, false},
+    {283, FEME_HIT_OBJECT_WORD(InstanceId), RayGetterShape::Scalar, false},
+    {284, FEME_HIT_OBJECT_WORD(PrimitiveIndex), RayGetterShape::Scalar, false},
+    {285, FEME_HIT_OBJECT_WORD(HitKind), RayGetterShape::Scalar, false},
+    {286, FEME_HIT_OBJECT_WORD(ShaderTableIndex), RayGetterShape::Scalar, false},
+};
+// clang-format on
+
+const HitObjectGetter *findHitObjectGetter(uint64_t Opcode) {
+  for (const HitObjectGetter &G : HitObjectGetters)
+    if (G.Opcode == Opcode)
+      return &G;
+  return nullptr;
+}
+
+std::optional<uint64_t> getDXILOpcode(const CallInst &CI) {
+  const Function *Callee = CI.getCalledFunction();
+  if (!Callee || !Callee->getName().starts_with("dx.op.") || CI.arg_size() == 0)
+    return std::nullopt;
+  return getConstInt(CI.getArgOperand(0));
+}
+
+bool isAccelerationStructureHandle(Value *Handle) {
+  Value *Raised = lookThroughCastHandle(Handle);
+  return Raised && Raised->getType() ==
+                       getAccelerationStructureHandleType(Handle->getContext());
+}
+
+/// Whether \p CI, a `dx.op` call producing or reading a hit object, has the
+/// operand form `raiseHitObjectCall` handles.
+bool isRaisableHitObjectCall(CallInst &CI, uint64_t Opcode) {
+  unsigned N = CI.arg_size();
+  Type *RetTy = CI.getType();
+  auto IsI32 = [&](unsigned I) {
+    return I < N && CI.getArgOperand(I)->getType()->isIntegerTy(32);
+  };
+  auto IsF32 = [&](unsigned I) {
+    return I < N && CI.getArgOperand(I)->getType()->isFloatTy();
+  };
+  auto IsHitObject = [&](unsigned I) {
+    return I < N && isHitObjectType(CI.getArgOperand(I)->getType());
+  };
+  auto AllF32 = [&](unsigned First, unsigned Last) {
+    for (unsigned I = First; I <= Last; ++I)
+      if (!IsF32(I))
+        return false;
+    return true;
+  };
+  if (const HitObjectGetter *G = findHitObjectGetter(Opcode))
+    return IsHitObject(1) &&
+           (G->IsFloat ? RetTy->isFloatTy() : RetTy->isIntegerTy(32)) &&
+           getRayElementIndex(CI, 2, G->Shape).has_value();
+  switch (Opcode) {
+  case 262: // HitObject_TraceRay(AS, flags, mask, contrib, mult, miss,
+            //                    8 floats, payload)
+    return N == 16 && isHitObjectType(RetTy) && IsI32(2) && IsI32(3) &&
+           IsI32(4) && IsI32(5) && IsI32(6) && AllF32(7, 14) &&
+           getPointeeSize(CI.getArgOperand(15)) &&
+           isAccelerationStructureHandle(CI.getArgOperand(1));
+  case 263: // HitObject_FromRayQuery(q)
+    return N == 2 && isHitObjectType(RetTy) && IsI32(1);
+  case 264: { // HitObject_FromRayQueryWithAttrs(q, hitKind, attributes)
+    Constant *Size = N == 4 ? getPointeeSize(CI.getArgOperand(3)) : nullptr;
+    return Size && isHitObjectType(RetTy) && IsI32(1) && IsI32(2);
+  }
+  case 265: // HitObject_MakeMiss(flags, missIndex, 8 floats)
+    return N == 11 && isHitObjectType(RetTy) && IsI32(1) && IsI32(2) &&
+           AllF32(3, 10);
+  case 266: // HitObject_MakeNop()
+    return N == 1 && isHitObjectType(RetTy);
+  case 267: // HitObject_Invoke(hitObject, payload)
+    return N == 3 && IsHitObject(1) && getPointeeSize(CI.getArgOperand(2));
+  case 268: // MaybeReorderThread(hitObject, coherenceHint, hintBits)
+    return N == 4 && IsHitObject(1) && IsI32(2) && IsI32(3);
+  case 269: // HitObject_IsMiss
+  case 270: // HitObject_IsHit
+  case 271: // HitObject_IsNop
+    return N == 2 && IsHitObject(1) && RetTy->isIntegerTy(1);
+  case 287: // HitObject_SetShaderTableIndex(hitObject, index)
+    return N == 3 && IsHitObject(1) && IsI32(2) && isHitObjectType(RetTy);
+  case 288: // HitObject_LoadLocalRootTableConstant(hitObject, offset)
+    return N == 3 && IsHitObject(1) && IsI32(2) && RetTy->isIntegerTy(32);
+  case 289: { // HitObject_Attributes(hitObject, attributes)
+    auto *Size =
+        N == 3
+            ? dyn_cast_or_null<ConstantInt>(getPointeeSize(CI.getArgOperand(2)))
+            : nullptr;
+    return IsHitObject(1) && Size &&
+           Size->getZExtValue() <= feme::cpu::FemeHitObjectAttributeBytes;
+  }
+  case 317: // HitObject_ClusterID
+    return N == 2 && IsHitObject(1) && RetTy->isIntegerTy(32);
+  case 321: { // HitObject_TriangleObjectPosition
+    auto *VecTy = dyn_cast<FixedVectorType>(RetTy);
+    return N == 2 && IsHitObject(1) && VecTy && VecTy->getNumElements() == 9 &&
+           VecTy->getElementType()->isFloatTy();
+  }
+  default:
+    return false;
+  }
+}
+
+/// Whether every hit object in \p F is a value `raiseHitObjects` can
+/// rewrite: produced and consumed only by raisable `dx.op` calls, phis,
+/// selects, freezes, and whole-value loads and stores of a local variable
+/// of exactly the hit-object type.
+bool canRaiseHitObjects(Function &F) {
+  for (Argument &A : F.args())
+    if (isHitObjectType(A.getType()))
+      return false;
+  if (isHitObjectType(F.getReturnType()))
+    return false;
+  auto IsHitObjectVariable = [](const Value *V) {
+    const auto *AI = dyn_cast<AllocaInst>(V);
+    return AI && !AI->isArrayAllocation() &&
+           isHitObjectType(AI->getAllocatedType());
+  };
+  for (Instruction &I : instructions(F)) {
+    if (auto *AI = dyn_cast<AllocaInst>(&I)) {
+      if (IsHitObjectVariable(AI)) {
+        for (User *U : AI->users()) {
+          if (auto *LI = dyn_cast<LoadInst>(U);
+              LI && isHitObjectType(LI->getType()))
+            continue;
+          if (auto *SI = dyn_cast<StoreInst>(U);
+              SI && SI->getPointerOperand() == AI &&
+              isHitObjectType(SI->getValueOperand()->getType()))
+            continue;
+          if (auto *II = dyn_cast<IntrinsicInst>(U);
+              II && II->isLifetimeStartOrEnd())
+            continue;
+          return false;
+        }
+        continue;
+      }
+      // Aggregates of hit objects (arrays, structs) are not supported.
+      if (isHitObjectType(AI->getAllocatedType()) ||
+          AI->getAllocatedType()->isAggregateType()) {
+        Type *Ty = AI->getAllocatedType();
+        while (auto *ATy = dyn_cast<ArrayType>(Ty))
+          Ty = ATy->getElementType();
+        if (isHitObjectType(Ty))
+          return false;
+        if (auto *STy = dyn_cast<StructType>(Ty))
+          if (any_of(STy->elements(), isHitObjectType))
+            return false;
+      }
+    }
+    if (auto *GEP = dyn_cast<GetElementPtrInst>(&I))
+      if (isHitObjectType(GEP->getSourceElementType()))
+        return false;
+    if (auto *CI = dyn_cast<CallInst>(&I)) {
+      bool Touches = isHitObjectType(CI->getType()) ||
+                     any_of(CI->args(), [](const Use &U) {
+                       return isHitObjectType(U->getType());
+                     });
+      if (!Touches)
+        continue;
+      std::optional<uint64_t> Opcode = getDXILOpcode(*CI);
+      if (!Opcode || !isRaisableHitObjectCall(*CI, *Opcode))
+        return false;
+      continue;
+    }
+    if (!isHitObjectType(I.getType()) &&
+        none_of(I.operands(),
+                [](const Use &U) { return isHitObjectType(U->getType()); }))
+      continue;
+    if (isa<PHINode>(I) || isa<FreezeInst>(I))
+      continue;
+    if (auto *SI = dyn_cast<SelectInst>(&I);
+        SI && !isHitObjectType(SI->getCondition()->getType()))
+      continue;
+    if (auto *LI = dyn_cast<LoadInst>(&I);
+        LI && IsHitObjectVariable(LI->getPointerOperand()))
+      continue;
+    if (auto *SI = dyn_cast<StoreInst>(&I);
+        SI && IsHitObjectVariable(SI->getPointerOperand()) &&
+        isHitObjectType(SI->getValueOperand()->getType()))
+      continue;
+    return false;
+  }
+  return true;
+}
+
+Value *insertHitObjectWord(IRBuilder<> &B, Value *Rec, uint32_t Word,
+                           Value *V) {
+  if (V->getType()->isFloatTy())
+    V = B.CreateBitCast(V, B.getInt32Ty());
+  return B.CreateInsertValue(Rec, V, Word);
+}
+
+Value *extractHitObjectWord(IRBuilder<> &B, Value *Rec, uint32_t Word,
+                            bool IsFloat) {
+  Value *V = B.CreateExtractValue(Rec, Word);
+  return IsFloat ? B.CreateBitCast(V, B.getFloatTy()) : V;
+}
+
+/// Rewrites one function's hit objects (see `raiseHitObjects`).
+class HitObjectRaiser {
+public:
+  explicit HitObjectRaiser(Function &F)
+      : F(F), M(*F.getParent()), RecTy(getHitObjectRecordType(F.getContext())) {
+  }
+
+  void run();
+
+private:
+  Value *map(Value *V);
+  void raiseCall(CallInst &CI, uint64_t Opcode);
+  Value *callRay(IRBuilder<> &B, StringRef Name, Type *Ret,
+                 ArrayRef<Value *> Args) {
+    SmallVector<Type *, 18> Params;
+    for (Value *V : Args)
+      Params.push_back(V->getType());
+    return B.CreateCall(getRayFunction(M, Name, Ret, Params), Args);
+  }
+
+  Function &F;
+  Module &M;
+  ArrayType *RecTy;
+  DenseMap<Value *, Value *> Map;
+  SmallVector<Instruction *, 32> Dead;
+  AllocaInst *AttributeTemp = nullptr;
+};
+
+Value *HitObjectRaiser::map(Value *V) {
+  if (Value *New = Map.lookup(V))
+    return New;
+  // Constants (undef, poison, zeroinitializer) read as a NOP. An
+  // instruction not yet mapped is only reachable from dead blocks.
+  return isa<Constant>(V) ? Constant::getNullValue(RecTy)
+                          : PoisonValue::get(RecTy);
+}
+
+void HitObjectRaiser::raiseCall(CallInst &CI, uint64_t Opcode) {
+  IRBuilder<> B(&CI);
+  Type *I32 = B.getInt32Ty();
+  auto Arg = [&](unsigned I) { return CI.getArgOperand(I); };
+  auto Kind = [&](Value *Rec) {
+    return B.CreateAnd(B.CreateExtractValue(Rec, FEME_HIT_OBJECT_WORD(Kind)),
+                       B.getInt32(feme::cpu::FEME_HIT_OBJECT_KIND_MASK),
+                       "hitobject.kind");
+  };
+  Value *Result = nullptr;
+  if (const HitObjectGetter *G = findHitObjectGetter(Opcode)) {
+    uint32_t Index = *getRayElementIndex(CI, 2, G->Shape);
+    Result = extractHitObjectWord(B, map(Arg(1)), G->Word + Index, G->IsFloat);
+  } else {
+    switch (Opcode) {
+    case 262: {
+      Value *Payload = Arg(15);
+      SmallVector<Value *, 16> Args = {
+          loadAccelerationStructureAddress(B, Arg(1))};
+      for (unsigned I = 2; I != 15; ++I)
+        Args.push_back(Arg(I));
+      Args.append({Payload, getPointeeSize(Payload)});
+      Result = callRay(B, "feme.ray.hitobject.trace", RecTy, Args);
+      break;
+    }
+    case 263:
+      Result = callRay(B, "feme.ray.hitobject.from_query", RecTy, {Arg(1)});
+      break;
+    case 264:
+      Result = callRay(B, "feme.ray.hitobject.from_query_attrs", RecTy,
+                       {Arg(1), Arg(2), Arg(3), getPointeeSize(Arg(3))});
+      break;
+    case 265: { // MakeMiss: TCurrent is TMax; the object ray is the world ray.
+      Value *Rec = Constant::getNullValue(RecTy);
+      Rec = insertHitObjectWord(
+          B, Rec, FEME_HIT_OBJECT_WORD(Kind),
+          B.getInt32(static_cast<uint32_t>(HitObjectKind::Miss)));
+      Rec = insertHitObjectWord(B, Rec, FEME_HIT_OBJECT_WORD(RayFlags), Arg(1));
+      Rec = insertHitObjectWord(B, Rec, FEME_HIT_OBJECT_WORD(ShaderTableIndex),
+                                Arg(2));
+      Rec = insertHitObjectWord(B, Rec, FEME_HIT_OBJECT_WORD(RayTMin), Arg(6));
+      Rec = insertHitObjectWord(B, Rec, FEME_HIT_OBJECT_WORD(RayTCurrent),
+                                Arg(10));
+      for (uint32_t C = 0; C != 3; ++C) {
+        Rec = insertHitObjectWord(
+            B, Rec, FEME_HIT_OBJECT_WORD(WorldRayOrigin) + C, Arg(3 + C));
+        Rec = insertHitObjectWord(
+            B, Rec, FEME_HIT_OBJECT_WORD(WorldRayDirection) + C, Arg(7 + C));
+        Rec = insertHitObjectWord(
+            B, Rec, FEME_HIT_OBJECT_WORD(ObjectRayOrigin) + C, Arg(3 + C));
+        Rec = insertHitObjectWord(
+            B, Rec, FEME_HIT_OBJECT_WORD(ObjectRayDirection) + C, Arg(7 + C));
+      }
+      Result = Rec;
+      break;
+    }
+    case 266:
+      Result = Constant::getNullValue(RecTy);
+      break;
+    case 267: {
+      Value *Payload = Arg(2);
+      callRay(B, "feme.ray.hitobject.invoke", B.getVoidTy(),
+              {map(Arg(1)), Payload, getPointeeSize(Payload)});
+      break;
+    }
+    case 268: {
+      // The hit-object-only overload passes an undefined hint with no hint
+      // bits.
+      Value *Hint = isa<UndefValue>(Arg(2)) ? B.getInt32(0) : Arg(2);
+      callRay(B, "feme.ray.hitobject.reorder", B.getVoidTy(),
+              {map(Arg(1)), Hint, Arg(3)});
+      break;
+    }
+    case 269:
+    case 270:
+    case 271: {
+      HitObjectKind Want = Opcode == 269   ? HitObjectKind::Miss
+                           : Opcode == 270 ? HitObjectKind::Hit
+                                           : HitObjectKind::Nop;
+      Result = B.CreateICmpEQ(Kind(map(Arg(1))),
+                              B.getInt32(static_cast<uint32_t>(Want)));
+      break;
+    }
+    case 287: { // SetShaderTableIndex: a NOP keeps its (zero) index.
+      Value *Rec = map(Arg(1));
+      Value *KindWord = B.CreateExtractValue(Rec, FEME_HIT_OBJECT_WORD(Kind));
+      Value *Set = B.CreateInsertValue(
+          Rec,
+          B.CreateAnd(KindWord,
+                      B.getInt32(~uint32_t(
+                          feme::cpu::FEME_HIT_OBJECT_NO_SHADER_TABLE_INDEX))),
+          FEME_HIT_OBJECT_WORD(Kind));
+      Set = B.CreateInsertValue(Set, Arg(2),
+                                FEME_HIT_OBJECT_WORD(ShaderTableIndex));
+      Result = B.CreateSelect(
+          B.CreateICmpEQ(Kind(Rec),
+                         B.getInt32(static_cast<uint32_t>(HitObjectKind::Nop))),
+          Rec, Set);
+      break;
+    }
+    case 288:
+      Result = callRay(B, "feme.ray.hitobject.load_local_root", I32,
+                       {map(Arg(1)), Arg(2)});
+      break;
+    case 289: {
+      if (!AttributeTemp) {
+        IRBuilder<> EB(&*F.getEntryBlock().getFirstInsertionPt());
+        AttributeTemp = EB.CreateAlloca(
+            ArrayType::get(I32, feme::cpu::FemeHitObjectAttributeBytes / 4),
+            nullptr, "hitobject.attrs");
+      }
+      Value *Rec = map(Arg(1));
+      for (uint32_t W = 0; W != feme::cpu::FemeHitObjectAttributeBytes / 4; ++W)
+        B.CreateStore(
+            B.CreateExtractValue(Rec, FEME_HIT_OBJECT_WORD(Attributes) + W),
+            B.CreateConstInBoundsGEP2_32(AttributeTemp->getAllocatedType(),
+                                         AttributeTemp, 0, W));
+      B.CreateMemCpy(Arg(2), MaybeAlign(), AttributeTemp, Align(4),
+                     getPointeeSize(Arg(2)));
+      break;
+    }
+    case 317: // Without clustered geometry: CLUSTER_ID_INVALID.
+      Result = B.getInt32(UINT32_MAX);
+      break;
+    case 321: {
+      Value *Rec = map(Arg(1));
+      Value *Positions = PoisonValue::get(CI.getType());
+      for (uint32_t I = 0; I != 9; ++I)
+        Positions = B.CreateInsertElement(
+            Positions,
+            extractHitObjectWord(
+                B, Rec, FEME_HIT_OBJECT_WORD(TrianglePositions) + I, true),
+            I);
+      Result = Positions;
+      break;
+    }
+    default:
+      llvm_unreachable("not a raisable hit-object op");
+    }
+  }
+  if (isHitObjectType(CI.getType()))
+    Map[&CI] = Result;
+  else if (Result)
+    CI.replaceAllUsesWith(Result);
+  Dead.push_back(&CI);
+}
+
+void HitObjectRaiser::run() {
+  SmallVector<PHINode *, 8> Phis;
+  // Whole-function rewrite in reverse post-order, so every non-phi operand
+  // is mapped before its use; phis are created first and filled last.
+  ReversePostOrderTraversal<Function *> RPOT(&F);
+  for (BasicBlock *BB : RPOT)
+    for (Instruction &I : *BB) {
+      if (auto *Phi = dyn_cast<PHINode>(&I);
+          Phi && isHitObjectType(Phi->getType())) {
+        Map[Phi] = PHINode::Create(RecTy, Phi->getNumIncomingValues(),
+                                   Phi->getName(), Phi->getIterator());
+        Phis.push_back(Phi);
+        Dead.push_back(Phi);
+      } else if (auto *AI = dyn_cast<AllocaInst>(&I);
+                 AI && isHitObjectType(AI->getAllocatedType())) {
+        Map[AI] = new AllocaInst(RecTy, AI->getAddressSpace(), nullptr,
+                                 AI->getName(), AI->getIterator());
+        Dead.push_back(AI);
+      }
+    }
+  for (BasicBlock *BB : RPOT)
+    for (Instruction &I : *BB) {
+      if (isa<PHINode>(I) || isa<AllocaInst>(I))
+        continue;
+      IRBuilder<> B(&I);
+      if (auto *CI = dyn_cast<CallInst>(&I)) {
+        if (auto *II = dyn_cast<IntrinsicInst>(CI);
+            II && II->isLifetimeStartOrEnd()) {
+          if (any_of(II->args(), [&](const Use &U) {
+                return Map.count(U.get()) && isa<AllocaInst>(U.get());
+              }))
+            Dead.push_back(II);
+          continue;
+        }
+        std::optional<uint64_t> Opcode = getDXILOpcode(*CI);
+        if (Opcode && isRaisableHitObjectCall(*CI, *Opcode))
+          raiseCall(*CI, *Opcode);
+        continue;
+      }
+      if (auto *LI = dyn_cast<LoadInst>(&I);
+          LI && isHitObjectType(LI->getType())) {
+        Map[LI] = B.CreateLoad(RecTy, Map.lookup(LI->getPointerOperand()),
+                               LI->getName());
+        Dead.push_back(LI);
+      } else if (auto *SI = dyn_cast<StoreInst>(&I);
+                 SI && isHitObjectType(SI->getValueOperand()->getType())) {
+        B.CreateStore(map(SI->getValueOperand()),
+                      Map.lookup(SI->getPointerOperand()));
+        Dead.push_back(SI);
+      } else if (auto *Sel = dyn_cast<SelectInst>(&I);
+                 Sel && isHitObjectType(Sel->getType())) {
+        Map[Sel] = B.CreateSelect(Sel->getCondition(), map(Sel->getTrueValue()),
+                                  map(Sel->getFalseValue()), Sel->getName());
+        Dead.push_back(Sel);
+      } else if (auto *Fr = dyn_cast<FreezeInst>(&I);
+                 Fr && isHitObjectType(Fr->getType())) {
+        Map[Fr] = B.CreateFreeze(map(Fr->getOperand(0)), Fr->getName());
+        Dead.push_back(Fr);
+      }
+    }
+  for (PHINode *Phi : Phis) {
+    auto *New = cast<PHINode>(Map.lookup(Phi));
+    for (unsigned I = 0, E = Phi->getNumIncomingValues(); I != E; ++I)
+      New->addIncoming(map(Phi->getIncomingValue(I)), Phi->getIncomingBlock(I));
+  }
+  // Hit-object code in unreachable blocks was not visited; it goes too.
+  SmallPtrSet<Instruction *, 32> Seen(Dead.begin(), Dead.end());
+  for (BasicBlock &BB : F)
+    for (Instruction &I : BB)
+      if (!Seen.contains(&I) && (isHitObjectType(I.getType()) ||
+                                 any_of(I.operands(), [](const Use &U) {
+                                   return isHitObjectType(U->getType());
+                                 })))
+        Dead.push_back(&I);
+  for (Instruction *I : Dead)
+    I->replaceAllUsesWith(PoisonValue::get(I->getType()));
+  for (Instruction *I : Dead)
+    I->dropAllReferences();
+  for (Instruction *I : Dead)
+    I->eraseFromParent();
+}
+
+/// Raises every `%dx.types.HitObject` value (HitObject_* ops 262-289, 317
+/// and 321) to an `[FemeHitObjectWords x i32]` aggregate laid out as
+/// `FemeHitObject`: producers that need traversal or the shader table
+/// become `feme.ray.hitobject.*` calls, everything else (MakeMiss,
+/// MakeNop, SetShaderTableIndex and the getters) inline aggregate code.
+/// A function with any hit-object use it cannot rewrite is left as is, so
+/// its HitObject ops stay unraised and the shader is refused.
+bool raiseHitObjects(Module &M) {
+  bool Any = any_of(M.getIdentifiedStructTypes(),
+                    [](StructType *ST) { return isHitObjectType(ST); });
+  if (!Any)
+    return false;
+  bool Changed = false;
+  for (Function &F : M) {
+    if (F.isDeclaration())
+      continue;
+    bool Uses = any_of(instructions(F), [](Instruction &I) {
+      return isHitObjectType(I.getType()) ||
+             any_of(
+                 I.operands(),
+                 [](const Use &U) { return isHitObjectType(U->getType()); }) ||
+             (isa<AllocaInst>(I) &&
+              isHitObjectType(cast<AllocaInst>(I).getAllocatedType()));
+    });
+    if (!Uses || !canRaiseHitObjects(F))
+      continue;
+    HitObjectRaiser(F).run();
+    Changed = true;
+  }
+  return Changed;
 }
 
 /// The {x, y, z} thread-group size of entry point \p F: its raised
@@ -4415,6 +4954,7 @@ PreservedAnalyses OpRaisingPass::run(Module &M, ModuleAnalysisManager &AM) {
   // Node operations raise onto raw-buffer accesses the loop below keeps.
   bool Changed = node::raiseNodeOps(M);
   Changed |= raiseResourceOps(M, ResidencyStatus);
+  Changed |= raiseHitObjects(M);
 
   // Snapshot the function list: raising erases `dx.op.*` declarations once
   // they have no more callers, and inserts new intrinsic declarations, both

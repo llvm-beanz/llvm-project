@@ -38,6 +38,20 @@
 //   float @feme.ray.sysval.f32(i32 RaySystemValue, i32 Index)
 //   ptr   @feme.ray.incoming(i32 RayIncoming)
 //
+// Shader execution reordering; a hit object is an `[FemeHitObjectWords x
+// i32]` value laid out as `FemeHitObject` (RuntimeABI.h), which compiled
+// code reads and builds inline except through these calls:
+//
+//   [64 x i32] @feme.ray.hitobject.trace(<feme.ray.trace operands>)
+//   [64 x i32] @feme.ray.hitobject.from_query(i32 Q)
+//   [64 x i32] @feme.ray.hitobject.from_query_attrs(i32 Q, i32 HitKind,
+//             ptr Attributes, i32 AttributeSize)
+//   void  @feme.ray.hitobject.invoke([64 x i32] H, ptr Payload,
+//             i32 PayloadSize)
+//   i32   @feme.ray.hitobject.load_local_root([64 x i32] H, i32 Offset)
+//   void  @feme.ray.hitobject.reorder([64 x i32] H, i32 CoherenceHint,
+//             i32 HintBits)
+//
 // Lowered inline-query form (SIMD stages only, between
 // `RayLoweringPass` and `SIMDizePass`):
 //
@@ -87,6 +101,12 @@ enum class RayPipelineOp {
   SystemValueU32,
   SystemValueF32,
   Incoming,
+  HitObjectTraceRay,
+  HitObjectFromQuery,
+  HitObjectFromQueryWithAttributes,
+  HitObjectInvoke,
+  HitObjectLoadLocalRootTableConstant,
+  MaybeReorderThread,
 };
 
 /// The raised `feme.ray.query.*` name of \p Op.

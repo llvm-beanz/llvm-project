@@ -1910,8 +1910,10 @@ struct FemeExecutionGuard {
 /// `FemeRayStageArgs`, `FemeRaySystemValues`, the field enums and the
 /// query state size). Independent of `StageArgsAbiVersion`: adding the
 /// ray context consumed `FemeDispatchArgs`'s last reserved slot, so no
-/// existing stage argument block changed size.
-constexpr uint32_t RayAbiVersion = 1;
+/// existing stage argument block changed size. Version 2 added the
+/// shader-execution-reordering entries (`FemeHitObject` and the
+/// `HitObject*`/`MaybeReorderThread` context functions).
+constexpr uint32_t RayAbiVersion = 2;
 
 /// Bytes of per-lane storage one inline ray query occupies. Compiled code
 /// reserves this much (aligned to `FemeRayQueryStateAlign`) per query per
@@ -2124,6 +2126,61 @@ constexpr bool isRaySystemValueFloat(RaySystemValue V) {
   }
 }
 
+/// What a `FemeHitObject` encodes (`FemeHitObject::Kind & 0xFF`). The
+/// all-zero record is a NOP hit object.
+enum class HitObjectKind : uint32_t {
+  Nop = 0,
+  Miss = 1,
+  Hit = 2,
+};
+
+/// `FemeHitObject::Kind` bits above the kind byte.
+enum FemeHitObjectKindBits : uint32_t {
+  FEME_HIT_OBJECT_KIND_MASK = 0xFF,
+  /// Built by `HitObject::FromRayQuery` and not yet given a shader table
+  /// index: `LoadLocalRootTableConstant` reads zero.
+  FEME_HIT_OBJECT_NO_SHADER_TABLE_INDEX = 1u << 8,
+};
+
+/// A shader-execution-reordering hit object (D3D `dx::HitObject`): a
+/// complete committed hit or miss, held by compiled code as a value (an
+/// `[FemeHitObjectWords x i32]` SSA aggregate) and passed to the host by
+/// pointer. Compiled code reads every field directly; only the
+/// operations that need traversal or the shader table go through
+/// `FemeRayContext`. Fields a miss or NOP does not define are zero.
+struct FemeHitObject {
+  uint32_t Kind;
+  uint32_t RayFlags;
+  float RayTMin;
+  float RayTCurrent;
+  float WorldRayOrigin[3];
+  float WorldRayDirection[3];
+  float ObjectRayOrigin[3];
+  float ObjectRayDirection[3];
+  /// 3x4 row-major.
+  float ObjectToWorld[12];
+  float WorldToObject[12];
+  uint32_t GeometryIndex;
+  uint32_t InstanceIndex;
+  uint32_t PrimitiveIndex;
+  uint32_t InstanceId;
+  uint32_t HitKind;
+  uint32_t ShaderTableIndex;
+  float TrianglePositions[9];
+  /// The committed attributes (barycentrics for a triangle hit).
+  uint32_t Attributes[8];
+  uint32_t CullMask;
+};
+
+constexpr uint32_t FemeHitObjectWords = 64;
+constexpr uint32_t FemeHitObjectAttributeBytes =
+    sizeof(FemeHitObject::Attributes);
+static_assert(sizeof(FemeHitObject) == FemeHitObjectWords * 4,
+              "FemeHitObject must stay 64 32-bit words");
+
+/// The 32-bit word index of a `FemeHitObject` field.
+#define FEME_HIT_OBJECT_WORD(Field) (offsetof(FemeHitObject, Field) / 4)
+
 struct FemeRayContext;
 
 /// The single argument a compiled ray-tracing stage entry point
@@ -2211,6 +2268,37 @@ struct FemeRayContext {
   /// place.
   void (*CallShader)(const FemeRayContext *Ctx, FemeRayStageArgs *Caller,
                      uint32_t Index, void *Data, uint32_t DataSize);
+  /// `HitObject::TraceRay`: traverses like `TraceRay` (running any-hit and
+  /// intersection stages) and writes the committed hit or miss to \p Out
+  /// instead of running closest-hit or miss.
+  void (*HitObjectTraceRay)(const FemeRayContext *Ctx, FemeRayStageArgs *Caller,
+                            FemeHitObject *Out, uint64_t AS, uint32_t RayFlags,
+                            uint32_t CullMask, uint32_t SbtOffset,
+                            uint32_t SbtStride, uint32_t MissIndex,
+                            float OriginX, float OriginY, float OriginZ,
+                            float TMin, float DirectionX, float DirectionY,
+                            float DirectionZ, float TMax, void *Payload,
+                            uint32_t PayloadSize);
+  /// `HitObject::FromRayQuery[WithAttrs]` on the query state \p State.
+  /// \p Attributes (\p AttributeSize bytes) and \p HitKind apply to a
+  /// committed procedural hit; \p Attributes may be null.
+  void (*HitObjectFromQuery)(const FemeRayContext *Ctx, void *State,
+                             FemeHitObject *Out, uint32_t HitKind,
+                             const void *Attributes, uint32_t AttributeSize);
+  /// `HitObject::Invoke`: runs \p H's closest-hit or miss stage.
+  void (*HitObjectInvoke)(const FemeRayContext *Ctx, FemeRayStageArgs *Caller,
+                          const FemeHitObject *H, void *Payload,
+                          uint32_t PayloadSize);
+  /// `HitObject::LoadLocalRootTableConstant`.
+  uint32_t (*HitObjectLoadLocalRootTableConstant)(const FemeRayContext *Ctx,
+                                                  FemeRayStageArgs *Caller,
+                                                  const FemeHitObject *H,
+                                                  uint32_t Offset);
+  /// `MaybeReorderThread`; \p H is a NOP hit object for the hint-only
+  /// form.
+  void (*MaybeReorderThread)(const FemeRayContext *Ctx,
+                             FemeRayStageArgs *Caller, const FemeHitObject *H,
+                             uint32_t CoherenceHint, uint32_t HintBits);
   void *Reserved[4];
 };
 
@@ -2227,6 +2315,12 @@ enum class RayContextFn : uint32_t {
   TraceRay = offsetof(FemeRayContext, TraceRay),
   ReportHit = offsetof(FemeRayContext, ReportHit),
   CallShader = offsetof(FemeRayContext, CallShader),
+  HitObjectTraceRay = offsetof(FemeRayContext, HitObjectTraceRay),
+  HitObjectFromQuery = offsetof(FemeRayContext, HitObjectFromQuery),
+  HitObjectInvoke = offsetof(FemeRayContext, HitObjectInvoke),
+  HitObjectLoadLocalRootTableConstant =
+      offsetof(FemeRayContext, HitObjectLoadLocalRootTableConstant),
+  MaybeReorderThread = offsetof(FemeRayContext, MaybeReorderThread),
 };
 
 /// The single argument every compiled compute entry point takes:

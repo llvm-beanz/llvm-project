@@ -1940,10 +1940,11 @@ vocabulary, so the CPU passes see no new operation kinds:
 - **Linear algebra (322-342).** These raise to `feme.linalg.*` calls. See
   [Linear algebra](#linear-algebra).
 
-Operations that need later phases are left unraised and fail with a
-diagnostic that names the op. These are `HitObject_*` (262-289, 317, 321).
-Ops 305-308 are reserved, and stock leaves them unimplemented, so they also
-fail this way.
+- **Shader execution reordering (262-289, 317, 321).** See
+  [Hit objects](#hit-objects).
+
+Ops 305-308 are reserved, and stock leaves them unimplemented. They are left
+unraised and fail with a diagnostic that names the op.
 
 #### Linear algebra
 
@@ -5030,7 +5031,7 @@ it as follows:
 void feme_cpu_entry_<name>(FemeRayStageArgs *Args);
 ```
 
-`FemeRayStageArgs` (`RayAbiVersion` 1) carries these fields:
+`FemeRayStageArgs` (`RayAbiVersion` 2) carries these fields:
 
 - `AbiVersion`;
 - `Status`, written by any-hit (`RayHitStatus` Accept 0, Ignore 1,
@@ -5096,6 +5097,62 @@ Importers must present stage data this way:
 | `RayQuery_CandidateTriangleObjectPosition`, `RayQuery_CommittedTriangleObjectPosition` | nine `get.f32` `TrianglePositions` reads (candidate or committed), the same element order |
 | Entry payload, attribute and callable-data parameters | `feme.ray.incoming(0)`, `(1)` |
 | Local root signature arguments | `feme.ray.incoming(2)` |
+
+### Hit objects
+
+`raiseHitObjects` (OpRaising.cpp) rewrites every `%dx.types.HitObject`
+value into a `[64 x i32]` `FemeHitObject` record (RuntimeABI.h). The record
+holds a kind byte, with flag 0x100 marking "no shader table index", then
+the ray, the transforms, the indices, the hit kind, the shader table index,
+the triangle positions and up to 32 bytes of attributes. Phis, selects,
+freezes and whole-value loads and stores of a hit-object local follow the
+record. A function whose hit objects escape this shape (arguments, returns,
+aggregates, address arithmetic) keeps its ops unraised, so the shader is
+refused with the op named.
+
+| DXIL op | Raised form |
+| --- | --- |
+| `HitObject_TraceRay` (262) | `feme.ray.hitobject.trace(AS, flags, mask, contribution, multiplier, miss, 8 floats, payload, size)` |
+| `HitObject_FromRayQuery` (263), `..WithAttrs` (264) | `feme.ray.hitobject.from_query(q)`, `from_query_attrs(q, hitKind, attrs, size)` |
+| `HitObject_MakeMiss` (265), `HitObject_MakeNop` (266) | an inline record; a NOP is all zeros |
+| `HitObject_Invoke` (267) | `feme.ray.hitobject.invoke(record, payload, size)` |
+| `MaybeReorderThread` (268) | `feme.ray.hitobject.reorder(record, hint, bits)`; the hint-less form passes 0 bits |
+| `HitObject_IsMiss`, `IsHit`, `IsNop` (269-271) and the getters (272-286) | inline record reads |
+| `HitObject_SetShaderTableIndex` (287) | an inline record write, ignored on a NOP |
+| `HitObject_LoadLocalRootTableConstant` (288) | `feme.ray.hitobject.load_local_root(record, offset)` |
+| `HitObject_Attributes` (289) | a copy out of the record's attribute words |
+| `HitObject_ClusterID` (317) | `CLUSTER_ID_INVALID` |
+| `HitObject_TriangleObjectPosition` (321) | the record's nine position words |
+
+`RayLowering` passes each record through a per-function `ray.hitobject`
+alloca to the `FemeRayContext` entries `HitObjectTraceRay`,
+`HitObjectFromQuery`, `HitObjectInvoke`,
+`HitObjectLoadLocalRootTableConstant` and `MaybeReorderThread`.
+`MaybeReorderThread` is allowed only in ray generation; the others are
+allowed in ray generation, closest-hit and miss stages.
+
+The executor (`feme/lib/RayTracing/Executor.cpp`) splits `TraceRay` into
+`traceToHitObject`, which runs traversal and any-hit and fills the record,
+and `invokeHitObject`, which runs the closest-hit or miss shader from it.
+`TraceRay` is the two in sequence. The record semantics follow stock WARP:
+
+- A traced hit's shader table index is the D3D hit-group formula. A traced
+  or made miss's index is its miss index, and its `RayTCurrent` is `TMax`.
+  A miss's object-space ray is its world ray.
+- `FromRayQuery` of a query without a committed hit is a NOP. Otherwise the
+  record has no shader table index until `SetShaderTableIndex`. The hit kind
+  and attributes of the `WithAttrs` form apply to procedural hits.
+- `Invoke` of a NOP does nothing. `Invoke` counts against the recursion
+  limit like `TraceRay`. A hit skips its closest-hit shader when the
+  record's or the pipeline's flags hold `SKIP_CLOSEST_HIT_SHADER`.
+- `LoadLocalRootTableConstant` reads the record's local data at the byte
+  offset. A NOP, a record without an index, or a read outside the record or
+  the table gives 0.
+- `MaybeReorderThread` does not reorder. FeMe ray stages run one invocation
+  per thread, and the DXR specification allows an implementation that does
+  not reorder. OPTIONS_0118 reports
+  `ShaderExecutionReorderingActuallyReorders` FALSE, unlike the preview
+  stock WARP.
 
 ### SPIR-V mapping
 
