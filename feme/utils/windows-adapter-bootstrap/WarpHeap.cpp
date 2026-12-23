@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -1424,6 +1425,26 @@ HRESULT validateResourceState(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
   return S_OK;
 }
 
+// Stock WARP does not validate legacy resource states: the debug layer
+// reports misuse and execution proceeds. FEME_WARP_VALIDATE_RESOURCE_STATES=1
+// (or the test hook) instead fails executions that disagree with the
+// tracked history.
+std::atomic<int> StrictResourceStates{-1};
+
+bool strictResourceStates() {
+  int Strict = StrictResourceStates.load(std::memory_order_relaxed);
+  if (Strict < 0) {
+    wchar_t Value[4]{};
+    DWORD Length = GetEnvironmentVariableW(
+        L"FEME_WARP_VALIDATE_RESOURCE_STATES", Value, ARRAYSIZE(Value));
+    Strict = Length == 1 && Value[0] == L'1';
+    int Unset = -1;
+    StrictResourceStates.compare_exchange_strong(Unset, Strict);
+    Strict = StrictResourceStates.load(std::memory_order_relaxed);
+  }
+  return Strict;
+}
+
 bool readOnlyState(D3D12DDI_RESOURCE_STATES State) {
   constexpr UINT Reads = D3D12DDI_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
                          D3D12DDI_RESOURCE_STATE_INDEX_BUFFER |
@@ -1491,7 +1512,9 @@ applyTransition(ResourceState &Resource,
   bool All = Transition.Subresource == std::numeric_limits<UINT>::max();
   UINT First = All ? 0 : Transition.Subresource;
   UINT End = All ? Count : First + 1;
-  for (UINT I = First; I < End; ++I) {
+  // Unless strict, a before-state or split pairing that disagrees with the
+  // history is not an execution error; the barrier publishes its after-state.
+  for (UINT I = First; I < End && strictResourceStates(); ++I) {
     const auto &Pending = Resource.History.Pending[I];
     if (Flags == D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) {
       if (!Pending.Active || Pending.Before != Transition.StateBefore ||
@@ -1559,6 +1582,32 @@ bool overlapsSubresource(const ResourceState &Resource, UINT I, UINT64 Offset,
 #endif
 }
 
+// Interleaved depth-stencil formats keep every plane in the same texels, so
+// a byte range overlaps each plane of a mip and layer; an access to one plane
+// needs only that plane in the right state (the other stays as it was).
+bool interleavedPlanes(const ResourceState &Resource) {
+  return Resource.Desc.ResourceType != D3D12DDI_RT_BUFFER &&
+         planeCount(Resource.Desc.Format) > 1 &&
+         planeStorageFormat(Resource.Desc.Format, 0) == DXGI_FORMAT_UNKNOWN;
+}
+
+// Whether a sibling plane of subresource \p I (sharing its bytes) satisfies
+// \p Accepts.
+template <typename Predicate>
+bool siblingPlaneAccepts(const ResourceState &Resource, UINT I,
+                         Predicate Accepts) {
+  if (!interleavedPlanes(Resource))
+    return false;
+  UINT PlaneStride = Resource.Desc.MipLevels * layerCount(Resource.Desc);
+  UINT Base = I % PlaneStride;
+  for (UINT Plane = 0, Planes = planeCount(Resource.Desc.Format);
+       Plane < Planes; ++Plane)
+    if (UINT Sibling = Base + Plane * PlaneStride;
+        Sibling != I && Accepts(Sibling))
+      return true;
+  return false;
+}
+
 // Whether a validateDataAccess call would succeed without changing the
 // resource's state, i.e. a repeat access in the same batch. Called with
 // TransitionLock held shared.
@@ -1580,19 +1629,20 @@ bool dataAccessUnchanged(const ResourceState &Resource, UINT64 Offset,
        !Resource.AccelerationStructure) ||
       FAILED(validateResourceState(Resource.Desc, Usage)))
     return false;
-  for (UINT I = 0; I < Count; ++I) {
-    if (!overlapsSubresource(Resource, I, Offset, Size))
-      continue;
+  auto Unchanged = [&](UINT I) {
     const auto &State = Resource.History.Execution[I];
     if (State.LastBatch != Batch)
       return false;
-    if (Usage == AccelerationStructureState) {
-      if (State.State != Usage || State.PromotedRead)
-        return false;
-    } else if (State.State != UnknownResourceState &&
-               (State.State & Usage) != Usage) {
+    if (Usage == AccelerationStructureState)
+      return State.State == Usage && !State.PromotedRead;
+    return State.State == UnknownResourceState ||
+           (State.State & Usage) == Usage;
+  };
+  for (UINT I = 0; I < Count; ++I) {
+    if (!overlapsSubresource(Resource, I, Offset, Size))
+      continue;
+    if (!Unchanged(I) && !siblingPlaneAccepts(Resource, I, Unchanged))
       return false;
-    }
   }
   return true;
 }
@@ -1612,7 +1662,11 @@ HRESULT validateDataAccess(
   HRESULT Result = S_OK;
   AcquireSRWLockExclusive(&Resource.TransitionLock);
   UINT Count = subresourceCount(Resource.Desc);
-  if (Resource.HasSplitHistory)
+  // Unless strict, an access during a pending split or in a state the
+  // history does not accept is not an execution error: it proceeds without
+  // changing that subresource's history.
+  const bool Strict = strictResourceStates();
+  if (Strict && Resource.HasSplitHistory)
     for (UINT I = 0; I < Count; ++I) {
       if (Resource.History.Pending[I].Active &&
           overlapsSubresource(Resource, I, Offset, Size)) {
@@ -1622,16 +1676,18 @@ HRESULT validateDataAccess(
     }
   if (SUCCEEDED(Result) && Batch) {
     Result = Usage ? validateResourceState(Resource.Desc, Usage) : E_INVALIDARG;
-    for (UINT I = 0; I < Count && SUCCEEDED(Result); ++I) {
-      if (!overlapsSubresource(Resource, I, Offset, Size))
-        continue;
+    auto Accepts = [&](UINT I) {
       const auto &State = Resource.History.Execution[I];
-      if (State.State == UnknownResourceState ||
-          (State.State & Usage) == Usage ||
-          (State.State == D3D12DDI_RESOURCE_STATE_COMMON &&
-           promotableState(Resource, Usage)) ||
-          (State.PromotedRead && readOnlyState(Usage) &&
-           promotableState(Resource, Usage)))
+      return State.State == UnknownResourceState ||
+             (State.State & Usage) == Usage ||
+             (State.State == D3D12DDI_RESOURCE_STATE_COMMON &&
+              promotableState(Resource, Usage)) ||
+             (State.PromotedRead && readOnlyState(Usage) &&
+              promotableState(Resource, Usage));
+    };
+    for (UINT I = 0; I < Count && Strict && SUCCEEDED(Result); ++I) {
+      if (!overlapsSubresource(Resource, I, Offset, Size) || Accepts(I) ||
+          siblingPlaneAccepts(Resource, I, Accepts))
         continue;
       Result = E_INVALIDARG;
     }
@@ -1640,7 +1696,8 @@ HRESULT validateDataAccess(
       if (Usage == D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE)
         Resource.AccelerationStructure = true;
       for (UINT I = 0; I < Count; ++I) {
-        if (!overlapsSubresource(Resource, I, Offset, Size))
+        if (!overlapsSubresource(Resource, I, Offset, Size) ||
+            Resource.History.Pending[I].Active || !Accepts(I))
           continue;
         auto &State = Resource.History.Execution[I];
         // A buffer used as an acceleration structure is in that state for
@@ -3537,6 +3594,10 @@ HRESULT APIENTRY evict(D3D12DDI_HDEVICE Device, const D3D12DDIARG_EVICT *Args) {
 }
 } // namespace
 
+void setWarpResourceStateValidationForTest(bool Strict) {
+  StrictResourceStates = Strict;
+}
+
 #ifdef FEME_WARP_HEAP_TEST_LIBRARY
 void failWarpHistoryAllocationForTest(bool Fail) {
   FailHistoryAllocation = Fail;
@@ -4110,10 +4171,9 @@ HRESULT WarpBufferAccess::imageView(
     }
     auto PlaneFormat = planeStorageFormat(Desc.Format, Plane);
     bool Planar = PlaneFormat != DXGI_FORMAT_UNKNOWN;
-    // Interleaved depth-stencil planes share one texel geometry; the view
-    // format selects the depth or stencil bytes.
-    bool StencilView = View.Format == DXGI_FORMAT_X24_TYPELESS_G8_UINT ||
-                       View.Format == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
+    // Interleaved depth-stencil planes share one texel geometry; as stock,
+    // the view format alone selects the depth or stencil bytes and the plane
+    // slice is ignored (a multisampled view has none to give).
     bool Compatible =
         Planar
             ? View.ResourceDimension == D3D12DDI_RD_TEXTURE2D &&
@@ -4127,8 +4187,7 @@ HRESULT WarpBufferAccess::imageView(
                    View.Format == DXGI_FORMAT_R16G16_UNORM ||
                    View.Format == DXGI_FORMAT_R16G16_UINT)
         : isInterleavedDepthStencil(Desc.Format)
-            ? Plane == (StencilView ? 1u : 0u) &&
-                  warpTextureViewFormatCompatible(Desc.Format, View.Format)
+            ? warpTextureViewFormatCompatible(Desc.Format, View.Format)
             : !Plane &&
                   (warpTextureViewFormatCompatible(Desc.Format, View.Format) ||
                    (warpCastableTo(Entry->Castable, View.Format) &&

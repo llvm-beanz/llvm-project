@@ -250,7 +250,9 @@ bool testWarpCompilerMultisample(const std::vector<std::uint32_t> &Tokens) {
         Image.ArrayLayers = 2;
         break;
       case 5:
-        Image.Namespace = 2;
+        // A UAV namespace would merely leave the SRV unbound, which reads as
+        // a null descriptor; namespace 4 is invalid for any image binding.
+        Image.Namespace = 4;
         break;
       case 6:
         Image.MipLevels = 2;
@@ -481,12 +483,10 @@ bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens,
           Pixels[I][2] == 100 * Register + 10 + (Repeat && I == 0 ? 40 : 0);
     }
   }
-  Output.fill(0x5a5a5a5a);
+  // Like stock WARP, an unbound register reads as a null descriptor.
   auto Missing = Desc;
   --Missing.ImageCount;
-  Good &= FeMeWarpDispatchCompute(Pipeline, &Missing) < 0;
-  for (auto Word : Output)
-    Good &= Word == 0x5a5a5a5a;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Missing) == S_OK;
   if (RuntimeExtents) {
     auto Rejected = [&](const FeMeWarpDispatchDesc &Invalid) {
       Output.fill(0x5a5a5a5a);
@@ -501,9 +501,6 @@ bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens,
       return Failed;
     };
     auto Invalid = Desc;
-    --Invalid.RuntimeExtentCount;
-    Good &= Rejected(Invalid);
-    Invalid = Desc;
     Invalid.RuntimeExtents = nullptr;
     Good &= Rejected(Invalid);
     std::array<FeMeWarpRuntimeBindingExtent, 5> Bad{
@@ -529,9 +526,6 @@ bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens,
     }
     Bad[0] = Extents[0];
     Bad[0].Count = UINT32_MAX;
-    Good &= Rejected(Invalid);
-    Bad[0] = Extents[0];
-    Bad[0].Count = Count + 2;
     Good &= Rejected(Invalid);
     Bad[0] = Extents[0];
     Bad[1].Count = UINT32_MAX;
@@ -842,10 +836,12 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
     Images[2] = Images[0];
     Images[2].Space = FeMeWarpDescriptorHeapSpace;
     Images[2].Register = 0;
+    Images[2].DescriptorHeapEntry = true;
     Images[2].MipLayouts = Layouts[0].data();
     Samplers[1] = {};
     Samplers[1].Space = FeMeWarpDescriptorHeapSpace;
     Samplers[1].Register = 0;
+    Samplers[1].DescriptorHeapEntry = true;
     Desc.ImageCount = 3;
     Desc.SamplerCount = 2;
     Good = FeMeWarpDispatchCompute(Pipeline, &Desc) == 0;
@@ -870,9 +866,10 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
   Bad = Desc;
   Bad.Images = nullptr;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  // Like stock WARP, an unbound register reads as a null descriptor.
   Bad = Desc;
   --Bad.ImageCount;
-  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) == S_OK;
   auto Saved = Images[0];
   Images[0] = Images[1];
   Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
@@ -933,7 +930,7 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
     Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
     Bad = Desc;
     --Bad.SamplerCount;
-    Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) == S_OK;
     auto SavedSampler = Samplers[0];
     Samplers[0] = Samplers[1];
     Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;

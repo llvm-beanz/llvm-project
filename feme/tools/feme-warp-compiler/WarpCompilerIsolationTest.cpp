@@ -2284,11 +2284,11 @@ struct ExecutableArtifact : CompilerArtifact {
           *static_cast<feme::warp::CompiledShader *>(Retained)->Storage;
       if (!Storage.UsesNativeImageOrSamplerHeap)
         return false;
+      // Like stock WARP, an empty heap reads as null descriptors.
       FeMeWarpDispatchDesc Dispatch;
-      bool Passed =
-          FeMeWarpDispatchCompute(Retained, &Dispatch) == E_INVALIDARG;
+      bool Passed = FeMeWarpDispatchCompute(Retained, &Dispatch) == S_OK;
       std::printf("Production runtime transported native-image-sampler-heap=1 "
-                  "retained-owner=1 rejected-before-execution=1: %s\n",
+                  "retained-owner=1 unbound-reads-null=1: %s\n",
                   Passed ? "PASS" : "FAIL");
       return Passed;
     }
@@ -5001,9 +5001,12 @@ bool testRuntimeClearPacking() {
       return false;
     }
   auto Before = Output;
+  std::uint32_t Chopped = UINT32_MAX;
   return FeMeWarpPackUAVClear(DXGI_FORMAT_R32_UINT, 1, Input.data(),
-                              Output.data() + 4, &Size) == E_INVALIDARG &&
-         !Size && Output == Before;
+                              Output.data() + 4, &Size) == S_OK &&
+         Size == 4 && (std::memcpy(&Chopped, Output.data() + 4, 4), true) &&
+         Chopped == 0 &&
+         std::equal(Output.begin() + 8, Output.end(), Before.begin() + 8);
 }
 
 bool testRuntimeRootSignature() {

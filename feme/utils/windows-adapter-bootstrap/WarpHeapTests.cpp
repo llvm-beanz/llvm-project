@@ -12,11 +12,14 @@
 
 #ifdef FEME_WARP_HEAP_TEST_LIBRARY
 #include "WarpTables.h"
+#endif
 
 namespace feme::probe {
+void setWarpResourceStateValidationForTest(bool Strict);
+#ifdef FEME_WARP_HEAP_TEST_LIBRARY
 void failWarpHistoryAllocationForTest(bool Fail);
-}
 #endif
+} // namespace feme::probe
 
 #include <algorithm>
 #include <array>
@@ -1726,6 +1729,37 @@ bool stateHistory() {
                          D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS) == S_OK,
         "decayed common permits promotable barrier before states");
   }
+  feme::probe::setWarpResourceStateValidationForTest(false);
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+    Transition.StateBefore = Source;
+    Transition.StateAfter = Destination;
+    Valid &= check(
+        Access.executeTransition(Transition, 0) == S_OK &&
+            Access.executeTransition(Transition, 0) == S_OK &&
+            Access.range(F.Resource, 0, sizeof(UINT), Data, false, true,
+                         Source) == S_OK &&
+            Data &&
+            Access.executeTransition(
+                Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == S_OK &&
+            Access.executeTransition(
+                Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) ==
+                S_OK &&
+            Access.range(F.Resource, 0, sizeof(UINT), Data, false, true,
+                         Source) == S_OK &&
+            Access.executeTransition(
+                Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) ==
+                S_OK &&
+            Access.executeTransition(Transition, 0xff) == E_INVALIDARG,
+        "like stock WARP, state misuse executes without strict validation");
+    Transition.StateBefore = Combined;
+    Valid &=
+        check(Access.executeTransition(
+                  Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == S_OK,
+              "mismatched split ends complete without strict validation");
+  }
+  feme::probe::setWarpResourceStateValidationForTest(true);
   F.State.ResourceExecutionSerial = std::numeric_limits<UINT64>::max();
   {
     feme::probe::WarpExecutionBatch Batch(&F.State, false);
@@ -2717,7 +2751,9 @@ bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
       continue;
     if (Variant == 10 && BufferKind != 2)
       continue;
-    if (!RuntimeExtents && (Variant == 2 || Variant == 5))
+    // Variant 2 used to deny a shifted runtime sampler table reaching a never-
+    // written slot; such slots now read as null descriptors.
+    if (Variant == 2 || (!RuntimeExtents && Variant == 5))
       continue;
     UINT Class = Variant < 4     ? Variant
                  : Variant == 6  ? 5
@@ -2787,7 +2823,7 @@ bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
         Inputs ? Buffer.Resource : D3D12DDI_HRESOURCE{},
         Inputs ? Image.Resource : D3D12DDI_HRESOURCE{}, BufferKind, Comparison,
         RuntimeExtents);
-    UINT Completed = Class == UINT_MAX ? 5 : Class == 2 ? 4 : 0;
+    UINT Completed = Class == UINT_MAX ? 5 : 0;
     for (UINT I = 0; I != Count; ++I) {
       UINT Expected = 0x5a5a5a5a;
       if (I >= 2 && I < 2 + Completed * 4) {
@@ -4042,6 +4078,7 @@ bool testWarpHeapRangeBounds() {
 int wmain(int Argc, wchar_t **Argv) {
   if (Argc != 2)
     return 1;
+  feme::probe::setWarpResourceStateValidationForTest(true);
   bool Passed = runHeapScenario(Argv[1]);
   return Passed ? 0 : 1;
 }

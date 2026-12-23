@@ -26,7 +26,7 @@ struct CompilerStageRequest {
   std::uint32_t Phase = 0;
   const wchar_t *WorkerPath = nullptr;
   CompilerMemoryTransferCallback Transfer = nullptr;
-  std::uint32_t TimeoutMs = 30000;
+  std::uint32_t TimeoutMs = 600000;
 };
 using CompilerComputeRequest = CompilerStageRequest;
 

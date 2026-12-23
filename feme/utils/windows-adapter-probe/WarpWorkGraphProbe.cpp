@@ -1324,8 +1324,7 @@ void exerciseStateObjects(Probe &P) {
 // B9: the released runtimes (inbox D3D12Core and Agility SDK 1.619) refuse a
 // lib_6_8 compute export in a state object before calling the driver, with
 // or without a GENERIC_PROGRAM subobject naming it, so neither driver sees a
-// generic program. FeMe refuses the subobject (E_NOTIMPL) if a runtime
-// passes it.
+// generic program. FeMe links a compute pipeline if a runtime passes it.
 void exerciseGenericProgram(Probe &P) {
   ComPtr<ID3D12Device7> Device7;
   D3D12_SHADER_BYTECODE Generic{};

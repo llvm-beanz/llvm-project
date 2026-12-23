@@ -226,7 +226,11 @@ bool checkIntegrationCaps(D3D12DDI_HADAPTER Adapter,
   Args.pInfo = &Node;
   Args.pData = &Flags;
   Args.DataSize = sizeof(Flags);
-  Valid &= GetCaps(Adapter, &Args) == S_OK && Flags == 0;
+  Valid &= GetCaps(Adapter, &Args) == S_OK &&
+           Flags == (D3D12DDI_COMMAND_QUEUE_FLAG_3D |
+                     D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE |
+                     D3D12DDI_COMMAND_QUEUE_FLAG_COPY |
+                     D3D12DDI_COMMAND_QUEUE_FLAG_0020_VIDEO_LEGACY);
   Node = 1;
   Flags = D3D12DDI_COMMAND_QUEUE_FLAG_3D;
   Valid &= GetCaps(Adapter, &Args) == E_INVALIDARG &&

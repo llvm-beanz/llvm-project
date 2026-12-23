@@ -955,9 +955,10 @@ promotion. Completion decays only touched buffer/simultaneous/copy-queue/
 implicit-read subresources, never between lists or across pending splits.
 Owned buffer/texture fixtures cover invalid access/before-state rejection,
 whole-range atomic failure, independent mips, empty/unrelated decay, split
-retention and explicit serial exhaustion. Selected-mip shader controls now
-exercise the batch scope. Broader roots/resource classes/queue/removal
-acceptance still keeps W2 open.
+retention and explicit serial exhaustion. Matching stock WARP, these checks
+are fatal only in opt-in strict mode; by default mismatches execute without
+updating history. Selected-mip shader controls now exercise the batch scope.
+Broader roots/resource classes/queue/removal acceptance still keeps W2 open.
 
 The shared compiler/runtime and Windows bridge support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/
@@ -1541,6 +1542,48 @@ device, so most of the failures were cascades. Each fix below matches stock:
 
 After these fixes FeMe passes 151/151. One gap remains: SRVs of 3D BC and 3D
 pair textures are still refused, so only their creation and copies are covered.
+
+### W2 unbound bindings and GPU-based validation (HLK DebugLayerScenarios)
+
+The HLK `DebugLayerScenarios` class passes 608/608 on stock WARP. FeMe
+initially passed 49/608. Most tests enable GPU-based validation (GBV), whose
+instrumented shaders are large and read descriptors the application never
+bound. Each fix below matches stock:
+
+- An unset root argument, an unbound or wrong-namespace register and an
+  unbound runtime-sized range all read as null descriptors. Dispatches no
+  longer fail on them. A runtime range without an extent has zero
+  descriptors, and its out-of-range indices already resolve to null. Type
+  mismatches are left to GBV, not the driver.
+- A `NULL` CBV view, an unsized CBV and an unbounded array covered by a root
+  descriptor or static sampler are accepted.
+- Bindings carry a `DescriptorHeapEntry` flag, so GBV's heap-entry reads
+  resolve (ABI version 47). Descriptor bytes are deterministic: the binding
+  structs have explicit reserved fields, and descriptor slots are zeroed
+  before they are filled, so re-creating a descriptor yields identical bytes.
+- The compile deadline is 600 seconds instead of 30. Stock has none, and
+  instrumented shaders take tens of seconds under load. The deadline is only
+  a backstop for hangs.
+- Linearize flattens a post-loop diamond that becomes divergent only after
+  the loop's exit is masked, even when its arm stores. The store's existing
+  mask is narrowed.
+- A hull shader's patch-constant function runs as a single invocation, so
+  its divergent-looking branches read their condition through
+  `WaveReadLaneFirst` and stay uniform. Uniform loop nests with mask-affecting
+  operations no longer need a recognized exit check.
+- An unbounded range's runtime extent stops at the heap's highest written
+  slot, instead of binding every slot of a large heap per stage.
+
+Open deviation: FeMe still copies each bound range's descriptors into a flat
+per-dispatch array, while stock reads the heap directly. When a test writes
+sparse slots far apart in a large heap (`BindingInitialized` and
+`ValidResourceState` write at offsets 0 through 500000 of a
+1,000,000-descriptor heap), the copied ranges exceed the 1 GiB process budget
+and `Close` returns `E_OUTOFMEMORY`. Fixing this needs a binding ABI that
+resolves descriptor indices against the heap at execution time.
+
+FeMe has no compiled-shader cache, so a GBV test recompiles the same
+instrumented shader about five times. That dominates the class's run time.
 
 ### W2 worker job-bounded memory (routing A)
 
@@ -5277,7 +5320,16 @@ Scoping rules applied:
   only maps transitions/aliasing/UAV barriers to flush scopes
   (CommandList.cpp:680-780; Context.cpp:12111-12134). State-history
   validation is a debug-layer concern; W2 requires correct ordering and
-  visibility, not state validation.
+  visibility, not state validation. FeMe therefore treats history
+  mismatches as non-fatal by default. Strict rejection is opt-in, via
+  `FEME_WARP_VALIDATE_RESOURCE_STATES=1` or the owned-fixture test hook.
+  This keeps HLK DebugLayerScenarios such as
+  CommonStatePromotionDescriptorTable, which deliberately misuse states
+  and expect only GBV messages, from removing the device.
+- For the same reason, `ClearUnorderedAccessViewFloat` on integer or raw
+  views converts the values as stock WARP does (ResourceClear.cpp:624-660)
+  instead of rejecting them. A table CBV whose resource was released
+  before execute faults only when the shader accesses it.
 
 | Id | Item (stock WARP evidence) | FeMe status |
 |---|---|---|

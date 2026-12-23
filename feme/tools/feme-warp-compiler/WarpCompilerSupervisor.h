@@ -43,7 +43,7 @@ struct CompilerJobRequest {
   std::uint32_t Bindings = 0;
   bool Externals = false;
   bool WaitForResult = true, TransportCode = true;
-  DWORD TimeoutMs = 30000;
+  DWORD TimeoutMs = 600000;
   const wchar_t *Path = nullptr;
   CompilerMemoryTransferCallback Transfer = nullptr;
   CompilerPacketTransfer TransferPacket = nullptr;

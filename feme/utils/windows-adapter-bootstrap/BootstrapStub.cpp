@@ -1427,7 +1427,12 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     if (!Args->pInfo || *static_cast<const UINT *>(Args->pInfo) != 0 ||
         !Args->pData || Args->DataSize != sizeof(D3D12DDI_COMMAND_QUEUE_FLAGS))
       return RecordResult(E_INVALIDARG);
-    *static_cast<D3D12DDI_COMMAND_QUEUE_FLAGS *>(Args->pData) = {};
+    // Like stock: every queue executes on the CPU, so its writes reach the
+    // CPU page tables (write watch); the runtime reports IsolatedMMU = FALSE.
+    *static_cast<D3D12DDI_COMMAND_QUEUE_FLAGS *>(Args->pData) =
+        D3D12DDI_COMMAND_QUEUE_FLAG_3D | D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE |
+        D3D12DDI_COMMAND_QUEUE_FLAG_COPY |
+        D3D12DDI_COMMAND_QUEUE_FLAG_0020_VIDEO_LEGACY;
     return RecordResult(S_OK);
   }
 

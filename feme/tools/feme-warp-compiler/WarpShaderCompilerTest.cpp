@@ -49,6 +49,9 @@ bool testWarpHeapPendingImageShaderAccess(void *Pipeline);
 bool testWarpHeapMeshNodeGraph(const std::vector<std::uint32_t> &Library);
 bool testWarpHeapLinearAlgebraConversion();
 bool testWarpGapReportW8(const char *Path);
+namespace feme::probe {
+void setWarpResourceStateValidationForTest(bool Strict);
+}
 
 struct BufferAccessPolicy {
   unsigned BlockedIndex = ~0u;
@@ -223,9 +226,12 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   Buffer.Format = DXGI_FORMAT_R8G8_B8G8_UNORM;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
   Buffer.Kind = Buffer.Format = 0;
+  // Like stock WARP, an unbound register reads as a null descriptor.
   Bad = Desc;
   Bad.BufferCount = 0;
-  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) == S_OK;
+  for (unsigned I = 0; I != 180; ++I)
+    Good &= Words[I] == I;
   Bad = Desc;
   Bad.GroupCount[0] = 65536;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
@@ -237,7 +243,9 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   if (CBV) {
     Bad = Desc;
     Bad.BufferCount = SingleCBV ? 1 : 2;
-    Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+    auto BeforeNull = Words;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) == S_OK;
+    Words = BeforeNull;
     Buffers[1].Kind = 1;
     Buffers[1].Stride = 16;
     Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
@@ -996,13 +1004,24 @@ static bool testUAVClearPacking() {
       Size != 2 || std::memcmp(Output.data() + 1, &Packed565, 2))
     return false;
   const auto Unchanged = Output;
-  for (auto Format : {DXGI_FORMAT_R32_UINT, DXGI_FORMAT_UNKNOWN}) {
-    Size = 99;
-    if (FeMeWarpPackUAVClear(Format, 1, Float, Output.data() + 1, &Size) !=
-            E_INVALIDARG ||
-        Size || Output != Unchanged)
-      return false;
-  }
+  Size = 99;
+  if (FeMeWarpPackUAVClear(DXGI_FORMAT_UNKNOWN, 1, Float, Output.data() + 1,
+                           &Size) != E_INVALIDARG ||
+      Size || Output != Unchanged)
+    return false;
+  // Like stock WARP, float clears of integer views chop toward zero and
+  // saturate each channel.
+  const float Wide[] = {-3.75f, 300.5f, -200.0f, 2.5f};
+  const std::uint8_t Saturated[] = {0, 255, 0, 2};
+  const std::int8_t SignedSaturated[] = {-3, 127, -128, 2};
+  if (FeMeWarpPackUAVClear(DXGI_FORMAT_R8G8B8A8_UINT, 1, Wide,
+                           Output.data() + 1, &Size) != S_OK ||
+      Size != 4 || std::memcmp(Output.data() + 1, Saturated, 4) ||
+      FeMeWarpPackUAVClear(DXGI_FORMAT_R8G8B8A8_SINT, 1, Wide,
+                           Output.data() + 1, &Size) != S_OK ||
+      Size != 4 || std::memcmp(Output.data() + 1, SignedSaturated, 4))
+    return false;
+  Output = Unchanged;
   if (FeMeWarpPackUAVClear(DXGI_FORMAT_R32_FLOAT, 3, Float, Output.data() + 1,
                            &Size) != E_INVALIDARG ||
       Size || Output != Unchanged)
@@ -2031,6 +2050,9 @@ static bool testRayQueryPreSM69(const std::vector<std::uint32_t> &Pre,
 }
 
 int main(int Argc, char **Argv) {
+  // These fixtures check the resource-state history, which stock WARP (and so
+  // FeMe by default) does not enforce.
+  feme::probe::setWarpResourceStateValidationForTest(true);
   if (Argc == 2 && std::strcmp(Argv[1], "--ddi-linalg-conversion") == 0) {
     if (!testWarpHeapLinearAlgebraConversion())
       return 1;

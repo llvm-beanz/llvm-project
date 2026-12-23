@@ -114,6 +114,8 @@ void reportError(D3D12DDI_HDEVICE Device, HRESULT Result) {
   HRESULT Wake = feme::probe::retainWarpDeviceRemoval(State, Result);
   if (FAILED(Wake))
     reportError(Device, Wake);
+  std::fprintf(stderr, "FeMe WARP DDI error: 0x%08lx\n",
+               static_cast<unsigned long>(Result));
   if (State && State->UMCallbacks && State->UMCallbacks->pfnSetErrorCb &&
       State->RTDevice) {
     D3D12DDI_HRTDEVICE RTDevice{};
@@ -427,8 +429,12 @@ void APIENTRY checkMultisample(D3D12DDI_HDEVICE Device, DXGI_FORMAT Format,
 #endif
 }
 
-constexpr UINT MaxRootParameters = 64;
-constexpr UINT MaxRootDwords = 64;
+// The runtime enforces the API's 64-DWORD cost, but layers such as GPU-based
+// validation append parameters, so the DDI admits D3D12DDI_MAX_ROOT_COST like
+// stock WARP (HW\misc.cpp's 128-DWORD compressed root arguments). Every
+// parameter costs at least one DWORD.
+constexpr UINT MaxRootDwords = D3D12DDI_MAX_ROOT_COST;
+constexpr UINT MaxRootParameters = MaxRootDwords;
 struct BufferRootParameter {
   UINT Namespace = 0;
   UINT Space = 0;
@@ -880,11 +886,20 @@ struct ElementLayoutState : ImmutableStateEntry {
             Args->LibraryReference);
         FAILED(Result))
       return Result;
-    if (Args->NumElements > FeMeWarpMaxInputElements)
+    return translate(Args->NumElements, Args->pVertexElements, Output);
+  }
+
+  // Also resolves a state object's INPUT_LAYOUT subobject.
+  static HRESULT translate(UINT NumElements,
+                           const D3D12DDIARG_INPUT_ELEMENT_DESC *Elements,
+                           ElementLayoutState *Output) {
+    if (NumElements && !Elements)
+      return E_INVALIDARG;
+    if (NumElements > FeMeWarpMaxInputElements)
       return E_NOTIMPL;
     std::array<UINT64, FeMeWarpMaxVertexBuffers> Next{};
-    for (UINT I = 0; I < Args->NumElements; ++I) {
-      const auto &Element = Args->pVertexElements[I];
+    for (UINT I = 0; I < NumElements; ++I) {
+      const auto &Element = Elements[I];
       UINT Size = warpFormatElementSize(Element.Format);
       if (Element.InputSlot >= FeMeWarpMaxVertexBuffers ||
           (Element.InputSlotClass !=
@@ -911,7 +926,7 @@ struct ElementLayoutState : ImmutableStateEntry {
             Element.InstanceDataStepRate};
     }
     if (Output)
-      Output->Count = Args->NumElements;
+      Output->Count = NumElements;
     return S_OK;
   }
 
@@ -1468,6 +1483,31 @@ SIZE_T APIENTRY shaderSize(D3D12DDI_HDEVICE Device,
 }
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
+// Sets Entry's register and components from a DDI declaration entry, which
+// carries a contiguous component mask in its low nibble.
+HRESULT streamOutputEntry(const D3D12DDIARG_STREAM_OUTPUT_DECLARATION_ENTRY &In,
+                          FeMeWarpStreamOutputEntry &Entry) {
+  UINT Mask = In.RegisterMask & 0xf;
+  if (!Mask && (In.RegisterMask >> 4))
+    Mask = In.RegisterMask >> 4;
+  if (!Mask)
+    return E_INVALIDARG;
+  UINT Start = 0;
+  while (!(Mask & (1u << Start)))
+    ++Start;
+  UINT Count = 0;
+  while (Start + Count < 4 && (Mask & (1u << (Start + Count))))
+    ++Count;
+  if (Mask != ((1u << Count) - 1) << Start)
+    return E_INVALIDARG;
+  Entry.Stream = In.Stream;
+  Entry.OutputSlot = In.OutputSlot;
+  Entry.Register = In.RegisterIndex;
+  Entry.StartComponent = Start;
+  Entry.ComponentCount = Count;
+  return S_OK;
+}
+
 // Translates a DDI stream-output declaration, which names output registers,
 // into entries the runtime matches against the compiled output signature.
 HRESULT translateStreamOutput(
@@ -1484,26 +1524,10 @@ HRESULT translateStreamOutput(
   UINT OutputCount = Outputs ? Signatures->NumOutputSignatureEntries : 0;
   for (UINT I = 0; I < Args.NumEntries; ++I) {
     const auto &In = Args.pOutputStreamDecl[I];
-    // The DDI carries the component mask in the low nibble.
-    UINT Mask = In.RegisterMask & 0xf;
-    if (!Mask && (In.RegisterMask >> 4))
-      Mask = In.RegisterMask >> 4;
-    if (!Mask)
-      return E_INVALIDARG;
-    UINT Start = 0;
-    while (!(Mask & (1u << Start)))
-      ++Start;
-    UINT Count = 0;
-    while (Start + Count < 4 && (Mask & (1u << (Start + Count))))
-      ++Count;
-    if (Mask != ((1u << Count) - 1) << Start)
-      return E_INVALIDARG;
     auto &Entry = Out.Entries[I];
-    Entry.Stream = In.Stream;
-    Entry.OutputSlot = In.OutputSlot;
-    Entry.Register = In.RegisterIndex;
-    Entry.StartComponent = Start;
-    Entry.ComponentCount = Count;
+    if (HRESULT Result = streamOutputEntry(In, Entry); FAILED(Result))
+      return Result;
+    UINT Mask = 0xfu >> (4 - Entry.ComponentCount) << Entry.StartComponent;
     if (In.RegisterIndex == FeMeWarpStreamOutputGap)
       continue;
     const D3D12DDIARG_SIGNATURE_ENTRY_0012 *Match = nullptr;
@@ -2055,46 +2079,59 @@ void APIENTRY resetCommandPool(D3D12DDI_HDEVICE Device,
 }
 
 struct DescriptorSlot {
-  UINT Namespace = 0;
-  UINT Stride = 0;
-  DXGI_FORMAT Format = DXGI_FORMAT_UNKNOWN;
-  D3D12DDI_HRESOURCE Resource{};
-  UINT64 ByteOffset = 0;
-  UINT64 ByteSize = 0;
-  UINT64 Address = 0;
-  D3D12DDI_HRESOURCE CounterResource{};
-  UINT64 CounterOffset = 0;
-  UINT Shader4ComponentMapping = FeMeWarpDefaultComponentMapping;
-  bool Image = false;
+  // Equal descriptors must have equal bytes, padding included, since heaps are
+  // copied and compared bytewise; members are therefore set after zeroing.
+  DescriptorSlot() {
+    std::memset(static_cast<void *>(this), 0, sizeof(*this));
+    Shader4ComponentMapping = FeMeWarpDefaultComponentMapping;
+    TargetSlices = 1;
+    TargetSamples = 1;
+    Sampler = FeMeWarpSamplerBinding{};
+  }
+
+  UINT Namespace;
+  UINT Stride;
+  DXGI_FORMAT Format;
+  D3D12DDI_HRESOURCE Resource;
+  UINT64 ByteOffset;
+  UINT64 ByteSize;
+  UINT64 Address;
+  D3D12DDI_HRESOURCE CounterResource;
+  UINT64 CounterOffset;
+  UINT Shader4ComponentMapping;
+  bool Image;
   // A RAYTRACING_ACCELERATION_STRUCTURE SRV: Address holds its location.
-  bool AccelerationStructure = false;
+  bool AccelerationStructure;
   // A sampler feedback map's paired UAV, which binds only to feedback texture
   // shader resources.
-  bool Feedback = false;
+  bool Feedback;
   // Render-target and depth-stencil views: the selected subresource's texel
   // extent.
-  UINT TargetWidth = 0;
-  UINT TargetHeight = 0;
+  UINT TargetWidth;
+  UINT TargetHeight;
   // Render-target views: the selected mip and slices. A nonzero slice pitch
   // steps 3D W slices within one subresource; array slices are separate
   // subresources.
-  UINT TargetMip = 0;
-  UINT TargetFirstSlice = 0;
-  UINT TargetSlices = 1;
-  UINT TargetSlicePitch = 0;
+  UINT TargetMip;
+  UINT TargetFirstSlice;
+  UINT TargetSlices;
+  UINT TargetSlicePitch;
   // Render-target and depth-stencil views: the resource's sample count, with
   // samples interleaved within each texel.
-  UINT TargetSamples = 1;
+  UINT TargetSamples;
   // Render-target views: the selected plane of a planar video resource.
-  UINT TargetPlane = 0;
+  UINT TargetPlane;
   union {
-    D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 ImageView{};
+    D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 ImageView;
     D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 UAVImageView;
     D3D12DDIARG_CREATE_RENDER_TARGET_VIEW_0002 TargetView;
     D3D12DDIARG_CREATE_DEPTH_STENCIL_VIEW DepthView;
   };
-  FeMeWarpSamplerBinding Sampler{};
+  FeMeWarpSamplerBinding Sampler;
 };
+// A copy need not carry tail padding, so the slot must have none.
+static_assert(sizeof(DescriptorSlot) == offsetof(DescriptorSlot, Sampler) +
+                                            sizeof(FeMeWarpSamplerBinding));
 
 struct DescriptorHeap {
   DescriptorHeap *Next;
@@ -2103,6 +2140,8 @@ struct DescriptorHeap {
   feme::probe::WarpMemoryReservation Charge{};
   std::unique_ptr<DescriptorSlot[]> Slots;
   feme::probe::WarpCpuPageableRegistration Registration{};
+  // One past the highest slot any descriptor write or copy has targeted.
+  std::atomic<UINT> WrittenSlots{0};
 };
 
 bool imageKindMatches(UINT Kind, const DescriptorSlot &Slot) {
@@ -2189,8 +2228,16 @@ DescriptorSlot *descriptorRange(feme::probe::WarpDeviceState *Owner,
       continue;
     UINT64 Index = (Address - Base) / sizeof(DescriptorSlot);
     if (Index <= Heap->Desc.NumDescriptors &&
-        Count <= Heap->Desc.NumDescriptors - Index)
+        Count <= Heap->Desc.NumDescriptors - Index) {
+      if (!CopySource && Count) {
+        auto End = static_cast<UINT>(Index + Count);
+        UINT Written = Heap->WrittenSlots.load(std::memory_order_relaxed);
+        while (Written < End && !Heap->WrittenSlots.compare_exchange_weak(
+                                    Written, End, std::memory_order_relaxed))
+          ;
+      }
       return Heap->Slots.get() + Index;
+    }
   }
   return nullptr;
 }
@@ -2328,7 +2375,9 @@ void APIENTRY createCBV(D3D12DDI_HDEVICE Device,
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   DescriptorSlot Value;
   Value.Namespace = 3;
-  if (Desc) {
+  // Like stock, a zero BufferLocation is a null CBV whatever its size; the
+  // runtime passes a zeroed desc for CreateConstantBufferView(nullptr).
+  if (Desc && Desc->BufferLocation) {
     if (!Desc->SizeInBytes || Desc->SizeInBytes > 65536 ||
         Desc->SizeInBytes % 256 || Desc->BufferLocation % 256) {
       reportError(Device, E_INVALIDARG);
@@ -3032,13 +3081,52 @@ void releaseCompiledPipeline(void *Compiled, bool Compute, bool Graphics) {
 
 /// The vertex plus pixel half of a conventional pipeline request.
 struct GraphicsPipelineRequest {
-  const ShaderObject *Pixel = nullptr;
-  const ShaderObject *Geometry = nullptr;
+  void *Pixel = nullptr;
   bool Graphics = false;
   bool Mesh = false;
   bool VertexOnly = false, HasLayout = false;
   FeMeWarpGraphicsPipelineDesc Desc;
   std::array<FeMeWarpInputElement, FeMeWarpMaxInputElements> Elements{};
+};
+
+/// One compiled stage of a pipeline: a shader object's or a state object
+/// export's code.
+struct PipelineShader {
+  void *Compiled = nullptr;
+  UINT Stage = 0;
+  void *PatchConstant = nullptr;
+  UINT64 ThreadsPerGroup = 0;
+  explicit operator bool() const { return Compiled != nullptr; }
+};
+
+/// What a pipeline is built from: CreatePipelineState's arguments with their
+/// handles resolved, or a generic program's exports and subobjects.
+struct PipelineInputs {
+  UINT NodeMask = 1;
+  UINT Flags = 0;
+  DXGI_FORMAT DSVFormat = DXGI_FORMAT_UNKNOWN;
+  DXGI_SAMPLE_DESC SampleDesc{1, 0};
+  UINT SampleMask = UINT_MAX;
+  D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE Topology =
+      D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_UNDEFINED;
+  UINT NumRenderTargets = 0;
+  DXGI_FORMAT RTVFormats[8] = {};
+  UINT StripCut = 0;
+  D3D12DDI_VIEW_INSTANCING_DESC Views{};
+  // Without a root signature the stages' bindings are not validated.
+  const RootSignature *Root = nullptr;
+  PipelineShader Compute, Vertex, Pixel, Hull, Domain, Geometry, Mesh,
+      Amplification;
+  const ShaderStreamOutput *StreamOutput = nullptr;
+  const D3D12DDI_RASTERIZER_DESC_0102 *Raster = nullptr;
+  const D3D12DDI_DEPTH_STENCIL_DESC_0095 *Depth = nullptr;
+  bool HasBlend = false;
+  D3D12DDI_BLEND_DESC Blend{};
+  const ElementLayoutState *Layout = nullptr;
+  bool LayoutMissing = false;
+  // A handle that names no object, reported after the description's own
+  // checks.
+  HRESULT ResolveError = S_OK;
 };
 
 // The rasterizer state of a pipeline or generic program.
@@ -3180,128 +3268,82 @@ std::uint32_t bridgeStateObjectFlags(UINT Flags) {
              : 0;
 }
 
-// The caller holds ShaderLock through validation and pipeline acquisition.
-HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
-                     const D3D12DDIARG_CREATE_PIPELINE_STATE_0099 *Args,
-                     FeMeWarpVertexPipelineDesc &Desc,
-                     const ShaderObject *&Stage, bool &Compute,
+// Describes a pipeline from its inputs. The caller holds the locks that keep
+// the inputs alive (ShaderLock, the root signature and immutable state
+// locks for CreatePipelineState) through validation and pipeline creation.
+HRESULT pipelineDesc(const PipelineInputs &In, FeMeWarpVertexPipelineDesc &Desc,
+                     PipelineShader &Stage, bool &Compute,
                      GraphicsPipelineRequest *Graphics = nullptr) {
-  if (!Args || Args->NodeMask != 1 ||
-      Args->NumRenderTargets > FeMeWarpMaxRenderTargets)
+  if (In.NodeMask != 1 || In.NumRenderTargets > FeMeWarpMaxRenderTargets)
     return E_INVALIDARG;
   std::fprintf(stderr,
                "FeMe WARP pipeline: targets=%u depth=%u samples=%u quality=%u "
                "topology=%u views=%u\n",
-               Args->NumRenderTargets, Args->DSVFormat, Args->SampleDesc.Count,
-               Args->SampleDesc.Quality, Args->PrimitiveTopologyType,
-               Args->ViewInstancingDesc.ViewInstanceCount);
-  if (HRESULT Result = validateLibraryReference(&Owner, Args->LibraryReference);
-      FAILED(Result))
-    return Result;
+               In.NumRenderTargets, In.DSVFormat, In.SampleDesc.Count,
+               In.SampleDesc.Quality, In.Topology, In.Views.ViewInstanceCount);
   // Like stock, the dynamic depth bias and strip cut need no flag: binding a
   // pipeline sets both and the list's setters override them either way.
   constexpr UINT KnownFlags =
       D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS |
       D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_INDEX_BUFFER_STRIP_CUT |
       PipelineRayQueryPreSM69Flag;
-  if (static_cast<UINT>(Args->Flags) & ~KnownFlags)
+  if (In.Flags & ~KnownFlags)
     return E_INVALIDARG;
-  if (Args->DSVFormat != DXGI_FORMAT_UNKNOWN &&
-      !depthStencilFormat(Args->DSVFormat))
+  if (In.DSVFormat != DXGI_FORMAT_UNKNOWN && !depthStencilFormat(In.DSVFormat))
     return E_NOTIMPL;
-  const auto &Views = Args->ViewInstancingDesc;
+  const auto &Views = In.Views;
   if (Views.ViewInstanceCount > 4 ||
       (Views.ViewInstanceCount && !Views.pViewInstanceLocations))
     return E_INVALIDARG;
   // WARP's one quality level per count, or a standard or center pattern.
-  if (!isOneOf(Args->SampleDesc.Count, {1u, 2u, 4u, 8u, 16u}) ||
-      (Args->SampleDesc.Quality &&
-       Args->SampleDesc.Quality != feme::probe::WarpStandardSamplePattern &&
-       Args->SampleDesc.Quality != feme::probe::WarpCenterSamplePattern))
+  if (!isOneOf(In.SampleDesc.Count, {1u, 2u, 4u, 8u, 16u}) ||
+      (In.SampleDesc.Quality &&
+       In.SampleDesc.Quality != feme::probe::WarpStandardSamplePattern &&
+       In.SampleDesc.Quality != feme::probe::WarpCenterSamplePattern))
     return E_INVALIDARG;
-  RegistryReadAccess Access(Owner.RootSignatureLock);
-  auto *Root = findRoot(Owner, Args->hRootSignature);
-  if (!Root)
-    return E_INVALIDARG;
-  const auto *ComputeShader = findOwnedShader(Owner, Args->hComputeShader);
-  const auto *Vertex = findOwnedShader(Owner, Args->hVertexShader);
-  const auto *Pixel = findOwnedShader(Owner, Args->hPixelShader);
-  if ((Args->hComputeShader.pDrvPrivate && !ComputeShader) ||
-      (Args->hVertexShader.pDrvPrivate && !Vertex) ||
-      (Args->hPixelShader.pDrvPrivate && !Pixel))
-    return E_INVALIDARG;
-  if (Pixel && !Pixel->Compiled)
-    Pixel = nullptr;
-  const auto *Hull = findOwnedShader(Owner, Args->hHullShader);
-  const auto *Domain = findOwnedShader(Owner, Args->hDomainShader);
-  if ((Args->hHullShader.pDrvPrivate && !Hull) ||
-      (Args->hDomainShader.pDrvPrivate && !Domain))
-    return E_INVALIDARG;
-  if (Hull && !Hull->Compiled)
-    Hull = nullptr;
-  if (Domain && !Domain->Compiled)
-    Domain = nullptr;
+  if (FAILED(In.ResolveError))
+    return In.ResolveError;
+  const auto &Vertex = In.Vertex, &Pixel = In.Pixel, &Hull = In.Hull,
+             &Domain = In.Domain, &Geometry = In.Geometry, &Mesh = In.Mesh,
+             &Amplification = In.Amplification;
+  const ShaderStreamOutput *StreamOutput = In.StreamOutput;
   bool OtherGraphics = Hull || Domain;
-  if ((Hull && (Hull->Info.Stage != 1 || !Hull->PatchConstant)) ||
-      (Domain && Domain->Info.Stage != 2) || bool(Hull) != bool(Domain))
+  if ((Hull && (Hull.Stage != 1 || !Hull.PatchConstant)) ||
+      (Domain && Domain.Stage != 2) || bool(Hull) != bool(Domain))
     return E_INVALIDARG;
-  const auto *Geometry = findOwnedShader(Owner, Args->hGeometryShader);
-  if (Args->hGeometryShader.pDrvPrivate && !Geometry)
-    return E_INVALIDARG;
-  // A vertex shader created with a stream-output declaration stands in for
-  // the geometry stage; it only contributes that declaration.
-  const ShaderStreamOutput *StreamOutput =
-      Geometry ? Geometry->StreamOutput.get() : nullptr;
-  if (Geometry && (!Geometry->Compiled || Geometry->Info.Stage != 3))
-    Geometry = nullptr;
   // A mesh pipeline replaces the vertex stage with an optional amplification
   // stage and a mesh stage.
-  const auto *Mesh = findOwnedShader(Owner, Args->hMeshShader);
-  const auto *Amplification =
-      findOwnedShader(Owner, Args->hAmplificationShader);
-  if ((Args->hMeshShader.pDrvPrivate &&
-       (!Mesh || !Mesh->Compiled || Mesh->Info.Stage != 7)) ||
-      (Args->hAmplificationShader.pDrvPrivate &&
-       (!Amplification || !Amplification->Compiled ||
-        Amplification->Info.Stage != 6 || !Mesh)))
+  if ((Mesh && Mesh.Stage != 7) ||
+      (Amplification && (Amplification.Stage != 6 || !Mesh)))
     return E_INVALIDARG;
-  if (ComputeShader && ComputeShader->Compiled) {
-    if (ComputeShader->Info.Stage != 5 || OtherGraphics || Pixel || Geometry ||
-        StreamOutput || (Vertex && Vertex->Compiled) || Mesh)
+  if (In.Compute) {
+    if (In.Compute.Stage != 5 || OtherGraphics || Pixel || Geometry ||
+        StreamOutput || Vertex || Mesh)
       return E_INVALIDARG;
-    Stage = ComputeShader;
+    Stage = In.Compute;
     Compute = true;
-    auto View = rootView(*Root);
-    return FeMeWarpValidateNormalizedComputeRoot(ComputeShader->Compiled,
-                                                 &View);
+    if (!In.Root)
+      return S_OK;
+    auto View = rootView(*In.Root);
+    return FeMeWarpValidateNormalizedComputeRoot(Stage.Compiled, &View);
   }
   // A pipeline without attachments or a pixel stage is vertex-only; one with
   // a pixel stage but no attachments renders only through UAVs.
-  // Depth-stencil-only pipelines may omit the pixel stage.
-  bool HasDepth = Args->DSVFormat != DXGI_FORMAT_UNKNOWN;
-  if (Args->NumRenderTargets && !Pixel)
-    return E_NOTIMPL;
-  RegistryReadAccess ImmutableAccess(ImmutableStateLock);
-  auto *Raster = RasterState::find(&Owner, Args->hRasterizerState);
-  auto *Depth = DepthState::find(&Owner, Args->hDepthStencilState);
-  auto *Blend = BlendState::find(&Owner, Args->hBlendState);
-  auto *Layout = ElementLayoutState::find(&Owner, Args->hElementLayout);
-  if (Mesh ? (Vertex && Vertex->Compiled) || Geometry || StreamOutput ||
-                 OtherGraphics
-           : !Vertex || !Vertex->Compiled || Vertex->Info.Stage != 0)
+  // Depth-stencil-only pipelines may omit the pixel stage. Like stock, render
+  // targets without a pixel stage are accepted and never written.
+  bool HasDepth = In.DSVFormat != DXGI_FORMAT_UNKNOWN;
+  UINT TargetCount = Pixel ? In.NumRenderTargets : 0;
+  const auto *Layout = In.Layout;
+  if (Mesh ? Vertex || Geometry || StreamOutput || OtherGraphics
+           : !Vertex || Vertex.Stage != 0)
     return E_INVALIDARG;
-  if (!Raster || !Depth || !Blend ||
-      (Args->hElementLayout.pDrvPrivate && !Layout) ||
-      (Pixel && Pixel->Info.Stage != 4))
+  if (!In.Raster || !In.Depth || !In.HasBlend || In.LayoutMissing ||
+      (Pixel && Pixel.Stage != 4))
     return E_INVALIDARG;
-  // Depth and stencil state and bias only matter with a depth-stencil target.
-  if ((!HasDepth && (Depth->Desc.DepthEnable || Depth->Desc.StencilEnable ||
-                     Raster->Desc.DepthBias || Raster->Desc.DepthBiasClamp ||
-                     Raster->Desc.SlopeScaledDepthBias)))
-    return E_NOTIMPL;
+  // Depth and stencil state and bias only matter with a depth-stencil target;
+  // like stock, a pipeline without one accepts and ignores them.
   // A mesh pipeline's topology comes from the mesh shader.
-  switch (Mesh ? D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE
-               : Args->PrimitiveTopologyType) {
+  switch (Mesh ? D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE : In.Topology) {
   case D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_POINT:
     Desc.Topology = 0;
     break;
@@ -3318,54 +3360,51 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   default:
     return E_NOTIMPL;
   }
-  if (Hull &&
-      Args->PrimitiveTopologyType != D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_PATCH)
+  if (Hull && In.Topology != D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_PATCH)
     return E_INVALIDARG;
-  if (HRESULT Result = rasterizerState(Raster->Desc, Desc); FAILED(Result))
+  if (HRESULT Result = rasterizerState(*In.Raster, Desc); FAILED(Result))
     return Result;
-  Desc.SampleMask = Args->SampleMask;
-  Desc.SampleCount = Args->SampleDesc.Count;
+  Desc.SampleMask = In.SampleMask;
+  Desc.SampleCount = In.SampleDesc.Count;
   Desc.CenterPattern =
-      Args->SampleDesc.Quality == feme::probe::WarpCenterSamplePattern;
+      In.SampleDesc.Quality == feme::probe::WarpCenterSamplePattern;
   Stage = Mesh ? Mesh : Vertex;
   // Each stage must find its bindings among the parameters visible to it.
-  auto View = rootView(*Root);
-  for (void *Shader :
-       {Stage->Compiled, Geometry ? Geometry->Compiled : nullptr,
-        Pixel ? Pixel->Compiled : nullptr, Hull ? Hull->Compiled : nullptr,
-        Hull ? Hull->PatchConstant : nullptr,
-        Domain ? Domain->Compiled : nullptr,
-        Amplification ? Amplification->Compiled : nullptr})
-    if (Shader)
-      if (HRESULT Result = FeMeWarpValidateNormalizedComputeRoot(Shader, &View);
-          FAILED(Result))
-        return Result;
+  if (In.Root) {
+    auto View = rootView(*In.Root);
+    for (void *Shader :
+         {Stage.Compiled, Geometry.Compiled, Pixel.Compiled, Hull.Compiled,
+          Hull.PatchConstant, Domain.Compiled, Amplification.Compiled})
+      if (Shader)
+        if (HRESULT Result =
+                FeMeWarpValidateNormalizedComputeRoot(Shader, &View);
+            FAILED(Result))
+          return Result;
+  }
   // A vertex-only pipeline draws as a graphics pipeline that rasterizes
   // nothing: stock counts its input assembly and vertex invocations but
   // never clips. One without an input layout keeps the vertex-only
   // pipeline object if the graphics runtime cannot build it.
   bool VertexOnly =
       !Pixel && !HasDepth && !Geometry && !StreamOutput && !Hull && !Mesh;
-  for (UINT I = 0; I < Args->NumRenderTargets; ++I)
-    if (Args->RTVFormats[I] != DXGI_FORMAT_UNKNOWN &&
-        !renderTargetFormat(Args->RTVFormats[I]))
+  for (UINT I = 0; I < TargetCount; ++I)
+    if (In.RTVFormats[I] != DXGI_FORMAT_UNKNOWN &&
+        !renderTargetFormat(In.RTVFormats[I]))
       return E_NOTIMPL;
   if (Graphics) {
-    Graphics->Pixel = Pixel;
-    Graphics->Geometry = Geometry;
+    Graphics->Pixel = Pixel.Compiled;
     Graphics->Graphics = true;
     Graphics->Desc.Raster = Desc;
-    Graphics->Desc.GeometryShader = Geometry ? Geometry->Compiled : nullptr;
+    Graphics->Desc.GeometryShader = Geometry.Compiled;
     if (Mesh) {
       Graphics->Mesh = true;
-      Graphics->Desc.MeshShader = Mesh->Compiled;
-      Graphics->Desc.AmplificationShader =
-          Amplification ? Amplification->Compiled : nullptr;
+      Graphics->Desc.MeshShader = Mesh.Compiled;
+      Graphics->Desc.AmplificationShader = Amplification.Compiled;
     }
     if (Hull) {
-      Graphics->Desc.HullShader = Hull->Compiled;
-      Graphics->Desc.HullPatchConstantShader = Hull->PatchConstant;
-      Graphics->Desc.DomainShader = Domain->Compiled;
+      Graphics->Desc.HullShader = Hull.Compiled;
+      Graphics->Desc.HullPatchConstantShader = Hull.PatchConstant;
+      Graphics->Desc.DomainShader = Domain.Compiled;
     }
     if (StreamOutput) {
       Graphics->Desc.StreamOutputEntryCount = StreamOutput->Count;
@@ -3379,9 +3418,8 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       Graphics->VertexOnly = true;
       Graphics->HasLayout = Layout && Layout->Count;
     }
-    blendTargets(Blend->Desc, Args->NumRenderTargets, Args->RTVFormats,
-                 Graphics->Desc);
-    Graphics->Desc.StripCut = Args->IBStripCutValue;
+    blendTargets(In.Blend, TargetCount, In.RTVFormats, Graphics->Desc);
+    Graphics->Desc.StripCut = In.StripCut;
     Graphics->Desc.ViewInstanceCount = Views.ViewInstanceCount;
     for (UINT I = 0; I < Views.ViewInstanceCount; ++I) {
       const auto &Location = Views.pViewInstanceLocations[I];
@@ -3401,10 +3439,90 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       Graphics->Elements = Layout->Elements;
     Graphics->Desc.Elements = Graphics->Elements.data();
     if (HasDepth)
-      depthStencilState(Depth->Desc, Raster->Desc, Args->DSVFormat,
-                        Graphics->Desc);
+      depthStencilState(*In.Depth, *In.Raster, In.DSVFormat, Graphics->Desc);
   }
   return S_OK;
+}
+
+PipelineShader pipelineShader(const ShaderObject *Shader) {
+  PipelineShader Out;
+  if (Shader && Shader->Compiled) {
+    Out.Compiled = Shader->Compiled;
+    Out.Stage = Shader->Info.Stage;
+    Out.PatchConstant = Shader->PatchConstant;
+    Out.ThreadsPerGroup = UINT64(Shader->Info.GroupSize[0]) *
+                          Shader->Info.GroupSize[1] * Shader->Info.GroupSize[2];
+  }
+  return Out;
+}
+
+// Resolves CreatePipelineState's handles into pipeline inputs and passes
+// them to Use while the objects they name stay locked.
+template <typename Function>
+HRESULT withPipelineInputs(feme::probe::WarpDeviceState &Owner,
+                           const D3D12DDIARG_CREATE_PIPELINE_STATE_0099 *Args,
+                           Function &&Use) {
+  if (!Args)
+    return E_INVALIDARG;
+  if (HRESULT Result = validateLibraryReference(&Owner, Args->LibraryReference);
+      FAILED(Result))
+    return Result;
+  PipelineInputs In;
+  In.NodeMask = Args->NodeMask;
+  In.Flags = static_cast<UINT>(Args->Flags);
+  In.DSVFormat = Args->DSVFormat;
+  In.SampleDesc = Args->SampleDesc;
+  In.SampleMask = Args->SampleMask;
+  In.Topology = Args->PrimitiveTopologyType;
+  In.NumRenderTargets = Args->NumRenderTargets;
+  std::copy(std::begin(Args->RTVFormats), std::end(Args->RTVFormats),
+            In.RTVFormats);
+  In.StripCut = Args->IBStripCutValue;
+  In.Views = Args->ViewInstancingDesc;
+  RegistryReadAccess ShaderAccess(ShaderLock);
+  RegistryReadAccess RootAccess(Owner.RootSignatureLock);
+  In.Root = findRoot(Owner, Args->hRootSignature);
+  if (!In.Root)
+    In.ResolveError = E_INVALIDARG;
+  auto Find = [&](D3D12DDI_HSHADER Handle) {
+    const auto *Shader = findOwnedShader(Owner, Handle);
+    if (Handle.pDrvPrivate && !Shader)
+      In.ResolveError = E_INVALIDARG;
+    return Shader;
+  };
+  In.Compute = pipelineShader(Find(Args->hComputeShader));
+  In.Vertex = pipelineShader(Find(Args->hVertexShader));
+  In.Pixel = pipelineShader(Find(Args->hPixelShader));
+  In.Hull = pipelineShader(Find(Args->hHullShader));
+  In.Domain = pipelineShader(Find(Args->hDomainShader));
+  // A vertex shader created with a stream-output declaration stands in for
+  // the geometry stage; it only contributes that declaration.
+  if (const auto *Geometry = Find(Args->hGeometryShader)) {
+    In.StreamOutput = Geometry->StreamOutput.get();
+    if (Geometry->Info.Stage == 3)
+      In.Geometry = pipelineShader(Geometry);
+  }
+  const auto *Mesh = Find(Args->hMeshShader);
+  const auto *Amplification = Find(Args->hAmplificationShader);
+  if ((Mesh && !Mesh->Compiled) || (Amplification && !Amplification->Compiled))
+    In.ResolveError = E_INVALIDARG;
+  In.Mesh = pipelineShader(Mesh);
+  In.Amplification = pipelineShader(Amplification);
+  RegistryReadAccess ImmutableAccess(ImmutableStateLock);
+  if (const auto *Raster = RasterState::find(&Owner, Args->hRasterizerState))
+    In.Raster = &Raster->Desc;
+  if (const auto *Depth = DepthState::find(&Owner, Args->hDepthStencilState))
+    In.Depth = &Depth->Desc;
+  if (const auto *Blend = BlendState::find(&Owner, Args->hBlendState)) {
+    In.HasBlend = true;
+    In.Blend.AlphaToCoverageEnable = Blend->Desc.AlphaToCoverageEnable;
+    In.Blend.IndependentBlendEnable = Blend->Desc.IndependentBlendEnable;
+    std::copy(std::begin(Blend->Desc.RenderTarget),
+              std::end(Blend->Desc.RenderTarget), In.Blend.RenderTarget);
+  }
+  In.Layout = ElementLayoutState::find(&Owner, Args->hElementLayout);
+  In.LayoutMissing = Args->hElementLayout.pDrvPrivate && !In.Layout;
+  return Use(In);
 }
 
 SIZE_T APIENTRY
@@ -3412,19 +3530,75 @@ pipelineSize(D3D12DDI_HDEVICE Device,
              const D3D12DDIARG_CREATE_PIPELINE_STATE_0099 *Args) {
   HRESULT Result = E_INVALIDARG;
   if (auto *Owner =
-          static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate)) {
-    RegistryReadAccess Access(ShaderLock);
-    FeMeWarpVertexPipelineDesc Desc;
-    const ShaderObject *Stage = nullptr;
-    bool Compute = false;
-    Result = pipelineDesc(*Owner, Args, Desc, Stage, Compute);
-  }
+          static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate))
+    Result = withPipelineInputs(*Owner, Args, [](const PipelineInputs &In) {
+      FeMeWarpVertexPipelineDesc Desc;
+      PipelineShader Stage;
+      bool Compute = false;
+      return pipelineDesc(In, Desc, Stage, Compute);
+    });
   if (FAILED(Result)) {
     LastUnsupported.store("pfnCalcPrivatePipelineStateSize");
     reportError(Device, Result);
     return 0;
   }
   return sizeof(PipelineObject);
+}
+
+/// A compiled pipeline and the state that binding it sets.
+struct PipelineBinding {
+  void *Compiled = nullptr;
+  bool Compute = false, Graphics = false, StreamOutput = false, Mesh = false;
+  UINT64 ThreadsPerGroup = 0;
+  float DepthBias[3] = {};
+  UINT StripCut = 0;
+};
+
+// Builds a pipeline from its inputs, reserving Charge (if any) once they
+// validate.
+HRESULT buildPipeline(const PipelineInputs &In, std::uint32_t BridgeFlags,
+                      PipelineBinding &Out,
+                      feme::probe::WarpMemoryReservation *Charge = nullptr) {
+  FeMeWarpVertexPipelineDesc Desc;
+  GraphicsPipelineRequest Request;
+  PipelineShader Stage;
+  bool Compute = false;
+  HRESULT Result = pipelineDesc(In, Desc, Stage, Compute, &Request);
+  if (FAILED(Result))
+    return Result;
+  bool Graphics = Request.Graphics;
+  Request.Desc.Flags = BridgeFlags;
+  if (Charge) {
+    Result = Charge->reserve(sizeof(PipelineObject));
+    if (FAILED(Result))
+      return Result;
+  }
+  void *Compiled = nullptr;
+  Result = Compute ? FeMeWarpCreateComputePipelineWithFlags(
+                         Stage.Compiled, BridgeFlags, &Compiled)
+           : Graphics
+               ? FeMeWarpCreateGraphicsPipeline(
+                     Request.Mesh ? nullptr : Stage.Compiled, Request.Pixel,
+                     &Request.Desc, &Compiled)
+               : FeMeWarpCreateVertexPipeline(Stage.Compiled, &Desc, &Compiled);
+  if (FAILED(Result) && Request.VertexOnly && !Request.HasLayout) {
+    Graphics = false;
+    Result = FeMeWarpCreateVertexPipeline(Stage.Compiled, &Desc, &Compiled);
+  }
+  if (FAILED(Result))
+    return Result;
+  Out.Compiled = Compiled;
+  Out.Compute = Compute;
+  Out.Graphics = Graphics;
+  Out.Mesh = Request.Mesh;
+  Out.StreamOutput = Request.Desc.StreamOutputEntryCount != 0;
+  Out.DepthBias[0] = Request.Desc.DepthBias;
+  Out.DepthBias[1] = Request.Desc.DepthBiasClamp;
+  Out.DepthBias[2] = Request.Desc.SlopeScaledDepthBias;
+  Out.StripCut = Request.Desc.StripCut;
+  if (Compute)
+    Out.ThreadsPerGroup = Stage.ThreadsPerGroup;
+  return S_OK;
 }
 
 HRESULT APIENTRY createPipeline(
@@ -3441,65 +3615,33 @@ HRESULT APIENTRY createPipeline(
       return E_INVALIDARG;
   }
   feme::probe::WarpMemoryReservation Charge;
-  bool Compute = false, Graphics = false, StreamOutput = false, Mesh = false;
-  void *Compiled = nullptr;
-  UINT64 ThreadsPerGroup = 0;
-  float DepthBias[3] = {};
-  UINT StripCut = 0;
-  {
-    RegistryReadAccess Access(ShaderLock);
-    FeMeWarpVertexPipelineDesc Desc;
-    GraphicsPipelineRequest Request;
-    const ShaderObject *Stage = nullptr;
-    HRESULT Result = pipelineDesc(*Owner, Args, Desc, Stage, Compute, &Request);
-    if (FAILED(Result))
-      return Result;
-    Graphics = Request.Graphics;
-    Mesh = Request.Mesh;
-    StreamOutput = Request.Desc.StreamOutputEntryCount != 0;
-    DepthBias[0] = Request.Desc.DepthBias;
-    DepthBias[1] = Request.Desc.DepthBiasClamp;
-    DepthBias[2] = Request.Desc.SlopeScaledDepthBias;
-    StripCut = Request.Desc.StripCut;
-    const std::uint32_t BridgeFlags =
-        bridgePipelineFlags(static_cast<UINT>(Args->Flags));
-    Request.Desc.Flags = BridgeFlags;
-    Result = Charge.reserve(sizeof(PipelineObject));
-    if (FAILED(Result))
-      return Result;
-    Result =
-        Compute ? FeMeWarpCreateComputePipelineWithFlags(Stage->Compiled,
-                                                         BridgeFlags, &Compiled)
-        : Graphics
-            ? FeMeWarpCreateGraphicsPipeline(
-                  Request.Mesh ? nullptr : Stage->Compiled,
-                  Request.Pixel ? Request.Pixel->Compiled : nullptr,
-                  &Request.Desc, &Compiled)
-            : FeMeWarpCreateVertexPipeline(Stage->Compiled, &Desc, &Compiled);
-    if (FAILED(Result) && Request.VertexOnly && !Request.HasLayout) {
-      Graphics = false;
-      Result = FeMeWarpCreateVertexPipeline(Stage->Compiled, &Desc, &Compiled);
-    }
-    if (FAILED(Result))
-      return Result;
-    if (Compute)
-      ThreadsPerGroup = UINT64(Stage->Info.GroupSize[0]) *
-                        Stage->Info.GroupSize[1] * Stage->Info.GroupSize[2];
-  }
+  PipelineBinding Binding;
+  HRESULT Result =
+      withPipelineInputs(*Owner, Args, [&](const PipelineInputs &In) {
+        return buildPipeline(In, bridgePipelineFlags(In.Flags), Binding,
+                             &Charge);
+      });
+  if (FAILED(Result))
+    return Result;
   CommandObjectAccess Access;
   if (*findCommandObject(Pipelines, Pipeline.pDrvPrivate)) {
     Access.unlock();
-    releaseCompiledPipeline(Compiled, Compute, Graphics);
+    releaseCompiledPipeline(Binding.Compiled, Binding.Compute,
+                            Binding.Graphics);
     return E_INVALIDARG;
   }
-  Pipelines = new (Pipeline.pDrvPrivate)
-      PipelineObject{Pipelines,       Owner,    Compiled,     Compute,
-                     ThreadsPerGroup, Graphics, StreamOutput, Mesh};
+  Pipelines = new (Pipeline.pDrvPrivate) PipelineObject{Pipelines,
+                                                        Owner,
+                                                        Binding.Compiled,
+                                                        Binding.Compute,
+                                                        Binding.ThreadsPerGroup,
+                                                        Binding.Graphics,
+                                                        Binding.StreamOutput,
+                                                        Binding.Mesh};
   Pipelines->Charge.swap(Charge);
-  Pipelines->DepthBias[0] = DepthBias[0];
-  Pipelines->DepthBias[1] = DepthBias[1];
-  Pipelines->DepthBias[2] = DepthBias[2];
-  Pipelines->StripCut = StripCut;
+  std::copy(std::begin(Binding.DepthBias), std::end(Binding.DepthBias),
+            Pipelines->DepthBias);
+  Pipelines->StripCut = Binding.StripCut;
   ++Owner->LivePipelines;
   ++PipelinesCreated;
   return S_OK;
@@ -3574,12 +3716,17 @@ constexpr UINT RayStageRayGeneration = 9, RayStageIntersection = 10,
 struct RayExportCode {
   void *Compiled = nullptr;
   UINT Stage = 0;
+  // A hull shader's patch-constant function, compiled as its own phase.
+  void *PatchConstant = nullptr;
+  UINT64 ThreadsPerGroup = 0;
   RayExportCode() = default;
   RayExportCode(const RayExportCode &) = delete;
   RayExportCode &operator=(const RayExportCode &) = delete;
   ~RayExportCode() {
     if (Compiled)
       FeMeWarpDestroyCompiledShader(Compiled);
+    if (PatchConstant)
+      FeMeWarpDestroyCompiledShader(PatchConstant);
   }
 };
 
@@ -3667,32 +3814,44 @@ struct WorkGraphProgram {
   }
 };
 
-// A GENERIC_PROGRAM of an EXECUTABLE: a mesh export, an optional pixel
-// export and the graphics subobjects they draw with, linked into a mesh
-// pipeline that work graph mesh nodes naming the program launch.
+// A GENERIC_PROGRAM of an EXECUTABLE: its exports and the graphics
+// subobjects they draw with, linked into a pipeline that SetProgram binds
+// and, for a mesh program, that work graph mesh nodes naming it launch.
 struct GenericProgram {
   std::wstring Name;
+  UINT64 Key = 0;
+  // The mesh export of a mesh program.
   std::wstring MeshExport;
-  void *Pipeline = nullptr;
+  PipelineBinding Pipeline;
 
   GenericProgram() = default;
   GenericProgram(const GenericProgram &) = delete;
   GenericProgram &operator=(const GenericProgram &) = delete;
   ~GenericProgram() {
-    if (Pipeline)
-      FeMeWarpDestroyGraphicsPipeline(Pipeline);
+    if (Pipeline.Compiled)
+      releaseCompiledPipeline(Pipeline.Compiled, Pipeline.Compute,
+                              Pipeline.Graphics);
   }
 };
 
 // Program identifiers carry the program's key and FeMe's tag; zeros name no
 // program.
 constexpr UINT64 WorkGraphIdentifierTag = 0x4645'4d45'5747'0001;
+constexpr UINT64 GenericProgramIdentifierTag = 0x4645'4d45'4750'0001;
 
 D3D12DDI_PROGRAM_IDENTIFIER_0108
 programIdentifier(const WorkGraphProgram &Program) {
   D3D12DDI_PROGRAM_IDENTIFIER_0108 Identifier{};
   Identifier.OpaqueData[0] = Program.Key;
   Identifier.OpaqueData[1] = WorkGraphIdentifierTag;
+  return Identifier;
+}
+
+D3D12DDI_PROGRAM_IDENTIFIER_0108
+programIdentifier(const GenericProgram &Program) {
+  D3D12DDI_PROGRAM_IDENTIFIER_0108 Identifier{};
+  Identifier.OpaqueData[0] = Program.Key;
+  Identifier.OpaqueData[1] = GenericProgramIdentifierTag;
   return Identifier;
 }
 
@@ -3770,6 +3929,45 @@ HRESULT addLibraryExports(const D3D12DDI_DXIL_LIBRARY_DESC_0054 &Library,
                           const std::vector<UINT> &Self, StateObject &Out) {
   if (!Library.pDXILLibrary || (Library.NumExports && !Library.pExports))
     return E_INVALIDARG;
+  auto Threads = [](const FeMeWarpCompiledShaderInfo &Info) {
+    return UINT64(Info.GroupSize[0]) * Info.GroupSize[1] * Info.GroupSize[2];
+  };
+  // A shader that is not a library (as generic programs use) has one export,
+  // its entry point, which the export list names. A hull shader's
+  // patch-constant function compiles as a second phase.
+  if ((Self[0] >> 16) != 6) {
+    auto Code = std::make_shared<RayExportCode>();
+    FeMeWarpCompiledShaderInfo Info{};
+    HRESULT Result = compileDXILProgram(Self.data(), 0, &Code->Compiled, Info,
+                                        UINT(Self.size()));
+    if (SUCCEEDED(Result) && (Self[0] >> 16) == 3) {
+      FeMeWarpCompiledShaderInfo PatchInfo{};
+      Result = compileDXILProgram(Self.data(), 1, &Code->PatchConstant,
+                                  PatchInfo, UINT(Self.size()));
+    }
+    if (FAILED(Result)) {
+      std::fprintf(stderr,
+                   "FeMe WARP state object: shader of kind %u failed to "
+                   "compile: 0x%08x\n",
+                   Self[0] >> 16, unsigned(Result));
+      return Result == DXGI_ERROR_UNSUPPORTED ? E_OUTOFMEMORY : Result;
+    }
+    Code->Stage = Info.Stage;
+    Code->ThreadsPerGroup = Threads(Info);
+    if (!Library.NumExports)
+      std::fprintf(stderr,
+                   "FeMe WARP state object: a shader of kind %u has "
+                   "no export name\n",
+                   Self[0] >> 16);
+    for (UINT I = 0; I < Library.NumExports; ++I) {
+      StateObjectShader Shader;
+      Shader.Name = unmangledExportName(Library.pExports[I].Name);
+      Shader.Code = Code;
+      Shader.Identifier = newRayIdentifier();
+      Out.Shaders.push_back(std::move(Shader));
+    }
+    return S_OK;
+  }
   // The library, followed by the others it may link with.
   std::vector<UINT> Linked(Self);
   for (const auto &Other : Out.Libraries)
@@ -3809,6 +4007,7 @@ HRESULT addLibraryExports(const D3D12DDI_DXIL_LIBRARY_DESC_0054 &Library,
     Count = Info.ExportCount;
     Counted = true;
     Code->Stage = Info.Stage;
+    Code->ThreadsPerGroup = Threads(Info);
     StateObjectShader Shader;
     for (const char *Name = Info.ExportName; *Name; ++Name)
       Shader.Name.push_back(static_cast<wchar_t>(*Name));
@@ -4051,7 +4250,8 @@ HRESULT linkWorkGraph(const StateObject &Object,
     const GenericProgram *MeshProgram = nullptr;
     if (Mesh) {
       for (const auto &Candidate : Object.GenericPrograms)
-        if (Node.Shader && Candidate->Name == Node.Shader)
+        if (Node.Shader && Candidate->Name == Node.Shader &&
+            Candidate->Pipeline.Mesh)
           MeshProgram = Candidate.get();
       if (!MeshProgram) {
         std::fprintf(stderr,
@@ -4093,7 +4293,7 @@ HRESULT linkWorkGraph(const StateObject &Object,
     };
     if (Mesh) {
       Graph.Launch = FeMeWarpNodeLaunch::Mesh;
-      Graph.GraphicsPipeline = MeshProgram->Pipeline;
+      Graph.GraphicsPipeline = MeshProgram->Pipeline.Compiled;
       Grid(Mesh->DispatchGrid, Mesh->MaxDispatchGrid, Mesh->RecordDispatchGrid);
       Program->HasMeshNodes = true;
     } else if (Node.PropertiesType ==
@@ -4246,38 +4446,101 @@ bool isGraphicsSubobject(D3D12DDI_STATE_SUBOBJECT_TYPE Type) {
   }
 }
 
-// Links a GENERIC_PROGRAM into a mesh pipeline. Like stock, its exports
-// name the stages and its subobjects the graphics state, and a missing
-// subobject takes the API's default. Only mesh programs (for work graph mesh
-// nodes) are supported.
+// A generic program's stream output names registers only; the runtime
+// resolves them against the last pre-rasterization stage's outputs.
+HRESULT programStreamOutput(const D3D12DDI_STREAM_OUTPUT_DESC_0108 &Desc,
+                            ShaderStreamOutput &Out) {
+  if (Desc.NumEntries > FeMeWarpMaxStreamOutputEntries ||
+      !Desc.pSODeclaration || Desc.NumStrides > 4 ||
+      (Desc.NumStrides && !Desc.pBufferStrides))
+    return E_INVALIDARG;
+  for (UINT I = 0; I < Desc.NumEntries; ++I) {
+    auto &Entry = Out.Entries[I];
+    if (HRESULT Result = streamOutputEntry(Desc.pSODeclaration[I], Entry);
+        FAILED(Result))
+      return Result;
+    Entry.SystemValue = FeMeWarpStreamOutputSystemValueUnknown;
+  }
+  Out.Count = Desc.NumEntries;
+  for (UINT I = 0; I < Desc.NumStrides; ++I)
+    Out.Strides[I] = Desc.pBufferStrides[I];
+  Out.RasterizedStream = Desc.RasterizedStream;
+  return S_OK;
+}
+
+// The global root signature associated with each export, by export name.
+using GlobalRootAssociations =
+    std::vector<std::pair<std::wstring, D3D12DDI_HROOTSIGNATURE>>;
+
+// Links a GENERIC_PROGRAM into a pipeline as CreatePipelineState would. Like
+// stock, its exports fill the stages their kinds name and its subobjects the
+// pipeline state, and a missing subobject takes the API's default.
 HRESULT buildGenericProgram(const StateObject &Object,
                             const D3D12DDI_GENERIC_PROGRAM_DESC_0108 &Desc,
+                            const GlobalRootAssociations &GlobalRoots,
                             std::shared_ptr<const GenericProgram> &Out) {
   if (!Desc.ProgramName || (Desc.NumExports && !Desc.pExports) ||
       (Desc.NumSubobjects && !Desc.pSubobjects))
     return E_INVALIDARG;
-  const StateObjectShader *Mesh = nullptr, *Pixel = nullptr;
+  auto Program = std::make_shared<GenericProgram>();
+  Program->Name = Desc.ProgramName;
+  PipelineInputs In;
+  D3D12DDI_HROOTSIGNATURE RootHandle{};
   for (UINT I = 0; I < Desc.NumExports; ++I) {
-    const auto *Export =
-        findRayShader(Object, unmangledExportName(Desc.pExports[I]));
-    if (!Export || !Export->Code || !Export->Code->Compiled)
+    auto Name = unmangledExportName(Desc.pExports[I]);
+    const auto *Export = findRayShader(Object, Name);
+    if (!Export || !Export->Code || !Export->Code->Compiled) {
+      std::fprintf(stderr,
+                   "FeMe WARP generic program %ls: export %ls is missing\n",
+                   Desc.ProgramName, Desc.pExports[I]);
       return E_INVALIDARG;
-    if (Export->Code->Stage != 7 && Export->Code->Stage != 4) {
+    }
+    const auto &Code = *Export->Code;
+    PipelineShader *Slot = nullptr;
+    switch (Code.Stage) {
+    case 0:
+      Slot = &In.Vertex;
+      break;
+    case 1:
+      Slot = &In.Hull;
+      break;
+    case 2:
+      Slot = &In.Domain;
+      break;
+    case 3:
+      Slot = &In.Geometry;
+      break;
+    case 4:
+      Slot = &In.Pixel;
+      break;
+    case 5:
+      Slot = &In.Compute;
+      break;
+    case 6:
+      Slot = &In.Amplification;
+      break;
+    case 7:
+      Slot = &In.Mesh;
+      Program->MeshExport = Export->Name;
+      break;
+    default:
       std::fprintf(stderr,
                    "FeMe WARP generic program %ls: export %ls of stage %u is "
-                   "not supported\n",
-                   Desc.ProgramName, Desc.pExports[I], Export->Code->Stage);
-      return E_NOTIMPL;
-    }
-    auto *&Slot = Export->Code->Stage == 7 ? Mesh : Pixel;
-    if (Slot)
+                   "not a pipeline stage\n",
+                   Desc.ProgramName, Desc.pExports[I], Code.Stage);
       return E_INVALIDARG;
-    Slot = Export;
+    }
+    if (*Slot)
+      return E_INVALIDARG;
+    *Slot = {Code.Compiled, Code.Stage, Code.PatchConstant,
+             Code.ThreadsPerGroup};
+    if (!RootHandle.pDrvPrivate)
+      for (const auto &[Associated, Root] : GlobalRoots)
+        if (Associated == Name)
+          RootHandle = Root;
   }
-  if (!Mesh)
-    return E_NOTIMPL;
-  D3D12DDI_BLEND_DESC Blend{};
-  for (auto &Target : Blend.RenderTarget) {
+  In.HasBlend = true;
+  for (auto &Target : In.Blend.RenderTarget) {
     Target.SrcBlend = Target.SrcBlendAlpha = D3D12DDI_BLEND_ONE;
     Target.DestBlend = Target.DestBlendAlpha = D3D12DDI_BLEND_ZERO;
     Target.BlendOp = Target.BlendOpAlpha = D3D12DDI_BLEND_OP_ADD;
@@ -4297,10 +4560,10 @@ HRESULT buildGenericProgram(const StateObject &Object,
   Raster.FillMode = D3D12DDI_FILL_MODE_SOLID;
   Raster.CullMode = D3D12DDI_CULL_MODE_BACK;
   Raster.DepthClipEnable = TRUE;
-  UINT SampleMask = UINT_MAX;
-  DXGI_SAMPLE_DESC Samples{1, 0};
-  D3D12DDI_RT_FORMAT_ARRAY Targets{};
-  DXGI_FORMAT DepthFormat = DXGI_FORMAT_UNKNOWN;
+  In.Raster = &Raster;
+  In.Depth = &Depth;
+  ElementLayoutState Layout;
+  std::unique_ptr<ShaderStreamOutput> StreamOutput;
   for (UINT I = 0; I < Desc.NumSubobjects; ++I) {
     const auto *Subobject = Desc.pSubobjects[I];
     if (!Subobject || !Subobject->pDesc)
@@ -4308,10 +4571,10 @@ HRESULT buildGenericProgram(const StateObject &Object,
     const void *State = Subobject->pDesc;
     switch (Subobject->Type) {
     case D3D12DDI_STATE_SUBOBJECT_TYPE_BLEND:
-      Blend = *static_cast<const D3D12DDI_BLEND_DESC *>(State);
+      In.Blend = *static_cast<const D3D12DDI_BLEND_DESC *>(State);
       break;
     case D3D12DDI_STATE_SUBOBJECT_TYPE_SAMPLE_MASK:
-      SampleMask =
+      In.SampleMask =
           static_cast<const D3D12DDI_SAMPLE_MASK_0084 *>(State)->SampleMask;
       break;
     case D3D12DDI_STATE_SUBOBJECT_TYPE_RASTERIZER:
@@ -4320,88 +4583,111 @@ HRESULT buildGenericProgram(const StateObject &Object,
     case D3D12DDI_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL:
       Depth = *static_cast<const D3D12DDI_DEPTH_STENCIL_DESC_0095 *>(State);
       break;
-    case D3D12DDI_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS:
-      Targets = *static_cast<const D3D12DDI_RT_FORMAT_ARRAY *>(State);
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS: {
+      const auto &Targets =
+          *static_cast<const D3D12DDI_RT_FORMAT_ARRAY *>(State);
+      In.NumRenderTargets = Targets.NumRenderTargets;
+      std::copy(std::begin(Targets.RTFormats), std::end(Targets.RTFormats),
+                In.RTVFormats);
       break;
+    }
     case D3D12DDI_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT:
-      DepthFormat =
+      In.DSVFormat =
           static_cast<const D3D12DDI_DEPTH_STENCIL_FORMAT_0084 *>(State)
               ->DepthStencilFormat;
       break;
     case D3D12DDI_STATE_SUBOBJECT_TYPE_SAMPLE_DESC:
-      Samples = *static_cast<const DXGI_SAMPLE_DESC *>(State);
+      In.SampleDesc = *static_cast<const DXGI_SAMPLE_DESC *>(State);
       break;
     case D3D12DDI_STATE_SUBOBJECT_TYPE_FLAGS:
-      if (static_cast<UINT>(
-              *static_cast<const D3D12DDI_PIPELINE_STATE_FLAGS *>(State)) &
-          ~UINT(D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS |
-                D3D12DDI_PIPELINE_STATE_FLAG_DYNAMIC_INDEX_BUFFER_STRIP_CUT))
-        return E_INVALIDARG;
+      In.Flags = static_cast<UINT>(
+          *static_cast<const D3D12DDI_PIPELINE_STATE_FLAGS *>(State));
       break;
     case D3D12DDI_STATE_SUBOBJECT_TYPE_VIEW_INSTANCING:
-      if (static_cast<const D3D12DDI_VIEW_INSTANCING_DESC *>(State)
-              ->ViewInstanceCount)
-        return E_NOTIMPL;
+      In.Views = *static_cast<const D3D12DDI_VIEW_INSTANCING_DESC *>(State);
       break;
-    case D3D12DDI_STATE_SUBOBJECT_TYPE_STREAM_OUTPUT:
-      // A mesh pipeline has no stream output.
-      if (static_cast<const D3D12DDI_STREAM_OUTPUT_DESC_0108 *>(State)
-              ->NumEntries)
-        return E_INVALIDARG;
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_STREAM_OUTPUT: {
+      const auto &Declaration =
+          *static_cast<const D3D12DDI_STREAM_OUTPUT_DESC_0108 *>(State);
+      if (!Declaration.NumEntries) {
+        StreamOutput.reset();
+        break;
+      }
+      StreamOutput.reset(new (std::nothrow) ShaderStreamOutput);
+      if (!StreamOutput)
+        return E_OUTOFMEMORY;
+      if (HRESULT Result = programStreamOutput(Declaration, *StreamOutput);
+          FAILED(Result))
+        return Result;
       break;
-    // A mesh pipeline ignores the input assembler, and the mesh shader
-    // selects the topology.
-    case D3D12DDI_STATE_SUBOBJECT_TYPE_INPUT_LAYOUT:
+    }
+    case D3D12DDI_STATE_SUBOBJECT_TYPE_INPUT_LAYOUT: {
+      const auto &Elements =
+          *static_cast<const D3D12DDIARG_CREATEELEMENTLAYOUT *>(State);
+      if (HRESULT Result = ElementLayoutState::translate(
+              Elements.NumElements, Elements.pVertexElements, &Layout);
+          FAILED(Result))
+        return Result;
+      In.Layout = &Layout;
+      break;
+    }
     case D3D12DDI_STATE_SUBOBJECT_TYPE_IB_STRIP_CUT_VALUE:
+      In.StripCut = static_cast<UINT>(
+          *static_cast<const D3D12DDI_INDEX_BUFFER_STRIP_CUT_VALUE *>(State));
+      break;
     case D3D12DDI_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY:
+      In.Topology =
+          *static_cast<const D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE *>(State);
+      break;
     case D3D12DDI_STATE_SUBOBJECT_TYPE_NODE_MASK:
+      if (UINT Mask =
+              static_cast<const D3D12DDI_NODE_MASK_0054 *>(State)->NodeMask)
+        In.NodeMask = Mask;
+      break;
     case D3D12DDI_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE:
+      RootHandle =
+          static_cast<const D3D12DDI_GLOBAL_ROOT_SIGNATURE_0054 *>(State)
+              ->hGlobalRootSignature;
+      break;
     case D3D12DDI_STATE_SUBOBJECT_TYPE_LOCAL_ROOT_SIGNATURE:
       break;
     default:
+      std::fprintf(stderr,
+                   "FeMe WARP generic program %ls: unsupported subobject type "
+                   "%u\n",
+                   Desc.ProgramName, unsigned(Subobject->Type));
       return E_NOTIMPL;
     }
   }
-  bool HasDepth = DepthFormat != DXGI_FORMAT_UNKNOWN;
-  if (Targets.NumRenderTargets > FeMeWarpMaxRenderTargets ||
-      !isOneOf(Samples.Count, {1u, 2u, 4u, 8u, 16u}) ||
-      (Samples.Quality &&
-       Samples.Quality != feme::probe::WarpStandardSamplePattern &&
-       Samples.Quality != feme::probe::WarpCenterSamplePattern))
-    return E_INVALIDARG;
-  if ((HasDepth && !depthStencilFormat(DepthFormat)) ||
-      (Targets.NumRenderTargets && !Pixel))
-    return E_NOTIMPL;
-  for (UINT I = 0; I < Targets.NumRenderTargets; ++I)
-    if (Targets.RTFormats[I] != DXGI_FORMAT_UNKNOWN &&
-        !renderTargetFormat(Targets.RTFormats[I]))
-      return E_NOTIMPL;
-  FeMeWarpGraphicsPipelineDesc Pipeline;
-  if (HRESULT Result = rasterizerState(Raster, Pipeline.Raster); FAILED(Result))
-    return Result;
-  Pipeline.Raster.SampleMask = SampleMask;
-  Pipeline.Raster.SampleCount = Samples.Count;
-  Pipeline.Raster.CenterPattern =
-      Samples.Quality == feme::probe::WarpCenterSamplePattern;
-  blendTargets(Blend, Targets.NumRenderTargets, Targets.RTFormats, Pipeline);
-  // Depth state and bias only matter with a depth-stencil target.
-  if (HasDepth)
-    depthStencilState(Depth, Raster, DepthFormat, Pipeline);
-  Pipeline.Raster.Topology = 2;
-  Pipeline.MeshShader = Mesh->Code->Compiled;
-  Pipeline.Flags = bridgeStateObjectFlags(Object.Flags);
-  auto Program = std::make_shared<GenericProgram>();
-  Program->Name = Desc.ProgramName;
-  Program->MeshExport = Mesh->Name;
-  HRESULT Result = HRESULT(FeMeWarpCreateGraphicsPipeline(
-      nullptr, Pixel ? Pixel->Code->Compiled : nullptr, &Pipeline,
-      &Program->Pipeline));
+  In.StreamOutput = StreamOutput.get();
+  // Stock passes an undefined topology through; FeMe draws such a program's
+  // patches or triangles.
+  if (In.Topology == D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_UNDEFINED)
+    In.Topology = In.Hull ? D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_PATCH
+                          : D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+  auto Build = [&] {
+    return buildPipeline(In,
+                         bridgePipelineFlags(In.Flags) |
+                             bridgeStateObjectFlags(Object.Flags),
+                         Program->Pipeline);
+  };
+  HRESULT Result;
+  // Like stock, a program needs no root signature; with one, its stages
+  // must find their bindings there.
+  if (RootHandle.pDrvPrivate && Object.Owner) {
+    RegistryReadAccess Access(Object.Owner->RootSignatureLock);
+    In.Root = findRoot(*Object.Owner, RootHandle);
+    Result = In.Root ? Build() : E_INVALIDARG;
+  } else {
+    Result = Build();
+  }
   if (FAILED(Result)) {
     std::fprintf(stderr,
                  "FeMe WARP generic program %ls failed to link: 0x%08x\n",
                  Desc.ProgramName, unsigned(Result));
     return Result;
   }
+  Program->Key = NextRayIdentifier.fetch_add(1);
   Out = std::move(Program);
   return S_OK;
 }
@@ -4420,6 +4706,7 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
       LocalRoots;
   std::vector<const D3D12DDI_WORK_GRAPH_DESC_0108 *> WorkGraphs;
   std::vector<const D3D12DDI_GENERIC_PROGRAM_DESC_0108 *> Generic;
+  GlobalRootAssociations GlobalRoots;
   if (Parent) {
     Out.Shaders = Parent->Shaders;
     Out.HitGroups = Parent->HitGroups;
@@ -4431,6 +4718,7 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
   // Library copies are indexed by subobject, so each library can link with
   // every other one before any of them compiles.
   std::vector<const std::vector<UINT> *> LibraryCopies(NumSubobjects);
+  std::vector<std::shared_ptr<const std::vector<UINT>>> ShaderCopies;
   // Configuration first, so collections only fill what the object omits.
   for (UINT I = 0; I < NumSubobjects; ++I) {
     const auto &Subobject = Subobjects[I];
@@ -4477,7 +4765,11 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
       auto Copy =
           std::make_shared<const std::vector<UINT>>(Words, Words + Words[1]);
       LibraryCopies[I] = Copy.get();
-      Out.Libraries.push_back(std::move(Copy));
+      // Only libraries link with each other.
+      if ((Words[0] >> 16) == 6)
+        Out.Libraries.push_back(std::move(Copy));
+      else
+        ShaderCopies.push_back(std::move(Copy));
       break;
     }
     case D3D12DDI_STATE_SUBOBJECT_TYPE_EXISTING_COLLECTION: {
@@ -4520,6 +4812,14 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
           return E_INVALIDARG;
         for (UINT K = 0; K < Node.NumAssociatedSubobjects; ++K) {
           const auto *Associated = Node.ppAssociatedSubobjects[K];
+          if (Associated && Associated->pDesc &&
+              Associated->Type ==
+                  D3D12DDI_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE)
+            GlobalRoots.emplace_back(
+                unmangledExportName(Node.ExportNameUnmangled),
+                static_cast<const D3D12DDI_GLOBAL_ROOT_SIGNATURE_0054 *>(
+                    Associated->pDesc)
+                    ->hGlobalRootSignature);
           if (!Associated || !Associated->pDesc ||
               Associated->Type !=
                   D3D12DDI_STATE_SUBOBJECT_TYPE_LOCAL_ROOT_SIGNATURE)
@@ -4590,21 +4890,16 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
       WorkGraphs.push_back(
           static_cast<const D3D12DDI_WORK_GRAPH_DESC_0108 *>(Subobject.pDesc));
       break;
-    // Generic programs (and the graphics state their subobjects reference)
-    // link mesh pipelines for work graph mesh nodes, which need the preview
-    // DDI headers; only executables hold them.
+    // Generic programs link the graphics state their subobjects reference
+    // into pipelines; only executables hold them.
     case D3D12DDI_STATE_SUBOBJECT_TYPE_GENERIC_PROGRAM:
-      if (meshNodesEnabled()) {
-        if (Type != D3D12DDI_STATE_OBJECT_TYPE_EXECUTABLE)
-          return E_INVALIDARG;
-        Generic.push_back(
-            static_cast<const D3D12DDI_GENERIC_PROGRAM_DESC_0108 *>(
-                Subobject.pDesc));
-        break;
-      }
-      [[fallthrough]];
+      if (Type != D3D12DDI_STATE_OBJECT_TYPE_EXECUTABLE)
+        return E_INVALIDARG;
+      Generic.push_back(static_cast<const D3D12DDI_GENERIC_PROGRAM_DESC_0108 *>(
+          Subobject.pDesc));
+      break;
     default:
-      if (meshNodesEnabled() && isGraphicsSubobject(Subobject.Type))
+      if (isGraphicsSubobject(Subobject.Type))
         break;
       std::fprintf(stderr,
                    "FeMe WARP state object: unsupported subobject type %u\n",
@@ -4653,7 +4948,7 @@ HRESULT buildStateObject(D3D12DDI_STATE_OBJECT_TYPE Type, UINT NumSubobjects,
   }
   for (const auto *Desc : Generic) {
     std::shared_ptr<const GenericProgram> Program;
-    if (HRESULT Result = buildGenericProgram(Out, *Desc, Program);
+    if (HRESULT Result = buildGenericProgram(Out, *Desc, GlobalRoots, Program);
         FAILED(Result))
       return Result;
     for (const auto &Other : Out.GenericPrograms)
@@ -4833,9 +5128,14 @@ const WorkGraphProgram *findProgram(const StateObject *State, LPCWSTR Name) {
 D3D12DDI_PROGRAM_IDENTIFIER_0108 APIENTRY
 getProgramIdentifier(D3D12DDI_HSTATEOBJECT_0054 Handle, LPCWSTR Name) {
   CommandObjectAccess Access;
-  const auto *Program = findProgram(findStateObject(Handle.pDrvPrivate), Name);
-  return Program ? programIdentifier(*Program)
-                 : D3D12DDI_PROGRAM_IDENTIFIER_0108{};
+  const auto *Object = findStateObject(Handle.pDrvPrivate);
+  if (const auto *Program = findProgram(Object, Name))
+    return programIdentifier(*Program);
+  if (Object && Name)
+    for (const auto &Program : Object->GenericPrograms)
+      if (Program->Name == Name)
+        return programIdentifier(*Program);
+  return D3D12DDI_PROGRAM_IDENTIFIER_0108{};
 }
 
 // FeMe's own sizes (WG-D3, B8): every graph runs at the minimum, and an
@@ -5095,6 +5395,9 @@ struct RecordedBinding {
   UINT SamplerMode = UINT_MAX;
   UINT ComponentType = 0;
   bool RuntimeExtent = false;
+  // One slot of the heap seen by SM 6.6 heap-direct indexing (see
+  // FeMeWarpDescriptorHeapSpace).
+  bool HeapEntry = false;
   // Root constants read from elsewhere than the command's RootConstants:
   // a shader record's local arguments.
   const UINT *ConstantData = nullptr;
@@ -7324,24 +7627,18 @@ struct RefusedListWork<void(APIENTRY *)(D3D12DDI_HCOMMANDLIST, Args...),
   }
 };
 
-void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
-                          D3D12DDI_HPIPELINESTATE Pipeline) {
-  auto *State = recordingList(List);
-  if (!State)
-    return;
-  State->RayPipeline = false;
-  State->Program.reset();
-  CommandObjectAccess Access;
-  auto *Object = *findCommandObject(Pipelines, Pipeline.pDrvPrivate);
-  if (!Object || Object->Owner != State->Owner ||
-      !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE) ||
-      (!Object->Compute && !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D))) {
+// Binds a pipeline into the list's state. Access keeps the pipeline's owner
+// alive until its compiled pipeline is retained.
+void bindPipeline(CommandList *State, D3D12DDI_HCOMMANDLIST List,
+                  const PipelineBinding &Binding, CommandObjectAccess &Access) {
+  if (!(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE) ||
+      (!Binding.Compute && !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D))) {
     Access.unlock();
     reportObjectError(List, E_INVALIDARG);
     return;
   }
-  if (!Object->Compute) {
-    if (!Object->Graphics) {
+  if (!Binding.Compute) {
+    if (!Binding.Graphics) {
       // The runtime's neutral pipeline clears both pipeline slots.
       Access.unlock();
       if (State->Pipeline)
@@ -7355,12 +7652,10 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
     }
     void *Retained = nullptr;
     HRESULT Result =
-        FeMeWarpRetainGraphicsPipeline(Object->Compiled, &Retained);
-    bool StreamOutput = Object->StreamOutput;
-    bool Mesh = Object->Mesh;
-    std::copy(std::begin(Object->DepthBias), std::end(Object->DepthBias),
+        FeMeWarpRetainGraphicsPipeline(Binding.Compiled, &Retained);
+    std::copy(std::begin(Binding.DepthBias), std::end(Binding.DepthBias),
               State->Graphics.DepthBias);
-    State->Graphics.StripCut = Object->StripCut;
+    State->Graphics.StripCut = Binding.StripCut;
     Access.unlock();
     if (FAILED(Result)) {
       reportObjectError(List, Result);
@@ -7373,13 +7668,12 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
     if (State->GraphicsPipeline)
       FeMeWarpDestroyGraphicsPipeline(State->GraphicsPipeline);
     State->GraphicsPipeline = Retained;
-    State->GraphicsStreamOutput = StreamOutput;
-    State->GraphicsMesh = Mesh;
+    State->GraphicsStreamOutput = Binding.StreamOutput;
+    State->GraphicsMesh = Binding.Mesh;
     return;
   }
   void *Retained = nullptr;
-  HRESULT Result = FeMeWarpRetainComputePipeline(Object->Compiled, &Retained);
-  UINT64 ThreadsPerGroup = Object->ThreadsPerGroup;
+  HRESULT Result = FeMeWarpRetainComputePipeline(Binding.Compiled, &Retained);
   Access.unlock();
   if (FAILED(Result)) {
     reportObjectError(List, Result);
@@ -7388,10 +7682,37 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
   if (State->Pipeline)
     FeMeWarpDestroyComputePipeline(State->Pipeline);
   State->Pipeline = Retained;
-  State->ThreadsPerGroup = ThreadsPerGroup;
+  State->ThreadsPerGroup = Binding.ThreadsPerGroup;
   if (State->GraphicsPipeline)
     FeMeWarpDestroyGraphicsPipeline(State->GraphicsPipeline);
   State->GraphicsPipeline = nullptr;
+}
+
+void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
+                          D3D12DDI_HPIPELINESTATE Pipeline) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  State->RayPipeline = false;
+  State->Program.reset();
+  CommandObjectAccess Access;
+  auto *Object = *findCommandObject(Pipelines, Pipeline.pDrvPrivate);
+  if (!Object || Object->Owner != State->Owner) {
+    Access.unlock();
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  PipelineBinding Binding;
+  Binding.Compiled = Object->Compiled;
+  Binding.Compute = Object->Compute;
+  Binding.Graphics = Object->Graphics;
+  Binding.StreamOutput = Object->StreamOutput;
+  Binding.Mesh = Object->Mesh;
+  Binding.ThreadsPerGroup = Object->ThreadsPerGroup;
+  std::copy(std::begin(Object->DepthBias), std::end(Object->DepthBias),
+            Binding.DepthBias);
+  Binding.StripCut = Object->StripCut;
+  bindPipeline(State, List, Binding, Access);
 }
 
 HRESULT bindRoot(CommandList &State, RootBindingState &Bound,
@@ -7639,8 +7960,16 @@ HRESULT prepareBindings(feme::probe::WarpDeviceState *Owner,
                 Heap->Desc.NumDescriptors - (Base - Heap->Slots.get());
             if (Offset > Available)
               return E_INVALIDARG;
+            // Slots past the heap's highest write hold no descriptor, and
+            // reading one is undefined; leave them out of the extent, where
+            // indexing reads a null descriptor. Binding every slot of a
+            // large heap (e.g. GPU-based validation's) per stage would cost
+            // gigabytes.
+            UINT64 First = UINT64(Base - Heap->Slots.get()) + Offset;
+            UINT64 Written = Heap->WrittenSlots.load(std::memory_order_relaxed);
             Count = static_cast<UINT>(
-                std::min(Available - Offset, End - Requirement.Register));
+                std::min({Available - Offset, End - Requirement.Register,
+                          Written > First ? Written - First : 0}));
             FeMeWarpRuntimeBindingExtent Extent{
                 sizeof(Extent),    Requirement.Class,    Requirement.Namespace,
                 Requirement.Space, Requirement.Register, Count};
@@ -7835,7 +8164,10 @@ HRESULT prepareBindings(feme::probe::WarpDeviceState *Owner,
     auto Base = reinterpret_cast<UINT64>(Heap->Slots.get());
     if (Heap->Desc.NumDescriptors && !descriptorTableSlot(Heap, Base, 0))
       return E_INVALIDARG;
-    for (UINT Slot = 0; Slot < Heap->Desc.NumDescriptors; ++Slot) {
+    for (UINT Slot = 0, Slots = std::min<UINT>(
+                            Heap->Desc.NumDescriptors,
+                            Heap->WrittenSlots.load(std::memory_order_relaxed));
+         Slot < Slots; ++Slot) {
       if (Command->BindingCount == std::numeric_limits<UINT>::max())
         return E_INVALIDARG;
       if (Command->BindingCount == Command->Bindings.size()) {
@@ -7849,6 +8181,7 @@ HRESULT prepareBindings(feme::probe::WarpDeviceState *Owner,
       Binding.TableDescriptor = Base + UINT64{Slot} * sizeof(DescriptorSlot);
       Binding.Namespace = Class == 2 ? 4 : 0;
       Binding.Space = FeMeWarpDescriptorHeapSpace;
+      Binding.HeapEntry = true;
       Binding.Register = Slot;
       Binding.Class = Class;
     }
@@ -7994,6 +8327,20 @@ findGraphProgram(const feme::probe::WarpDeviceState *Owner,
           return Candidate;
   return nullptr;
 }
+// The owner's generic program with this identifier; the caller holds
+// CommandObjectAccess.
+const GenericProgram *
+findGenericProgram(const feme::probe::WarpDeviceState *Owner,
+                   const D3D12DDI_PROGRAM_IDENTIFIER_0108 &Identifier) {
+  for (auto *Object = StateObjects; Object; Object = Object->Next)
+    if (Object->Owner == Owner)
+      for (const auto &Candidate : Object->GenericPrograms)
+        if (auto Other = programIdentifier(*Candidate);
+            !std::memcmp(&Identifier, &Other, sizeof(Other)))
+          return Candidate.get();
+  return nullptr;
+}
+
 void APIENTRY setProgram(D3D12DDI_HCOMMANDLIST List,
                          const D3D12DDI_SET_PROGRAM_DESC_0108 *Desc) {
   auto *State = recordingList(List);
@@ -8002,6 +8349,22 @@ void APIENTRY setProgram(D3D12DDI_HCOMMANDLIST List,
   // Like stock, SetProgram has no ray tracing pipeline branch (G5).
   if (Desc && Desc->Type == D3D12DDI_PROGRAM_TYPE_RAYTRACING_PIPELINE_0108)
     return;
+  // Like stock, a generic program binds its pipeline as SetPipelineState
+  // would, leaving the root signature alone.
+  if (Desc && Desc->Type == D3D12DDI_PROGRAM_TYPE_GENERIC_PIPELINE_0108) {
+    State->RayPipeline = false;
+    State->Program.reset();
+    State->LocalRoots.reset();
+    CommandObjectAccess Access;
+    if (const auto *Program = findGenericProgram(
+            State->Owner, Desc->GenericPipeline.ProgramIdentifier)) {
+      bindPipeline(State, List, Program->Pipeline, Access);
+      return;
+    }
+    Access.unlock();
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
   if (Desc && Desc->Type != D3D12DDI_PROGRAM_TYPE_WORK_GRAPH_0108) {
     reportRecordingError(State, E_NOTIMPL);
     return;
@@ -9307,8 +9670,10 @@ void recordUAVClear(D3D12DDI_HCOMMANDLIST List,
       BufferOffset = Slot->ByteOffset;
       BufferSize = Slot->ByteSize;
       if (Slot->Format == DXGI_FORMAT_UNKNOWN) {
+        // Stock WARP clears raw and structured views as R32_UINT.
         if (Format != DXGI_FORMAT_R32_UINT)
-          Result = E_NOTIMPL;
+          Result = FeMeWarpPackUAVClear(DXGI_FORMAT_R32_UINT, 1, Values,
+                                        Value.data(), &ElementSize);
         else
           std::memcpy(Value.data(), Values, sizeof(UINT32));
       } else
@@ -10252,7 +10617,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
                  : Slot && Slot->Namespace == 4 ? 2
                  : Slot && Slot->Image          ? 1
                                                 : 0;
-    bool HeapEntry = Binding.Space == FeMeWarpDescriptorHeapSpace;
+    bool HeapEntry = Binding.HeapEntry;
     UINT Namespace = Binding.Namespace;
     // Acceleration structures bind as one 8-byte element holding the GPU
     // address the shader's ray queries resolve (kind 3 requirements).
@@ -10267,6 +10632,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
       Buffer.Namespace = 1;
       Buffer.Space = Binding.Space;
       Buffer.Register = Binding.Register;
+      Buffer.DescriptorHeapEntry = HeapEntry;
       Buffer.Kind = 1;
       Buffer.Stride = sizeof(UINT64);
       Buffer.Data = &Span.AccelerationStructure;
@@ -10302,11 +10668,13 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
           Sampler = {};
           Sampler.Space = Binding.Space;
           Sampler.Register = Binding.Register;
+          Sampler.DescriptorHeapEntry = true;
         } else if (Class == 1) {
           auto &Image = Prepared.Images[Prepared.Dispatch.ImageCount++];
           Image = {};
           Image.Space = Binding.Space;
           Image.Register = Binding.Register;
+          Image.DescriptorHeapEntry = true;
         } else {
           UINT BufferIndex = Prepared.Dispatch.BufferCount++;
           Prepared.BufferAccess[BufferIndex] = {};
@@ -10315,6 +10683,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
           Buffer.Namespace = 1;
           Buffer.Space = Binding.Space;
           Buffer.Register = Binding.Register;
+          Buffer.DescriptorHeapEntry = true;
         }
         continue;
       }
@@ -10330,8 +10699,14 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
       UINT Kind = Slot->Format != DXGI_FORMAT_UNKNOWN ? 2
                   : Slot->Stride                      ? 1
                                                       : 0;
-      Valid = Kind == Binding.Kind &&
-              (Kind != 1 || Slot->Stride == Binding.StructuredStride) &&
+      // Like stock WARP, raw and structured loads use the declaration's
+      // stride over the view's bytes, so either non-typed view kind serves
+      // either non-typed declaration (structured ones need whole elements).
+      bool Untyped = Kind != 2 && Binding.Kind != 2;
+      Valid = (Untyped ? Binding.Kind == 0 ||
+                             (Binding.StructuredStride &&
+                              Slot->ByteSize % Binding.StructuredStride == 0)
+                       : Kind == Binding.Kind) &&
               (Kind != 2 ||
                (Binding.ComponentType != 0 &&
                 Binding.ComponentType ==
@@ -10359,6 +10734,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
         Prepared.DescriptorErrors[2][Index] = E_INVALIDARG;
       Sampler.Space = Binding.Space;
       Sampler.Register = Binding.Register;
+      Sampler.DescriptorHeapEntry = HeapEntry;
       continue;
     }
     if (Class == 1) {
@@ -10367,6 +10743,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
       Image.Namespace = Namespace;
       Image.Space = Binding.Space;
       Image.Register = Binding.Register;
+      Image.DescriptorHeapEntry = HeapEntry;
       if (!Valid) {
         Prepared.DescriptorErrors[1][Index] = E_INVALIDARG;
         continue;
@@ -10384,6 +10761,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
       Image.Namespace = Namespace;
       Image.Space = Binding.Space;
       Image.Register = Binding.Register;
+      Image.DescriptorHeapEntry = HeapEntry;
       continue;
     }
     UINT BufferIndex = Prepared.Dispatch.BufferCount++;
@@ -10395,6 +10773,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
     Buffer.Namespace = Namespace;
     Buffer.Space = Binding.Space;
     Buffer.Register = Binding.Register;
+    Buffer.DescriptorHeapEntry = HeapEntry;
     if (!Valid) {
       Prepared.DescriptorErrors[0][BufferIndex] = E_INVALIDARG;
       continue;
@@ -10413,6 +10792,10 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
                     : Slot->Stride                      ? 1
                                                         : 0;
       Buffer.Stride = Slot->Stride;
+      if (Binding.TableDescriptor && !HeapEntry && Buffer.Kind != 2) {
+        Buffer.Kind = Binding.Kind;
+        Buffer.Stride = Binding.Kind == 1 ? Binding.StructuredStride : 0;
+      }
       Buffer.Format = Slot->Format;
       Buffer.Shader4ComponentMapping = Slot->Shader4ComponentMapping;
       if (Slot->Namespace == 3) {
@@ -10420,8 +10803,13 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
           continue;
         UINT64 Extent = 0;
         HRESULT Result = Buffers.address(Slot->Address, Buffer.Data, Extent);
-        if (FAILED(Result) || Slot->ByteSize > Extent)
-          return E_INVALIDARG;
+        // Like stock WARP, a CBV whose buffer has since been released only
+        // matters if the shader reads it, so defer the failure to access.
+        if (FAILED(Result) || Slot->ByteSize > Extent) {
+          Buffer.Data = nullptr;
+          Prepared.DescriptorErrors[0][BufferIndex] = E_INVALIDARG;
+          continue;
+        }
         Span.Address = Slot->Address;
       } else {
         if (!Slot->Resource.pDrvPrivate)
@@ -13548,17 +13936,21 @@ void APIENTRY bundleDispatchRays(D3D12DDI_HCOMMANDLIST List,
       [&](BundleWriter &Writer) { Writer.value(*Args); });
 }
 
-// Bundles log SetProgram by value and also note the program on the bundle,
+// Bundles log SetProgram by value and also note a work graph on the bundle,
 // so that its dispatches copy their CPU records at the entry record sizes.
 void APIENTRY bundleSetProgram(D3D12DDI_HCOMMANDLIST List,
                                const D3D12DDI_SET_PROGRAM_DESC_0108 *Desc) {
-  if (!Desc || Desc->Type != D3D12DDI_PROGRAM_TYPE_WORK_GRAPH_0108) {
+  if (!Desc || (Desc->Type != D3D12DDI_PROGRAM_TYPE_WORK_GRAPH_0108 &&
+                Desc->Type != D3D12DDI_PROGRAM_TYPE_GENERIC_PIPELINE_0108)) {
     setProgram(List, Desc);
     return;
   }
   if (auto *State = recordingList(List)) {
     CommandObjectAccess Access;
-    State->Program = findGraphProgram(State->Owner, Desc->WorkGraph);
+    if (Desc->Type == D3D12DDI_PROGRAM_TYPE_WORK_GRAPH_0108)
+      State->Program = findGraphProgram(State->Owner, Desc->WorkGraph);
+    else
+      State->Program.reset();
   }
   logBundleOp(
       List,

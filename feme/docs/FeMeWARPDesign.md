@@ -3647,9 +3647,9 @@ models graph executables, program identifiers, backing-memory requirements,
 entrypoint records, node-local and shared inputs, output record allocation,
 recursion/depth limits, and dispatch modes explicitly. Graph scheduling reuses
 the queue worker pool but must preserve the ordering and forward-progress rules
-of the reported Work Graphs tier. W6 E6 implements tier 1.0. Released
-runtimes refuse generic programs before the driver, so a driver built without
-the preview DDI headers answers them only with bounded refusals. W8 DX-D adds
+of the reported Work Graphs tier. W6 E6 implements tier 1.0. Generic programs
+link through the same pipeline description as `CreatePipelineState`; see
+"Generic programs" under DX-D. W8 DX-D adds
 tier 1.1 (mesh nodes), reported by default with the preview headers; see the
 DX-D entry under the W8 phases.
 
@@ -5158,6 +5158,27 @@ cannot decay unrelated resources. The batch serial is checked for exhaustion;
 lazy history allocation failures propagate explicitly. Registry-based cleanup
 does not retain potentially destroyed resource pointers.
 
+Like stock WARP, the shipping driver does not fail execution on a legacy
+state mismatch. By default, mismatched before-states, unmatched split ENDs and
+accesses that conflict with history or a pending split execute normally. They
+leave the recorded history unchanged, and the debug layer/GBV still reports
+them. Barrier flag and resource-kind checks are always enforced. Strict
+validation, which fails the batch atomically, is opt-in. Enable it with
+`FEME_WARP_VALIDATE_RESOURCE_STATES=1` or with the test hook
+`setWarpResourceStateValidationForTest`. The owned heap and compiler fixtures
+below run in strict mode.
+
+Two related HLK-driven rules also follow stock WARP:
+
+- **UAV float clears of integer formats.** `ClearUnorderedAccessViewFloat`
+  converts each value as stock WARP does (ResourceClear.cpp): it truncates
+  toward zero, maps NaN to 0 and saturates to the channel's bit width.
+  Raw and structured buffer views are cleared as `R32_UINT`.
+- **Dangling table CBVs.** If a table CBV's GPU address no longer resolves,
+  for example because the resource was released before execute, dispatch
+  setup does not fail. The fault is stored in the per-binding descriptor
+  error state and reported only if the shader accesses that binding.
+
 Existing real owned heap/compiler fixtures cover combined reads, incompatible
 accesses, exact before-state history, whole-span/whole-resource atomic failure,
 buffer/texture/simultaneous/copy decay, independent mips, pending split retention,
@@ -5985,16 +6006,32 @@ Later phases add their pieces in the same places:
   - Mesh nodes. A mesh node is a library mesh shader with
     `NodeLaunch("mesh")`. It raises to a mesh stage whose input record
     comes from the graph's record buffer, like a broadcasting node's.
-  - State objects. `GENERIC_PROGRAM` subobjects pair a mesh-node export
-    with a pixel shader and graphics state: rasterizer, blend,
-    depth-stencil, render-target formats and topology. The program builds
-    a retained mesh graphics pipeline. Work graphs accept
-    `D3D12DDI_NODE_TYPE_PROGRAM_0110` nodes whose mesh-launch properties
-    name such a program.
+  - Generic programs. Like stock's `ParseGenericPrograms`, each
+    `GENERIC_PROGRAM` of an executable state object builds an ordinary
+    pipeline. Its exports fill the stages their shader kinds name (VS, HS,
+    DS, GS, PS, CS, AS or MS). Its subobjects supply the pipeline state, and
+    a missing subobject takes the API default. The state can be blend,
+    sample mask, rasterizer, depth-stencil, input layout, strip cut,
+    topology, render-target and depth formats, sample desc, flags, view
+    instancing, stream output, node mask and global root signature.
+    - `pipelineDesc` validates and describes both these programs and
+      `CreatePipelineState`'s handles.
+    - A generic program's stream output names only registers. The runtime
+      matches each register to the last pre-rasterization stage's output
+      signature.
+    - A non-library shader in a `DXIL_LIBRARY` subobject compiles alone. It
+      is a single export, named by the subobject's export list.
+    - `GetProgramIdentifier` tags generic programs apart from work graphs.
+      `SetProgram(GENERIC_PIPELINE)` binds the program's pipeline as
+      `SetPipelineState` would and leaves the root signature alone. Bundles
+      log the call.
+    - An undefined topology draws patches with a hull stage and triangles
+      otherwise.
+  - State objects. Work graphs accept `D3D12DDI_NODE_TYPE_PROGRAM_0110`
+    nodes whose mesh-launch properties name a generic mesh program.
     - A mesh node has no outputs and no recursion.
     - Generic programs outside an executable state object are refused, as
-      are compute exports in them, render targets without a pixel shader,
-      and nodes that name no program.
+      are nodes that name no program or a program without a mesh stage.
     - The preview headers lack the PROGRAM node, mesh-launch and tier 1.1
       types, so `WarpTables.h` defines their layouts.
   - Execution.

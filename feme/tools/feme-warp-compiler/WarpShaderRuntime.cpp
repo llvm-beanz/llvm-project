@@ -663,7 +663,8 @@ feme::cpu::BoundResourceNamespace bindingNamespace(const Input &Binding) {
 }
 
 template <typename Input> auto bindingKey(const Input &Binding) {
-  return std::tuple{bindingNamespace(Binding), Binding.Space, Binding.Register};
+  return std::tuple{Binding.DescriptorHeapEntry, bindingNamespace(Binding),
+                    Binding.Space, Binding.Register};
 }
 
 template <typename Input>
@@ -715,23 +716,21 @@ bool bindRanges(feme::cpu::ResourceInfoView Info,
     if (Order.size()) {
       auto *First = std::lower_bound(
           Order.data(), Order.data() + Order.size(),
-          std::tuple{Range.Namespace, Range.Space, Range.BaseRegister},
+          std::tuple{false, Range.Namespace, Range.Space, Range.BaseRegister},
           [&](unsigned Index, const auto &Key) {
             return bindingKey(Inputs[Index]) < Key;
           });
       Position = First - Order.data();
     }
     for (unsigned I = 0; I < Count; ++I) {
+      // Like stock, a root argument the application never set reads as a
+      // null descriptor instead of failing the dispatch.
       if (Position == Order.size() ||
           bindingKey(Inputs[Order[Position]]) !=
-              std::tuple{Range.Namespace, Range.Space,
+              std::tuple{false, Range.Namespace, Range.Space,
                          Range.BaseRegister + I}) {
-        llvm::errs()
-            << "FeMe WARP dispatch: required descriptor range not bound"
-            << " (class=" << static_cast<unsigned>(Class)
-            << ", space=" << Range.Space
-            << ", register=" << Range.BaseRegister + I << ")\n";
-        return false;
+        RangeDescriptors[I] = Descriptor{};
+        continue;
       }
       RangeDescriptors[I] = InputDescriptors[Order[Position++]];
     }
@@ -763,7 +762,7 @@ std::optional<std::uint32_t> descriptorSourceIndex(
     auto Base = Extents.empty() ? Range.HeapBase : Extents[Index].HeapBase;
     if (HeapIndex < Base || HeapIndex - Base >= Sizes[Index])
       continue;
-    auto Key = std::tuple{Range.Namespace, Range.Space,
+    auto Key = std::tuple{false, Range.Namespace, Range.Space,
                           Range.BaseRegister + (HeapIndex - Base)};
     auto It = std::lower_bound(
         Order.begin(), Order.end(), Key,
@@ -821,11 +820,9 @@ prepareRangeExtents(feme::cpu::ResourceInfoView Info,
           }
           Matched = &Extent;
         }
-      if (!Matched) {
-        llvm::errs() << "FeMe WARP dispatch: missing runtime range extent\n";
-        return InvalidArgument;
-      }
-      Count = Matched->Count;
+      // Like stock WARP, an unbound runtime-sized range reads as null
+      // descriptors.
+      Count = Matched ? Matched->Count : 0;
     }
     auto &Total = Totals[static_cast<unsigned>(Range.Class)];
     if (Count > UINT32_MAX - Total) {
@@ -1484,12 +1481,35 @@ std::int32_t FeMeWarpPackUAVClear(std::uint32_t Format,
   auto Typed = FloatValues == 2 ? graphicsTargetFormat(Format)
                                 : typedBufferFormat(Format);
   std::uint32_t Size = graphicsTargetTexelSize(Typed);
-  if (!Values || !Texel || !TexelSize || FloatValues > 2 || !Size ||
-      (FloatValues == 1 && feme::cpu::isIntegerResourceFormat(Typed))) {
+  if (!Values || !Texel || !TexelSize || FloatValues > 2 || !Size) {
     llvm::errs() << "FeMe WARP UAV clear: invalid arguments or typed format\n";
     return InvalidArgument;
   }
   std::array<std::uint8_t, 16> Packed{};
+  // Like stock WARP, a float UAV clear of an integer view chops each value
+  // toward zero (NaN to zero) and saturates it to the channel's range.
+  std::array<std::uint32_t, 4> Converted;
+  if (FloatValues == 1 && feme::cpu::isIntegerResourceFormat(Typed)) {
+    std::array<float, 4> Input;
+    std::memcpy(Input.data(), Values, sizeof(Input));
+    const bool Unsigned = feme::cpu::isUnsignedIntegerResourceFormat(Typed);
+    auto Layout = clearChannelLayout(Typed, Size);
+    for (std::uint32_t I = 0; I < 4; ++I) {
+      const std::uint32_t Bits = Layout[I].second ? Layout[I].second : 32;
+      const double Value =
+          std::isnan(Input[I]) ? 0.0 : std::trunc(double(Input[I]));
+      if (Unsigned) {
+        const double Max = std::ldexp(1.0, Bits) - 1.0;
+        Converted[I] = std::uint32_t(std::clamp(Value, 0.0, Max));
+      } else {
+        const double Max = std::ldexp(1.0, Bits - 1);
+        Converted[I] =
+            std::uint32_t(std::int32_t(std::clamp(Value, -Max, Max - 1.0)));
+      }
+    }
+    Values = Converted.data();
+    FloatValues = 0;
+  }
   if (FloatValues) {
     std::array<float, 4> Input;
     std::memcpy(Input.data(), Values, sizeof(Input));
@@ -1920,6 +1940,24 @@ std::int32_t resolveStreamOutput(GraphicsPipelineObject &Object,
   if (Desc.StreamOutputEntryCount > FeMeWarpMaxStreamOutputEntries ||
       !Desc.StreamOutputEntries)
     return InvalidArgument;
+  auto Fits = [](const auto &Element, const FeMeWarpStreamOutputEntry &In) {
+    return In.StartComponent >= Element.FirstComponent &&
+           In.StartComponent + In.ComponentCount <=
+               Element.FirstComponent + Element.ComponentCount;
+  };
+  // The ordinary output carrying an entry's register, if any.
+  auto Ordinary = [&](const FeMeWarpStreamOutputEntry &In)
+      -> const std::remove_reference_t<decltype(Last.Elements[0])> * {
+    for (const auto &Element : Last.Elements)
+      if (Element.Direction == feme::SignatureDirection::Output &&
+          Element.Stream == In.Stream &&
+          Element.SystemValue == feme::SignatureSystemValue::None &&
+          Element.Location && In.Register >= *Element.Location &&
+          In.Register - *Element.Location < Element.RowCount &&
+          Fits(Element, In))
+        return &Element;
+    return nullptr;
+  };
   std::array<std::uint32_t, 4> SlotBytes{};
   std::array<std::uint32_t, 4> SlotStream{~0u, ~0u, ~0u, ~0u};
   for (std::uint32_t I = 0; I < Desc.StreamOutputEntryCount; ++I) {
@@ -1940,6 +1978,48 @@ std::int32_t resolveStreamOutput(GraphicsPipelineObject &Object,
     Out.ElementID.reset();
     if (In.Register == FeMeWarpStreamOutputGap)
       continue;
+    if (In.SystemValue == FeMeWarpStreamOutputSystemValueUnknown) {
+      if (const auto *Element = Ordinary(In)) {
+        Out.ElementID = Element->ElementID;
+        Out.Row = In.Register - *Element->Location;
+        continue;
+      }
+      // System values carry no packed register: rank the register among the
+      // stream's other unmatched ones and take that system-value row.
+      std::vector<std::uint32_t> Unmatched;
+      for (std::uint32_t J = 0; J < Desc.StreamOutputEntryCount; ++J) {
+        const auto &Other = Desc.StreamOutputEntries[J];
+        if (Other.SystemValue == FeMeWarpStreamOutputSystemValueUnknown &&
+            Other.Register != FeMeWarpStreamOutputGap &&
+            Other.Stream == In.Stream && Other.Register < In.Register &&
+            std::find(Unmatched.begin(), Unmatched.end(), Other.Register) ==
+                Unmatched.end() &&
+            !Ordinary(Other))
+          Unmatched.push_back(Other.Register);
+      }
+      std::uint32_t Rank = std::uint32_t(Unmatched.size());
+      std::uint32_t SystemRows = 0;
+      for (const auto &Element : Last.Elements) {
+        if (Element.Direction != feme::SignatureDirection::Output ||
+            Element.Stream != In.Stream ||
+            Element.SystemValue == feme::SignatureSystemValue::None)
+          continue;
+        SystemRows += Element.RowCount;
+        if (Rank >= SystemRows)
+          continue;
+        if (Fits(Element, In)) {
+          Out.ElementID = Element.ElementID;
+          Out.Row = Rank - (SystemRows - Element.RowCount);
+        }
+        break;
+      }
+      if (!Out.ElementID) {
+        llvm::errs() << "FeMe WARP graphics pipeline: stream output register "
+                     << In.Register << " has no shader output\n";
+        return InvalidArgument;
+      }
+      continue;
+    }
     std::optional<feme::SignatureSystemValue> SystemValue =
         streamOutputSystemValue(In.SystemValue);
     if (!SystemValue)
@@ -3667,11 +3747,6 @@ static std::int32_t prepareStageBindings(
     llvm::errs() << "FeMe WARP dispatch: changed workspace range totals\n";
     return InvalidArgument;
   }
-  for (auto [Index, Range] : llvm::enumerate(Info.BoundRanges))
-    if (RangeSizes[Index] > InputCounts[static_cast<unsigned>(Range.Class)]) {
-      llvm::errs() << "FeMe WARP dispatch: insufficient range descriptors\n";
-      return InvalidArgument;
-    }
   if (!Workspace) {
     Storage.InputCounts = InputCounts;
     Storage.DescriptorCounts = DescriptorCounts;
@@ -3837,7 +3912,7 @@ static std::int32_t prepareStageBindings(
     auto &Sources = Storage.HeapSources[Class];
     std::uint32_t Count = 0;
     for (const auto &Input : Inputs)
-      Count += Input.Space == FeMeWarpDescriptorHeapSpace;
+      Count += Input.DescriptorHeapEntry;
     if (Workspace && Count > Heap.size()) {
       llvm::errs() << "FeMe WARP dispatch: incompatible prepared workspace\n";
       return InvalidArgument;
@@ -3850,7 +3925,7 @@ static std::int32_t prepareStageBindings(
     for (std::uint32_t I = 0; I < Count; ++I)
       Sources[I] = UINT32_MAX;
     for (auto [Index, Input] : llvm::enumerate(Inputs)) {
-      if (Input.Space != FeMeWarpDescriptorHeapSpace)
+      if (!Input.DescriptorHeapEntry)
         continue;
       if (Input.Register >= Count || Sources[Input.Register] != UINT32_MAX) {
         llvm::errs() << "FeMe WARP dispatch: invalid descriptor heap entry\n";

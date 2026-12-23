@@ -833,8 +833,8 @@ bool testRefusedListWork(D3D12DDI_HDEVICE Device,
   D3D12DDIARG_RESETCOMMANDLIST_0040 Reset{};
   Reset.hDrvCommandRecorder = Recorder;
   if (Good) {
-    // Work graphs record (W6 E6); invalid programs report errors and generic
-    // programs, which released runtimes never pass, are refused.
+    // Work graphs and generic programs record (W6 E6); missing descriptors
+    // and unknown program identifiers report errors.
     Lists.pfnResetCommandList(List, &Reset);
     LastError = S_OK;
     Lists.pfnSetProgram(List, nullptr);
@@ -843,7 +843,7 @@ bool testRefusedListWork(D3D12DDI_HDEVICE Device,
     D3D12DDI_SET_PROGRAM_DESC_0108 Generic{};
     Generic.Type = D3D12DDI_PROGRAM_TYPE_GENERIC_PIPELINE_0108;
     Lists.pfnSetProgram(List, &Generic);
-    Good &= LastError == E_NOTIMPL;
+    Good &= LastError == E_INVALIDARG;
     LastError = S_OK;
     Lists.pfnDispatchGraph(List, nullptr);
     Good &= LastError == E_INVALIDARG;
@@ -861,7 +861,7 @@ bool testRefusedListWork(D3D12DDI_HDEVICE Device,
     Lists.pfnResetCommandList(List, &Reset);
     LastError = S_OK;
     Bypassed.pfnSetProgram({&Header}, &Generic);
-    Good &= LastError == E_NOTIMPL;
+    Good &= LastError == E_INVALIDARG;
     // A null object has no header to read, and no list to report to.
     LastError = S_OK;
     Bypassed.pfnSetProgram({nullptr}, &Generic);
@@ -2506,10 +2506,10 @@ static bool testWideBindingCommands(
     if (LastError != Expected || Owner.QueueRemovalResult != Expected ||
         After != Before + Executed)
       std::fprintf(stderr,
-                   "Wide bindings queue: error=0x%08lx removal=0x%08lx "
-                   "dispatches=%u->%u\n",
-                   LastError.load(), Owner.QueueRemovalResult.load(), Before,
-                   After);
+                   "Wide bindings queue: class=%u error=0x%08lx "
+                   "removal=0x%08lx dispatches=%u->%u\n",
+                   InvalidClass, LastError.load(),
+                   Owner.QueueRemovalResult.load(), Before, After);
     Good &= LastError == Expected && Owner.QueueRemovalResult == Expected &&
             After == Before + Executed;
     LastError = S_OK;
@@ -2780,7 +2780,10 @@ bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
                                        false, {}, {}, BufferKind, Comparison);
   if (RuntimeExtents)
     for (UINT Class = 0; Class != 10; ++Class) {
-      if ((Class == 4 && BufferKind != 1) || (Class == 8 && BufferKind != 2))
+      // Class 2's shifted sampler table reaches a never-written slot, which
+      // reads as a null descriptor.
+      if (Class == 2 || (Class == 4 && BufferKind != 1) ||
+          (Class == 8 && BufferKind != 2))
         continue;
       if (LiveFences || LiveContexts)
         return false;
@@ -2825,10 +2828,10 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
 // are PROGRAM nodes naming them. A direct list binds Palette (t0), Log (u0)
 // and Target, sets the program with Backing and dispatches Entry's record
 // and Tiles' two records; the caller checks the pixels. Creation is refused
-// for a node naming no program, a compute export in a
-// generic program, nine render targets, render targets without a pixel
-// shader, a generic program in a collection and a grid field past the
-// record; dispatching the graph on a list without the 3D flag is refused.
+// for a node naming no program, a compute export beside the mesh export of
+// a generic program, nine render targets, a generic program in a
+// collection and a grid field past the record; dispatching the graph on a
+// list without the 3D flag is refused.
 bool testWarpCompilerMeshNodeGraphDDIs(
     const std::vector<std::uint32_t> &Library,
     feme::probe::WarpDeviceState &Owner, D3D12DDI_HRESOURCE Target,
@@ -3086,12 +3089,10 @@ bool testWarpCompilerMeshNodeGraphDDIs(
   UINT Pipelines = Owner.LivePipelines;
   Refuse("refused a missing program", E_INVALIDARG,
          [&](auto &, auto &) { Nodes[Quads].Shader.Shader = L"Missing"; });
-  Refuse("refused a compute export", E_NOTIMPL,
+  Refuse("refused a compute export", E_INVALIDARG,
          [&](auto &, auto &) { QuadsProgram.pExports = ComputeExports; });
   Refuse("refused nine targets", E_INVALIDARG,
          [&](auto &, auto &) { Formats.NumRenderTargets = 9; });
-  Refuse("refused targets without a pixel shader", E_NOTIMPL,
-         [&](auto &, auto &) { QuadsProgram.NumExports = 1; });
   Refuse("refused a collection", E_INVALIDARG, [&](auto &Type, auto &Count) {
     Type = D3D12DDI_STATE_OBJECT_TYPE_COLLECTION;
     Count = 3;
@@ -3203,6 +3204,19 @@ bool testWarpCompilerMeshNodeGraphDDIs(
   Lists.pfnRsSetViewports(List, 1, &Viewport);
   const D3D12DDI_RECT Scissor{0, 0, 16, 16};
   Lists.pfnRsSetScissorRects(List, 1, &Scissor);
+  // A generic program binds its pipeline like SetPipelineState; the work
+  // graph's SetProgram then replaces it.
+  D3D12DDI_SET_PROGRAM_DESC_0108 Generic{};
+  Generic.Type = D3D12DDI_PROGRAM_TYPE_GENERIC_PIPELINE_0108;
+  Generic.GenericPipeline.ProgramIdentifier =
+      Core.pfnGetProgramIdentifier(Object, L"QuadsProgram");
+  Expect(std::memcmp(&Generic.GenericPipeline.ProgramIdentifier, &Identifier,
+                     sizeof(Identifier)) &&
+             (Generic.GenericPipeline.ProgramIdentifier.OpaqueData[0] ||
+              Generic.GenericPipeline.ProgramIdentifier.OpaqueData[1]),
+         "generic program identifier");
+  Lists.pfnSetProgram(List, &Generic);
+  Expect(LastError == S_OK && LastRecordingError == S_OK, "generic program");
   Lists.pfnSetProgram(List, &Program);
   Lists.pfnDispatchGraph(List, &Dispatch);
   Lists.pfnCloseCommandList(List);
@@ -5917,13 +5931,14 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Good &= LastError == E_INVALIDARG && Owner.LiveCommandPools == 1;
   Core.pfnDestroyCommandPool(Device, Pool);
   Good &= Owner.LiveCommandPools == 0;
-  D3D12DDI_ROOT_PARAMETER_0013 Parameters[64] = {};
+  // The DDI admits D3D12DDI_MAX_ROOT_COST, twice the API's 64-DWORD cost.
+  D3D12DDI_ROOT_PARAMETER_0013 Parameters[D3D12DDI_MAX_ROOT_COST + 1] = {};
   for (auto &Parameter : Parameters) {
     Parameter.ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_UAV;
     Parameter.ShaderVisibility = D3D12DDI_SHADER_VISIBILITY_ALL;
     Parameter.Descriptor.ShaderRegister = 3;
   }
-  RootDesc.NumParameters = 65;
+  RootDesc.NumParameters = D3D12DDI_MAX_ROOT_COST + 1;
   RootDesc.pRootParameters = Parameters;
   Good &= Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs) == 0;
   RootDesc.NumParameters = 2;
@@ -5980,8 +5995,8 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Parameters[1].ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
   Parameters[1].Constants.Num32BitValues = 5;
   Good &= Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs) == 0;
-  RootDesc.NumParameters = 64;
-  for (UINT I = 0; I < 64; ++I) {
+  RootDesc.NumParameters = D3D12DDI_MAX_ROOT_COST;
+  for (UINT I = 0; I < D3D12DDI_MAX_ROOT_COST; ++I) {
     Parameters[I].ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     Parameters[I].Constants.ShaderRegister = I;
     Parameters[I].Constants.Num32BitValues = 1;

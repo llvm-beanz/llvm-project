@@ -36,7 +36,10 @@ struct FeMeWarpCompilerRequest {
   std::int32_t (*Transfer)(void *Context, void **Source, void **Destination,
                            std::uint64_t Bytes) = nullptr;
   /// Active-compilation deadline; UINT32_MAX (Win32 INFINITE) is invalid.
-  std::uint32_t TimeoutMs = 30000;
+  /// Stock WARP has no compile deadline, so the default is only a hang
+  /// backstop: large shaders (e.g. GPU-based-validation instrumented ones)
+  /// legitimately take tens of seconds under load.
+  std::uint32_t TimeoutMs = 600000;
 };
 
 /// Resolve the worker beside the runtime DLL, not the process or current

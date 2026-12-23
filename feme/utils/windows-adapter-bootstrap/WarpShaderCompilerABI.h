@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 46;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 47;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 /// Workgroups may run concurrently and in any order. Every callback must be
 /// thread-safe, and execution-state and access failures may be observed after
@@ -303,6 +303,10 @@ struct FeMeWarpGraphicsPipelineDesc {
 /// register (0 for an ordinary varying, which is matched by its packed
 /// register); a system value is matched by name instead, with
 /// SystemValueRow selecting among the registers that carry it.
+/// SystemValue FeMeWarpStreamOutputSystemValueUnknown (declarations without
+/// an output signature, as in generic programs) matches an ordinary varying
+/// by register, and otherwise the n-th such unmatched register of the
+/// stream names the n-th system-value row of its outputs.
 struct FeMeWarpStreamOutputEntry {
   std::uint32_t Stream = 0;
   std::uint32_t OutputSlot = 0;
@@ -315,6 +319,8 @@ struct FeMeWarpStreamOutputEntry {
 
 inline constexpr std::uint32_t FeMeWarpMaxStreamOutputEntries = 512;
 inline constexpr std::uint32_t FeMeWarpStreamOutputGap = 0xffffffffu;
+inline constexpr std::uint32_t FeMeWarpStreamOutputSystemValueUnknown =
+    0xffffffffu;
 inline constexpr std::uint32_t FeMeWarpNoRasterizedStream = 0xffffffffu;
 
 /// One borrowed stream-output target. FilledSize is the BufferFilledSize
@@ -514,6 +520,10 @@ struct FeMeWarpBufferBinding {
   std::uint64_t CounterSizeInBytes = 0;
   std::uint32_t Shader4ComponentMapping = FeMeWarpDefaultComponentMapping;
   FeMeWarpTileResidency Residency{};
+  /// See FeMeWarpDescriptorHeapSpace.
+  bool DescriptorHeapEntry = false;
+  /// Explicit padding, so descriptor copies carry no indeterminate bytes.
+  std::uint8_t Reserved[7] = {};
 };
 
 /// Values match the corresponding D3D12 SRV dimensions without SDK types.
@@ -566,6 +576,10 @@ struct FeMeWarpImageBinding {
   /// mip. Zero leaves sampling unclamped.
   float MinLODClamp = 0;
   FeMeWarpTileResidency Residency{};
+  /// See FeMeWarpDescriptorHeapSpace.
+  bool DescriptorHeapEntry = false;
+  /// Explicit padding, so descriptor copies carry no indeterminate bytes.
+  std::uint8_t Reserved[7] = {};
 };
 
 /// Direct3D sampler state without SDK types, identified by space/register.
@@ -588,6 +602,10 @@ struct FeMeWarpSamplerBinding {
   /// The border color when Flags has FeMeWarpSamplerUintBorderColor;
   /// BorderColor is then unused.
   std::uint32_t UintBorderColor[4] = {};
+  /// See FeMeWarpDescriptorHeapSpace.
+  bool DescriptorHeapEntry = false;
+  /// Explicit padding, so descriptor copies carry no indeterminate bytes.
+  std::uint8_t Reserved[7] = {};
 };
 
 /// The D3D12_SAMPLER_FLAGS encodings.
@@ -621,9 +639,12 @@ inline bool FeMeWarpValidSampler(const FeMeWarpSamplerBinding &Sampler) {
 /// Register space of the descriptor heap seen by SM 6.6 heap-direct indexing
 /// (ResourceDescriptorHeap/SamplerDescriptorHeap). A dispatch supplies one
 /// binding per heap slot for each indexed class: buffers and images for the
-/// CBV/SRV/UAV heap, samplers for the sampler heap. Register is the slot, and
-/// each class's slots must be exactly 0 through its entry count minus one.
-/// Slots without a view of the binding's class are null descriptors.
+/// CBV/SRV/UAV heap, samplers for the sampler heap. Such bindings set
+/// DescriptorHeapEntry; the space alone does not identify them, since
+/// shaders may also declare ordinary bindings in space 0xFFFFFFFF (e.g. GPU
+/// based validation's instrumentation). Register is the slot, and each
+/// class's slots must be exactly 0 through its entry count minus one. Slots
+/// without a view of the binding's class are null descriptors.
 constexpr std::uint32_t FeMeWarpDescriptorHeapSpace = UINT32_MAX;
 
 struct FeMeWarpDispatchDesc {

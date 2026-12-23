@@ -15,7 +15,7 @@
 // RUN: %dxil_dxc -T cs_6_0 -E main -DSRGB=1 -Fo %t.srgb.dxil %s
 // RUN: feme-warp-compiler-test %t.srgb.dxil --dxil-srgb-images | FileCheck %s
 // RUN: feme-warp-compiler-test %t.srgb.dxil --dxil-bc-images | FileCheck %s
-// NATIVE-OWNED: Production runtime transported native-image-sampler-heap=1 retained-owner=1 rejected-before-execution=1: PASS
+// NATIVE-OWNED: Production runtime transported native-image-sampler-heap=1 retained-owner=1 unbound-reads-null=1: PASS
 // NATIVE-OWNED: Owned runtime adoption case=0 result=0x00000000 source-owner=0 retired=1
 // NATIVE-OWNED: Owned runtime job case=0 ledger-before=0 after=0: PASS
 // NATIVE-OWNED: Owned compiler transport experiment PASS
