@@ -2299,6 +2299,44 @@ struct DescriptorHeap {
   feme::probe::WarpCpuPageableRegistration Registration{};
   // One past the highest slot any descriptor write or copy has targeted.
   std::atomic<UINT> WrittenSlots{0};
+  // One bit per slot any descriptor write or copy has targeted, so runtime-
+  // sized table ranges visit only written slots rather than their extent.
+  std::unique_ptr<std::atomic<UINT64>[]> Written;
+
+  static UINT64 writtenWords(UINT Slots) { return (UINT64{Slots} + 63) / 64; }
+
+  void markWritten(UINT64 First, UINT64 Count) {
+    for (UINT64 Slot = First, End = First + Count; Slot < End;) {
+      UINT64 Bits = std::min<UINT64>(64 - Slot % 64, End - Slot);
+      UINT64 Mask =
+          Bits == 64 ? ~UINT64{0} : ((UINT64{1} << Bits) - 1) << (Slot % 64);
+      Written[Slot / 64].fetch_or(Mask, std::memory_order_relaxed);
+      Slot += Bits;
+    }
+  }
+
+  // Calls Visit(Slot) for each written slot in [First, First + Count), in
+  // order, stopping at the first failure.
+  template <typename Fn>
+  HRESULT forEachWritten(UINT64 First, UINT64 Count, Fn &&Visit) const {
+    for (UINT64 Slot = First, End = First + Count; Slot < End;) {
+      UINT64 Bits = std::min<UINT64>(64 - Slot % 64, End - Slot);
+      UINT64 Word =
+          Written[Slot / 64].load(std::memory_order_relaxed) >> (Slot % 64);
+      if (Bits != 64)
+        Word &= (UINT64{1} << Bits) - 1;
+      while (Word) {
+        unsigned long Bit = 0;
+        _BitScanForward64(&Bit, Word);
+        UINT64 Index = Slot + Bit;
+        Word &= Word - 1;
+        if (HRESULT Result = Visit(static_cast<UINT>(Index)); FAILED(Result))
+          return Result;
+      }
+      Slot += Bits;
+    }
+    return S_OK;
+  }
 };
 
 bool imageKindMatches(UINT Kind, const DescriptorSlot &Slot) {
@@ -2392,6 +2430,7 @@ DescriptorSlot *descriptorRange(feme::probe::WarpDeviceState *Owner,
         while (Written < End && !Heap->WrittenSlots.compare_exchange_weak(
                                     Written, End, std::memory_order_relaxed))
           ;
+        Heap->markWritten(Index, Count);
       }
       return Heap->Slots.get() + Index;
     }
@@ -2457,17 +2496,22 @@ createDescriptorHeap(D3D12DDI_HDEVICE Device,
   if (*findDescriptorHeap(Heap))
     return E_INVALIDARG;
   feme::probe::WarpMemoryReservation Charge;
+  UINT64 Words = DescriptorHeap::writtenWords(Args->NumDescriptors);
   Result =
       Charge.reserve(sizeof(DescriptorHeap) +
-                     UINT64(Args->NumDescriptors) * sizeof(DescriptorSlot));
+                     UINT64(Args->NumDescriptors) * sizeof(DescriptorSlot) +
+                     Words * sizeof(std::atomic<UINT64>));
   if (FAILED(Result))
     return Result;
   std::unique_ptr<DescriptorSlot[]> Slots(
       new (std::nothrow) DescriptorSlot[Args->NumDescriptors]);
-  if (!Slots)
+  std::unique_ptr<std::atomic<UINT64>[]> Written(
+      new (std::nothrow) std::atomic<UINT64>[Words]());
+  if (!Slots || !Written)
     return E_OUTOFMEMORY;
   auto *State = new (Heap.pDrvPrivate) DescriptorHeap{
       DescriptorHeaps, Owner, *Args, std::move(Charge), std::move(Slots)};
+  State->Written = std::move(Written);
   DescriptorHeaps = State;
   AcquireSRWLockExclusive(&Owner->CpuPageableLock);
   State->Registration = {Owner->CpuPageableList, Heap.pDrvPrivate};
@@ -5552,6 +5596,9 @@ struct RecordedBinding {
   UINT SamplerMode = UINT_MAX;
   UINT ComponentType = 0;
   bool RuntimeExtent = false;
+  // A runtime-sized table range of this many registers from Register, whose
+  // TableDescriptor is the first slot. Execution binds only its written slots.
+  UINT RangeCount = 0;
   // One slot of the heap seen by SM 6.6 heap-direct indexing (see
   // FeMeWarpDescriptorHeapSpace).
   bool HeapEntry = false;
@@ -5695,12 +5742,23 @@ struct DispatchBindings {
   }
 };
 
+// One descriptor an execution binds: a fixed binding, or one written slot of
+// a runtime-sized range binding.
+struct BindingEntry {
+  UINT Binding = 0;
+  UINT Register = 0;
+  DescriptorSlot *Slot = nullptr;
+};
+
 struct DispatchWorkspace {
   feme::probe::WarpMemoryReservation Charge{};
   std::atomic<UINT> References{1};
   SRWLOCK Lock = SRWLOCK_INIT;
   DispatchBindings Prepared;
-  FeMeWarpBindingStorage<DescriptorSlot *> Slots;
+  FeMeWarpBindingStorage<BindingEntry> Entries;
+  // Runtime-sized ranges grow Entries and Prepared's arrays at execution.
+  bool RangeBindings = false;
+  feme::probe::WarpMemoryReservation EntriesCharge{}, RangeCharge{};
   void *CompilerWorkspace = nullptr;
 
   ~DispatchWorkspace() {
@@ -6560,11 +6618,17 @@ HRESULT allocateDispatchWorkspace(RecordedCommand *Command) {
       !Command->RuntimeExtentCount)
     return S_OK;
   std::array<UINT64, 3> Counts{0, 0, Command->StaticSamplerCount};
+  bool RangeBindings = false;
   for (UINT I = 0; I < Command->BindingCount; ++I) {
     const auto &Binding = Command->Bindings[I];
     UINT Class = Binding.TableDescriptor ? Binding.Class : 0;
     if (Class >= Counts.size())
       return E_INVALIDARG;
+    // A runtime-sized range's written slots are only known at execution.
+    if (Binding.RangeCount) {
+      RangeBindings = true;
+      continue;
+    }
     ++Counts[Class];
   }
   for (UINT64 Count : Counts)
@@ -6577,7 +6641,7 @@ HRESULT allocateDispatchWorkspace(RecordedCommand *Command) {
     Bytes += static_cast<SIZE_T>(Count) * ElementSize;
     return true;
   };
-  if (!Add(Command->BindingCount, sizeof(DescriptorSlot *)) ||
+  if (!Add(Command->BindingCount, sizeof(BindingEntry)) ||
       !Add(Counts[0], sizeof(FeMeWarpBufferBinding)) ||
       !Add(Counts[0], sizeof(BufferAccessSpan)) ||
       !Add(Counts[1], sizeof(FeMeWarpImageBinding)) ||
@@ -6606,8 +6670,9 @@ HRESULT allocateDispatchWorkspace(RecordedCommand *Command) {
     return E_OUTOFMEMORY;
   }
   Pending->Charge.swap(Charge);
+  Pending->RangeBindings = RangeBindings;
   auto &Prepared = Pending->Prepared;
-  if (!Pending->Slots.allocate(Command->BindingCount) ||
+  if (!Pending->Entries.allocate(Command->BindingCount) ||
       !Prepared.Buffers.allocate(Counts[0]) ||
       !Prepared.BufferAccess.allocate(Counts[0]) ||
       !Prepared.Images.allocate(Counts[1]) ||
@@ -6627,8 +6692,9 @@ HRESULT allocateDispatchWorkspace(RecordedCommand *Command) {
   Desc.SamplerCount = static_cast<UINT>(Counts[2]);
   Desc.RuntimeExtentCount = Command->RuntimeExtentCount;
   Desc.RuntimeExtents = Command->RuntimeExtents.data();
-  // Graphics stages bind fixed extents without a compiler workspace.
-  if (!Command->GraphicsPipeline) {
+  // Graphics stages bind fixed extents without a compiler workspace, as do
+  // stages whose runtime-sized ranges bind a varying number of descriptors.
+  if (!Command->GraphicsPipeline && !RangeBindings) {
     Result = FeMeWarpCreateComputeDispatchWorkspace(
         Command->Pipeline, &Desc, &Pending->CompilerWorkspace);
     if (FAILED(Result))
@@ -6636,6 +6702,18 @@ HRESULT allocateDispatchWorkspace(RecordedCommand *Command) {
   }
   Command->Workspace = Pending.release();
   return S_OK;
+}
+
+// Prepared compiler workspaces fix their input counts; stages binding
+// runtime-sized ranges prepare their varying descriptors per dispatch.
+std::int32_t dispatchRecordedCompute(const RecordedCommand &Command,
+                                     const FeMeWarpDispatchDesc &Desc) {
+  if (Command.Workspace && Command.Workspace->RangeBindings)
+    return FeMeWarpDispatchCompute(Command.Pipeline, &Desc);
+  return FeMeWarpDispatchComputeWithWorkspace(
+      Command.Pipeline,
+      Command.Workspace ? Command.Workspace->CompilerWorkspace : nullptr,
+      &Desc);
 }
 
 HRESULT allocateRecordedCommand(std::unique_ptr<RecordedCommand> &Command,
@@ -8154,7 +8232,11 @@ HRESULT prepareBindings(feme::probe::WarpDeviceState *Owner,
               Command->RuntimeExtents[Command->RuntimeExtentCount++] = Extent;
             }
           }
-          for (UINT K = 0; K < Count; ++K) {
+          if (Runtime && !Count)
+            continue;
+          // A runtime-sized range records one binding for its extent; the
+          // bound heap may hold far more slots than the shader indexes.
+          for (UINT K = 0; K < (Runtime ? 1 : Count); ++K) {
             UINT Register = Requirement.Register + K;
             UINT64 Offset = UINT64{Range.Offset} + Register - Range.Register;
             if (Offset > std::numeric_limits<UINT>::max())
@@ -8184,6 +8266,7 @@ HRESULT prepareBindings(feme::probe::WarpDeviceState *Owner,
             Binding.SamplerMode = Requirement.SamplerMode;
             Binding.ComponentType = Requirement.ComponentType;
             Binding.RuntimeExtent = Runtime;
+            Binding.RangeCount = Runtime ? Count : 0;
           }
         }
       }
@@ -8280,7 +8363,8 @@ HRESULT prepareBindings(feme::probe::WarpDeviceState *Owner,
                         Binding.ImageKind,
                         Binding.SamplerMode,
                         Binding.ComponentType,
-                        Binding.RuntimeExtent};
+                        Binding.RuntimeExtent,
+                        Binding.RangeCount};
     };
     for (UINT I = 1; I < Command->BindingCount; ++I)
       if (Key(First[I - 1]) == Key(First[I]) &&
@@ -10697,15 +10781,28 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
                                 const char *Arguments) {
   DescriptorAccess Descriptors;
   Prepared.reset();
-  auto *Slots = Command->Workspace ? &Command->Workspace->Slots : nullptr;
-  if ((Slots ? Slots->size() : 0) != Command->BindingCount)
+  auto *Workspace = Command->Workspace;
+  auto *Entries = Workspace ? &Workspace->Entries : nullptr;
+  bool RangeBindings = Workspace && Workspace->RangeBindings;
+  if (!RangeBindings &&
+      (Entries ? Entries->size() : 0) != Command->BindingCount)
     return E_INVALIDARG;
   std::array<UINT64, 3> Counts{0, 0, Command->StaticSamplerCount};
   bool ValidateDescriptors = false;
+  std::size_t EntryCount = 0;
+  auto AddEntry = [&](UINT J, UINT Register, DescriptorSlot *Slot) -> HRESULT {
+    if (EntryCount == Entries->size()) {
+      HRESULT Result =
+          growBindingStorage(*Entries, Workspace->EntriesCharge, EntryCount);
+      if (FAILED(Result))
+        return Result;
+    }
+    (*Entries)[EntryCount++] = {J, Register, Slot};
+    return S_OK;
+  };
   for (UINT J = 0; J < Command->BindingCount; ++J) {
     const auto &Binding = Command->Bindings[J];
-    auto *&Slot = (*Slots)[J];
-    Slot = nullptr;
+    DescriptorSlot *Slot = nullptr;
     if (Binding.TableDescriptor) {
       ValidateDescriptors = true;
       auto *Heap =
@@ -10716,6 +10813,20 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
       Slot = descriptorTableSlot(Heap, Binding.TableDescriptor, 0);
       if (!Slot)
         return E_INVALIDARG;
+      if (Binding.RangeCount) {
+        // Bind only the range's written slots; the shader reads the others
+        // as invalid descriptors, like slots past the heap's written extent.
+        UINT First = static_cast<UINT>(Slot - Heap->Slots.get());
+        HRESULT Result = Heap->forEachWritten(
+            First, Binding.RangeCount, [&](UINT Index) -> HRESULT {
+              ++Counts[Binding.Class];
+              return AddEntry(J, Binding.Register + (Index - First),
+                              Heap->Slots.get() + Index);
+            });
+        if (FAILED(Result))
+          return Result;
+        continue;
+      }
     }
     UINT Class = Binding.TableDescriptor        ? Binding.Class
                  : Slot && Slot->Namespace == 4 ? 2
@@ -10724,20 +10835,78 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
     if (Class > 2)
       return E_INVALIDARG;
     ++Counts[Class];
+    HRESULT Result = AddEntry(J, Binding.Register, Slot);
+    if (FAILED(Result))
+      return Result;
   }
   for (auto Count : Counts)
     if (Count > std::numeric_limits<UINT>::max())
       return E_INVALIDARG;
-  if (Prepared.Buffers.size() != Counts[0] ||
-      Prepared.BufferAccess.size() != Counts[0] ||
-      Prepared.Images.size() != Counts[1] ||
-      Prepared.ImageResources.size() != Counts[1] ||
-      Prepared.ImageLayouts.size() != Counts[1] ||
-      Prepared.Samplers.size() != Counts[2])
-    return E_INVALIDARG;
-  for (UINT Class = 0; Class != 3; ++Class)
-    if (Prepared.DescriptorErrors[Class].size() != Counts[Class])
+  if (RangeBindings && (Prepared.Buffers.size() < Counts[0] ||
+                        Prepared.BufferAccess.size() < Counts[0] ||
+                        Prepared.Images.size() < Counts[1] ||
+                        Prepared.ImageResources.size() < Counts[1] ||
+                        Prepared.ImageLayouts.size() < Counts[1] ||
+                        Prepared.Samplers.size() < Counts[2] ||
+                        Prepared.DescriptorErrors[0].size() < Counts[0] ||
+                        Prepared.DescriptorErrors[1].size() < Counts[1] ||
+                        Prepared.DescriptorErrors[2].size() < Counts[2])) {
+    // Size the arrays to this execution's written slots, with headroom so
+    // a slowly growing heap does not reallocate on every execution.
+    std::array<std::size_t, 3> Sizes{};
+    UINT64 Bytes = 0;
+    for (UINT Class = 0; Class != 3; ++Class) {
+      Sizes[Class] =
+          static_cast<std::size_t>(Counts[Class] + Counts[Class] / 2);
+      Bytes += UINT64(Sizes[Class]) * sizeof(HRESULT);
+    }
+    Bytes += UINT64(Sizes[0]) *
+                 (sizeof(FeMeWarpBufferBinding) + sizeof(BufferAccessSpan)) +
+             UINT64(Sizes[1]) *
+                 (sizeof(FeMeWarpImageBinding) + sizeof(D3D12DDI_HRESOURCE) +
+                  sizeof(Prepared.ImageLayouts[0])) +
+             UINT64(Sizes[2]) * sizeof(FeMeWarpSamplerBinding);
+    feme::probe::WarpMemoryReservation Pending;
+    if (Bytes > std::numeric_limits<SIZE_T>::max())
+      return E_OUTOFMEMORY;
+    HRESULT Result = Pending.reserve(static_cast<SIZE_T>(Bytes));
+    if (FAILED(Result))
+      return Result;
+    if (!Prepared.Buffers.allocate(Sizes[0]) ||
+        !Prepared.BufferAccess.allocate(Sizes[0]) ||
+        !Prepared.Images.allocate(Sizes[1]) ||
+        !Prepared.ImageResources.allocate(Sizes[1]) ||
+        !Prepared.ImageLayouts.allocate(Sizes[1]) ||
+        !Prepared.Samplers.allocate(Sizes[2]))
+      return E_OUTOFMEMORY;
+    for (UINT Class = 0; Class != 3; ++Class)
+      if (!Prepared.DescriptorErrors[Class].allocate(Sizes[Class]))
+        return E_OUTOFMEMORY;
+    Workspace->RangeCharge.swap(Pending);
+  }
+  if (RangeBindings) {
+    if (Prepared.Buffers.size() < Counts[0] ||
+        Prepared.BufferAccess.size() < Counts[0] ||
+        Prepared.Images.size() < Counts[1] ||
+        Prepared.ImageResources.size() < Counts[1] ||
+        Prepared.ImageLayouts.size() < Counts[1] ||
+        Prepared.Samplers.size() < Counts[2])
       return E_INVALIDARG;
+    for (UINT Class = 0; Class != 3; ++Class)
+      if (Prepared.DescriptorErrors[Class].size() < Counts[Class])
+        return E_INVALIDARG;
+  } else {
+    if (Prepared.Buffers.size() != Counts[0] ||
+        Prepared.BufferAccess.size() != Counts[0] ||
+        Prepared.Images.size() != Counts[1] ||
+        Prepared.ImageResources.size() != Counts[1] ||
+        Prepared.ImageLayouts.size() != Counts[1] ||
+        Prepared.Samplers.size() != Counts[2])
+      return E_INVALIDARG;
+    for (UINT Class = 0; Class != 3; ++Class)
+      if (Prepared.DescriptorErrors[Class].size() != Counts[Class])
+        return E_INVALIDARG;
+  }
   Prepared.Dispatch.Buffers = Prepared.Buffers.data();
   Prepared.Dispatch.Images = Prepared.Images.data();
   Prepared.Dispatch.Samplers = Prepared.Samplers.data();
@@ -10767,9 +10936,11 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
   Prepared.Dispatch.ValidateImageAccess = DispatchBindings::validateImageAccess;
   Prepared.Dispatch.ImageAccessContext = &Prepared;
   Prepared.RootConstants = Command->RootConstants;
-  for (UINT J = 0; J < Command->BindingCount; ++J) {
-    const auto &Binding = Command->Bindings[J];
-    auto *Slot = (*Slots)[J];
+  for (std::size_t E = 0; E < EntryCount; ++E) {
+    const auto &Entry = (*Entries)[E];
+    const auto &Binding = Command->Bindings[Entry.Binding];
+    const UINT Register = Entry.Register;
+    auto *Slot = Entry.Slot;
     UINT Class = Binding.TableDescriptor        ? Binding.Class
                  : Slot && Slot->Namespace == 4 ? 2
                  : Slot && Slot->Image          ? 1
@@ -10788,7 +10959,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
       Buffer = {};
       Buffer.Namespace = 1;
       Buffer.Space = Binding.Space;
-      Buffer.Register = Binding.Register;
+      Buffer.Register = Register;
       Buffer.DescriptorHeapEntry = HeapEntry;
       Buffer.Kind = 1;
       Buffer.Stride = sizeof(UINT64);
@@ -10824,13 +10995,13 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
           auto &Sampler = Prepared.Samplers[Prepared.Dispatch.SamplerCount++];
           Sampler = {};
           Sampler.Space = Binding.Space;
-          Sampler.Register = Binding.Register;
+          Sampler.Register = Register;
           Sampler.DescriptorHeapEntry = true;
         } else if (Class == 1) {
           auto &Image = Prepared.Images[Prepared.Dispatch.ImageCount++];
           Image = {};
           Image.Space = Binding.Space;
-          Image.Register = Binding.Register;
+          Image.Register = Register;
           Image.DescriptorHeapEntry = true;
         } else {
           UINT BufferIndex = Prepared.Dispatch.BufferCount++;
@@ -10839,7 +11010,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
           Buffer = {};
           Buffer.Namespace = 1;
           Buffer.Space = Binding.Space;
-          Buffer.Register = Binding.Register;
+          Buffer.Register = Register;
           Buffer.DescriptorHeapEntry = true;
         }
         continue;
@@ -10890,7 +11061,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
       else
         Prepared.DescriptorErrors[2][Index] = E_INVALIDARG;
       Sampler.Space = Binding.Space;
-      Sampler.Register = Binding.Register;
+      Sampler.Register = Register;
       Sampler.DescriptorHeapEntry = HeapEntry;
       continue;
     }
@@ -10899,7 +11070,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
       auto &Image = Prepared.Images[Index];
       Image.Namespace = Namespace;
       Image.Space = Binding.Space;
-      Image.Register = Binding.Register;
+      Image.Register = Register;
       Image.DescriptorHeapEntry = HeapEntry;
       if (!Valid) {
         Prepared.DescriptorErrors[1][Index] = E_INVALIDARG;
@@ -10917,7 +11088,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
         return Result;
       Image.Namespace = Namespace;
       Image.Space = Binding.Space;
-      Image.Register = Binding.Register;
+      Image.Register = Register;
       Image.DescriptorHeapEntry = HeapEntry;
       continue;
     }
@@ -10929,7 +11100,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
     Buffer = {};
     Buffer.Namespace = Namespace;
     Buffer.Space = Binding.Space;
-    Buffer.Register = Binding.Register;
+    Buffer.Register = Register;
     Buffer.DescriptorHeapEntry = HeapEntry;
     if (!Valid) {
       Prepared.DescriptorErrors[0][BufferIndex] = E_INVALIDARG;
@@ -12264,10 +12435,7 @@ HRESULT executeDispatchGraph(CommandQueue *State,
   }
 
   Prepared.Dispatch.Graph = &Desc;
-  Result = FeMeWarpDispatchComputeWithWorkspace(
-      Command->Pipeline,
-      Command->Workspace ? Command->Workspace->CompilerWorkspace : nullptr,
-      &Prepared.Dispatch);
+  Result = dispatchRecordedCompute(*Command, Prepared.Dispatch);
   Prepared.Dispatch.Graph = nullptr;
   if (Graph.Graphics)
     Staged.writeBack();
@@ -13133,11 +13301,16 @@ HRESULT executeRecording(CommandQueue *State,
     return Batch.status();
   HRESULT Result = S_OK;
   bool Predicated = false;
+  // Only commands write shadows or tile memory, so a barrier with no command
+  // since the previous synchronization has nothing to make visible.
+  bool TiledPending = true;
   for (const auto *Command = Recording->Commands.First;
        Command && SUCCEEDED(Result); Command = Command->Next) {
     Result = State->Owner->QueueRemovalResult.load();
     if (FAILED(Result))
       break;
+    if (Command->Type != RecordedCommand::Kind::Barrier)
+      TiledPending = true;
     // Mapping updates take the pageable lock before any resource access.
     if (Command->Type == RecordedCommand::Kind::TileMapping) {
       Result = feme::probe::applyWarpTileMapping(State->Owner, Batch,
@@ -13303,7 +13476,10 @@ HRESULT executeRecording(CommandQueue *State,
             Command->Barrier.Ranged.Range);
       if (SUCCEEDED(Result)) {
         // Aliased tiles become visible through other resources here.
-        Access.synchronizeTiled();
+        if (TiledPending) {
+          Access.synchronizeTiled();
+          TiledPending = false;
+        }
         std::atomic_thread_fence(std::memory_order_seq_cst);
       }
       continue;
@@ -13443,11 +13619,7 @@ HRESULT executeRecording(CommandQueue *State,
           Prepared.Dispatch.Rays = &RayDesc;
         }
         if (SUCCEEDED(Result))
-          Result = FeMeWarpDispatchComputeWithWorkspace(
-              Command->Pipeline,
-              Command->Workspace ? Command->Workspace->CompilerWorkspace
-                                 : nullptr,
-              &Prepared.Dispatch);
+          Result = dispatchRecordedCompute(*Command, Prepared.Dispatch);
         Prepared.Dispatch.Rays = nullptr;
         if (SUCCEEDED(Result) && Rays) {
           ++DispatchesExecuted;

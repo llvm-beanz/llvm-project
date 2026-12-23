@@ -105,6 +105,8 @@ materializeSamplerHeap(ResourceInfoView Info,
                        llvm::ArrayRef<BoundSamplerBinding> Bindings,
                        llvm::ArrayRef<FemeSamplerDescriptor> DynamicHeap);
 
+struct DispatchStorage;
+
 struct DispatchResources {
   llvm::ArrayRef<FemeDescriptor> ResourceHeap;
   llvm::ArrayRef<BoundResourceBinding> BoundResources;
@@ -119,6 +121,9 @@ struct DispatchResources {
   /// Borrowed through invocation; the context inline ray queries call into
   /// (see FemeDispatchArgs::RayContext).
   const FemeRayContext *RayContext = nullptr;
+  /// Borrowed through invocation; when set, the caller's materialized heaps
+  /// and range table, used instead of the bindings and heaps above.
+  const DispatchStorage *Materialized = nullptr;
 };
 
 /// Caller-owned physical heaps and optional runtime range table. Storage must
@@ -223,6 +228,9 @@ struct VertexResources {
   llvm::ArrayRef<FemeVertexInvocation> Invocations;
   /// Borrowed through invocation; the context inline ray queries call into.
   const FemeRayContext *RayContext = nullptr;
+  /// Borrowed through invocation; when set, the caller's materialized heaps
+  /// and range table, used instead of the bindings and heaps above.
+  const DispatchStorage *Materialized = nullptr;
 };
 
 /// One prepared vertex batch: materialized resources plus borrowed stage
@@ -305,6 +313,9 @@ struct FragmentResources {
   llvm::ArrayRef<std::array<float, 2>> SamplePositions;
   /// Borrowed through invocation; the context inline ray queries call into.
   const FemeRayContext *RayContext = nullptr;
+  /// Borrowed through invocation; when set, the caller's materialized heaps
+  /// and range table, used instead of the bindings and heaps above.
+  const DispatchStorage *Materialized = nullptr;
 };
 
 /// One prepared fragment batch: materialized resources plus borrowed stage
@@ -383,6 +394,9 @@ struct PatchResources {
   uint32_t ViewIndex = 0;
   /// Borrowed through invocation; the context inline ray queries call into.
   const FemeRayContext *RayContext = nullptr;
+  /// Borrowed through invocation; when set, the caller's materialized heaps
+  /// and range table, used instead of the bindings and heaps above.
+  const DispatchStorage *Materialized = nullptr;
 };
 
 /// One prepared control-point batch: materialized resources plus borrowed
@@ -463,6 +477,9 @@ struct PatchConstantResources {
   uint32_t ViewIndex = 0;
   /// Borrowed through invocation; the context inline ray queries call into.
   const FemeRayContext *RayContext = nullptr;
+  /// Borrowed through invocation; when set, the caller's materialized heaps
+  /// and range table, used instead of the bindings and heaps above.
+  const DispatchStorage *Materialized = nullptr;
 };
 
 /// One prepared patch-constant invocation: materialized resources plus
@@ -538,6 +555,9 @@ struct DomainResources {
   uint32_t OutputControlPointCount = 0;
   /// Borrowed through invocation; the context inline ray queries call into.
   const FemeRayContext *RayContext = nullptr;
+  /// Borrowed through invocation; when set, the caller's materialized heaps
+  /// and range table, used instead of the bindings and heaps above.
+  const DispatchStorage *Materialized = nullptr;
 };
 
 /// One prepared domain batch: materialized resources plus borrowed stage
@@ -625,6 +645,9 @@ struct GeometryResources {
   llvm::MutableArrayRef<uint8_t> StripEndsAfter;
   /// Borrowed through invocation; the context inline ray queries call into.
   const FemeRayContext *RayContext = nullptr;
+  /// Borrowed through invocation; when set, the caller's materialized heaps
+  /// and range table, used instead of the bindings and heaps above.
+  const DispatchStorage *Materialized = nullptr;
 };
 
 /// One prepared geometry batch: materialized resources plus borrowed stage
@@ -712,6 +735,9 @@ struct MeshResources {
   llvm::ArrayRef<uint8_t> Payload;
   /// Borrowed through invocation; the context inline ray queries call into.
   const FemeRayContext *RayContext = nullptr;
+  /// Borrowed through invocation; when set, the caller's materialized heaps
+  /// and range table, used instead of the bindings and heaps above.
+  const DispatchStorage *Materialized = nullptr;
 };
 
 /// One prepared mesh batch: materialized resources plus one workgroup's own
@@ -791,6 +817,9 @@ struct TaskResources {
   uint32_t *MeshGroupCount = nullptr;
   /// Borrowed through invocation; the context inline ray queries call into.
   const FemeRayContext *RayContext = nullptr;
+  /// Borrowed through invocation; when set, the caller's materialized heaps
+  /// and range table, used instead of the bindings and heaps above.
+  const DispatchStorage *Materialized = nullptr;
 };
 
 /// One prepared task batch: materialized resources plus one workgroup's own

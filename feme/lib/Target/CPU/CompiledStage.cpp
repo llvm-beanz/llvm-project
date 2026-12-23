@@ -52,6 +52,7 @@
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 
@@ -163,6 +164,11 @@ Expected<Function *> selectEntryPoint(llvm::Module &M, StringRef EntryPoint,
                              getShaderStageName(Stage).str().c_str());
   return Found;
 }
+
+// Greedy register allocation is superlinear in function size, so a huge
+// (e.g. validation-instrumented) shader can take minutes to compile. Past
+// this many IR instructions, codegen uses the fast register allocator.
+constexpr size_t LargeFunctionCodeGenThreshold = 20000;
 
 llvm::OptimizationLevel toOptimizationLevel(CodeGenOptLevel Level) {
   switch (Level) {
@@ -458,6 +464,13 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
   if (verifyModule(Mod, &errs()))
     return createStringError(inconvertibleErrorCode(),
                              "JIT module failed verification");
+
+  size_t LargestFunction = 0;
+  for (Function &F : Mod)
+    LargestFunction =
+        std::max<size_t>(LargestFunction, F.getInstructionCount());
+  if (LargestFunction > LargeFunctionCodeGenThreshold)
+    JTMB->setCodeGenOptLevel(CodeGenOptLevel::None);
 
   orc::LLJITBuilder Builder;
   Builder.setJITTargetMachineBuilder(std::move(*JTMB));

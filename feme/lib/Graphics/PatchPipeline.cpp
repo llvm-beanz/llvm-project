@@ -111,6 +111,7 @@ void applyResources(ResourcesT &To, const cpu::DispatchResources *From) {
   To.SamplerHeap = From->SamplerHeap;
   To.RootConstants = From->RootConstants;
   To.RayContext = From->RayContext;
+  To.Materialized = From->Materialized;
 }
 
 /// Whether \p Elt is eligible to be linked to a producer stage's matching

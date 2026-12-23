@@ -222,6 +222,30 @@ void attachBoundRanges(ResourceInfoView Info, const ResourcesT &Resources,
   Shader.BoundRangeCount = static_cast<uint32_t>(Ranges.size());
 }
 
+/// Points \p Shader at the caller's materialized heaps and range table when
+/// supplied, and otherwise at the batch's own runtime range extents.
+template <typename ResourcesT>
+void attachBatchResources(ResourceInfoView Info, const ResourcesT &Resources,
+                          std::vector<PreparedBoundResourceRange> *Ranges,
+                          FemeShaderResources &Shader) {
+  if (const auto *Storage = Resources.Materialized) {
+    Shader.ResourceHeap = Storage->ResourceHeap.data();
+    Shader.ResourceHeapCount =
+        static_cast<uint32_t>(Storage->ResourceHeap.size());
+    Shader.ImageHeap = Storage->ImageHeap.data();
+    Shader.ImageHeapCount = static_cast<uint32_t>(Storage->ImageHeap.size());
+    Shader.SamplerHeap = Storage->SamplerHeap.data();
+    Shader.SamplerHeapCount =
+        static_cast<uint32_t>(Storage->SamplerHeap.size());
+    Shader.BoundRanges =
+        Storage->BoundRanges.empty() ? nullptr : Storage->BoundRanges.data();
+    Shader.BoundRangeCount = static_cast<uint32_t>(Storage->BoundRanges.size());
+    return;
+  }
+  if (Ranges)
+    attachBoundRanges(Info, Resources, *Ranges, Shader);
+}
+
 } // namespace
 
 Error validateBoundResourceBindings(ResourceInfoView Info,
@@ -319,6 +343,37 @@ materializeSamplerHeap(ResourceInfoView Info,
       Info.ReservedSamplerHeapSize, Bindings, DynamicHeap, Total);
 }
 
+namespace {
+
+/// A batch's own materialized heaps; empty when the caller supplied them.
+template <typename ResourcesT>
+std::vector<FemeDescriptor> batchResourceHeap(ResourceInfoView Info,
+                                              const ResourcesT &Resources) {
+  if (Resources.Materialized)
+    return {};
+  return materializeResourceHeap(Info, Resources.BoundResources,
+                                 Resources.ResourceHeap);
+}
+
+template <typename ResourcesT>
+std::vector<FemeImageDescriptor> batchImageHeap(ResourceInfoView Info,
+                                                const ResourcesT &Resources) {
+  if (Resources.Materialized)
+    return {};
+  return materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap);
+}
+
+template <typename ResourcesT>
+std::vector<FemeSamplerDescriptor>
+batchSamplerHeap(ResourceInfoView Info, const ResourcesT &Resources) {
+  if (Resources.Materialized)
+    return {};
+  return materializeSamplerHeap(Info, Resources.BoundSamplers,
+                                Resources.SamplerHeap);
+}
+
+} // namespace
+
 PreparedDispatch::PreparedDispatch(
     std::vector<FemeDescriptor> ResourceHeap,
     std::vector<FemeImageDescriptor> ImageHeap,
@@ -348,6 +403,12 @@ Expected<PreparedDispatch>
 PreparedDispatch::createChecked(ResourceInfoView Info,
                                 const DispatchResources &Resources,
                                 std::array<uint32_t, 3> GroupCount) {
+  if (Resources.Materialized) {
+    PreparedDispatch Prepared(*Resources.Materialized, Resources.RootConstants,
+                              GroupCount, Resources.ExecutionGuard);
+    Prepared.RayContext = Resources.RayContext;
+    return Prepared;
+  }
   auto Sizes = getDispatchHeapSizes(Info, Resources);
   if (!Sizes)
     return Sizes.takeError();
@@ -374,6 +435,8 @@ PreparedDispatch::createChecked(ResourceInfoView Info,
 Expected<PreparedDispatch> PreparedDispatch::createBorrowedChecked(
     ResourceInfoView Info, const DispatchResources &Resources,
     std::array<uint32_t, 3> GroupCount, DispatchStorage Storage) {
+  if (Resources.Materialized)
+    return createChecked(Info, Resources, GroupCount);
   auto Sizes = getDispatchHeapSizes(Info, Resources);
   if (!Sizes)
     return Sizes.takeError();
@@ -496,14 +559,12 @@ PreparedVertexBatch
 PreparedVertexBatch::create(ResourceInfoView Info,
                             const VertexResources &Resources) {
   PreparedVertexBatch Batch(
-      materializeResourceHeap(Info, Resources.BoundResources,
-                              Resources.ResourceHeap),
-      materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
-      materializeSamplerHeap(Info, Resources.BoundSamplers,
-                             Resources.SamplerHeap),
-      Resources.RootConstants, Resources.InputLayout, Resources.Inputs,
-      Resources.OutputLayout, Resources.Outputs, Resources.Invocations);
-  attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+      batchResourceHeap(Info, Resources), batchImageHeap(Info, Resources),
+      batchSamplerHeap(Info, Resources), Resources.RootConstants,
+      Resources.InputLayout, Resources.Inputs, Resources.OutputLayout,
+      Resources.Outputs, Resources.Invocations);
+  attachBatchResources(Info, Resources, &Batch.BoundRanges,
+                       Batch.ShaderResources);
   Batch.RayContext = Resources.RayContext;
   return Batch;
 }
@@ -562,17 +623,14 @@ PreparedFragmentBatch
 PreparedFragmentBatch::create(ResourceInfoView Info,
                               const FragmentResources &Resources) {
   PreparedFragmentBatch Batch(
-      materializeResourceHeap(Info, Resources.BoundResources,
-                              Resources.ResourceHeap),
-      materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
-      materializeSamplerHeap(Info, Resources.BoundSamplers,
-                             Resources.SamplerHeap),
-      Resources.RootConstants, Resources.InputLayout, Resources.Inputs,
-      Resources.OutputLayout, Resources.Outputs, Resources.Invocations,
-      Resources.Results, Resources.SubpassInputHeap, Resources.Primitives,
-      Resources.VertexInputs, Resources.VertexInputLayout,
-      Resources.SamplePositions);
-  attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+      batchResourceHeap(Info, Resources), batchImageHeap(Info, Resources),
+      batchSamplerHeap(Info, Resources), Resources.RootConstants,
+      Resources.InputLayout, Resources.Inputs, Resources.OutputLayout,
+      Resources.Outputs, Resources.Invocations, Resources.Results,
+      Resources.SubpassInputHeap, Resources.Primitives, Resources.VertexInputs,
+      Resources.VertexInputLayout, Resources.SamplePositions);
+  attachBatchResources(Info, Resources, &Batch.BoundRanges,
+                       Batch.ShaderResources);
   Batch.RayContext = Resources.RayContext;
   return Batch;
 }
@@ -628,17 +686,15 @@ PreparedPatchBatch::PreparedPatchBatch(
 PreparedPatchBatch PreparedPatchBatch::create(ResourceInfoView Info,
                                               const PatchResources &Resources) {
   PreparedPatchBatch Batch(
-      materializeResourceHeap(Info, Resources.BoundResources,
-                              Resources.ResourceHeap),
-      materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
-      materializeSamplerHeap(Info, Resources.BoundSamplers,
-                             Resources.SamplerHeap),
-      Resources.RootConstants, Resources.InputLayout, Resources.Inputs,
-      Resources.OutputLayout, Resources.Outputs,
-      Resources.OutputControlPointCount, Resources.InputPatchControlPointCount,
-      Resources.PrimitiveID, Resources.ViewIndex);
+      batchResourceHeap(Info, Resources), batchImageHeap(Info, Resources),
+      batchSamplerHeap(Info, Resources), Resources.RootConstants,
+      Resources.InputLayout, Resources.Inputs, Resources.OutputLayout,
+      Resources.Outputs, Resources.OutputControlPointCount,
+      Resources.InputPatchControlPointCount, Resources.PrimitiveID,
+      Resources.ViewIndex);
   Batch.RayContext = Resources.RayContext;
-  attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+  attachBatchResources(Info, Resources, &Batch.BoundRanges,
+                       Batch.ShaderResources);
   return Batch;
 }
 
@@ -696,19 +752,16 @@ PreparedPatchConstantBatch
 PreparedPatchConstantBatch::create(ResourceInfoView Info,
                                    const PatchConstantResources &Resources) {
   PreparedPatchConstantBatch Batch(
-      materializeResourceHeap(Info, Resources.BoundResources,
-                              Resources.ResourceHeap),
-      materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
-      materializeSamplerHeap(Info, Resources.BoundSamplers,
-                             Resources.SamplerHeap),
-      Resources.RootConstants, Resources.InputLayout, Resources.Inputs,
-      Resources.InputPatchLayout, Resources.InputPatch, Resources.OutputLayout,
-      Resources.Outputs, Resources.PerVertexOutputLayout,
-      Resources.PerVertexOutputs, Resources.OutputControlPointCount,
-      Resources.InputPatchControlPointCount, Resources.PrimitiveID,
-      Resources.ViewIndex);
+      batchResourceHeap(Info, Resources), batchImageHeap(Info, Resources),
+      batchSamplerHeap(Info, Resources), Resources.RootConstants,
+      Resources.InputLayout, Resources.Inputs, Resources.InputPatchLayout,
+      Resources.InputPatch, Resources.OutputLayout, Resources.Outputs,
+      Resources.PerVertexOutputLayout, Resources.PerVertexOutputs,
+      Resources.OutputControlPointCount, Resources.InputPatchControlPointCount,
+      Resources.PrimitiveID, Resources.ViewIndex);
   Batch.RayContext = Resources.RayContext;
-  attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+  attachBatchResources(Info, Resources, &Batch.BoundRanges,
+                       Batch.ShaderResources);
   return Batch;
 }
 
@@ -765,17 +818,14 @@ PreparedDomainBatch
 PreparedDomainBatch::create(ResourceInfoView Info,
                             const DomainResources &Resources) {
   PreparedDomainBatch Batch(
-      materializeResourceHeap(Info, Resources.BoundResources,
-                              Resources.ResourceHeap),
-      materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
-      materializeSamplerHeap(Info, Resources.BoundSamplers,
-                             Resources.SamplerHeap),
-      Resources.RootConstants, Resources.InputLayout, Resources.Inputs,
-      Resources.PatchConstantLayout, Resources.PatchConstants,
-      Resources.OutputLayout, Resources.Outputs, Resources.Invocations,
-      Resources.OutputControlPointCount);
+      batchResourceHeap(Info, Resources), batchImageHeap(Info, Resources),
+      batchSamplerHeap(Info, Resources), Resources.RootConstants,
+      Resources.InputLayout, Resources.Inputs, Resources.PatchConstantLayout,
+      Resources.PatchConstants, Resources.OutputLayout, Resources.Outputs,
+      Resources.Invocations, Resources.OutputControlPointCount);
   Batch.RayContext = Resources.RayContext;
-  attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+  attachBatchResources(Info, Resources, &Batch.BoundRanges,
+                       Batch.ShaderResources);
   return Batch;
 }
 
@@ -834,19 +884,16 @@ PreparedGeometryBatch
 PreparedGeometryBatch::create(ResourceInfoView Info,
                               const GeometryResources &Resources) {
   PreparedGeometryBatch Batch(
-      materializeResourceHeap(Info, Resources.BoundResources,
-                              Resources.ResourceHeap),
-      materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
-      materializeSamplerHeap(Info, Resources.BoundSamplers,
-                             Resources.SamplerHeap),
-      Resources.RootConstants, Resources.InputLayout, Resources.Inputs,
-      Resources.OutputLayout, Resources.Outputs, Resources.Invocations,
-      Resources.VerticesPerPrimitive, Resources.MaxVerticesPerStream,
-      Resources.OutputScalarsPerVertex, Resources.StreamCount,
-      Resources.EmittedVertices, Resources.EmittedVertexCounts,
-      Resources.StripEndsAfter);
+      batchResourceHeap(Info, Resources), batchImageHeap(Info, Resources),
+      batchSamplerHeap(Info, Resources), Resources.RootConstants,
+      Resources.InputLayout, Resources.Inputs, Resources.OutputLayout,
+      Resources.Outputs, Resources.Invocations, Resources.VerticesPerPrimitive,
+      Resources.MaxVerticesPerStream, Resources.OutputScalarsPerVertex,
+      Resources.StreamCount, Resources.EmittedVertices,
+      Resources.EmittedVertexCounts, Resources.StripEndsAfter);
   Batch.RayContext = Resources.RayContext;
-  attachBoundRanges(Info, Resources, Batch.BoundRanges, Batch.ShaderResources);
+  attachBatchResources(Info, Resources, &Batch.BoundRanges,
+                       Batch.ShaderResources);
   return Batch;
 }
 
@@ -915,13 +962,10 @@ PreparedMeshBatch::PreparedMeshBatch(
 PreparedMeshBatch PreparedMeshBatch::create(ResourceInfoView Info,
                                             const MeshResources &Resources) {
   PreparedMeshBatch Batch(
-      materializeResourceHeap(Info, Resources.BoundResources,
-                              Resources.ResourceHeap),
-      materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
-      materializeSamplerHeap(Info, Resources.BoundSamplers,
-                             Resources.SamplerHeap),
-      Resources.RootConstants, Resources.GroupID, Resources.GroupCount,
-      Resources.DrawID, Resources.GroupShared, Resources.MaxOutputVertices,
+      batchResourceHeap(Info, Resources), batchImageHeap(Info, Resources),
+      batchSamplerHeap(Info, Resources), Resources.RootConstants,
+      Resources.GroupID, Resources.GroupCount, Resources.DrawID,
+      Resources.GroupShared, Resources.MaxOutputVertices,
       Resources.MaxOutputPrimitives, Resources.OutputTopology,
       Resources.VertexOutputLayout, Resources.VertexOutputs,
       Resources.PrimitiveOutputLayout, Resources.PrimitiveOutputs,
@@ -929,6 +973,7 @@ PreparedMeshBatch PreparedMeshBatch::create(ResourceInfoView Info,
       Resources.ActualPrimitiveCount, Resources.PayloadLayout,
       Resources.Payload);
   Batch.RayContext = Resources.RayContext;
+  attachBatchResources(Info, Resources, nullptr, Batch.ShaderResources);
   return Batch;
 }
 
@@ -989,15 +1034,12 @@ PreparedTaskBatch::PreparedTaskBatch(
 PreparedTaskBatch PreparedTaskBatch::create(ResourceInfoView Info,
                                             const TaskResources &Resources) {
   PreparedTaskBatch Batch(
-      materializeResourceHeap(Info, Resources.BoundResources,
-                              Resources.ResourceHeap),
-      materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
-      materializeSamplerHeap(Info, Resources.BoundSamplers,
-                             Resources.SamplerHeap),
-      Resources.RootConstants, Resources.GroupID, Resources.GroupCount,
-      Resources.DrawID, Resources.GroupShared, Resources.Payload,
-      Resources.MeshGroupCount);
+      batchResourceHeap(Info, Resources), batchImageHeap(Info, Resources),
+      batchSamplerHeap(Info, Resources), Resources.RootConstants,
+      Resources.GroupID, Resources.GroupCount, Resources.DrawID,
+      Resources.GroupShared, Resources.Payload, Resources.MeshGroupCount);
   Batch.RayContext = Resources.RayContext;
+  attachBatchResources(Info, Resources, nullptr, Batch.ShaderResources);
   return Batch;
 }
 

@@ -87,6 +87,9 @@ struct WarpDeviceState {
   // this lock while any exist; it precedes ResourceLock.
   SRWLOCK TiledLock = SRWLOCK_INIT;
   std::atomic<SIZE_T> LiveTiled{0};
+  // Bumped by tile mapping, CopyTiles and residency changes; a tiled shadow
+  // loaded at an older epoch reloads at the next synchronization.
+  std::atomic<UINT64> TiledEpoch{0};
 #endif
   std::atomic<SIZE_T> LiveNullShaders{0};
   std::atomic<SIZE_T> LiveCompiledShaders{0};

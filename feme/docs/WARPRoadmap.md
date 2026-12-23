@@ -1578,15 +1578,33 @@ bound. Each fix below matches stock:
   instrumented `SubresourceStateValidation` and `SubresourceLayoutValidation`
   pixel shaders use it.
 
-Open deviation: FeMe still copies each bound range's descriptors into a flat
-per-dispatch array, while stock reads the heap directly. When a test writes
-sparse slots far apart in a large heap (`BindingInitialized` and
-`ValidResourceState` write at offsets 0 through 500000 of a
-1,000,000-descriptor heap), the copied ranges exceed the 1 GiB process budget
-and `Close` returns `E_OUTOFMEMORY`. Each draw expands about 4.5 million
-per-slot bindings. With an 8 GiB budget the test still times out after 30
-minutes, so raising the budget is not a fix. Fixing this needs a binding ABI
-that resolves descriptor indices against the heap at execution time.
+Sparse descriptor heaps: `BindingInitialized` and `ValidResourceState` write
+slots 0 through 500000 of a 1,000,000-descriptor heap. FeMe used to expand
+each runtime-sized range into per-slot bindings, about 4.5 million per draw,
+which exceeded the 1 GiB budget at `Close`. Runtime-sized ranges now travel
+as supplied descriptors only. The worker lays each class's physical heap out
+in demand-zero pages (zero is the null descriptor), writes only the supplied
+slots, and hands the result to every stage as a materialized
+`DispatchStorage`. Finite ranges keep their dense layout.
+
+Two further costs made both tests time out after the memory fix:
+
+- GBV-instrumented shaders reach about 230,000 IR instructions, and the
+  greedy register allocator took minutes on them. Functions larger than
+  20,000 instructions after optimization now use the fast register
+  allocator; the largest compiles in about 5 s.
+- Tiled and multisample shadows synchronized far more often than needed.
+  Refresh now compares each run with its tile and copies only changed or
+  written runs. Barriers skip synchronization when no command ran since the
+  last one. A heap counts as directly written only when it holds residents
+  other than tiled shadows and the resource created with the heap: an
+  application heap's creation resource is the runtime's unaddressable backing
+  buffer. A flush marks other shadows stale only if they share a heap with a
+  different writer, or are reserved and may alias themselves.
+
+Both tests now pass in about 415 s each; stock WARP takes about 25 s and
+20 s. The remaining time is mostly single-threaded compare and refresh of
+self-aliased reserved resources.
 
 A per-device compiled-shader cache keeps GBV tests from recompiling the same
 instrumented shader repeatedly.

@@ -570,6 +570,12 @@ struct HeapState {
   SRWLOCK MapLock = SRWLOCK_INIT;
   SIZE_T MapCount = 0;
   SIZE_T ResourceCount = 0;
+  // Residents of ResourceCount that never write the heap memory directly:
+  // tiled shadows, which reach it only by flushing, and the resource created
+  // with the heap. A heap mapped into tiles is either an application heap,
+  // whose creation resource is the runtime's unaddressable backing buffer, or
+  // a shadowed resource's own committed heap.
+  SIZE_T IndirectCount = 0;
   WarpCpuPageableRegistration Registration{};
   SIZE_T AllocationByteSize = 0;
   WarpMemoryReservation Charge{};
@@ -673,6 +679,12 @@ struct TiledState {
   std::unique_ptr<TileRef[]> Tiles;
   UINT SubresourceCount = 0;
   std::unique_ptr<TiledSubresource[]> Subresources;
+  // Synchronization skips shadows that match their tiles: the shadow is
+  // write-watched, Dirty holds its written pages, and Stale marks a shadow
+  // whose tiles another writer changed since it was loaded at Epoch.
+  std::unique_ptr<UINT64[]> Dirty;
+  bool Stale = true;
+  UINT64 Epoch = 0;
   WarpMemoryReservation Charge{};
 
   explicit TiledState(WarpDeviceState *Owner)
@@ -912,6 +924,8 @@ struct ResourceState {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   // Tiled resources point Heap at Tiled->Shadow with a zero Offset.
   std::unique_ptr<TiledState> Tiled;
+  // Counted in its storage's IndirectCount.
+  bool Indirect = false;
 #endif
 };
 
@@ -986,7 +1000,8 @@ HRESULT makeTiledState(WarpDeviceState *Owner,
   WarpMemoryReservation Charge;
   HRESULT Result = Charge.reserve(
       sizeof(TiledState) + 2 * ShadowBytes + Tiles * sizeof(TileRef) +
-      UINT64(Subresources) * sizeof(TiledSubresource));
+      UINT64(Subresources) * sizeof(TiledSubresource) +
+      (ShadowBytes / 4096 + 63) / 64 * sizeof(UINT64));
   if (FAILED(Result))
     return Result;
   std::unique_ptr<TiledState> T(new (std::nothrow) TiledState(Owner));
@@ -999,11 +1014,14 @@ HRESULT makeTiledState(WarpDeviceState *Owner,
     describeTileShape(Desc, *T);
   T->Tiles.reset(new (std::nothrow) TileRef[Tiles]);
   T->Subresources.reset(new (std::nothrow) TiledSubresource[Subresources]);
-  T->Shadow.Memory = VirtualAlloc(nullptr, ShadowBytes,
-                                  MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+  T->Dirty.reset(new (std::nothrow) UINT64[(ShadowBytes / 4096 + 63) / 64]());
+  T->Shadow.Memory =
+      VirtualAlloc(nullptr, ShadowBytes,
+                   MEM_COMMIT | MEM_RESERVE | MEM_WRITE_WATCH, PAGE_READWRITE);
   T->Snapshot = static_cast<unsigned char *>(VirtualAlloc(
       nullptr, ShadowBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-  if (!T->Tiles || !T->Subresources || !T->Shadow.Memory || !T->Snapshot)
+  if (!T->Tiles || !T->Subresources || !T->Dirty || !T->Shadow.Memory ||
+      !T->Snapshot)
     return E_OUTOFMEMORY;
   T->TileCount =
       QuadsOnly ? Tiles : countTiles(Desc, *T, T->Subresources.get());
@@ -1165,45 +1183,193 @@ template <typename Fn> void forEachTiledRun(const ResourceState &R, Fn Visit) {
   }
 }
 
-/// Load a tiled shadow and its snapshot from the mapped tiles.
+constexpr UINT64 WatchPage = 4096;
+
+void markAllDirty(TiledState &T) {
+  std::fill_n(T.Dirty.get(), (T.ShadowBytes / WatchPage + 63) / 64, ~UINT64(0));
+}
+
+/// Add the shadow pages written since the last reset to Dirty, resetting the
+/// watch when \p Reset; returns whether any page was written.
+bool collectDirty(TiledState &T, bool Reset) {
+  auto *Base = static_cast<unsigned char *>(T.Shadow.Memory);
+  const UINT64 Pages = T.ShadowBytes / WatchPage;
+  constexpr UINT64 Chunk = 512;
+  PVOID Addresses[Chunk];
+  bool Any = false;
+  for (UINT64 First = 0; First < Pages; First += Chunk) {
+    ULONG_PTR Count = Chunk;
+    ULONG Granularity = 0;
+    if (GetWriteWatch(Reset ? WRITE_WATCH_FLAG_RESET : 0,
+                      Base + First * WatchPage,
+                      std::min(Chunk, Pages - First) * WatchPage, Addresses,
+                      &Count, &Granularity) ||
+        Granularity != WatchPage) {
+      // Without a watch every page may have been written.
+      markAllDirty(T);
+      if (Reset)
+        ResetWriteWatch(Base, T.ShadowBytes);
+      return true;
+    }
+    for (ULONG_PTR I = 0; I < Count; ++I) {
+      UINT64 Page =
+          (static_cast<unsigned char *>(Addresses[I]) - Base) / WatchPage;
+      T.Dirty[Page / 64] |= UINT64(1) << (Page % 64);
+      Any = true;
+    }
+  }
+  return Any;
+}
+
+bool dirtyRun(const TiledState &T, UINT64 Offset, UINT64 Bytes) {
+  for (UINT64 Page = Offset / WatchPage,
+              Last = (Offset + Bytes - 1) / WatchPage;
+       Page <= Last; ++Page)
+    if (T.Dirty[Page / 64] & (UINT64(1) << (Page % 64)))
+      return true;
+  return false;
+}
+
+/// Load a tiled shadow and its snapshot from the mapped tiles. Outside the
+/// pages written since the last reset the shadow equals the snapshot, so only
+/// runs whose tiles changed or whose shadow pages were written are copied.
 void refreshTiled(const ResourceState &R) {
-  auto *Shadow = static_cast<unsigned char *>(R.Tiled->Shadow.Memory);
-  auto *Snapshot = R.Tiled->Snapshot;
+  TiledState &T = *R.Tiled;
+  collectDirty(T, true);
+  auto *Shadow = static_cast<unsigned char *>(T.Shadow.Memory);
+  auto *Snapshot = T.Snapshot;
+  bool Wrote = false;
   forEachTiledRun(R, [&](unsigned char *Tile, UINT64 TileOffset,
                          UINT64 ShadowOffset, UINT64 Bytes) {
-    if (Tile)
-      std::memcpy(Shadow + ShadowOffset, Tile + TileOffset, Bytes);
-    else
-      std::memset(Shadow + ShadowOffset, 0, Bytes);
-    std::memcpy(Snapshot + ShadowOffset, Shadow + ShadowOffset, Bytes);
+    unsigned char *Snap = Snapshot + ShadowOffset;
+    bool Changed;
+    if (Tile) {
+      Changed = std::memcmp(Snap, Tile + TileOffset, Bytes) != 0;
+      if (Changed)
+        std::memcpy(Snap, Tile + TileOffset, Bytes);
+    } else {
+      Changed = Bytes && (Snap[0] || std::memcmp(Snap, Snap + 1, Bytes - 1));
+      if (Changed)
+        std::memset(Snap, 0, Bytes);
+    }
+    if (Changed || dirtyRun(T, ShadowOffset, Bytes)) {
+      std::memcpy(Shadow + ShadowOffset, Snap, Bytes);
+      Wrote = true;
+    }
   });
+  if (Wrote)
+    ResetWriteWatch(Shadow, T.ShadowBytes);
+  std::fill_n(T.Dirty.get(), (T.ShadowBytes / WatchPage + 63) / 64, UINT64(0));
+  T.Stale = false;
 }
 
 /// Write the runs a shadow changed since its snapshot to the mapped tiles;
 /// writes to null tiles are discarded. Whole runs are written so a changed
 /// alias replaces the tile contents rather than merging bytes with another.
-void flushTiled(const ResourceState &R) {
-  auto *Shadow = static_cast<unsigned char *>(R.Tiled->Shadow.Memory);
-  auto *Snapshot = R.Tiled->Snapshot;
+/// Only runs on written pages can differ. Returns whether any tile changed.
+bool flushTiled(const ResourceState &R) {
+  TiledState &T = *R.Tiled;
+  if (!collectDirty(T, true))
+    return false;
+  auto *Shadow = static_cast<unsigned char *>(T.Shadow.Memory);
+  auto *Snapshot = T.Snapshot;
+  bool Wrote = false;
   forEachTiledRun(R, [&](unsigned char *Tile, UINT64 TileOffset,
                          UINT64 ShadowOffset, UINT64 Bytes) {
-    if (!Tile ||
+    if (!dirtyRun(T, ShadowOffset, Bytes) ||
         !std::memcmp(Shadow + ShadowOffset, Snapshot + ShadowOffset, Bytes))
       return;
+    if (!Tile) {
+      // The discarded write must read back as zero after synchronization.
+      std::memset(Shadow + ShadowOffset, 0, Bytes);
+      std::memset(Snapshot + ShadowOffset, 0, Bytes);
+      return;
+    }
     std::memcpy(Tile + TileOffset, Shadow + ShadowOffset, Bytes);
+    std::memcpy(Snapshot + ShadowOffset, Shadow + ShadowOffset, Bytes);
+    Wrote = true;
   });
+  std::fill_n(T.Dirty.get(), (T.ShadowBytes / WatchPage + 63) / 64, UINT64(0));
+  return Wrote;
+}
+
+/// Tiles in heaps that other writers can change hold contents no flush
+/// produced, so their shadows reload. Within a batch only resources the
+/// executor writes directly qualify; between batches the CPU and other
+/// devices sharing the allocation may also have written it.
+bool volatileTiles(const TiledState &T, bool External) {
+  for (UINT64 I = 0; I < T.TileCount; ++I)
+    if (const HeapState *Heap = T.Tiles[I].Heap) {
+      if (Heap->ResourceCount > Heap->IndirectCount)
+        return true;
+      if (External &&
+          (Heap->ResourceCount || Heap->MapCount ||
+           Heap->CPUPageProperty != D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE))
+        return true;
+    }
+  return false;
 }
 
 /// Callers hold the tiled lock and the resource lock.
 void synchronizeAllTiled(WarpDeviceState &Owner, bool Flush, bool Refresh) {
-  for (auto *R = static_cast<ResourceState *>(Owner.ResourceList); R;
-       R = R->Next)
-    if (R->Tiled && Flush)
-      flushTiled(*R);
-  for (auto *R = static_cast<ResourceState *>(Owner.ResourceList); R;
-       R = R->Next)
-    if (R->Tiled && Refresh)
-      refreshTiled(*R);
+  auto ForEach = [&](auto Visit) {
+    for (auto *R = static_cast<ResourceState *>(Owner.ResourceList); R;
+         R = R->Next)
+      if (R->Tiled)
+        Visit(*R);
+  };
+  if (Flush) {
+    // Shadows sharing a heap with another resource's flushed write reload;
+    // heaps stand in for the tiles written. Only reserved resources can map
+    // one tile twice, so only they reload after their own writes.
+    constexpr size_t MaxWritten = 16;
+    struct WrittenHeap {
+      const HeapState *Heap;
+      const TiledState *Writer;
+    } Written[MaxWritten];
+    size_t WrittenCount = 0;
+    bool AllStale = false;
+    ForEach([&](ResourceState &R) {
+      if (!flushTiled(R))
+        return;
+      const TiledState &T = *R.Tiled;
+      for (UINT64 I = 0; I < T.TileCount && !AllStale; ++I) {
+        const HeapState *Heap = T.Tiles[I].Heap;
+        if (!Heap || std::any_of(Written, Written + WrittenCount,
+                                 [&](const WrittenHeap &W) {
+                                   return W.Heap == Heap && W.Writer == &T;
+                                 }))
+          continue;
+        if (WrittenCount == MaxWritten)
+          AllStale = true;
+        else
+          Written[WrittenCount++] = {Heap, &T};
+      }
+    });
+    if (WrittenCount || AllStale)
+      ForEach([&](ResourceState &R) {
+        TiledState &T = *R.Tiled;
+        for (UINT64 I = 0; I < T.TileCount && !T.Stale; ++I)
+          if (AllStale || (T.Tiles[I].Heap &&
+                           std::any_of(Written, Written + WrittenCount,
+                                       [&](const WrittenHeap &W) {
+                                         return W.Heap == T.Tiles[I].Heap &&
+                                                (W.Writer != &T || T.Reserved);
+                                       })))
+            T.Stale = true;
+      });
+  }
+  if (Refresh) {
+    const UINT64 Epoch = Owner.TiledEpoch.load();
+    ForEach([&](ResourceState &R) {
+      TiledState &T = *R.Tiled;
+      if (T.Stale || T.Epoch != Epoch || volatileTiles(T, !Flush) ||
+          collectDirty(T, false)) {
+        refreshTiled(R);
+        T.Epoch = Epoch;
+      }
+    });
+  }
 }
 #endif
 
@@ -2163,6 +2329,9 @@ HRESULT unlockAllocation(HeapState *State) {
       Owner, Owner->KTCallbacks->pfnUnlockCb(Owner->RTDevice, &Unlock));
   if (Result == S_OK) {
     State->Locked = false;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    ++Owner->TiledEpoch;
+#endif
     return S_OK;
   }
   return FAILED(Result) ? Result : E_UNEXPECTED;
@@ -2209,6 +2378,9 @@ HRESULT lockAllocation(HeapState *State) {
     return FAILED(Result) ? Result : E_UNEXPECTED;
   State->Locked = true;
   State->Memory = Lock.pData;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  ++Owner->TiledEpoch;
+#endif
   return State->Memory ? S_OK : E_UNEXPECTED;
 }
 
@@ -2429,6 +2601,8 @@ void publishHeap(HeapState &State, D3D12DDI_HHEAP Heap,
       Buffer->Tiled = std::move(Tiled);
       ++Owner->LiveTiled;
     }
+    Buffer->Indirect = true;
+    ++State.IndirectCount;
 #endif
     AcquireSRWLockExclusive(&Owner->ResourceLock);
     Buffer->Next = static_cast<ResourceState *>(Owner->ResourceList);
@@ -2577,6 +2751,8 @@ HRESULT APIENTRY createHeapAndResource(
         Buffer->Offset = 0;
         Buffer->Tiled = std::move(Tiled);
         ++Owner->LiveTiled;
+        Buffer->Indirect = true;
+        ++Backing->Heap->IndirectCount;
       }
 #endif
       Buffer->Next = static_cast<ResourceState *>(Owner->ResourceList);
@@ -3167,8 +3343,13 @@ void APIENTRY destroyHeapAndResource(D3D12DDI_HDEVICE Device,
   if (Buffer) {
     *ResourceEntry = Buffer->Next;
     Owner->ResourceList = First;
-    if (auto *Storage = ownerHeap(*Buffer))
+    if (auto *Storage = ownerHeap(*Buffer)) {
       --Storage->ResourceCount;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+      if (Buffer->Indirect)
+        --Storage->IndirectCount;
+#endif
+    }
     --Owner->LiveResources;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     if (Buffer->Tiled)
@@ -3178,6 +3359,8 @@ void APIENTRY destroyHeapAndResource(D3D12DDI_HDEVICE Device,
   }
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   // Tiles mapped to a destroyed heap become null tiles.
+  if (State && Tiled.Lock)
+    ++Owner->TiledEpoch;
   if (State && Tiled.Lock)
     for (auto *Entry = First; Entry; Entry = Entry->Next)
       if (Entry->Tiled)
@@ -4448,6 +4631,7 @@ WarpBufferAccess::copyTiles(D3D12DDI_HRESOURCE Resource,
     Linear += TileBytes;
   });
   // Reload every shadow; a tiled destination buffer's shadow flushes first.
+  ++Owner->TiledEpoch;
   synchronizeTiled();
   return S_OK;
 }
@@ -4650,6 +4834,7 @@ HRESULT applyWarpTileMapping(WarpDeviceState *Owner, WarpExecutionBatch &Batch,
       Batch.TiledHeld ? reservedTiles(*Owner, Op.Resource) : nullptr;
   if (!To)
     return S_OK;
+  ++Owner->TiledEpoch;
   if (Op.Copy) {
     TiledState *From = reservedTiles(*Owner, Op.Source);
     if (!From)

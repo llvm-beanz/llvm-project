@@ -698,10 +698,10 @@ bool bindRanges(feme::cpu::ResourceInfoView Info,
                 const FeMeWarpBindingStorage<Descriptor> &InputDescriptors,
                 FeMeWarpBindingStorage<Descriptor> &Descriptors,
                 FeMeWarpBindingStorage<Binding> &Bindings,
-                std::uint32_t &BindingCount) {
+                std::uint32_t &BindingCount, bool Unbounded = true) {
   std::uint32_t DescriptorCount = 0;
   for (auto [Index, Range] : llvm::enumerate(Info.BoundRanges)) {
-    if (Range.Class != Class)
+    if (Range.Class != Class || (!Unbounded && Range.RangeSize == UINT32_MAX))
       continue;
     auto Count = RangeSizes[Index];
     if (Count > Descriptors.size() - DescriptorCount ||
@@ -896,6 +896,101 @@ std::int32_t createPipelineGroupShared(const SharedShader &Shader,
   return 0;
 }
 
+/// Demand-zero pages, so a heap sized by a large runtime range commits only
+/// the pages its supplied descriptors touch; zero is the null descriptor.
+struct ZeroedHeap {
+  void *Data = nullptr;
+
+  ZeroedHeap() = default;
+  ZeroedHeap(const ZeroedHeap &) = delete;
+  ZeroedHeap &operator=(const ZeroedHeap &) = delete;
+  ~ZeroedHeap() { release(); }
+
+  void release() {
+    if (Data)
+      VirtualFree(Data, 0, MEM_RELEASE);
+    Data = nullptr;
+  }
+
+  bool allocate(std::size_t Bytes) {
+    release();
+    if (!Bytes)
+      return true;
+    Data =
+        VirtualAlloc(nullptr, Bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    return Data;
+  }
+};
+
+/// Lays out one class's physical heap as materializeHeapInto does: finite
+/// ranges at their reserved bases from \p Dense (bindRanges' finite-only
+/// output), then the dynamic heap, then each runtime-sized range. A runtime
+/// range writes only the inputs supplied for it; its other slots stay null.
+template <typename Descriptor, typename Input>
+std::int32_t layoutSparseHeap(
+    feme::cpu::ResourceInfoView Info, feme::cpu::BoundResourceClass Class,
+    std::uint32_t Reserved,
+    const FeMeWarpBindingStorage<std::uint32_t> &RangeSizes,
+    llvm::ArrayRef<Input> Inputs,
+    const FeMeWarpBindingStorage<std::uint32_t> &Order,
+    const FeMeWarpBindingStorage<Descriptor> &InputDescriptors,
+    const FeMeWarpBindingStorage<Descriptor> &Dense,
+    llvm::ArrayRef<Descriptor> Dynamic, ZeroedHeap &Owner,
+    FeMeWarpBindingStorage<feme::cpu::PreparedBoundResourceRange> &Prepared,
+    llvm::MutableArrayRef<Descriptor> &Heap) {
+  std::uint64_t Total = std::uint64_t{Reserved} + Dynamic.size();
+  for (auto [Index, Range] : llvm::enumerate(Info.BoundRanges))
+    if (Range.Class == Class && Range.RangeSize == UINT32_MAX)
+      Total += RangeSizes[Index];
+  if (Total > UINT32_MAX) {
+    llvm::errs() << "FeMe WARP dispatch: descriptor heap extent overflow\n";
+    return InvalidArgument;
+  }
+  if (!Owner.allocate(static_cast<std::size_t>(Total) * sizeof(Descriptor))) {
+    llvm::errs() << "FeMe WARP dispatch: descriptor heap allocation failed\n";
+    return OutOfMemory;
+  }
+  auto *Data = static_cast<Descriptor *>(Owner.Data);
+  auto Next = static_cast<std::uint32_t>(Reserved + Dynamic.size());
+  std::size_t Offset = 0;
+  for (auto [Index, Range] : llvm::enumerate(Info.BoundRanges)) {
+    if (Range.Class != Class)
+      continue;
+    auto Count = RangeSizes[Index];
+    if (Range.RangeSize != UINT32_MAX) {
+      if (std::uint64_t{Range.HeapBase} + Count > Reserved ||
+          Count > Dense.size() - Offset) {
+        llvm::errs() << "FeMe WARP dispatch: unsupported descriptor range "
+                        "extent\n";
+        return InvalidArgument;
+      }
+      std::copy_n(Dense.data() + Offset, Count, Data + Range.HeapBase);
+      Offset += Count;
+      Prepared[Index] = {Range.HeapBase, Count};
+      continue;
+    }
+    Prepared[Index] = {Next, Count};
+    auto Key =
+        std::tuple{false, Range.Namespace, Range.Space, Range.BaseRegister};
+    auto *End = Order.data() + Order.size();
+    for (auto *It = std::lower_bound(Order.data(), End, Key,
+                                     [&](unsigned I, const auto &K) {
+                                       return bindingKey(Inputs[I]) < K;
+                                     });
+         It != End; ++It) {
+      auto [HeapEntry, Namespace, Space, Register] = bindingKey(Inputs[*It]);
+      if (HeapEntry || Namespace != Range.Namespace || Space != Range.Space ||
+          Register - Range.BaseRegister >= Count)
+        break;
+      Data[Next + (Register - Range.BaseRegister)] = InputDescriptors[*It];
+    }
+    Next += Count;
+  }
+  std::copy(Dynamic.begin(), Dynamic.end(), Data + Reserved);
+  Heap = {Data, static_cast<std::size_t>(Total)};
+  return 0;
+}
+
 struct CompilerDispatchWorkspace {
   CompilerMemoryLease Charge, ArraysCharge, HeapsCharge;
   llvm::IntrusiveRefCntPtr<CompiledShader> Pipeline;
@@ -932,6 +1027,10 @@ struct CompilerDispatchWorkspace {
   FeMeWarpBindingStorage<feme::cpu::FemeImageDescriptor> HeapImages;
   FeMeWarpBindingStorage<feme::cpu::FemeSamplerDescriptor> HeapSamplers;
   std::array<FeMeWarpBindingStorage<std::uint32_t>, 3> HeapSources;
+  // Physical heaps of a stage with runtime-sized ranges, laid out directly
+  // without a prepared workspace (see layoutSparseHeap).
+  std::array<ZeroedHeap, 3> SparseHeaps;
+  feme::cpu::DispatchStorage SparseStorage;
 
   CompilerDispatchWorkspace() = default;
   CompilerDispatchWorkspace(CompilerMemoryLease &&Charge,
@@ -3752,6 +3851,18 @@ static std::int32_t prepareStageBindings(
     llvm::errs() << "FeMe WARP dispatch: changed workspace range totals\n";
     return InvalidArgument;
   }
+  // Without a prepared workspace, runtime-sized ranges are laid out directly
+  // in their physical heaps, so only the descriptors supplied cost anything.
+  bool Sparse = !Workspace && llvm::any_of(Info.BoundRanges, [](auto &Range) {
+    return Range.RangeSize == UINT32_MAX;
+  });
+  if (Sparse) {
+    DescriptorCounts = {};
+    for (auto [Index, Range] : llvm::enumerate(Info.BoundRanges))
+      if (Range.RangeSize != UINT32_MAX)
+        DescriptorCounts[static_cast<unsigned>(Range.Class)] +=
+            RangeSizes[Index];
+  }
   if (!Workspace) {
     Storage.InputCounts = InputCounts;
     Storage.DescriptorCounts = DescriptorCounts;
@@ -3958,13 +4069,13 @@ static std::int32_t prepareStageBindings(
                 SamplerBindingCount = 0;
   if (!bindRanges(Info, feme::cpu::BoundResourceClass::Buffer, RangeSizes,
                   BufferInputs, BufferOrder, InputDescriptors, Descriptors,
-                  Bindings, BindingCount) ||
+                  Bindings, BindingCount, !Sparse) ||
       !bindRanges(Info, feme::cpu::BoundResourceClass::Image, RangeSizes,
                   ImageInputs, ImageOrder, InputImages, Images, ImageBindings,
-                  ImageBindingCount) ||
+                  ImageBindingCount, !Sparse) ||
       !bindRanges(Info, feme::cpu::BoundResourceClass::Sampler, RangeSizes,
                   SamplerInputs, SamplerOrder, InputSamplers, Samplers,
-                  SamplerBindings, SamplerBindingCount))
+                  SamplerBindings, SamplerBindingCount, !Sparse))
     return InvalidArgument;
   Resources.BoundResources = {Bindings.data(), BindingCount};
   if (auto Error = feme::cpu::validateBoundResourceBindings(
@@ -3975,6 +4086,34 @@ static std::int32_t prepareStageBindings(
           feme::cpu::validateBoundImageBindings(Info, Resources.BoundImages))
     return report(std::move(Error));
   Resources.BoundSamplers = {SamplerBindings.data(), SamplerBindingCount};
+  if (!Sparse)
+    return 0;
+  auto &Prepared = Storage.PreparedRanges;
+  if (!Prepared.allocate(Info.BoundRanges.size())) {
+    llvm::errs() << "FeMe WARP dispatch: range extent allocation failed\n";
+    return OutOfMemory;
+  }
+  auto &Heaps = Storage.SparseStorage;
+  if (auto Result = layoutSparseHeap(
+          Info, feme::cpu::BoundResourceClass::Buffer,
+          Info.ReservedResourceHeapSize, RangeSizes, BufferInputs, BufferOrder,
+          InputDescriptors, Descriptors, Resources.ResourceHeap,
+          Storage.SparseHeaps[0], Prepared, Heaps.ResourceHeap))
+    return Result;
+  if (auto Result =
+          layoutSparseHeap(Info, feme::cpu::BoundResourceClass::Image,
+                           Info.ReservedImageHeapSize, RangeSizes, ImageInputs,
+                           ImageOrder, InputImages, Images, Resources.ImageHeap,
+                           Storage.SparseHeaps[1], Prepared, Heaps.ImageHeap))
+    return Result;
+  if (auto Result = layoutSparseHeap(
+          Info, feme::cpu::BoundResourceClass::Sampler,
+          Info.ReservedSamplerHeapSize, RangeSizes, SamplerInputs, SamplerOrder,
+          InputSamplers, Samplers, Resources.SamplerHeap,
+          Storage.SparseHeaps[2], Prepared, Heaps.SamplerHeap))
+    return Result;
+  Heaps.BoundRanges = {Prepared.data(), Prepared.size()};
+  Resources.Materialized = &Heaps;
   return 0;
 }
 

@@ -1452,6 +1452,14 @@ validated layout metadata, but their API behavior remains distinct.
 - Reserved resources use sparse page tables with explicit tile mappings,
   null-tile behavior, packed-mip handling, and queue-ordered mapping updates.
   Tiled Resources Tier 3 is a feature level 12_2 release requirement.
+- 64KB-tile-layout, reserved and multisample textures keep stock's in-tile
+  layout in tile memory and give shaders a linear shadow. Batches, and
+  barriers after any command, synchronize the shadows. A write-watched shadow
+  flushes only written runs. A refresh compares each run with its tile and
+  copies only changed or written runs. Shadows reload only when another
+  writer could have changed their tiles: a flush to a shared heap by another
+  shadow, self-aliasing reserved writes, direct residents of the heap, a
+  mapping change, or (between batches) CPU access or sharing.
 - Resource descriptions use checked arithmetic for dimensions, mip chains,
   plane counts, alignments, and subresource footprints.
 - Resource-state tracking validates and orders accesses; it is not erased just
