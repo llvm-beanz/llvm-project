@@ -1573,17 +1573,23 @@ bound. Each fix below matches stock:
   operations no longer need a recognized exit check.
 - An unbounded range's runtime extent stops at the heap's highest written
   slot, instead of binding every slot of a large heap per stage.
+- `CalculateLevelOfDetail(Unclamped)` on `Texture1D`, `Texture1DArray` and
+  `Texture3D` lowers to the runtime's 1D and 3D LOD queries. GBV's
+  instrumented `SubresourceStateValidation` and `SubresourceLayoutValidation`
+  pixel shaders use it.
 
 Open deviation: FeMe still copies each bound range's descriptors into a flat
 per-dispatch array, while stock reads the heap directly. When a test writes
 sparse slots far apart in a large heap (`BindingInitialized` and
 `ValidResourceState` write at offsets 0 through 500000 of a
 1,000,000-descriptor heap), the copied ranges exceed the 1 GiB process budget
-and `Close` returns `E_OUTOFMEMORY`. Fixing this needs a binding ABI that
-resolves descriptor indices against the heap at execution time.
+and `Close` returns `E_OUTOFMEMORY`. Each draw expands about 4.5 million
+per-slot bindings. With an 8 GiB budget the test still times out after 30
+minutes, so raising the budget is not a fix. Fixing this needs a binding ABI
+that resolves descriptor indices against the heap at execution time.
 
-FeMe has no compiled-shader cache, so a GBV test recompiles the same
-instrumented shader about five times. That dominates the class's run time.
+A per-device compiled-shader cache keeps GBV tests from recompiling the same
+instrumented shader repeatedly.
 
 ### W2 worker job-bounded memory (routing A)
 

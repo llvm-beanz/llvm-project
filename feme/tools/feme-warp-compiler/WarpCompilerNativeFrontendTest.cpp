@@ -271,6 +271,9 @@ int main(int Argc, char **Argv) {
         stderr);
     return 2;
   }
+  // Each recreation must exercise the real worker, and the fixture's device
+  // is never destroyed, so cached artifacts would stay charged to the budget.
+  feme::probe::setWarpShaderCacheForTest(false);
   auto Input = llvm::MemoryBuffer::getFile(Argv[1]);
   if (!Input) {
     std::fprintf(stderr, "Read native-service fixture: %s\n",

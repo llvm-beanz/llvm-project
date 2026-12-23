@@ -807,6 +807,32 @@ std::optional<ImageHandle> classifyImageHandle(Value *V) {
   }
 }
 
+/// Recognizes \p V as a heap `dx.Texture` handle whose dimension
+/// `CalculateLevelOfDetail` supports: every shape `classifyImageHandle`
+/// accepts plus `Texture1D`/`Texture1DArray`/`Texture3D`, which lower to the
+/// runtime's dedicated `querylod.1d`/`querylod.3d` entry points.
+std::optional<std::pair<CallInst *, dxil::ResourceKind>>
+classifyLodImageHandle(Value *V) {
+  auto *CI = dyn_cast<CallInst>(V);
+  if (!CI || getIntrinsicID(CI) != Intrinsic::dx_resource_handlefromheap)
+    return std::nullopt;
+  auto *Ty = dyn_cast<dxil::TextureExtType>(CI->getType());
+  if (!Ty)
+    return std::nullopt;
+  switch (Ty->getDimension()) {
+  case dxil::ResourceKind::Texture1D:
+  case dxil::ResourceKind::Texture1DArray:
+  case dxil::ResourceKind::Texture2D:
+  case dxil::ResourceKind::Texture2DArray:
+  case dxil::ResourceKind::Texture3D:
+  case dxil::ResourceKind::TextureCube:
+  case dxil::ResourceKind::TextureCubeArray:
+    return std::make_pair(CI, Ty->getDimension());
+  default:
+    return std::nullopt;
+  }
+}
+
 /// Recognizes \p V as a `dx.Sampler` handle from the descriptor heap.
 std::optional<CallInst *> classifySamplerHandle(Value *V) {
   auto *CI = dyn_cast<CallInst>(V);
@@ -1753,21 +1779,41 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
     }
     if (ID == Intrinsic::dx_resource_calculate_lod ||
         ID == Intrinsic::dx_resource_calculate_lod_unclamped) {
-      std::optional<ImageHandle> Img =
-          classifyImageHandle(CI->getArgOperand(0));
+      auto Img = classifyLodImageHandle(CI->getArgOperand(0));
       std::optional<CallInst *> Sampler =
           classifySamplerHandle(CI->getArgOperand(1));
       if (!Img || !Sampler)
         continue;
+      auto [ImageHandleCall, Kind] = *Img;
       IRBuilder<> Builder(CI);
       Value *Coord = CI->getArgOperand(2);
-      Value *ImageIndex = Img->HandleFromHeap->getArgOperand(0);
+      Value *ImageIndex = ImageHandleCall->getArgOperand(0);
       Value *SamplerIndex = (*Sampler)->getArgOperand(0);
-      Value *C0 = Builder.CreateExtractElement(Coord, uint64_t{0});
-      Value *C1 = Builder.CreateExtractElement(Coord, uint64_t{1});
+      Value *C0 = Coord->getType()->isVectorTy()
+                      ? Builder.CreateExtractElement(Coord, uint64_t{0})
+                      : Coord;
       CallInst *Query;
-      if (Img->Shape == ImageShape::Cube ||
-          Img->Shape == ImageShape::CubeArray) {
+      if (Kind == dxil::ResourceKind::Texture1D ||
+          Kind == dxil::ResourceKind::Texture1DArray) {
+        SampleDerivatives1D D =
+            getOrSynthesizeSample1DDerivatives(Builder, *CI->getFunction(), C0);
+        Query = createQueryLod1D(Builder, Env, ImageIndex, SamplerIndex, D.DUdX,
+                                 D.DUdY, Builder.getTrue(), "querylod1d");
+      } else if (Kind == dxil::ResourceKind::Texture3D) {
+        Value *C1 = Builder.CreateExtractElement(Coord, uint64_t{1});
+        Value *C2 = Builder.CreateExtractElement(Coord, uint64_t{2});
+        SampleDerivatives1D UD =
+            getOrSynthesizeSample1DDerivatives(Builder, *CI->getFunction(), C0);
+        SampleDerivatives1D VD =
+            getOrSynthesizeSample1DDerivatives(Builder, *CI->getFunction(), C1);
+        SampleDerivatives1D WD =
+            getOrSynthesizeSample1DDerivatives(Builder, *CI->getFunction(), C2);
+        Query = createQueryLod3D(Builder, Env, ImageIndex, SamplerIndex,
+                                 UD.DUdX, UD.DUdY, VD.DUdX, VD.DUdY, WD.DUdX,
+                                 WD.DUdY, Builder.getTrue(), "querylod3d");
+      } else if (Kind == dxil::ResourceKind::TextureCube ||
+                 Kind == dxil::ResourceKind::TextureCubeArray) {
+        Value *C1 = Builder.CreateExtractElement(Coord, uint64_t{1});
         Value *C2 = Builder.CreateExtractElement(Coord, uint64_t{2});
         CubeDirectionDerivatives CD = getOrSynthesizeSampleCubeDerivatives(
             Builder, *CI->getFunction(), C0, C1, C2);
@@ -1776,6 +1822,7 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
                                    CD.DDirYdY, CD.DDirZdX, CD.DDirZdY,
                                    Builder.getTrue(), "querylodcube");
       } else {
+        Value *C1 = Builder.CreateExtractElement(Coord, uint64_t{1});
         SampleDerivatives D = getOrSynthesizeSample2DDerivatives(
             Builder, *CI->getFunction(), C0, C1);
         Query = createQueryLod2D(Builder, Env, ImageIndex, SamplerIndex, D.DUdX,
@@ -1789,7 +1836,7 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
       Lod->takeName(CI);
       CI->replaceAllUsesWith(Lod);
       CI->eraseFromParent();
-      SampleHandles.insert(Img->HandleFromHeap);
+      SampleHandles.insert(ImageHandleCall);
       SampleHandles.insert(*Sampler);
       UsesSamplerHeap = true;
       Changed = true;
@@ -1979,7 +2026,7 @@ bool hasImageAccesses(const Function &F) {
     }
     if (ID == Intrinsic::dx_resource_calculate_lod ||
         ID == Intrinsic::dx_resource_calculate_lod_unclamped) {
-      if (classifyImageHandle(CI->getArgOperand(0)) &&
+      if (classifyLodImageHandle(CI->getArgOperand(0)) &&
           classifySamplerHandle(CI->getArgOperand(1)))
         return true;
       continue;
