@@ -92,8 +92,10 @@ struct RootBindingPlanView {
   size_t StaticSamplerCount = 0;
   RootStaticSamplerView (*GetStaticSampler)(const void *, size_t) = nullptr;
 
-  /// Requires one visible range to cover the entire declaration. Finite tables
-  /// may supply UINT32_MAX shader counts; adjacent ranges never combine.
+  /// Requires one visible range to cover the entire declaration. Like the
+  /// runtime, a UINT32_MAX shader count needs only its base register bound,
+  /// by any root parameter kind or static sampler; adjacent ranges never
+  /// combine.
   RootBindingFailure
   checkBindingCoverage(llvm::dxil::ResourceClass Class, uint32_t Space,
                        uint32_t Register, uint32_t Count,

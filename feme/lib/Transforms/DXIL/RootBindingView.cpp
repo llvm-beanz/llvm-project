@@ -83,16 +83,15 @@ RootBindingPlanView::checkBindingCoverage(ResourceClass Class, uint32_t Space,
         !matches(Current.Binding, Class, Space, Register))
       continue;
     uint64_t End = endRegister(Current.Binding);
-    // A finite table may supply an unbounded shader array, not adjacent ranges.
-    if (End >= RequiredEnd ||
-        (Count == UINT32_MAX &&
-         Current.Kind == RootParameterType::DescriptorTable))
+    // Like the runtime, an unbounded shader array needs only its base
+    // register bound; any root parameter kind may supply it.
+    if (End >= RequiredEnd || Count == UINT32_MAX)
       return {};
     Uncovered = std::max(Uncovered, End);
   }
   if (Class == ResourceClass::Sampler)
     if (auto Sampler = findStaticSampler(Space, Register, Stage)) {
-      if (Count == 1)
+      if (Count == 1 || Count == UINT32_MAX)
         return {};
       Uncovered = std::max(Uncovered, uint64_t(Sampler->Register) + 1);
     }

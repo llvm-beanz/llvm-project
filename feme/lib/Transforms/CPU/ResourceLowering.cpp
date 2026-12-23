@@ -243,7 +243,7 @@ std::optional<HandleInfo> classifyHandle(CallInst &Handle,
   if (!HandleTy)
     return std::nullopt;
 
-  if (auto Size = getCBufferElementSize(HandleTy)) {
+  if (auto Size = getCBufferAccessExtent(HandleTy)) {
     if (!collectCBufferRowLoads(Handle))
       return std::nullopt;
     return HandleInfo{&Handle, Family::Constant, *Size};

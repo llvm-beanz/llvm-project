@@ -287,6 +287,21 @@ std::optional<uint32_t> getCBufferElementSize(Type *HandleType) {
   return Bytes->getNumElements();
 }
 
+std::optional<uint32_t> getCBufferAccessExtent(Type *HandleType) {
+  if (auto Size = getCBufferElementSize(HandleType))
+    return Size;
+  auto *Handle = dyn_cast<TargetExtType>(HandleType);
+  if (!Handle || Handle->getName() != "dx.CBuffer" ||
+      Handle->getNumTypeParameters() != 1)
+    return std::nullopt;
+  auto *Bytes = dyn_cast<ArrayType>(Handle->getTypeParameter(0));
+  if (!Bytes || !Bytes->getElementType()->isIntegerTy(8) ||
+      Bytes->getNumElements())
+    return std::nullopt;
+  // D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT 16-byte rows.
+  return 4096 * 16;
+}
+
 std::optional<SmallVector<RootConstantRowLoad, 4>>
 collectCBufferRowLoads(CallInst &Handle) {
   return collectRowLoads(Handle);

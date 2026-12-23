@@ -105,6 +105,12 @@ getExplicitRootConstantBinding(const llvm::Function &F);
 /// Returns a canonical constant-buffer element's bounded byte extent.
 std::optional<uint32_t> getCBufferElementSize(llvm::Type *HandleType);
 
+/// Returns the byte extent a constant-buffer handle's row reads are bounded
+/// by: its declared element size, or the Direct3D maximum constant-buffer
+/// size for an unsized (`[0 x i8]`) declaration, such as the dynamically
+/// indexed buffers DXBC-converted shaders declare.
+std::optional<uint32_t> getCBufferAccessExtent(llvm::Type *HandleType);
+
 /// One `llvm.dx.resource.load.cbufferrow.{2,4,8}.*` call reading a row of the
 /// recognized root-constant binding. \p Row is the load's own row-index
 /// operand, kept as a `Value` rather than a resolved constant: roadmap R25

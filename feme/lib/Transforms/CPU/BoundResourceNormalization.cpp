@@ -130,7 +130,7 @@ std::optional<Family> classifyFamily(const CallInst &Handle) {
     return Family::Typed;
   if (HandleTy->getName() == "dx.RawBuffer")
     return Family::Raw;
-  if (getCBufferElementSize(HandleTy))
+  if (getCBufferAccessExtent(HandleTy))
     return Family::Constant;
   if (isa<dxil::TextureExtType, dxil::MSTextureExtType>(HandleTy) &&
       HandleTy->getNumTypeParameters() == 1 &&

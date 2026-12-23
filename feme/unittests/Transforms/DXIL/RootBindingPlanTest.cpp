@@ -575,7 +575,7 @@ TEST(RootBindingPlanTest, MatchesUnboundedArraysToFiniteDescriptorRanges) {
       Failed());
   EXPECT_THAT_ERROR(
       Plan->checkBindingCoverage(Class::SRV, 7, 6, UINT32_MAX, Stage::All),
-      Failed());
+      Succeeded());
 }
 
 TEST(RootBindingPlanTest, StaticSamplersParticipateInCoverage) {
@@ -595,7 +595,7 @@ TEST(RootBindingPlanTest, StaticSamplersParticipateInCoverage) {
       Failed());
   EXPECT_THAT_ERROR(Plan->checkBindingCoverage(Class::Sampler, 7, 3, UINT32_MAX,
                                                Stage::Vertex),
-                    Failed());
+                    Succeeded());
   EXPECT_THAT_ERROR(
       Plan->checkBindingCoverage(Class::Sampler, 7, 3, 1, Stage::All),
       Failed());
@@ -630,9 +630,8 @@ TEST(RootBindingPlanTest, BorrowedFlatLayoutChecksCompleteRangesAndRootKinds) {
             Failure::Uncovered);
   EXPECT_FALSE(
       View.checkBindingCoverage(Class::SRV, 2, 8, UINT32_MAX, Stage::Vertex));
-  EXPECT_EQ(
-      View.checkBindingCoverage(Class::UAV, 2, 10, UINT32_MAX, Stage::All).Kind,
-      Failure::Uncovered);
+  EXPECT_FALSE(
+      View.checkBindingCoverage(Class::UAV, 2, 10, UINT32_MAX, Stage::All));
   EXPECT_EQ(
       View.checkBindingCoverage(Class::UAV, 2, UINT32_MAX, 2, Stage::All).Kind,
       Failure::RegisterOverflow);
