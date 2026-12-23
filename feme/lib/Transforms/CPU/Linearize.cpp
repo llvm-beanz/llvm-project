@@ -2534,9 +2534,13 @@ public:
   /// expected to fall back to its own, more specific diagnostic in that
   /// case. On success, returns the diamond's own (now-flattened)
   /// reconvergence block. With \p RequireMaskedMemory, only operations
-  /// that can safely receive another predicate are allowed.
+  /// that can safely receive another predicate are allowed. With
+  /// \p AllowMaskedWrites (late cleanup outside every cycle, after
+  /// `LoopLinearizer` has finished), resource/image writes are allowed too:
+  /// their masks were already set and are only ever narrowed from here on.
   std::optional<BasicBlock *>
-  flattenLoopBodyDiamond(BasicBlock *Start, bool RequireMaskedMemory = false);
+  flattenLoopBodyDiamond(BasicBlock *Start, bool RequireMaskedMemory = false,
+                         bool AllowMaskedWrites = false);
 
   /// A late loop-body cleanup has no entry-mask state to thread. Only
   /// ordinary masked memory, predicated integer division/remainder, and
@@ -2570,8 +2574,11 @@ public:
   /// (no cycle boundary crossed) -- the plain successor-walk below assumes
   /// that, rather than re-deriving it itself. Late cleanup can skip finalized
   /// children whose entry-mask callback proves they preserve invocation masks.
+  /// \p AllowMaskedWrites ignores resource/image writes; see
+  /// `flattenLoopBodyDiamond`.
   bool regionHasStageMaskOps(BasicBlock *Start, BasicBlock *End,
-                             bool SkipFinalizedChildren = false) {
+                             bool SkipFinalizedChildren = false,
+                             bool AllowMaskedWrites = false) {
     SmallPtrSet<BasicBlock *, 8> Visited;
     SmallVector<BasicBlock *, 8> Worklist{Start};
     while (!Worklist.empty()) {
@@ -2648,11 +2655,11 @@ public:
         // count, caught by `verifyModule`) the first time this fix was
         // tried.
         if (std::optional<MatchedResourceCall> RC = matchResourceCall(*Call)) {
-          if (RC->StoredValue)
+          if (RC->StoredValue && !AllowMaskedWrites)
             return true;
         } else if (std::optional<MatchedImageCall> IC =
                        matchImageCall(*Call)) {
-          if (IC->Texel || IC->AtomicValue)
+          if ((IC->Texel || IC->AtomicValue) && !AllowMaskedWrites)
             return true;
         } else if (std::optional<RayQueryOp> RQ =
                        matchLoweredRayQueryCall(*Call)) {
@@ -3846,7 +3853,8 @@ bool DiamondFlattener::validate(BasicBlock *Start, BasicBlock *End,
 
 std::optional<BasicBlock *>
 DiamondFlattener::flattenLoopBodyDiamond(BasicBlock *Start,
-                                         bool RequireMaskedMemory) {
+                                         bool RequireMaskedMemory,
+                                         bool AllowMaskedWrites) {
   if (!isa<CondBrInst>(Start->getTerminator()))
     return std::nullopt;
   BasicBlock *R = immediatePostDom(Start);
@@ -3898,7 +3906,8 @@ DiamondFlattener::flattenLoopBodyDiamond(BasicBlock *Start,
   // the loop's real mask, silently baked in a wrong, always-"demote never
   // happened before this iteration" guess, corrupting every later
   // iteration's masked output.
-  if (regionHasStageMaskOps(Start, R, /*SkipFinalizedChildren=*/true) ||
+  if (regionHasStageMaskOps(Start, R, /*SkipFinalizedChildren=*/true,
+                            AllowMaskedWrites) ||
       (RequireMaskedMemory && !regionCanBeRemasked(Start, R))) {
     // Roadmap L425(a) (3rd bug): the `validate` call just above has
     // already inserted every block its walk visited into the *shared*
@@ -4095,7 +4104,7 @@ DiamondFlattener::flattenKnownDivergentBranch(BasicBlock *Start,
   BasicBlock *FPred = TPred == Pred0 ? Pred1 : Pred0;
 
   Value *Cond = Br->getCondition();
-  IRBuilder<> SelBuilder(&*R->getFirstInsertionPt());
+  IRBuilder<> SelBuilder(R, R->getFirstInsertionPt());
   for (PHINode &PN : make_early_inc_range(R->phis())) {
     Value *ValT = PN.getIncomingValueForBlock(TPred);
     Value *ValF = PN.getIncomingValueForBlock(FPred);
@@ -4354,7 +4363,7 @@ MaskPair DiamondFlattener::flatten(BasicBlock *Cur, BasicBlock *End,
             OtherPred = P;
         assert(OtherPred && "isRelayBypassMergeBlock already confirmed a "
                             "second predecessor exists");
-        IRBuilder<> MergeBuilder(&*Succ->getFirstInsertionPt());
+        IRBuilder<> MergeBuilder(Succ, Succ->getFirstInsertionPt());
         PHINode *LivePN = MergeBuilder.CreatePHI(Masks.Live->getType(), 2,
                                                  "live.relay.merge");
         LivePN->addIncoming(Masks.Live, Cur);
@@ -4445,7 +4454,7 @@ MaskPair DiamondFlattener::flatten(BasicBlock *Cur, BasicBlock *End,
       MaskPair TExit = flatten(T, R, Masks, R);
       MaskPair FExit = flatten(Fsucc, R, Masks, R);
 
-      IRBuilder<> MergeBuilder(&*R->getFirstInsertionPt());
+      IRBuilder<> MergeBuilder(R, R->getFirstInsertionPt());
       PHINode *LivePN =
           MergeBuilder.CreatePHI(Masks.Live->getType(), 2, "live.merge");
       LivePN->addIncoming(TExit.Live, TPred);
@@ -4472,7 +4481,7 @@ MaskPair DiamondFlattener::flatten(BasicBlock *Cur, BasicBlock *End,
     BasicBlock *TPred = DT.dominates(T, Pred0) ? Pred0 : Pred1;
     BasicBlock *FPred = TPred == Pred0 ? Pred1 : Pred0;
 
-    IRBuilder<> SelBuilder(&*R->getFirstInsertionPt());
+    IRBuilder<> SelBuilder(R, R->getFirstInsertionPt());
     for (PHINode &PN : make_early_inc_range(R->phis())) {
       Value *ValT = PN.getIncomingValueForBlock(TPred);
       Value *ValF = PN.getIncomingValueForBlock(FPred);
@@ -4510,7 +4519,7 @@ MaskPair DiamondFlattener::flatten(BasicBlock *Cur, BasicBlock *End,
     // Keep an unchanged incoming mask: uniformity analysis need not prove
     // that select(Cond, Mask & Cond, Mask & !Cond) equals Mask. Discard
     // and demote still require merging the masks they actually narrowed.
-    IRBuilder<> MergeBuilder(&*R->getFirstInsertionPt());
+    IRBuilder<> MergeBuilder(R, R->getFirstInsertionPt());
     if (TExit.Live != TMasks.Live || FExit.Live != FMasks.Live)
       Masks.Live =
           MergeBuilder.CreateSelect(Cond, TExit.Live, FExit.Live, "live.merge");
@@ -6357,6 +6366,23 @@ static bool peelWouldExposeSiblingDiamondToSharedMerge(
   SmallPtrSet<Value *, 8> HeaderValues;
   for (PHINode &PN : Header->phis())
     HeaderValues.insert(&PN);
+  // Peels that expose an exit check must stay allowed, so uniform diamonds
+  // are protected only when BB can leave C solely through the latch.
+  bool BBReachesExit = false;
+  {
+    SmallPtrSet<BasicBlock *, 16> Seen;
+    SmallVector<BasicBlock *, 16> Work(succ_begin(BB), succ_end(BB));
+    while (!Work.empty() && !BBReachesExit) {
+      BasicBlock *Cur = Work.pop_back_val();
+      if (Cur == Latch || Cur == Header || !Seen.insert(Cur).second)
+        continue;
+      if (!CI.contains(C, Cur)) {
+        BBReachesExit = true;
+        break;
+      }
+      Work.append(succ_begin(Cur), succ_end(Cur));
+    }
+  }
   for (BasicBlock &Cand : F) {
     if (&Cand == BB || &Cand == Header || &Cand == Latch ||
         !CI.contains(C, &Cand))
@@ -6374,8 +6400,18 @@ static bool peelWouldExposeSiblingDiamondToSharedMerge(
     // Other exit/gate shapes depend on peeling to expose their real checks.
     SmallPtrSet<Value *, 8> Visited;
     if (!dependsOnResourceOrImageLoadInCycle(CandBr->getCondition(), C, CI,
-                                             Visited))
+                                             Visited)) {
+      // The loop-body region flattener also needs clean uniform diamonds, so
+      // protect those whose arms and merge stay inside C's own body.
+      DomTreeNodeBase<BasicBlock> *PNode = PDT.getNode(&Cand);
+      DomTreeNodeBase<BasicBlock> *PIDom = PNode ? PNode->getIDom() : nullptr;
+      if (!BBReachesExit && PIDom && PIDom->getBlock() && PIDom->getBlock() != Latch &&
+          CI.getCycle(PIDom->getBlock()) == C &&
+          llvm::all_of(successors(&Cand),
+                       [&](BasicBlock *S) { return CI.getCycle(S) == C; }))
+        Candidates.push_back(&Cand);
       continue;
+    }
     auto *CandNode = DT.getNode(&Cand);
     if (!CandNode)
       continue;
@@ -6449,6 +6485,9 @@ static bool peelWouldExposeSiblingDiamondToSharedMerge(
                                           /*AllowCycleBoundaries=*/false);
     }
     if (!StillValid) {
+      if (::getenv("FEME_DEBUG_PEEL_TRACE"))
+        errs() << "PEELTRACE: sibling guard keeps " << BB->getName()
+               << " for " << Cand->getName() << "\n";
       WouldDestroy = true;
       break;
     }
@@ -6968,6 +7007,62 @@ bool mergeTrivialRelayBlocksInCycle(
         Changed = MergedThisPass = true;
         break; // `BB` itself is erased; restart the scan to be safe.
       }
+    }
+  }
+  return Changed;
+}
+
+/// Give each in-cycle branch the body flattener will walk a reconvergence
+/// block of its own. `StructurizeCFG` (and `LowerSwitch` leaf blocks) can
+/// leave a nested diamond reconverging directly in an enclosing diamond's
+/// merge block, e.g. a `Flow` block whose predecessors are one outer arm plus
+/// both inner arms. The diamond flattener only lowers properly nested
+/// regions (uniform or divergent), so split the inner branch's predecessors
+/// of the shared merge into a dedicated block. Branches in already-linearized
+/// child cycles are left alone unless divergent. Returns whether anything
+/// was split.
+bool splitSharedDiamondMergesInCycle(
+    CycleInfo &CI, CycleRef C, BasicBlock *Header, DominatorTree &DT,
+    PostDominatorTree &PDT,
+    function_ref<bool(const CondBrInst *)> IsDivergent) {
+  bool Changed = false;
+  bool SplitThisPass = true;
+  while (SplitThisPass) {
+    SplitThisPass = false;
+    DT.recalculate(*Header->getParent());
+    PDT.recalculate(*Header->getParent());
+    for (BasicBlock &BB : *Header->getParent()) {
+      auto *Br = dyn_cast<CondBrInst>(BB.getTerminator());
+      if (!Br || !CI.contains(C, &BB) ||
+          (CI.getCycle(&BB) != C && !IsDivergent(Br)) ||
+          llvm::any_of(Br->successors(), [&](BasicBlock *S) {
+            return S == Header || !CI.contains(C, S);
+          }))
+        continue;
+      DomTreeNode *Node = PDT.getNode(&BB);
+      BasicBlock *Merge =
+          Node && Node->getIDom() ? Node->getIDom()->getBlock() : nullptr;
+      if (!Merge || Merge == Header || !CI.contains(C, Merge))
+        continue;
+      SmallVector<BasicBlock *, 4> Inner;
+      bool Shared = false;
+      for (BasicBlock *Pred : predecessors(Merge)) {
+        if (CI.contains(C, Pred) && DT.dominates(&BB, Pred))
+          Inner.push_back(Pred);
+        else
+          Shared = true;
+      }
+      if (!Shared || Inner.size() < 2 ||
+          llvm::any_of(Inner, [](BasicBlock *P) {
+            return !isa<UncondBrInst, CondBrInst>(P->getTerminator());
+          }))
+        continue;
+      BasicBlock *Split = SplitBlockPredecessors(Merge, Inner, ".merge");
+      if (!Split)
+        continue;
+      CI.addBlockToCycle(Split, C);
+      Changed = SplitThisPass = true;
+      break; // The CFG changed; recompute dominance and rescan.
     }
   }
   return Changed;
@@ -8392,6 +8487,13 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       }
     }
   }
+
+  // Nested divergent diamonds need their own reconvergence blocks before
+  // the body is flattened; see `splitSharedDiamondMergesInCycle`. Every
+  // split stays inside the cycle, so its exit blocks are unchanged.
+  splitSharedDiamondMergesInCycle(
+      CI, C, Header, DT, PDT,
+      [this](const CondBrInst *Br) { return isDivergentBranch(Br); });
 
   // Roadmap L40: `UniformityInfo` (recomputed fresh below, now that
   // peeling has already happened) still, correctly, reports a "pass-
@@ -10383,7 +10485,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       // the second case and did in fact produce exactly the "phi node
       // entries do not match predecessors" verifier failure this
       // comment is warning against.
-      IRBuilder<> MergeBuilder(&*ChainGateMergeBlock->getFirstNonPHIIt());
+      IRBuilder<> MergeBuilder(ChainGateMergeBlock, ChainGateMergeBlock->getFirstNonPHIIt());
       PHINode *MergedLive =
           MergeBuilder.CreatePHI(I1Ty, 2, "chaingate.merge.live");
       PHINode *MergedSideEffect =
@@ -11219,7 +11321,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
           BasicBlock *Pred1 = *PredIt;
           BasicBlock *TPred = DT.dominates(HT, Pred0) ? Pred0 : Pred1;
           BasicBlock *FPred = TPred == Pred0 ? Pred1 : Pred0;
-          IRBuilder<> MergeBuilder(&*HM->getFirstInsertionPt());
+          IRBuilder<> MergeBuilder(HM, HM->getFirstInsertionPt());
           PHINode *LivePN = MergeBuilder.CreatePHI(
               MasksAtLatch.Live->getType(), 2, "header.diamond.live.merge");
           LivePN->addIncoming(TExit->Live, TPred);
@@ -12067,11 +12169,14 @@ PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
           // Loop masking can make a formerly uniform body diamond divergent.
           // Revisit only regions whose existing memory masks will be narrowed,
           // never replaced, and which cannot change invocation-mask state.
+          // Outside every cycle nothing re-stamps masks after this, so
+          // already-masked writes can be narrowed too.
           bool InCycle = CI3.getCycle(&BB).isValid();
           LateDiamondStart = &BB;
           auto &Flattener = InCycle ? DF2 : FinalizedChildDF;
           if (Flattener.flattenLoopBodyDiamond(
-                  &BB, /*RequireMaskedMemory=*/InCycle)) {
+                  &BB, /*RequireMaskedMemory=*/InCycle,
+                  /*AllowMaskedWrites=*/!InCycle)) {
             Changed = true;
             FlattenedAny = true;
             DT3.recalculate(F);
