@@ -8,9 +8,9 @@
 ; `RWStructuredBuffer`/`RWByteAddressBuffer` access in real HLSL (e.g.
 ; `Out[tid.x] = tid.x;`) lowers to -- see feme/test/Tools/feme-run/HLSL for
 ; this raised end-to-end through `feme-run`. Contiguous two/three/four-
-; component i32/FP32 loads/stores also raise. Sparse legacy structured loads
-; use scalar accesses at checked constant byte offsets. Sparse raw loads,
-; dynamic sparse offsets stay unraised. A status read folds to fully mapped
+; component i32/FP32 loads/stores also raise. Sparse legacy loads use one
+; scalar access per component at a saturated byte offset; a constant structured
+; offset that would wrap stays unraised. A status read folds to fully mapped
 ; (1).
 
 target datalayout = "e-m:e-p:32:32-i1:32-i8:8-i16:16-i32:32-i64:64-f16:16-f32:32-f64:64-n8:16:32:64"
@@ -160,8 +160,9 @@ define i32 @load_legacy_structured_overflow(i32 %idx) {
 
 ; CHECK-LABEL: define i32 @load_legacy_structured_dynamic_offset(
 define i32 @load_legacy_structured_dynamic_offset(i32 %idx, i32 %offset) {
-  ; CHECK: [[LOAD:%.*]] = call %dx.types.ResRet.i32 @dx.op.bufferLoad.i32(i32 68,
-  ; CHECK: extractvalue %dx.types.ResRet.i32 [[LOAD]], 1
+  ; CHECK: [[OFF:%.*]] = call i32 @llvm.uadd.sat.i32(i32 %offset, i32 4)
+  ; CHECK: call { i32, i1 } @llvm.dx.resource.load.rawbuffer{{.*}}, i32 %idx, i32 [[OFF]])
+  ; CHECK-NOT: dx.op.bufferLoad
   %h = call %dx.types.Handle @dx.op.createHandle(i32 57, i8 1, i32 2, i32 3, i1 false)
   %v = call %dx.types.ResRet.i32 @dx.op.bufferLoad.i32(i32 68, %dx.types.Handle %h, i32 %idx, i32 %offset)
   %r = extractvalue %dx.types.ResRet.i32 %v, 1
@@ -170,11 +171,27 @@ define i32 @load_legacy_structured_dynamic_offset(i32 %idx, i32 %offset) {
 
 ; CHECK-LABEL: define i32 @load_legacy_second_component(
 define i32 @load_legacy_second_component(i32 %idx) {
-  ; CHECK: [[LOAD:%.*]] = call %dx.types.ResRet.i32 @dx.op.bufferLoad.i32(i32 68,
-  ; CHECK: extractvalue %dx.types.ResRet.i32 [[LOAD]], 1
+  ; CHECK: [[OFF:%.*]] = call i32 @llvm.uadd.sat.i32(i32 %idx, i32 4)
+  ; CHECK: call { i32, i1 } @llvm.dx.resource.load.rawbuffer{{.*}}, i32 [[OFF]], i32 poison)
+  ; CHECK-NOT: dx.op.bufferLoad
   %h = call %dx.types.Handle @dx.op.createHandle(i32 57, i8 1, i32 1, i32 1, i1 false)
   %v = call %dx.types.ResRet.i32 @dx.op.bufferLoad.i32(i32 68, %dx.types.Handle %h, i32 %idx, i32 undef)
   %r = extractvalue %dx.types.ResRet.i32 %v, 1
+  ret i32 %r
+}
+
+; GPU-based validation's instrumentation reads `.xw` of a raw buffer.
+; CHECK-LABEL: define i32 @load_legacy_raw_sparse(
+define i32 @load_legacy_raw_sparse(i32 %off) {
+  ; CHECK-DAG: call { i32, i1 } @llvm.dx.resource.load.rawbuffer{{.*}}, i32 %off, i32 poison)
+  ; CHECK-DAG: [[OFF:%.*]] = call i32 @llvm.uadd.sat.i32(i32 %off, i32 12)
+  ; CHECK-DAG: call { i32, i1 } @llvm.dx.resource.load.rawbuffer{{.*}}, i32 [[OFF]], i32 poison)
+  ; CHECK-NOT: dx.op.bufferLoad
+  %h = call %dx.types.Handle @dx.op.createHandle(i32 57, i8 1, i32 1, i32 1, i1 false)
+  %v = call %dx.types.ResRet.i32 @dx.op.bufferLoad.i32(i32 68, %dx.types.Handle %h, i32 %off, i32 undef)
+  %x = extractvalue %dx.types.ResRet.i32 %v, 0
+  %w = extractvalue %dx.types.ResRet.i32 %v, 3
+  %r = add i32 %x, %w
   ret i32 %r
 }
 

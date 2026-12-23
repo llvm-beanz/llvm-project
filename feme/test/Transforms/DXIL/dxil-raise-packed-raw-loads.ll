@@ -112,14 +112,15 @@ define float @legacy_float_widths() {
   ret float %s5
 }
 
-; CHECK-LABEL: define <2 x i32> @reject_legacy_gap(
-define <2 x i32> @reject_legacy_gap(i32 %offset) {
+; A gapped legacy raw load reads each used component at a saturated offset.
+; CHECK-LABEL: define <2 x i32> @legacy_gap(
+define <2 x i32> @legacy_gap(i32 %offset) {
   %h = call %dx.types.Handle @llvm.dx.resource.casthandle.raw(target("dx.RawBuffer", i8, 1, 0) poison)
-  ; CHECK-NOT: call {{.*}} @llvm.dx.resource.load.rawbuffer
-  ; CHECK: [[L:%.*]] = call %dx.types.ResRet.i32 @dx.op.bufferLoad.i32
-  ; CHECK: extractvalue %dx.types.ResRet.i32 [[L]], 0
-  ; CHECK: extractvalue %dx.types.ResRet.i32 [[L]], 2
-  ; CHECK-NOT: call {{.*}} @llvm.dx.resource.load.rawbuffer
+  ; CHECK-NOT: @dx.op.bufferLoad
+  ; CHECK-DAG: call { i32, i1 } @llvm.dx.resource.load.rawbuffer{{.*}}, i32 %offset, i32 poison)
+  ; CHECK-DAG: [[OFF:%.*]] = call i32 @llvm.uadd.sat.i32(i32 %offset, i32 8)
+  ; CHECK-DAG: call { i32, i1 } @llvm.dx.resource.load.rawbuffer{{.*}}, i32 [[OFF]], i32 poison)
+  ; CHECK-NOT: @dx.op.bufferLoad
   %r = call %dx.types.ResRet.i32 @dx.op.bufferLoad.i32(i32 68, %dx.types.Handle %h, i32 %offset, i32 undef)
   %x = extractvalue %dx.types.ResRet.i32 %r, 0
   %z = extractvalue %dx.types.ResRet.i32 %r, 2

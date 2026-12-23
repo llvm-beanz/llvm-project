@@ -359,9 +359,11 @@ bool raiseBitFieldCall(CallInst &CI, unsigned Opcode) {
 /// `llvm/include/llvm/Support/DXILABI.h`) to the LLVM scalar type used as a
 /// resource target extension type's element type parameter (see
 /// `llvm/include/llvm/Analysis/DXILResource.h`'s `TypedBufferExtType`).
-/// Returns nullptr for element kinds this pass doesn't (yet) reconstruct: the
-/// UNORM/SNORM/packed-8x32 formats, which need extra format metadata beyond a
-/// plain LLVM scalar type to round-trip faithfully.
+/// UNORM/SNORM kinds map to their underlying floating-point type: the
+/// qualifier describes the view's storage format, which the runtime's
+/// format conversion already applies, so shader-visible values are plain
+/// floats. Returns nullptr for the packed-8x32 formats, which this pass
+/// doesn't (yet) reconstruct.
 Type *getElementLLVMType(dxil::ElementType ET, LLVMContext &Ctx) {
   switch (ET) {
   case dxil::ElementType::I1:
@@ -376,10 +378,16 @@ Type *getElementLLVMType(dxil::ElementType ET, LLVMContext &Ctx) {
   case dxil::ElementType::U64:
     return Type::getInt64Ty(Ctx);
   case dxil::ElementType::F16:
+  case dxil::ElementType::SNormF16:
+  case dxil::ElementType::UNormF16:
     return Type::getHalfTy(Ctx);
   case dxil::ElementType::F32:
+  case dxil::ElementType::SNormF32:
+  case dxil::ElementType::UNormF32:
     return Type::getFloatTy(Ctx);
   case dxil::ElementType::F64:
+  case dxil::ElementType::SNormF64:
+  case dxil::ElementType::UNormF64:
     return Type::getDoubleTy(Ctx);
   default:
     return nullptr;
@@ -996,8 +1004,8 @@ TargetExtType *getAccelerationStructureHandleType(LLVMContext &Ctx) {
 /// (`ByteAddressBuffer`), `StructuredBuffer` and `CBuffer` are unchanged from
 /// before this function existed. Returns nullptr for a resource kind or element
 /// format this pass doesn't (yet) reconstruct: `TBuffer`,
-/// `RTAccelerationStructure`, and any UNORM/SNORM/ packed typed element format
-/// (see `getElementLLVMType`) on any of the typed/texture/multisample-texture
+/// `RTAccelerationStructure`, and any packed typed element format (see
+/// `getElementLLVMType`) on any of the typed/texture/multisample-texture
 /// kinds.
 TargetExtType *buildAnnotatedHandleType(LLVMContext &Ctx, uint64_t Word0,
                                         uint64_t Word1) {
@@ -3160,9 +3168,9 @@ bool raiseAtomicCompareExchange(CallInst &CI) {
 /// `dx.op.bufferLoad` (opcode 68), on an already-raised raw/structured
 /// buffer handle into `llvm.dx.resource.load.rawbuffer`,
 /// mirroring `raiseTypedBufferLoad`. Modern contiguous masks determine the
-/// width; legacy calls infer it from component extracts. Sparse legacy
-/// structured loads with constant byte offsets use individually bounded scalar
-/// accesses, rather than widening a load to include unused components.
+/// width; legacy calls infer it from component extracts. Sparse legacy loads
+/// use individually bounded scalar accesses, rather than widening a load to
+/// include unused components.
 /// Packed i32/FP32 loads retain one vector access through the existing CPU
 /// helpers. Status/aggregate uses and unsupported masks/types remain unraised.
 bool raiseRawBufferLoad(CallInst &CI, bool Legacy) {
@@ -3180,8 +3188,7 @@ bool raiseRawBufferLoad(CallInst &CI, bool Legacy) {
     return false;
 
   unsigned Width;
-  bool SparseStructured = false;
-  uint64_t ByteOffset = 0;
+  bool SparseLegacy = false;
   if (Legacy) {
     unsigned Seen = 0;
     for (ExtractValueInst *EV : *Extracts)
@@ -3190,13 +3197,13 @@ bool raiseRawBufferLoad(CallInst &CI, bool Legacy) {
       Seen = 1;
     Width = getContiguousMaskWidth(Seen);
     if (!Width) {
-      auto Offset = getConstInt(CI.getArgOperand(3));
       Width = llvm::bit_width(Seen);
-      if (!cast<dxil::RawBufferExtType>(HandleTy)->isStructured() || !Offset ||
+      // A constant structured offset must not wrap past the last component.
+      auto Offset = getConstInt(CI.getArgOperand(3));
+      if (cast<dxil::RawBufferExtType>(HandleTy)->isStructured() && Offset &&
           *Offset > std::numeric_limits<uint32_t>::max() - 4 * (Width - 1))
         return false;
-      ByteOffset = *Offset;
-      SparseStructured = true;
+      SparseLegacy = true;
     }
   } else {
     std::optional<uint64_t> Mask = getConstInt(CI.getArgOperand(4));
@@ -3248,7 +3255,7 @@ bool raiseRawBufferLoad(CallInst &CI, bool Legacy) {
     CI.eraseFromParent();
     return true;
   }
-  if (SparseStructured) {
+  if (SparseLegacy) {
     Function *LoadFn = Intrinsic::getOrInsertDeclaration(
         CI.getModule(), Intrinsic::dx_resource_load_rawbuffer,
         {ElemTy, HandleTy});
@@ -3256,9 +3263,22 @@ bool raiseRawBufferLoad(CallInst &CI, bool Legacy) {
     for (ExtractValueInst *EV : *Extracts) {
       unsigned Component = EV->getIndices()[0];
       if (!Components[Component]) {
-        Value *Loaded = Builder.CreateCall(
-            LoadFn, {Handle, CI.getArgOperand(2),
-                     Builder.getInt32(ByteOffset + 4 * Component)});
+        // Saturate so a wrapping component address stays out of bounds.
+        bool Structured =
+            cast<dxil::RawBufferExtType>(HandleTy)->isStructured();
+        Value *Coord0 = CI.getArgOperand(2);
+        Value *Coord1 =
+            normalizeRawBufferCoordinate(HandleTy, CI.getArgOperand(3));
+        Value *&Offset = Structured ? Coord1 : Coord0;
+        if (Component) {
+          if (auto *C = dyn_cast<ConstantInt>(Offset))
+            Offset = ConstantInt::get(
+                C->getType(), C->getValue().uadd_sat(APInt(32, 4 * Component)));
+          else
+            Offset = Builder.CreateBinaryIntrinsic(
+                Intrinsic::uadd_sat, Offset, Builder.getInt32(4 * Component));
+        }
+        Value *Loaded = Builder.CreateCall(LoadFn, {Handle, Coord0, Coord1});
         Components[Component] = Builder.CreateExtractValue(Loaded, 0);
       }
     }
@@ -3266,7 +3286,9 @@ bool raiseRawBufferLoad(CallInst &CI, bool Legacy) {
     Value *StatusSource = nullptr;
     if (hasResRetStatusMarker(CI)) {
       Value *Loaded = Builder.CreateCall(
-          LoadFn, {Handle, CI.getArgOperand(2), Builder.getInt32(ByteOffset)});
+          LoadFn,
+          {Handle, CI.getArgOperand(2),
+           normalizeRawBufferCoordinate(HandleTy, CI.getArgOperand(3))});
       StatusSource = Builder.CreateExtractValue(Loaded, 0);
     }
     for (ExtractValueInst *EV : *Extracts) {

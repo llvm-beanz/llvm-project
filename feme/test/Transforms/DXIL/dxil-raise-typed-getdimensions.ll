@@ -196,6 +196,32 @@ define i32 @structured_uav_query(i32 %index) {
   ret i32 %n
 }
 
+; UNORM/SNORM element types raise as their underlying float type.
+; CHECK-LABEL: define i32 @unorm_texture_uav(
+; CHECK: [[H:%.*]] = call target("dx.Texture", <4 x float>, 1, 0, 1, 2) @llvm.dx.resource.handlefromheap{{.*}}(i32 0)
+; CHECK: [[D:%.*]] = call <2 x i32> @llvm.dx.resource.getdimensions.xy{{.*}}(target("dx.Texture", <4 x float>, 1, 0, 1, 2) [[H]])
+define i32 @unorm_texture_uav() {
+  %h0 = call %dx.types.Handle @dx.op.createHandleFromHeap(i32 218, i32 0, i1 false, i1 false)
+  %h = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %h0, %dx.types.ResourceProperties { i32 4098, i32 1038 })
+  %d = call %dx.types.Dimensions @dx.op.getDimensions(i32 72, %dx.types.Handle %h, i32 0)
+  %w = extractvalue %dx.types.Dimensions %d, 0
+  %hgt = extractvalue %dx.types.Dimensions %d, 1
+  %sum = add i32 %w, %hgt
+  ret i32 %sum
+}
+
+; CHECK-LABEL: define i32 @snorm_typed_buffer(
+; CHECK: [[H:%.*]] = call target("dx.TypedBuffer", <2 x float>, 0, 0, 1) @llvm.dx.resource.handlefromheap{{.*}}(i32 0)
+; CHECK: [[N:%.*]] = call i32 @llvm.dx.resource.getdimensions.x{{.*}}(target("dx.TypedBuffer", <2 x float>, 0, 0, 1) [[H]])
+; CHECK-NEXT: ret i32 [[N]]
+define i32 @snorm_typed_buffer() {
+  %h0 = call %dx.types.Handle @dx.op.createHandleFromHeap(i32 218, i32 0, i1 false, i1 false)
+  %h = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %h0, %dx.types.ResourceProperties { i32 10, i32 525 })
+  %d = call %dx.types.Dimensions @dx.op.getDimensions(i32 72, %dx.types.Handle %h, i32 poison)
+  %n = extractvalue %dx.types.Dimensions %d, 0
+  ret i32 %n
+}
+
 declare %dx.types.Handle @dx.op.createHandleFromHeap(i32, i32, i1, i1)
 declare %dx.types.Handle @dx.op.annotateHandle(i32, %dx.types.Handle, %dx.types.ResourceProperties)
 declare %dx.types.Dimensions @dx.op.getDimensions(i32, %dx.types.Handle, i32)
