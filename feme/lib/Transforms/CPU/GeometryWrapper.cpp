@@ -675,6 +675,7 @@ bool lowerGeometryStageOps(Function &F) {
       }
     }
   }
+  lowerMemoryOnlyBarriers(F);
 
   std::optional<EntrySignature> Sig = feme::dxil::getEntrySignature(F);
   bool UsesStageOps = false;

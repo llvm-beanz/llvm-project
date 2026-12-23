@@ -275,6 +275,41 @@ TEST(HullWrapperTest, DiagnosesGroupSyncBarrier) {
   EXPECT_FALSE(M->getFunction("feme_cpu_entry_hs_main"));
 }
 
+TEST(HullWrapperTest, LowersMemoryOnlyBarriersToFences) {
+  LLVMContext Ctx;
+  // GPU-based validation instruments hull shaders with
+  // `DeviceMemoryBarrier()`, which has no convergence requirement.
+  std::unique_ptr<Module> M = parseIR(Ctx, R"(
+    define void @hs_main() #0 {
+      call void @llvm.dx.device.memory.barrier()
+      call void @llvm.dx.group.memory.barrier()
+      ret void
+    }
+    declare void @llvm.dx.device.memory.barrier()
+    declare void @llvm.dx.group.memory.barrier()
+    attributes #0 = { "feme.shader.stage"="hull" "feme.cpu.wavesize"="4" }
+  )");
+  ASSERT_TRUE(M);
+
+  ModuleAnalysisManager MAM;
+  LinearizePass().run(*M, MAM);
+  SIMDizePass(4).run(*M, MAM);
+  WaveLoweringPass().run(*M, MAM);
+  HullWrapperPass().run(*M, MAM);
+
+  ASSERT_TRUE(M->getFunction("feme_cpu_entry_hs_main"));
+  SmallVector<SyncScope::ID, 2> Scopes;
+  for (const Instruction &I : instructions(*M->getFunction("hs_main"))) {
+    if (const auto *CI = dyn_cast<CallInst>(&I))
+      EXPECT_FALSE(CI->getCalledFunction()->isIntrinsic()) << *CI;
+    if (const auto *Fence = dyn_cast<FenceInst>(&I))
+      Scopes.push_back(Fence->getSyncScopeID());
+  }
+  EXPECT_EQ(Scopes, (SmallVector<SyncScope::ID, 2>{SyncScope::System,
+                                                   SyncScope::SingleThread}));
+  EXPECT_FALSE(verifyModule(*M, &errs()));
+}
+
 /// (Roadmap H4a) `gl_PatchVerticesIn` (`SignatureSystemValue::PatchVertices`)
 /// read from the hull control-point phase: `lowerPatchVerticesIn` reports
 /// `HullStageEnv::InputPatchControlPointCount`, distinct from

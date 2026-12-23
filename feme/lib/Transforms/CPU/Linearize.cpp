@@ -45,6 +45,7 @@
 
 #include "feme/Transforms/CPU/Linearize.h"
 
+#include "HullPhase.h"
 #include "StageMaskCalls.h"
 #include "feme/Analysis/CPU/WaveUniformity.h"
 #include "feme/Core/ShaderStage.h"
@@ -638,9 +639,12 @@ static bool dependsOnTaintedValue(Value *V,
   auto *I = dyn_cast<Instruction>(V);
   if (!I || !Visited.insert(V).second)
     return false;
-  if (auto *CI = dyn_cast<CallInst>(I))
+  if (auto *CI = dyn_cast<CallInst>(I)) {
+    if (CI->getIntrinsicID() == Intrinsic::dx_wave_readlane_first)
+      return false;
     if (isMaskDependentLoadResult(CI))
       return true;
+  }
   for (Value *Op : I->operands())
     if (dependsOnTaintedValue(Op, Tainted, Visited))
       return true;
@@ -737,6 +741,9 @@ dependsOnResourceOrImageLoadInCycle(Value *V, CycleRef C, CycleInfo &CI,
   if (!I || !Visited.insert(V).second)
     return false;
   if (auto *Call = dyn_cast<CallInst>(I)) {
+    // The first active lane's value is uniform however lanes are masked.
+    if (Call->getIntrinsicID() == Intrinsic::dx_wave_readlane_first)
+      return false;
     if (isResourceOrImageLoad(Call)) {
       BasicBlock *BB = Call->getParent();
       CycleRef BBCycle = CI.getCycle(BB);
@@ -2405,6 +2412,146 @@ static bool foldRepeatedLoopConditions(Function &F) {
     EliminateUnreachableBlocks(F);
   }
   return Changed || !Known.empty();
+}
+
+/// A hull shader's patch-constant function is a single invocation: its
+/// wrapper (`PatchConstantWrapperPass`) calls the widened body once with only
+/// lane 0 active. Every branch in it is therefore uniform in practice, even
+/// where `UniformityInfo` sees a per-lane source such as a control-point
+/// input load. Reading each such condition through `WaveReadLaneFirst`
+/// states that explicitly, so the body keeps its ordinary control flow
+/// instead of needing per-lane masking this pass cannot lower in every
+/// shape (e.g. a loop whose exit depends on loaded patch data).
+static bool makeSingleInvocationBranchesUniform(Function &F) {
+  if (!isPatchConstantPhase(F))
+    return false;
+  DominatorTree DT(F);
+  CycleInfo CI;
+  CI.compute(F);
+  UniformityInfo UI = computeWaveUniformity(F, DT, CI);
+  SmallVector<Instruction *> Terms;
+  for (BasicBlock &BB : F) {
+    Instruction *Term = BB.getTerminator();
+    if (Term && isa<CondBrInst, SwitchInst>(Term) &&
+        UI.hasDivergentTerminator(BB))
+      Terms.push_back(Term);
+  }
+  for (Instruction *Term : Terms) {
+    auto *Br = dyn_cast<CondBrInst>(Term);
+    Value *Cond =
+        Br ? Br->getCondition() : cast<SwitchInst>(Term)->getCondition();
+    IRBuilder<> Builder(Term);
+    Value *Uniform = Builder.CreateIntrinsic(
+        Cond->getType(), Intrinsic::dx_wave_readlane_first, {Cond},
+        /*FMFSource=*/nullptr, Cond->getName() + ".uniform");
+    if (Br)
+      Br->setCondition(Uniform);
+    else
+      cast<SwitchInst>(Term)->setCondition(Uniform);
+  }
+  return !Terms.empty();
+}
+
+/// `StructurizeCFG` can let one arm of a divergent in-loop branch skip the
+/// loop's exit check: an empty relay jumps straight to the backedge merge
+/// while the other arm reaches the check, so the check no longer
+/// post-dominates the loop body. Route that relay through the check with a
+/// stay-in-loop condition, moving the backedge merge's phis into the check,
+/// so the check is again the loop's single reconvergence point.
+static bool foldExitCheckBypasses(Function &F) {
+  auto IsEmptyRelay = [](BasicBlock *BB) {
+    return BB->size() == 1 && isa<UncondBrInst>(BB->getTerminator());
+  };
+  bool Changed = false;
+  bool Progress = true;
+  while (Progress) {
+    Progress = false;
+    DominatorTree DT(F);
+    CycleInfo CI;
+    CI.compute(F);
+    UniformityInfo UI = computeWaveUniformity(F, DT, CI);
+    for (BasicBlock &Check : F) {
+      auto *Br = dyn_cast<CondBrInst>(Check.getTerminator());
+      CycleRef C = CI.getCycle(&Check);
+      if (!Br || !C.isValid())
+        continue;
+      bool InCycle0 = CI.contains(C, Br->getSuccessor(0));
+      bool InCycle1 = CI.contains(C, Br->getSuccessor(1));
+      if (InCycle0 == InCycle1)
+        continue;
+      unsigned StaySide = InCycle0 ? 0 : 1;
+      BasicBlock *Relay = &Check;
+      BasicBlock *Merge = Br->getSuccessor(StaySide);
+      if (Merge->getSinglePredecessor() == &Check && IsEmptyRelay(Merge)) {
+        Relay = Merge;
+        Merge = Merge->getSingleSuccessor();
+      }
+      BasicBlock *Bypass = nullptr;
+      bool Unique = true;
+      for (BasicBlock *P : predecessors(Merge)) {
+        if (P == Relay || !CI.contains(C, P))
+          continue;
+        Unique &= !Bypass;
+        Bypass = P;
+      }
+      if (!Bypass || !Unique || Bypass == &Check || !IsEmptyRelay(Bypass))
+        continue;
+      BasicBlock *Head = Bypass->getSinglePredecessor();
+      auto *HeadBr =
+          Head ? dyn_cast<CondBrInst>(Head->getTerminator()) : nullptr;
+      if (!HeadBr || !CI.contains(C, Head) ||
+          !DT.properlyDominates(Head, &Check))
+        continue;
+      // Values defined from `Check` back up to `Head` stop dominating the
+      // new join once `Bypass` reaches it; only the branch condition and
+      // the merge phis rewritten below may use them there.
+      bool Safe = true;
+      for (auto *N = DT.getNode(&Check); Safe && N->getBlock() != Head;
+           N = N->getIDom())
+        for (Instruction &I : *N->getBlock())
+          for (Use &U : I.uses()) {
+            auto *User = cast<Instruction>(U.getUser());
+            if (User == Br ||
+                (User->getParent() == &Check && !isa<PHINode>(User)))
+              continue;
+            BasicBlock *UseBB = User->getParent();
+            if (auto *Phi = dyn_cast<PHINode>(User)) {
+              UseBB = Phi->getIncomingBlock(U);
+              if (UseBB == Relay && Phi->getParent() == Merge)
+                continue;
+            }
+            Safe &= !DT.dominates(&Check, UseBB);
+          }
+      if (!Safe)
+        continue;
+
+      // Keep `Check` as the two-predecessor merge of its own region and
+      // decide the exit in a fresh join of `Check` and `Bypass`, so `Head`
+      // stays an ordinary diamond reconverging there.
+      BasicBlock *Join = Check.splitBasicBlock(Br, Check.getName() + ".join");
+      if (Relay == &Check)
+        Relay = Join;
+      auto *Stay = ConstantInt::getBool(F.getContext(), StaySide == 0);
+      IRBuilder<> Builder(Join->getContext());
+      Builder.SetInsertPoint(Join, Join->begin());
+      PHINode *Cond = Builder.CreatePHI(Stay->getType(), 2, "exit.bypass.cond");
+      Cond->addIncoming(Br->getCondition(), &Check);
+      Cond->addIncoming(Stay, Bypass);
+      Cond->setMetadata("feme.exit.bypass", MDNode::get(F.getContext(), {}));
+      for (PHINode &Q : Merge->phis()) {
+        PHINode *N = Builder.CreatePHI(Q.getType(), 2, Q.getName() + ".bypass");
+        N->addIncoming(Q.getIncomingValueForBlock(Relay), &Check);
+        N->addIncoming(Q.getIncomingValueForBlock(Bypass), Bypass);
+        Q.setIncomingValueForBlock(Relay, N);
+        Q.removeIncomingValue(Bypass, /*DeletePHIIfEmpty=*/false);
+      }
+      Br->setCondition(Cond);
+      Bypass->getTerminator()->setSuccessor(0, Join);
+      Changed = Progress = true;
+      break;
+    }
+  }
+  return Changed;
 }
 
 //===----------------------------------------------------------------------===//
@@ -5208,7 +5355,7 @@ private:
   std::optional<SmallPtrSet<BasicBlock *, 8>> collectUniformPassThroughRegion(
       BasicBlock *From, BasicBlock *To, BasicBlock *ExitBlock, CycleRef C,
       const SmallPtrSetImpl<BasicBlock *> &PeeledFrom,
-      bool AllowDivergentDiamonds = false);
+      bool AllowDivergentDiamonds = false, BasicBlock *AlsoStop = nullptr);
 
   /// Roadmap ENV6(c)(2)(g): the result of successfully recognizing a
   /// *uniform* `ChainGate` -- see `recognizeUniformChainGateMergeBypass`'s
@@ -6560,6 +6707,10 @@ bool peelConstantFlowPredecessors(
   PHINode *CondPN = getFlowConditionPhi(Br, BB, Negated, CondUser);
   if (!CondPN)
     return false;
+  // `foldExitCheckBypasses` deliberately routed the bypass through the check
+  // with a constant stay condition; peeling it would undo that fold.
+  if (CondPN->getMetadata("feme.exit.bypass"))
+    return false;
 
   // Roadmap L200: bail out entirely if `BB` contains any non-`phi`
   // instruction whose result escapes `BB` (used by an instruction in some
@@ -7298,7 +7449,7 @@ std::optional<SmallPtrSet<BasicBlock *, 8>>
 LoopLinearizer::collectUniformPassThroughRegion(
     BasicBlock *From, BasicBlock *To, BasicBlock *ExitBlock, CycleRef C,
     const SmallPtrSetImpl<BasicBlock *> &PeeledFrom,
-    bool AllowDivergentDiamonds) {
+    bool AllowDivergentDiamonds, BasicBlock *AlsoStop) {
   bool Trace = ::getenv("FEME_DEBUG_PASSTHROUGH") != nullptr;
   auto PName = [](BasicBlock *BB) {
     std::string S;
@@ -7315,7 +7466,7 @@ LoopLinearizer::collectUniformPassThroughRegion(
     BasicBlock *Cur = Worklist.pop_back_val();
     if (Trace)
       errs() << "PTRACE: pop " << PName(Cur) << "\n";
-    if (Cur == To || Cur == ExitBlock)
+    if (Cur == To || Cur == ExitBlock || Cur == AlsoStop)
       continue;
     // Roadmap ENV6(c)(2)(e): reaching `C`'s own header, except for its
     // first visit as `From`, means this walk looped all the way
@@ -7715,6 +7866,11 @@ bool LoopLinearizer::isKnownUniform(const Value *V) const {
 bool LoopLinearizer::isDivergentValue(const Value *V) const {
   if (isKnownUniform(V))
     return false;
+  // Re-created calls (e.g. after `narrowCallMask` adds a mask bundle) are
+  // missing from `UI`, but the first active lane's value is still uniform.
+  if (auto *II = dyn_cast<IntrinsicInst>(V);
+      II && II->getIntrinsicID() == Intrinsic::dx_wave_readlane_first)
+    return false;
   return UI.isDivergentAtDef(V);
 }
 
@@ -7727,6 +7883,13 @@ bool LoopLinearizer::isDivergentBranch(const CondBrInst *Br) const {
   // represent formerly-divergent decisions that the fix is designed to handle.
   if (isLinearizedValueName(Cond))
     return true;
+  // oldExitCheckBypasses joins the original check condition with a
+  // constant; classify the check by the condition it carries.
+  if (auto *PN = dyn_cast<PHINode>(Cond);
+      PN && PN->getMetadata("feme.exit.bypass"))
+    for (const Value *V : PN->incoming_values())
+      if (isLinearizedValueName(V))
+        return true;
   return isDivergentValue(Cond);
 }
 
@@ -9928,9 +10091,12 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       PreRegionStart = HeaderExit->StayInLoop;
     }
 
+    // An `ENV6(c)(2)(o)` bypass relay can sit inside the prefix; its lanes
+    // rejoin the checked ones at `ChainGateMergeBlock`, never at the header.
     std::optional<SmallPtrSet<BasicBlock *, 8>> PreRegion =
-        collectUniformPassThroughRegion(PreRegionStart, CheckBlock, ExitBlock,
-                                        C, PeeledFrom);
+        collectUniformPassThroughRegion(
+            PreRegionStart, CheckBlock, ExitBlock, C, PeeledFrom,
+            /*AllowDivergentDiamonds=*/false, ChainGateMergeBlock);
     std::optional<SmallPtrSet<BasicBlock *, 8>> PostRegion =
         collectUniformPassThroughRegion(CheckExit->StayInLoop, Latch,
                                         ExitBlock, C, PeeledFrom);
@@ -9984,7 +10150,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     };
     // Serialize closed nested diamonds without re-entering finalized children.
     // Mask-changing children need retained cumulative exit masks.
-    if (!PreRegion && PostRegion && !ChainGateMergeBlock && HeaderDivergent &&
+    if (!PreRegion && PostRegion && !ChainGateMergeBlock &&
         !hasInvocationMaskOps(CheckBlock) &&
         llvm::none_of(*PostRegion, [&](BasicBlock *BB) {
           return hasInvocationMaskOps(BB) ||
@@ -9997,7 +10163,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       if (Probe.probeValidate(PreRegionStart, CheckBlock,
                               /*AllowCycleBoundaries=*/false, &Blocks) &&
           llvm::all_of(Blocks, [&](BasicBlock *BB) {
-            return CI.getCycle(BB) == C && BB != Header && BB != Latch;
+            return CI.getCycle(BB) == C &&
+                   (BB != Header || BB == PreRegionStart) && BB != Latch;
           })) {
         for (BasicBlock &BB : F)
           if (llvm::any_of(PrefixChildren, [&](BasicBlock *ChildHeader) {
@@ -10891,6 +11058,50 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     // that function's own comment for why this recovery, rather than
     // `matchExitCheckWithRelay`, is what is safe here.
     BasicBlock *HeaderStayInLoop = HeaderExit ? HeaderExit->StayInLoop : nullptr;
+    if (!HeaderStayInLoop && !HasDeferredDivergentCandidates &&
+        !NeedsEnclosingMask && !NeedsResourceExitMask) {
+      // A loop nest whose every branch is uniform and that is not reached
+      // through a flattened divergent diamond runs with the function's own
+      // entry mask on every iteration -- the `true` its resource/output
+      // calls already carry -- unless its body can retire lanes. Leaving
+      // such a loop alone is exact; it needs no recognized exit check.
+      CycleRef Top = C;
+      while (CI.getParentCycle(Top).isValid())
+        Top = CI.getParentCycle(Top);
+      auto IsAllTrue = [](Value *V) {
+        auto *Const = dyn_cast_or_null<ConstantInt>(V);
+        return Const && Const->isOne();
+      };
+      auto EntryIt = DiamondFlattenedEntryMasks.find(CI.getHeader(Top));
+      bool NeedsLoopCarriedMask =
+          EntryIt != DiamondFlattenedEntryMasks.end() &&
+          !(EntryIt->second.isValid() &&
+            IsAllTrue(EntryIt->second.get().Live) &&
+            IsAllTrue(EntryIt->second.get().SideEffect));
+      for (BasicBlock &BB : F) {
+        if (NeedsLoopCarriedMask)
+          break;
+        if (!CI.contains(Top, &BB))
+          continue;
+        if (UI.isDivergentTerminator(BB.getTerminator())) {
+          NeedsLoopCarriedMask = true;
+          break;
+        }
+        for (Instruction &I : BB) {
+          auto *Call = dyn_cast<CallInst>(&I);
+          feme::StageOpKind Kind;
+          if (Call && feme::isStageOpCall(*Call, &Kind) &&
+              (Kind == feme::StageOpKind::Discard ||
+               Kind == feme::StageOpKind::Demote ||
+               Kind == feme::StageOpKind::IsHelper)) {
+            NeedsLoopCarriedMask = true;
+            break;
+          }
+        }
+      }
+      if (!NeedsLoopCarriedMask)
+        return false;
+    }
     if (!HeaderStayInLoop) {
       diagnose(F, "loop at '" + Header->getName() +
                       "' has a mask-affecting operation in its body but no "
@@ -12013,11 +12224,13 @@ PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
     if (F.isDeclaration())
       continue;
 
+    Changed |= makeSingleInvocationBranchesUniform(F);
     // Roadmap L440(c): must run before any analysis below is computed --
     // see `foldConstantConditionBranches`'s own comment.
     Changed |= foldConstantConditionBranches(F);
     Changed |= foldDiscardSelfLoops(F);
     Changed |= foldRepeatedLoopConditions(F);
+    Changed |= foldExitCheckBypasses(F);
 
     DominatorTree DT(F);
     CycleInfo CI;
@@ -12201,5 +12414,9 @@ PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
                   "milestone does not lower (e.g. inside an otherwise "
                   "uniform loop)");
   }
+  for (Function &F : M)
+    for (BasicBlock &BB : F)
+      for (PHINode &PN : BB.phis())
+        PN.setMetadata("feme.exit.bypass", nullptr);
   return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
 }

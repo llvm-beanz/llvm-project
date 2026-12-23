@@ -27,6 +27,7 @@
 
 namespace llvm {
 class CallInst;
+class Function;
 } // namespace llvm
 
 namespace feme::cpu {
@@ -56,6 +57,11 @@ struct MatchedBarrier {
 /// Recognizes \p CI as a call to one of the six raised barrier intrinsics,
 /// or `std::nullopt` if it is not one.
 std::optional<MatchedBarrier> matchBarrierCall(const llvm::CallInst &CI);
+
+/// Replaces every memory-only (non-`GroupSync`) barrier in \p F with an
+/// acquire-release fence: `Group` scope stays on one host thread, while
+/// `Device`/`All` need `System`. Group-sync barriers are left untouched.
+void lowerMemoryOnlyBarriers(llvm::Function &F);
 
 } // namespace feme::cpu
 
