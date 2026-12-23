@@ -5179,6 +5179,15 @@ Two related HLK-driven rules also follow stock WARP:
   setup does not fail. The fault is stored in the per-binding descriptor
   error state and reported only if the shader accesses that binding.
 
+Each device also keeps a 32-entry LRU cache of compiled shaders, keyed by
+their exact bytecode and hull phase. Recreating an identical shader, which
+HLK GBV tests do for every case, reuses the cached compile. Cached compiles
+hold a reference until they are evicted or the device is destroyed; an
+out-of-memory compile flushes the cache and retries. Set
+`FEME_WARP_SHADER_CACHE=0` to disable it. Owned compiler-storage fixtures
+disable it with `setWarpShaderCacheForTest`, and the DDI fixture tests it
+directly.
+
 Existing real owned heap/compiler fixtures cover combined reads, incompatible
 accesses, exact before-state history, whole-span/whole-resource atomic failure,
 buffer/texture/simultaneous/copy decay, independent mips, pending split retention,

@@ -35,6 +35,10 @@ HRESULT fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type, void *Table,
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 /// Lease compiler-owned storage against the same process-wide UMD ledger.
 const FeMeWarpMemoryCallbacks &getWarpCompilerMemoryCallbacks();
+/// Override FEME_WARP_SHADER_CACHE for owned fixtures.
+void setWarpShaderCacheForTest(bool Enabled);
+/// The number of shader compiles served from a device's shader cache.
+UINT getWarpShaderCacheHitsForTest();
 #endif
 
 #ifdef FEME_WARP_DDI_0122

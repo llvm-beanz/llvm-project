@@ -43,6 +43,8 @@ struct WarpCpuPageableRegistration {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 struct WarpStaticSamplerBudget;
 void destroyWarpStaticSamplerBudget(WarpStaticSamplerBudget *Budget);
+struct WarpShaderCache;
+void destroyWarpShaderCache(WarpShaderCache *Cache);
 #endif
 
 /// Runtime-owned private device storage and its retained KMD objects.
@@ -79,6 +81,8 @@ struct WarpDeviceState {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   SRWLOCK StaticSamplerBudgetLock = SRWLOCK_INIT;
   WarpStaticSamplerBudget *StaticSamplerBudget = nullptr;
+  SRWLOCK ShaderCacheLock = SRWLOCK_INIT;
+  WarpShaderCache *ShaderCache = nullptr;
   // Tiled resources execute through linear shadows. Execution batches hold
   // this lock while any exist; it precedes ResourceLock.
   SRWLOCK TiledLock = SRWLOCK_INIT;

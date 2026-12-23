@@ -1450,6 +1450,11 @@ void FeMeWarpDestroyCompiledShader(void *Compiled) {
     static_cast<CompiledShader *>(Compiled)->Release();
 }
 
+void FeMeWarpRetainCompiledShader(void *Compiled) {
+  if (Compiled)
+    static_cast<CompiledShader *>(Compiled)->Retain();
+}
+
 // Render targets add the sRGB views typed buffers lack; packing encodes them.
 static feme::cpu::ResourceFormat graphicsTargetFormat(std::uint32_t Format) {
   switch (Format) {

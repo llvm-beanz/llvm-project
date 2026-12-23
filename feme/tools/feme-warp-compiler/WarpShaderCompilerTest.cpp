@@ -51,6 +51,7 @@ bool testWarpHeapLinearAlgebraConversion();
 bool testWarpGapReportW8(const char *Path);
 namespace feme::probe {
 void setWarpResourceStateValidationForTest(bool Strict);
+void setWarpShaderCacheForTest(bool Enabled);
 }
 
 struct BufferAccessPolicy {
@@ -2053,6 +2054,9 @@ int main(int Argc, char **Argv) {
   // These fixtures check the resource-state history, which stock WARP (and so
   // FeMe by default) does not enforce.
   feme::probe::setWarpResourceStateValidationForTest(true);
+  // The compiler-storage audits expect destroyed shaders to release their
+  // compiles; the DDI fixture enables the cache to test it directly.
+  feme::probe::setWarpShaderCacheForTest(false);
   if (Argc == 2 && std::strcmp(Argv[1], "--ddi-linalg-conversion") == 0) {
     if (!testWarpHeapLinearAlgebraConversion())
       return 1;

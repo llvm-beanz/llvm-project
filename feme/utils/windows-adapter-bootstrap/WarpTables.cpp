@@ -95,6 +95,161 @@ void feme::probe::destroyWarpStaticSamplerBudget(
     WarpStaticSamplerBudget *Budget) {
   delete Budget;
 }
+
+// Compiled shaders depend only on their bytecode and hull phase. Each device
+// keeps its most recent compiles, so recreating an identical shader (HLK GBV
+// tests rebuild their instrumented pipelines per case) skips the JIT. Entries
+// hold a reference until evicted or the device is destroyed.
+// FEME_WARP_SHADER_CACHE=0 disables the cache.
+struct feme::probe::WarpShaderCache {
+  struct Entry {
+    std::unique_ptr<UINT[]> Words;
+    UINT Count = 0;
+    UINT Phase = 0;
+    UINT64 LastUse = 0;
+    void *Compiled = nullptr;
+    FeMeWarpCompiledShaderInfo Info{};
+    WarpMemoryReservation Charge{};
+
+    void clear() {
+      if (Compiled)
+        FeMeWarpDestroyCompiledShader(Compiled);
+      Compiled = nullptr;
+      Words.reset();
+      Count = 0;
+      WarpMemoryReservation().swap(Charge);
+    }
+  };
+  static constexpr UINT Capacity = 32;
+  std::array<Entry, Capacity> Entries;
+  UINT64 Clock = 0;
+
+  ~WarpShaderCache() { flush(); }
+
+  void flush() {
+    for (auto &Slot : Entries)
+      Slot.clear();
+  }
+
+  // Returns a new reference to a cached compile of Words, or null.
+  void *find(const UINT *Words, UINT Phase, FeMeWarpCompiledShaderInfo &Info) {
+    UINT Count = Words[1];
+    for (auto &Slot : Entries)
+      if (Slot.Compiled && Slot.Count == Count && Slot.Phase == Phase &&
+          !std::memcmp(Slot.Words.get(), Words, Count * sizeof(UINT))) {
+        Slot.LastUse = ++Clock;
+        FeMeWarpRetainCompiledShader(Slot.Compiled);
+        const FeMeWarpMemoryCallbacks *Memory = Info.Memory;
+        Info = Slot.Info;
+        Info.Memory = Memory;
+        return Slot.Compiled;
+      }
+    return nullptr;
+  }
+
+  // Retains a reference to Compiled, evicting the least recently used entry.
+  void insert(const UINT *Words, UINT Phase, void *Compiled,
+              const FeMeWarpCompiledShaderInfo &Info) {
+    UINT Count = Words[1];
+    WarpMemoryReservation Charge;
+    if (FAILED(Charge.reserve(UINT64(Count) * sizeof(UINT))))
+      return;
+    std::unique_ptr<UINT[]> Copy(new (std::nothrow) UINT[Count]);
+    if (!Copy)
+      return;
+    std::memcpy(Copy.get(), Words, Count * sizeof(UINT));
+    Entry *Victim = &Entries[0];
+    for (auto &Slot : Entries) {
+      if (!Slot.Compiled) {
+        Victim = &Slot;
+        break;
+      }
+      if (Slot.LastUse < Victim->LastUse)
+        Victim = &Slot;
+    }
+    Victim->clear();
+    FeMeWarpRetainCompiledShader(Compiled);
+    Victim->Words = std::move(Copy);
+    Victim->Count = Count;
+    Victim->Phase = Phase;
+    Victim->LastUse = ++Clock;
+    Victim->Compiled = Compiled;
+    Victim->Info = Info;
+    Victim->Charge.swap(Charge);
+  }
+};
+
+void feme::probe::destroyWarpShaderCache(WarpShaderCache *Cache) {
+  delete Cache;
+}
+
+namespace {
+std::atomic<int> ShaderCacheEnabled{-1};
+std::atomic<UINT> ShaderCacheHits{0};
+
+bool shaderCacheEnabled() {
+  int Enabled = ShaderCacheEnabled.load(std::memory_order_relaxed);
+  if (Enabled < 0) {
+    wchar_t Value[4]{};
+    DWORD Length = GetEnvironmentVariableW(L"FEME_WARP_SHADER_CACHE", Value,
+                                           ARRAYSIZE(Value));
+    Enabled = !(Length == 1 && Value[0] == L'0');
+    int Unset = -1;
+    ShaderCacheEnabled.compare_exchange_strong(Unset, Enabled);
+    Enabled = ShaderCacheEnabled.load(std::memory_order_relaxed);
+  }
+  return Enabled;
+}
+
+void flushShaderCache(feme::probe::WarpDeviceState &Owner) {
+  AcquireSRWLockExclusive(&Owner.ShaderCacheLock);
+  if (Owner.ShaderCache)
+    Owner.ShaderCache->flush();
+  ReleaseSRWLockExclusive(&Owner.ShaderCacheLock);
+}
+
+// Compiles Words for Phase through Compile, reusing and filling the device's
+// shader cache. An out-of-memory compile flushes the cache and retries once.
+template <typename CompileFn>
+HRESULT compileCached(feme::probe::WarpDeviceState &Owner, const UINT *Words,
+                      UINT Phase, void **Compiled,
+                      FeMeWarpCompiledShaderInfo &Info, CompileFn &&Compile) {
+  bool Enabled = shaderCacheEnabled();
+  if (Enabled) {
+    AcquireSRWLockExclusive(&Owner.ShaderCacheLock);
+    *Compiled = Owner.ShaderCache ? Owner.ShaderCache->find(Words, Phase, Info)
+                                  : nullptr;
+    ReleaseSRWLockExclusive(&Owner.ShaderCacheLock);
+    if (*Compiled) {
+      ++ShaderCacheHits;
+      return S_OK;
+    }
+  }
+  FeMeWarpCompiledShaderInfo Input = Info;
+  HRESULT Result = Compile(Compiled, &Info);
+  if (Result == E_OUTOFMEMORY && Enabled) {
+    flushShaderCache(Owner);
+    Info = Input;
+    Result = Compile(Compiled, &Info);
+  }
+  if (FAILED(Result) || !Enabled)
+    return Result;
+  AcquireSRWLockExclusive(&Owner.ShaderCacheLock);
+  if (!Owner.ShaderCache)
+    Owner.ShaderCache = new (std::nothrow) feme::probe::WarpShaderCache;
+  if (Owner.ShaderCache)
+    Owner.ShaderCache->insert(Words, Phase, *Compiled, Info);
+  ReleaseSRWLockExclusive(&Owner.ShaderCacheLock);
+  return Result;
+}
+} // namespace
+
+namespace feme::probe {
+// Owned fixtures that audit compiler storage after destroying shaders disable
+// the cache, which would otherwise retain it until device destruction.
+void setWarpShaderCacheForTest(bool Enabled) { ShaderCacheEnabled = Enabled; }
+UINT getWarpShaderCacheHitsForTest() { return ShaderCacheHits.load(); }
+} // namespace feme::probe
 #endif
 
 namespace {
@@ -1649,13 +1804,15 @@ void createShaderObject(
     };
 #endif
     if (SUCCEEDED(Result))
-      Result = Compile(&Input.Compiled, &Input.Info);
+      Result = compileCached(*Owner, Args->pShaderCode, 0, &Input.Compiled,
+                             Input.Info, Compile);
     // A hull shader's patch-constant function compiles as a second phase.
     if (SUCCEEDED(Result) && (Args->pShaderCode[0] >> 16) == 3) {
       FeMeWarpCompiledShaderInfo PatchInfo{};
       PatchInfo.Memory = &feme::probe::getWarpCompilerMemoryCallbacks();
       PatchInfo.Phase = 1;
-      Result = Compile(&Input.PatchConstant, &PatchInfo);
+      Result = compileCached(*Owner, Args->pShaderCode, 1, &Input.PatchConstant,
+                             PatchInfo, Compile);
     }
     // The runtime turns any other shader or pipeline creation error into
     // device removal, so a refused feature reports E_OUTOFMEMORY.

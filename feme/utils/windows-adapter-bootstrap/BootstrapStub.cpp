@@ -849,6 +849,8 @@ void destroyWarpDeviceContext(D3D12DDI_HDEVICE Device) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   feme::probe::destroyWarpStaticSamplerBudget(State->StaticSamplerBudget);
   State->StaticSamplerBudget = nullptr;
+  feme::probe::destroyWarpShaderCache(State->ShaderCache);
+  State->ShaderCache = nullptr;
 #endif
 }
 #endif

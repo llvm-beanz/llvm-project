@@ -4619,6 +4619,34 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     }
     LastError = S_OK;
   }
+  {
+    // An identical shader reuses the device's cached compile, which retains
+    // its storage until the cache is destroyed with the device.
+    UINT64 Limit = 0, Before = 0, After = 0;
+    if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+      return false;
+    feme::probe::setWarpShaderCacheForTest(true);
+    UINT Hits = feme::probe::getWarpShaderCacheHitsForTest();
+    bool Cached = true;
+    for (int I = 0; I < 2 && Cached; ++I) {
+      LastError = S_OK;
+      Create(Device, &ShaderArgs, Shader);
+      Cached = LastError == S_OK && Owner.LiveCompiledShaders == 1;
+      Core.pfnDestroyShader(Device, Shader);
+      Cached &= LastError == S_OK && !Owner.LiveCompiledShaders;
+    }
+    Cached &= feme::probe::getWarpShaderCacheHitsForTest() > Hits;
+    feme::probe::setWarpShaderCacheForTest(false);
+    feme::probe::destroyWarpShaderCache(Owner.ShaderCache);
+    Owner.ShaderCache = nullptr;
+    Cached &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              Before == After;
+    if (!Cached) {
+      std::fprintf(stderr, "Shader cache reuse: 0x%08lx\n", LastError.load());
+      return false;
+    }
+    LastError = S_OK;
+  }
   Good &= testObjectMemoryAdmission(
       Size, Size + 1,
       [&](void *Data) {

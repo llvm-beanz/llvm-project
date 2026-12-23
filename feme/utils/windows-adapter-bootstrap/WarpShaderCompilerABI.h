@@ -910,6 +910,9 @@ FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpCompileDXILProgram(const std::uint32_t *Program, std::uint32_t Count,
                            void **Compiled, FeMeWarpCompiledShaderInfo *Info);
 FEME_WARP_COMPILER_API void FeMeWarpDestroyCompiledShader(void *Compiled);
+/// Add a reference to a compiled shader; each reference is released with
+/// FeMeWarpDestroyCompiledShader.
+FEME_WARP_COMPILER_API void FeMeWarpRetainCompiledShader(void *Compiled);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpCreateVertexPipeline(void *CompiledShader,
                              const FeMeWarpVertexPipelineDesc *Desc,
