@@ -55,6 +55,12 @@ namespace feme::cpu {
 /// a function with no attached signature at all.
 bool isPatchConstantPhase(const llvm::Function &F);
 
+/// Whether \p F, a patch-constant phase, also writes a per-control-point
+/// `SignatureDirection::Output` element (a Vulkan tessellation control
+/// shader's post-barrier half). `PatchConstantWrapperPass` then invokes it
+/// once per output control point instead of once per patch.
+bool hasPerControlPointOutput(const llvm::Function &F);
+
 } // namespace feme::cpu
 
 #endif // FEME_LIB_TRANSFORMS_CPU_HULLPHASE_H

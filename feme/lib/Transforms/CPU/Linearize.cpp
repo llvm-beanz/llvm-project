@@ -2416,14 +2416,16 @@ static bool foldRepeatedLoopConditions(Function &F) {
 
 /// A hull shader's patch-constant function is a single invocation: its
 /// wrapper (`PatchConstantWrapperPass`) calls the widened body once with only
-/// lane 0 active. Every branch in it is therefore uniform in practice, even
+/// lane 0 active, unless the phase also writes per-control-point outputs, in
+/// which case each lane is a real control point. Every branch in a
+/// single-invocation body is therefore uniform in practice, even
 /// where `UniformityInfo` sees a per-lane source such as a control-point
 /// input load. Reading each such condition through `WaveReadLaneFirst`
 /// states that explicitly, so the body keeps its ordinary control flow
 /// instead of needing per-lane masking this pass cannot lower in every
 /// shape (e.g. a loop whose exit depends on loaded patch data).
 static bool makeSingleInvocationBranchesUniform(Function &F) {
-  if (!isPatchConstantPhase(F))
+  if (!isPatchConstantPhase(F) || hasPerControlPointOutput(F))
     return false;
   DominatorTree DT(F);
   CycleInfo CI;

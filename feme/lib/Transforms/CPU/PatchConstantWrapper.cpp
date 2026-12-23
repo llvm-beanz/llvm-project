@@ -830,12 +830,7 @@ Function *buildWrapper(Function &Body) {
   // `PatchOutput`-direction element never needs this (patch-frequency
   // values are safely rewritten redundantly by every invocation, see this
   // file's own top comment), only a true `Output`-direction one does.
-  std::optional<EntrySignature> Sig = feme::dxil::getEntrySignature(Body);
-  bool HasPerVertexOutput =
-      !Body.hasFnAttribute(getTessellationPatchProgramAttrName()) && Sig &&
-      any_of(Sig->Elements, [](const SignatureElement &Elt) {
-        return Elt.Direction == SignatureDirection::Output;
-      });
+  bool HasPerVertexOutput = hasPerControlPointOutput(Body);
 
   std::string WrapperName = getEntrySymbolName(Body.getName());
   Function *Wrapper =

@@ -29,4 +29,13 @@ bool isPatchConstantPhase(const Function &F) {
   return false;
 }
 
+bool hasPerControlPointOutput(const Function &F) {
+  if (F.hasFnAttribute(getTessellationPatchProgramAttrName()))
+    return false;
+  std::optional<EntrySignature> Sig = feme::dxil::getEntrySignature(F);
+  return Sig && any_of(Sig->Elements, [](const SignatureElement &Elt) {
+           return Elt.Direction == SignatureDirection::Output;
+         });
+}
+
 } // namespace feme::cpu
