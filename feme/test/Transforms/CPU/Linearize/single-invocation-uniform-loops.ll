@@ -114,8 +114,85 @@ exit:
   ret void
 }
 
+; A loop in a patch-constant function whose branches read resource loads.
+; `UniformityInfo` calls those conditions uniform, but the loop's masking
+; would narrow the loads' masks and make the branches mask-dependent. Every
+; branch is still made uniform with `WaveReadLaneFirst`, so the loop keeps
+; its control flow instead of being rejected.
+; CHECK-LABEL: define void @patch_constant_load_loop(
+; CHECK: %spin.uniform = call i1 @llvm.dx.wave.readlane.first.i1(i1 %spin)
+; CHECK: %more.uniform = call i1 @llvm.dx.wave.readlane.first.i1(i1 %more)
+; CHECK: ret void
+define void @patch_constant_load_loop(ptr %resource_heap, i32 %resource_heap_count) #0 {
+entry:
+  br label %Loop
+
+Loop:
+  %v = call i32 @feme.cpu.resource.load.raw.i32(ptr %resource_heap, i32 %resource_heap_count, i32 0, i64 0, i1 true)
+  %spin = icmp eq i32 %v, 0
+  br i1 %spin, label %Try, label %Check
+
+Try:
+  %got = call i32 @feme.cpu.resource.atomic.compare_exchange.raw.i32(ptr %resource_heap, i32 %resource_heap_count, i32 0, i64 0, i32 0, i32 1, i1 true)
+  br label %Check
+
+Check:
+  %w = call i32 @feme.cpu.resource.load.raw.i32(ptr %resource_heap, i32 %resource_heap_count, i32 0, i64 4, i1 true)
+  %more = icmp ult i32 0, %w
+  br i1 %more, label %Loop, label %exit
+
+exit:
+  ret void
+}
+
+; A loop in a patch-constant function whose exit is relayed through an
+; inner diamond. Every branch is uniform, so the CFG is kept and the atomic
+; keeps the entry mask. Linearizing it instead computes the loop's masks
+; from `true`, which is wrong once an enclosing branch is itself flattened
+; and the loop should only run for the selected arm.
+; CHECK-LABEL: define void @patch_constant_relayed_exit(
+; CHECK: br i1 %c.uniform, label %Then, label %Merge
+; CHECK: %old = call i32 @feme.cpu.resource.atomic.or.raw.i32({{.*}}, i1 true)
+; CHECK-NOT: live.
+; CHECK-NOT: feme.cpu.mask.any
+; CHECK: ret void
+define void @patch_constant_relayed_exit(ptr %resource_heap, i32 %resource_heap_count, i1 %c) #0 {
+entry:
+  br label %Loop
+
+Loop:
+  br i1 %c, label %Then, label %Merge
+
+Then:
+  %old = call i32 @feme.cpu.resource.atomic.or.raw.i32(ptr %resource_heap, i32 %resource_heap_count, i32 1, i64 0, i32 4, i1 true)
+  br label %Merge
+
+Merge:
+  br i1 %c, label %Inner, label %Latch.critedge
+
+Inner:
+  br i1 %c, label %Flow, label %Relay
+
+Flow:
+  br label %Relay
+
+Relay:
+  br i1 %c, label %exit, label %Latch
+
+Latch.critedge:
+  br label %Latch
+
+Latch:
+  br label %Loop
+
+exit:
+  ret void
+}
+
 declare float @feme.stage.input.load.f32(i32, i32, i32, i32)
+declare i32 @feme.cpu.resource.load.raw.i32(ptr, i32, i32, i64, i1)
 declare i32 @feme.cpu.resource.atomic.add.raw.i32(ptr, i32, i32, i64, i32, i1)
+declare i32 @feme.cpu.resource.atomic.or.raw.i32(ptr, i32, i32, i64, i32, i1)
 declare i32 @feme.cpu.resource.atomic.compare_exchange.raw.i32(ptr, i32, i32, i64, i32, i32, i1)
 
 attributes #0 = { "hlsl.shader"="hull" "feme.tessellation.patch_program" }

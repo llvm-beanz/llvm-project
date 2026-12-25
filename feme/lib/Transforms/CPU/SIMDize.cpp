@@ -3486,6 +3486,12 @@ void FunctionWidener::widenImageCall(CallInst &CI,
   // one from the call's own arity.
   bool HasMask = Matched.Mask != nullptr;
   unsigned MaskIdx = HasMask ? CI.arg_size() - 1 : CI.arg_size();
+  // A mask-less query inside a flattened branch carries that region's live
+  // mask as a bundle (see Linearize.cpp). Such a call is always scalarized
+  // so the bundle never reaches codegen.
+  Value *DivergenceMask = nullptr;
+  if (auto Bundle = CI.getOperandBundle("feme.divergence.mask"))
+    DivergenceMask = Bundle->Inputs[0];
   int TexelArgIdx = -1;
   if (Matched.Texel)
     for (unsigned I = 0; I != MaskIdx; ++I)
@@ -3496,8 +3502,8 @@ void FunctionWidener::widenImageCall(CallInst &CI,
   bool TexelDivergent =
       Matched.Texel && WidenedVectorComponents.count(Matched.Texel);
 
-  bool AnyDivergent =
-      (HasMask && Widened.count(Matched.Mask) != 0) || TexelDivergent;
+  bool AnyDivergent = (HasMask && Widened.count(Matched.Mask) != 0) ||
+                      TexelDivergent || DivergenceMask;
   for (unsigned I = 0; I != MaskIdx; ++I) {
     if (static_cast<int>(I) == TexelArgIdx)
       continue;
@@ -3539,6 +3545,10 @@ void FunctionWidener::widenImageCall(CallInst &CI,
   if (HasMask && Matched.Mask != Builder.getTrue())
     LaneMaskBase = Builder.CreateAnd(
         LaneMaskBase, getWidened(Matched.Mask, Builder), "image.mask");
+  if (DivergenceMask)
+    LaneMaskBase =
+        Builder.CreateAnd(LaneMaskBase, getWidened(DivergenceMask, Builder),
+                          "image.divergence.masked");
 
   Function *Callee = CI.getCalledFunction();
   Value *Result = nullptr;

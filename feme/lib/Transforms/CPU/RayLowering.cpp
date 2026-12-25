@@ -114,6 +114,9 @@ Function *appendPtrParam(Function &F, StringRef Name) {
 /// fallthrough. Returns the new continuation block.
 BasicBlock *splitForReturn(CallInst &CI, Value *ReturnIf) {
   BasicBlock *BB = CI.getParent();
+  // The shader may have been noreturn because every path ended in, e.g.,
+  // IgnoreHit; it now returns.
+  BB->getParent()->removeFnAttr(Attribute::NoReturn);
   BasicBlock *Tail = BB->splitBasicBlock(CI.getNextNode(), "ray.cont");
   Instruction *Br = BB->getTerminator();
   IRBuilder<> B(Br);

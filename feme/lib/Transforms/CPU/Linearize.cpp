@@ -485,10 +485,17 @@ static void renarrowAlreadyMaskedOpsInBlocks(
 /// return value in place of its own prior raw pointer to \p MaskPhis'
 /// members from this point on, precisely because that prior pointer may
 /// no longer be safe to dereference.
-static SmallVector<Value *, 2>
-foldNowTriviallyConstantMaskPhis(CycleInfo &CI, CycleRef C,
-                                 const DataLayout &DL,
-                                 ArrayRef<PHINode *> MaskPhis) {
+///
+/// With \p KeepMaskPhis, \p MaskPhis themselves are never folded (their
+/// closure still is). A nested cycle needs this: an enclosing cycle's walk
+/// may later narrow the child's entry mask (`rethreadNestedEntryMasks`),
+/// which needs the child's phi to still exist. Folding it to `true` here
+/// would leave the child's body running for lanes (or, in a
+/// single-invocation patch-constant body, whole iterations) the enclosing
+/// region has masked off.
+static SmallVector<Value *, 2> foldNowTriviallyConstantMaskPhis(
+    CycleInfo &CI, CycleRef C, const DataLayout &DL,
+    ArrayRef<PHINode *> MaskPhis, bool KeepMaskPhis = false) {
   SmallPtrSet<Instruction *, 16> InScope;
   SmallVector<Instruction *, 16> Worklist;
   for (PHINode *PN : MaskPhis)
@@ -533,6 +540,8 @@ foldNowTriviallyConstantMaskPhis(CycleInfo &CI, CycleRef C,
     Changed = false;
     for (Instruction *I : Worklist) {
       if (!InScope.contains(I))
+        continue;
+      if (KeepMaskPhis && is_contained(MaskPhis, I))
         continue;
       Value *S = isa<PHINode>(I) ? cast<PHINode>(I)->hasConstantValue()
                                   : simplifyInstruction(I, SimplifyQuery(DL));
@@ -1163,6 +1172,24 @@ void applyStageMasks(BasicBlock::iterator Begin, BasicBlock::iterator End,
                             ? Masks.SideEffect
                             : Masks.Live;
           narrowCallMask(Call, Call->arg_size() - 1, Mask);
+        } else if (!isKnownConstantMask(Masks.Live) &&
+                   !Call->getOperandBundle("feme.divergence.mask")) {
+          // A mask-less query has no operand to narrow, but its descriptor
+          // must only be validated for the lanes that reach it, so carry
+          // the region's live mask as a bundle, like `WaveIsFirstLane`.
+          OperandBundleDef DivergenceMask("feme.divergence.mask",
+                                          ArrayRef<Value *>(Masks.Live));
+          SmallVector<Value *, 4> Args(Call->args());
+          CallInst *NewCall = CallInst::Create(
+              Call->getFunctionType(), Call->getCalledOperand(), Args,
+              ArrayRef<OperandBundleDef>(DivergenceMask), "",
+              Call->getIterator());
+          NewCall->setCallingConv(Call->getCallingConv());
+          NewCall->setAttributes(Call->getAttributes());
+          NewCall->takeName(Call);
+          Call->replaceAllUsesWith(NewCall);
+          Call->eraseFromParent();
+          continue;
         }
       }
       // A lowered inline ray-query call (`feme::cpu::RayLoweringPass`) only
@@ -2423,20 +2450,27 @@ static bool foldRepeatedLoopConditions(Function &F) {
 /// input load. Reading each such condition through `WaveReadLaneFirst`
 /// states that explicitly, so the body keeps its ordinary control flow
 /// instead of needing per-lane masking this pass cannot lower in every
-/// shape (e.g. a loop whose exit depends on loaded patch data).
+/// shape (e.g. a loop whose exit depends on loaded patch data). This covers
+/// conditions `UniformityInfo` calls uniform too: one built from a resource
+/// load inside a loop is later treated as mask-dependent once the loop's
+/// own masking narrows that load's mask.
 static bool makeSingleInvocationBranchesUniform(Function &F) {
   if (!isPatchConstantPhase(F) || hasPerControlPointOutput(F))
     return false;
-  DominatorTree DT(F);
-  CycleInfo CI;
-  CI.compute(F);
-  UniformityInfo UI = computeWaveUniformity(F, DT, CI);
   SmallVector<Instruction *> Terms;
   for (BasicBlock &BB : F) {
     Instruction *Term = BB.getTerminator();
-    if (Term && isa<CondBrInst, SwitchInst>(Term) &&
-        UI.hasDivergentTerminator(BB))
-      Terms.push_back(Term);
+    if (!Term || !isa<CondBrInst, SwitchInst>(Term))
+      continue;
+    auto *Br = dyn_cast<CondBrInst>(Term);
+    Value *Cond =
+        Br ? Br->getCondition() : cast<SwitchInst>(Term)->getCondition();
+    if (isa<Constant>(Cond))
+      continue;
+    if (auto *Call = dyn_cast<CallInst>(Cond);
+        Call && Call->getIntrinsicID() == Intrinsic::dx_wave_readlane_first)
+      continue;
+    Terms.push_back(Term);
   }
   for (Instruction *Term : Terms) {
     auto *Br = dyn_cast<CondBrInst>(Term);
@@ -4902,6 +4936,9 @@ public:
   /// Validates and linearizes every leaf cycle in \p F matching the shape
   /// this pass supports. Returns whether \p F was changed.
   bool run();
+
+  /// Folds every header mask phi still trivially equal to a constant.
+  void foldTriviallyConstantHeaderMasks();
 
   /// Recognize a finalized leaf whose entry masks can be narrowed by a late
   /// diamond. Memory requires predicates and voted control throughout.
@@ -8434,6 +8471,29 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     diagnose(F, "loop at '" + Header->getName() + "' has no latch");
     return false;
   }
+  // A volatile/atomic load or store is never masked, so narrowing this
+  // cycle's entry mask later could not stop it (see `addLatchIncoming`).
+  // Walk live successors: `CI`'s block lists can be stale by now.
+  bool HasUnmaskableAccess = false;
+  {
+    SmallPtrSet<BasicBlock *, 16> Seen;
+    SmallVector<BasicBlock *, 16> Worklist{Header};
+    while (!Worklist.empty() && !HasUnmaskableAccess) {
+      BasicBlock *BB = Worklist.pop_back_val();
+      if (!Seen.insert(BB).second)
+        continue;
+      HasUnmaskableAccess = llvm::any_of(*BB, [](Instruction &I) {
+        if (auto *LI = dyn_cast<LoadInst>(&I))
+          return !LI->isSimple();
+        if (auto *SI = dyn_cast<StoreInst>(&I))
+          return !SI->isSimple();
+        return false;
+      });
+      for (BasicBlock *Succ : successors(BB))
+        if (CI.contains(C, Succ))
+          Worklist.push_back(Succ);
+    }
+  }
   // Debug aid: with `FEME_DEBUG_LINEARIZE_TRACE` set in the environment,
   // print this cycle's own Header/Latch/ExitBlock names, and (below,
   // right after `OtherCondBrBlocks` is computed) whether the header/latch
@@ -8793,8 +8853,10 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       // dangling-pointer bug this fixes) propagate back to every one of
       // `linearizeCycle`'s own later uses of `Masks.Live`/
       // `Masks.SideEffect`, not just the two local copies above.
-      SmallVector<Value *, 2> Folded =
-          foldNowTriviallyConstantMaskPhis(CI, C, DL, MaskPhis);
+      SmallVector<Value *, 2> Folded = foldNowTriviallyConstantMaskPhis(
+          CI, C, DL, MaskPhis,
+          /*KeepMaskPhis=*/CI.getParentCycle(C).isValid() &&
+              !HasUnmaskableAccess);
       Masks.Live = Folded[0];
       Masks.SideEffect = Folded[1];
     }
@@ -11989,7 +12051,30 @@ bool LoopLinearizer::run() {
     }
     Changed = true;
   }
+  foldTriviallyConstantHeaderMasks();
   return Changed;
+}
+
+void LoopLinearizer::foldTriviallyConstantHeaderMasks() {
+  // `addLatchIncoming` keeps a nested cycle's own mask phis alive so an
+  // enclosing cycle can still narrow their entry edge. One the enclosing
+  // walk never narrowed is still trivially its constant entry value; fold
+  // it now, after every cycle has had its turn.
+  SmallVector<WeakTrackingVH, 8> Phis;
+  for (auto &Entry : HeaderActiveMasks) {
+    Phis.push_back(Entry.second.Live);
+    Phis.push_back(Entry.second.SideEffect);
+  }
+  for (WeakTrackingVH &VH : Phis) {
+    auto *PN = dyn_cast_if_present<PHINode>(VH);
+    if (!PN)
+      continue;
+    auto *C = dyn_cast_if_present<Constant>(PN->hasConstantValue());
+    if (!C)
+      continue;
+    PN->replaceAllUsesWith(C);
+    PN->eraseFromParent();
+  }
 }
 
 bool LoopLinearizer::linearizeCyclePostOrder(CycleRef C) {
@@ -12192,6 +12277,9 @@ void LoopLinearizer::precomputeExitBlocks() {
   }
 }
 
+/// A single-invocation patch-constant body whose branches are all uniform
+/// (see `makeSingleInvocationBranchesUniform`) needs no masking either:
+/// keeping its CFG avoids threading entry masks into its cycles.
 bool canPreserveNonReconvergingUniformCFG(Function &F, StableUniformityInfo &UI,
                                           PostDominatorTree &PDT) {
   bool HasNonReconvergingBranch = false;
@@ -12215,7 +12303,8 @@ bool canPreserveNonReconvergingUniformCFG(Function &F, StableUniformityInfo &UI,
         return false;
     }
   }
-  return HasNonReconvergingBranch;
+  return HasNonReconvergingBranch ||
+         (isPatchConstantPhase(F) && !hasPerControlPointOutput(F));
 }
 
 } // namespace
