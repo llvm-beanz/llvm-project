@@ -357,11 +357,8 @@ struct OwnedOption {
   std::uint64_t Value;
   const char *Owner;
 };
-const OwnedOption OwnedOptions[] = {
-    // DDI 0110 options FeMe answers as unsupported (OPTIONS_0091).
-    {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 0, "W7"},
-    {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 0, "W7"},
-};
+// Empty while every option answer matches stock.
+const std::vector<OwnedOption> OwnedOptions = {};
 // Empty while every format answer matches stock.
 const std::vector<FormatCaps> OwnedFormats = {
 #include "GraphicsCapsOwnedFormats.inc"
@@ -483,10 +480,11 @@ const DDICap DDICaps[] = {
     // OPTIONS_0090: castable formats (W4 row G7). The runtime gates it on
     // enhanced barriers (W6 row B4).
     {"OPTIONS12.RelaxedFormatCastingSupported", 1, 1},
-    // OPTIONS_0091 (W7).
-    {"OPTIONS13.UnrestrictedBufferTextureCopyPitchSupported", 1, 0, "W7"},
-    {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 1, 0, "W7"},
-    {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 1, 0, "W7"},
+    // OPTIONS_0091: unaligned copy footprints and vertex elements, and
+    // negative viewport heights.
+    {"OPTIONS13.UnrestrictedBufferTextureCopyPitchSupported", 1, 1},
+    {"OPTIONS13.UnrestrictedVertexElementAlignmentSupported", 1, 1},
+    {"OPTIONS13.InvertedViewportHeightFlipsYSupported", 1, 1},
     {"OPTIONS13.InvertedViewportDepthFlipsZSupported", 0, 0},
     {"OPTIONS13.AlphaBlendFactorSupported", 1, 1},
     // OPTIONS_0093: SM 6.7 advanced texture ops and writeable MSAA

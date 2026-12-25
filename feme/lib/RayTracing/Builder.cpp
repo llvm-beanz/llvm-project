@@ -68,7 +68,7 @@ bool readSpanBytes(ArrayRef<uint8_t> Span, uint64_t Index, uint64_t Stride,
 /// Reads triangle \p Prim of \p G after the geometry transform. Returns
 /// false for an inactive (or unreadable) triangle.
 bool readTriangle(const TriangleGeometryDesc &G, uint32_t Prim, float Out[9]) {
-  unsigned VertexSize = getVertexFormatSize(G.Format);
+  unsigned VertexSize = getVertexPositionSize(G.Format);
   for (unsigned K = 0; K < 3; ++K) {
     uint64_t Index = uint64_t(Prim) * 3 + K;
     const uint8_t *Bytes;

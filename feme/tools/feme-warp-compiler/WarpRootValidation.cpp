@@ -100,7 +100,9 @@ std::int32_t feme::warp::validateNormalizedComputeRoot(
        Stage != llvm::dxbc::ShaderVisibility::Hull &&
        Stage != llvm::dxbc::ShaderVisibility::Domain &&
        Stage != llvm::dxbc::ShaderVisibility::Geometry &&
-       Stage != llvm::dxbc::ShaderVisibility::Pixel)) {
+       Stage != llvm::dxbc::ShaderVisibility::Pixel &&
+       Stage != llvm::dxbc::ShaderVisibility::Amplification &&
+       Stage != llvm::dxbc::ShaderVisibility::Mesh)) {
     llvm::errs() << "FeMe WARP root signature: invalid normalized input\n";
     return InvalidArgument;
   }
@@ -115,6 +117,10 @@ std::int32_t feme::warp::validateNormalizedComputeRoot(
           ? uint32_t(llvm::dxbc::RootFlags::DenyHullShaderRootAccess)
       : Stage == llvm::dxbc::ShaderVisibility::Domain
           ? uint32_t(llvm::dxbc::RootFlags::DenyDomainShaderRootAccess)
+      : Stage == llvm::dxbc::ShaderVisibility::Amplification
+          ? uint32_t(llvm::dxbc::RootFlags::DenyAmplificationShaderRootAccess)
+      : Stage == llvm::dxbc::ShaderVisibility::Mesh
+          ? uint32_t(llvm::dxbc::RootFlags::DenyMeshShaderRootAccess)
           : 0;
   if (RequirementCount && (Root->Flags & Deny)) {
     llvm::errs() << "FeMe WARP root signature: stage root access denied\n";
@@ -216,6 +222,7 @@ std::int32_t feme::warp::validateNormalizedComputeRoot(
                    << " filter=" << Failure.Filter
                    << " mode=" << Failure.SamplerMode
                    << " required-flags=" << Requirement.RequiredRootFlags
+                   << " stage=" << static_cast<unsigned>(Stage)
                    << " flags=" << Root->Flags << "\n";
       return InvalidArgument;
     }

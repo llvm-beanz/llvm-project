@@ -150,7 +150,9 @@ HRESULT selectWarpMemoryBudget(const wchar_t *Setting, UINT64 PhysicalBytes,
                                UINT64 &Limit) {
   UINT64 Parsed = 0;
   if (!Setting || std::wcscmp(Setting, L"auto") == 0) {
-    Parsed = std::min(UINT64(1024 * 1024 * 1024), PhysicalBytes / 16);
+    // The adapter's shared system segment is half of physical memory, as
+    // stock WARP reports it; admit what the adapter advertises.
+    Parsed = PhysicalBytes / 2;
     if (!Parsed)
       return E_OUTOFMEMORY;
   } else {

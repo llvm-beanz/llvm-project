@@ -184,9 +184,17 @@ TEST(BuilderTest, IndexedAndEncodedGeometryMatchesFloat) {
   Half.Triangles.VertexData = Halves;
   Half.Triangles.VertexStride = 12;
   Half.Triangles.Format = VertexFormat::R16G16B16A16Float;
+  // Tightly packed XYZ halves: the unread W of the last vertex may be absent.
+  std::vector<uint8_t> PackedHalves;
+  for (size_t V = 0; V < Halves.size() / 12; ++V)
+    PackedHalves.insert(PackedHalves.end(), Halves.begin() + V * 12,
+                        Halves.begin() + V * 12 + 6);
+  GeometryDesc Packed = Half;
+  Packed.Triangles.VertexData = PackedHalves;
+  Packed.Triangles.VertexStride = 6;
 
   std::vector<Blob> Blobs;
-  for (const GeometryDesc &G : {Plain, I32, I16, Half})
+  for (const GeometryDesc &G : {Plain, I32, I16, Half, Packed})
     Blobs.push_back(buildBlas(G));
   // Identical primitive records give byte-identical blobs.
   for (size_t I = 1; I < Blobs.size(); ++I)

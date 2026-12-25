@@ -364,6 +364,11 @@ bool warpTextureViewFormatCompatible(DXGI_FORMAT Resource, DXGI_FORMAT View) {
     return false;
   if (Resource == View || Resource == warpTextureFormatFamily(View))
     return true;
+  // Relaxed format casting views a fully typed resource in any format of its
+  // family; the runtime has already validated the cast.
+  if (DXGI_FORMAT Family = warpTextureFormatFamily(Resource);
+      Family != DXGI_FORMAT_UNKNOWN && Family == warpTextureFormatFamily(View))
+    return true;
   // Stock admits same-interpretation casts of fully typed depth formats, and
   // video formats only through the stock RGBA alias of their packed texels.
   switch (Resource) {
@@ -2042,16 +2047,9 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
           Family != DXGI_FORMAT_R32_TYPELESS &&
           Family != DXGI_FORMAT_R32G8X24_TYPELESS)
         return E_INVALIDARG;
-      auto Castable = pendingCastable();
-      if ((Family == DXGI_FORMAT_R16_TYPELESS &&
-           Args->Format != DXGI_FORMAT_R16_TYPELESS &&
-           Args->Format != DXGI_FORMAT_D16_UNORM &&
-           !warpCastableTo(Castable, DXGI_FORMAT_D16_UNORM)) ||
-          (Family == DXGI_FORMAT_R32_TYPELESS &&
-           Args->Format != DXGI_FORMAT_R32_TYPELESS &&
-           Args->Format != DXGI_FORMAT_D32_FLOAT &&
-           !warpCastableTo(Castable, DXGI_FORMAT_D32_FLOAT)) ||
-          Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->pRowMajorLayout)
+      // Relaxed format casting admits any format of a depth family; its
+      // storage matches the depth format's.
+      if (Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->pRowMajorLayout)
         return E_NOTIMPL;
     }
     UINT DimensionLimit = Is3D ? 2048 : 16384;
@@ -2143,6 +2141,8 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
   return S_OK;
 }
 
+constexpr UINT SmallTextureAlignment = 4096;
+
 HRESULT validateHeap(const D3D12DDIARG_CREATEHEAP_0001 *Args) {
   if (!Args)
     return E_NOTIMPL;
@@ -2162,9 +2162,12 @@ HRESULT validateHeap(const D3D12DDIARG_CREATEHEAP_0001 *Args) {
   if (Args->MemoryPool != D3D12DDI_MEMORY_POOL_L0 ||
       (static_cast<UINT>(Args->Flags) & ~AllowedFlags))
     return E_NOTIMPL;
+  // A committed small texture gets an implicit heap of its 4KB-aligned size,
+  // as reported by checkAllocationInfo.
+  const bool SmallHeap = Args->Alignment == SmallTextureAlignment;
   if (!Args->ByteSize || Args->ByteSize > std::numeric_limits<SIZE_T>::max() ||
-      Args->ByteSize % BufferAlignment ||
-      (Args->Alignment && Args->Alignment != BufferAlignment &&
+      Args->ByteSize % (SmallHeap ? SmallTextureAlignment : BufferAlignment) ||
+      (Args->Alignment && !SmallHeap && Args->Alignment != BufferAlignment &&
        Args->Alignment != D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT) ||
       Args->CreationNodeMask != 1 || Args->VisibleNodeMask != 1 ||
       (Args->CPUPageProperty != D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE &&
@@ -2175,8 +2178,6 @@ HRESULT validateHeap(const D3D12DDIARG_CREATEHEAP_0001 *Args) {
     return E_NOTIMPL;
   return S_OK;
 }
-
-constexpr UINT SmallTextureAlignment = 4096;
 
 UINT64 smallTextureSize(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
                         const ResourceGeometry &Geometry) {
@@ -2219,14 +2220,26 @@ HRESULT validateCreation(const D3D12DDIARG_CREATEHEAP_0001 *Heap,
   HRESULT Result = validateHeap(Heap);
   if (FAILED(Result))
     return Result;
+  const bool SmallHeap = Heap->Alignment == SmallTextureAlignment;
   if (Resource) {
     UINT64 Size = 0;
-    Result = validateResource(Resource, Size);
+    ResourceGeometry Geometry;
+    Result = validateResource(Resource, Size, SmallHeap ? &Geometry : nullptr);
     if (FAILED(Result))
       return Result;
+    if (SmallHeap) {
+      Size = Resource->Layout == D3D12DDI_TL_UNDEFINED ||
+                     Resource->Layout == D3D12DDI_TL_ROW_MAJOR
+                 ? smallTextureSize(*Resource, Geometry)
+                 : 0;
+      if (!Size)
+        return E_INVALIDARG;
+    }
 
     if (Size > Heap->ByteSize)
       return E_INVALIDARG;
+  } else if (SmallHeap) {
+    return E_INVALIDARG;
   }
   return S_OK;
 }
@@ -3616,12 +3629,26 @@ void APIENTRY getDebugAllocationInfo(
   const bool CanWriteKMTInfo = KMTInfos && *NumKMTInfos;
   *NumVAInfos = 0;
   *NumKMTInfos = 0;
-  // Only heaps own KMD allocations. Other objects use CPU storage or borrow
-  // a heap's allocation, and our software addresses are not KMD VA ranges.
-  if (!Owner || Object.Type != D3D12DDI_HT_HEAP)
+  // Heaps own KMD allocations, as do query heaps and shader-visible
+  // descriptor heaps. Other objects use CPU storage or borrow a heap's
+  // allocation, and our software addresses are not KMD VA ranges.
+  if (!Owner)
     return;
   PageableAccess Access(Owner);
-  if (!Access.contains(Object.Handle, Object.Type))
+  if (Object.Type == D3D12DDI_HT_DESCRIPTOR_HEAP ||
+      Object.Type == D3D12DDI_HT_QUERY_HEAP) {
+    for (auto *Entry = Owner->CpuPageableList; Entry; Entry = Entry->Next)
+      if (Entry->Handle == Object.Handle && Entry->Type == Object.Type &&
+          Entry->Allocation) {
+        *NumKMTInfos = 1;
+        if (CanWriteKMTInfo)
+          KMTInfos[0] = {0, Entry->Allocation, 0, Entry->AllocationSize};
+        break;
+      }
+    return;
+  }
+  if (Object.Type != D3D12DDI_HT_HEAP ||
+      !Access.contains(Object.Handle, Object.Type))
     return;
   auto &Heap = *static_cast<const HeapState *>(Object.Handle);
   if (!Heap.Allocation)
@@ -3776,6 +3803,81 @@ HRESULT APIENTRY evict(D3D12DDI_HDEVICE Device, const D3D12DDIARG_EVICT *Args) {
   return Result == S_OK || FAILED(Result) ? Result : E_UNEXPECTED;
 }
 } // namespace
+
+HRESULT allocateWarpRawMemory(WarpDeviceState *Owner, UINT64 Size,
+                              WarpCpuPageableRegistration &Registration) {
+  if (!Owner || !Owner->UMCallbacks || !Owner->UMCallbacks->pfnAllocateCb ||
+      !Owner->UMCallbacks->pfnDeallocateCb || !Owner->KTCallbacks ||
+      !Owner->KTCallbacks->pfnLockCb || !Owner->KTCallbacks->pfnUnlockCb)
+    return E_NOINTERFACE;
+  // Stock rounds these allocations up to whole pages.
+  Size = (Size + 4095) & ~UINT64{4095};
+  if (!Size || Size > UINT32_MAX)
+    return E_OUTOFMEMORY;
+  WarpKmdAllocationInfo PrivateInfo{};
+  PrivateInfo.ResourceDimension = D3D10DDIRESOURCE_BUFFER;
+  PrivateInfo.Width = static_cast<UINT32>(Size);
+  PrivateInfo.Height = 1;
+  PrivateInfo.Depth = 1;
+  PrivateInfo.Format = DXGI_FORMAT_UNKNOWN;
+  PrivateInfo.Pitch = static_cast<UINT32>(Size);
+  PrivateInfo.TotalSize = static_cast<UINT32>(Size);
+  PrivateInfo.ArraySize = 1;
+  PrivateInfo.MipLevels = 1;
+  PrivateInfo.Flags = WarpAllocationFlagInAperture;
+  D3D12DDI_ALLOCATION_INFO_0022 Info{};
+  Info.pPrivateDriverData = &PrivateInfo;
+  Info.PrivateDriverDataSize = sizeof(PrivateInfo);
+  D3D12DDICB_ALLOCATE_0022 Allocate{};
+  Allocate.NumAllocations = 1;
+  Allocate.pAllocationInfo = &Info;
+  D3D12DDI_HRTDEVICE Device{};
+  Device.handle = Owner->RTDevice;
+  HRESULT Result = retainCallbackResult(
+      Owner, Owner->UMCallbacks->pfnAllocateCb(Device, &Allocate));
+  if (Result != S_OK)
+    return FAILED(Result) ? Result : E_UNEXPECTED;
+  if (!Info.hAllocation)
+    return E_UNEXPECTED;
+  Registration.Allocation = Info.hAllocation;
+  Registration.AllocationSize = static_cast<UINT>(Size);
+  D3DDDICB_LOCK Lock{};
+  Lock.hAllocation = Info.hAllocation;
+  Lock.Flags.IgnoreSync = 1;
+  Lock.Flags.DonotWait = 1;
+  Result = retainCallbackResult(
+      Owner, Owner->KTCallbacks->pfnLockCb(Owner->RTDevice, &Lock));
+  if (Result == S_OK && Lock.pData) {
+    Registration.Memory = Lock.pData;
+    return S_OK;
+  }
+  releaseWarpRawMemory(Owner, Registration);
+  return FAILED(Result) ? Result : E_UNEXPECTED;
+}
+
+void releaseWarpRawMemory(WarpDeviceState *Owner,
+                          WarpCpuPageableRegistration &Registration) {
+  if (!Registration.Allocation)
+    return;
+  if (Registration.Memory) {
+    D3DDDICB_UNLOCK Unlock{};
+    Unlock.NumAllocations = 1;
+    Unlock.phAllocations = &Registration.Allocation;
+    retainCallbackResult(
+        Owner, Owner->KTCallbacks->pfnUnlockCb(Owner->RTDevice, &Unlock));
+  }
+  D3D12DDICB_DEALLOCATE_0022 Deallocate{};
+  Deallocate.NumAllocations = 1;
+  Deallocate.HandleList = &Registration.Allocation;
+  Deallocate.Flags = D3D12DDI_DEALLOCATE_FLAGS_0022_SYNCHRONOUS_DESTROY;
+  D3D12DDI_HRTDEVICE Device{};
+  Device.handle = Owner->RTDevice;
+  retainCallbackResult(
+      Owner, Owner->UMCallbacks->pfnDeallocateCb(Device, &Deallocate));
+  Registration.Allocation = 0;
+  Registration.AllocationSize = 0;
+  Registration.Memory = nullptr;
+}
 
 void setWarpResourceStateValidationForTest(bool Strict) {
   StrictResourceStates = Strict;
@@ -4013,32 +4115,18 @@ HRESULT WarpBufferAccess::validateBarrierRange(D3D12DDI_HRESOURCE Resource,
        Entry = Entry->Next) {
     if (Entry != Resource.pDrvPrivate)
       continue;
-    UINT64 Extent = Entry->Geometry.ByteSize;
-    bool FullRange =
-        !Range.Begin && Range.End == std::numeric_limits<UINT64>::max();
+    // Like stock WARP, a ranged barrier fences its whole subresource, so the
+    // byte range is not checked against the subresource extent (the runtime
+    // forwards AtomicCopyBuffer dependency ranges such as [1, UINT64_MAX)).
     if (Entry->Desc.ResourceType != D3D12DDI_RT_BUFFER) {
-      if (!FullRange && Entry->Desc.Layout != D3D12DDI_TL_ROW_MAJOR)
-        return E_NOTIMPL;
-      if (Subresource != std::numeric_limits<UINT>::max()) {
-        D3D12DDI_SUBRESOURCE_INFO Info{};
-        D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT Layout{};
-        HRESULT Result = subresource(Resource, Subresource, Info, &Layout);
-        if (FAILED(Result))
-          return Result;
-        // Planar slice pitch advances between array layers, not planes.
-        Extent = planeStorageFormat(Entry->Desc.Format, 0) != DXGI_FORMAT_UNKNOWN
-                     ? UINT64{Layout.Pitch} * Layout.PhysicalHeight
-                     : UINT64{Layout.PhysicalDepth} * Layout.SlicePitch;
-      }
-      if (FullRange)
+      if (Subresource == std::numeric_limits<UINT>::max())
         return S_OK;
-      return Range.End <= Extent ? S_OK : E_INVALIDARG;
+      D3D12DDI_SUBRESOURCE_INFO Info{};
+      return subresource(Resource, Subresource, Info, nullptr);
     }
     if (Subresource && Subresource != std::numeric_limits<UINT>::max())
       return E_INVALIDARG;
-    if (FullRange)
-      return S_OK;
-    return Range.End <= Extent ? S_OK : E_INVALIDARG;
+    return S_OK;
   }
   return E_INVALIDARG;
 }
@@ -4582,10 +4670,37 @@ HRESULT WarpBufferAccess::address(UINT64 Address, void *&Data, UINT64 &Size,
   return E_INVALIDARG;
 }
 
+HRESULT WarpBufferAccess::heapExtent(UINT64 Address, UINT64 &Bytes) {
+  Bytes = 0;
+  if (!Owner || !Address)
+    return E_INVALIDARG;
+  for (auto *Buffer = static_cast<ResourceState *>(Owner->ResourceList); Buffer;
+       Buffer = Buffer->Next) {
+    UINT64 Memory = reinterpret_cast<UINT64>(Buffer->Heap->Memory);
+    UINT64 Base = Memory + Buffer->Offset;
+    if (Buffer->Desc.ResourceType != D3D12DDI_RT_BUFFER ||
+        Buffer->PlacementBacking || !Buffer->Heap->Locked || !Memory ||
+        Address < Base || Address - Base >= Buffer->Desc.Width ||
+        Address - Memory >= Buffer->Heap->ByteSize)
+      continue;
+    Bytes =
+        std::max<UINT64>(Bytes, Buffer->Heap->ByteSize - (Address - Memory));
+  }
+  return Bytes ? S_OK : E_INVALIDARG;
+}
+
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 void WarpBufferAccess::synchronizeTiled() {
   if (Owner && Batch && Batch->TiledHeld)
     synchronizeAllTiled(*Owner, true, true);
+}
+
+void WarpBufferAccess::acquireTiled(D3D12DDI_HRESOURCE Resource) {
+  if (!Owner || !Batch || !Batch->TiledHeld)
+    return;
+  const auto *R = findResource(*Owner, Resource.pDrvPrivate);
+  if (R && R->Tiled && volatileTiles(*R->Tiled, true))
+    refreshTiled(*R);
 }
 
 HRESULT

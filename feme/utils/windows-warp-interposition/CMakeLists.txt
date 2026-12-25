@@ -902,6 +902,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
       --required "Structured append/consume: 20 cases PASS"
       --required "Unaligned structured roots: 8 cases PASS"
+      --required "Typed over structured view: PASS"
+      --required "Typed UAV component mismatch: PASS"
       "$<TARGET_FILE:warp-compiler-harness>" --structured-append-consume)
   feme_add_probe_test(
     NAME os-routed-warp-compiler-reference-structured-append-consume
@@ -909,6 +911,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
       --required "Structured append/consume: 20 cases PASS"
       --required "Unaligned structured roots: 8 cases PASS"
+      --required "Typed over structured view: PASS"
+      --required "Typed UAV component mismatch: PASS"
       "$<TARGET_FILE:warp-compiler-harness>"
       --reference-structured-append-consume)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-invalid-memory-budget

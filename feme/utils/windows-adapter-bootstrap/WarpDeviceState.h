@@ -38,6 +38,12 @@ struct WarpCpuPageableRegistration {
   WarpCpuPageableRegistration *Next = nullptr;
   void *Handle = nullptr;
   D3D12DDI_HANDLETYPE Type = D3D12DDI_HT_DESCRIPTOR_HEAP;
+  // Like stock, query heaps and shader-visible descriptor heaps own a raw,
+  // persistently locked KMD allocation, which allocation-info queries
+  // report. Zero for objects without one.
+  D3DKMT_HANDLE Allocation = 0;
+  UINT AllocationSize = 0;
+  void *Memory = nullptr;
 };
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
@@ -74,6 +80,9 @@ struct WarpDeviceState {
   void *ResourceList = nullptr;
   std::atomic<UINT64> ResourceExecutionSerial{0};
   SRWLOCK CpuPageableLock = SRWLOCK_INIT;
+  // Lock order: CpuPageableLock, then ResourceLock, then the descriptor
+  // lock. Queues resolve descriptors while holding ResourceLock, so nothing
+  // may take CpuPageableLock or ResourceLock under the descriptor lock.
   WarpCpuPageableRegistration *CpuPageableList = nullptr;
   SRWLOCK RootSignatureLock = SRWLOCK_INIT;
   void *RootSignatureList = nullptr;

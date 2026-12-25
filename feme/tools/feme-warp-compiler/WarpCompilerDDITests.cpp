@@ -452,7 +452,8 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
                                                    DXGI_FORMAT_BC1_UNORM) &&
       feme::probe::warpTextureViewFormatCompatible(
           DXGI_FORMAT_BC1_TYPELESS, DXGI_FORMAT_BC1_UNORM_SRGB) &&
-      !feme::probe::warpTextureViewFormatCompatible(
+      // Relaxed format casting views a typed resource in its family.
+      feme::probe::warpTextureViewFormatCompatible(
           DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB) &&
       !feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_BC1_TYPELESS,
                                                     DXGI_FORMAT_BC4_UNORM) &&
@@ -548,16 +549,16 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
                                                    DXGI_FORMAT_R32_UINT) &&
       !feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_R32_TYPELESS,
                                                     DXGI_FORMAT_R32_TYPELESS) &&
-      !feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_R32_FLOAT,
-                                                    DXGI_FORMAT_R32_UINT) &&
+      feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_R32_FLOAT,
+                                                   DXGI_FORMAT_R32_UINT) &&
       !feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_R16_TYPELESS,
                                                     DXGI_FORMAT_R8G8_UINT) &&
       feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_R16G16_TYPELESS,
                                                    DXGI_FORMAT_R16G16_FLOAT) &&
       !feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_R32_TYPELESS,
                                                     DXGI_FORMAT_R16G16_FLOAT) &&
-      !feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_R16G16_UINT,
-                                                    DXGI_FORMAT_R16G16_FLOAT) &&
+      feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_R16G16_UINT,
+                                                   DXGI_FORMAT_R16G16_FLOAT) &&
       feme::probe::warpTextureCopyFormatsCompatible(DXGI_FORMAT_R16G16_UINT,
                                                     DXGI_FORMAT_R16G16_FLOAT) &&
       feme::probe::warpTextureCopyFormatsCompatible(DXGI_FORMAT_R32_UINT,
@@ -956,7 +957,7 @@ bool testSamplerDescriptors(D3D12DDI_HDEVICE Device,
   bool Good = LastError == S_OK;
   std::vector<unsigned char> Before(Stride);
   std::memcpy(Before.data(), reinterpret_cast<void *>(CPU.ptr), Stride);
-  for (UINT Case = 0; Case < 7; ++Case) {
+  for (UINT Case = 0; Case < 6; ++Case) {
     auto Invalid = Desc;
     switch (Case) {
     case 0:
@@ -967,20 +968,17 @@ bool testSamplerDescriptors(D3D12DDI_HDEVICE Device,
       break;
     case 2:
       Invalid.Filter = D3D12DDI_FILTER_ANISOTROPIC;
-      break;
-    case 3:
-      Invalid.Filter = D3D12DDI_FILTER_ANISOTROPIC;
       Invalid.MaxAnisotropy = 17;
       break;
-    case 4:
+    case 3:
       Invalid.MinLOD = 1;
       Invalid.MaxLOD = 0;
       break;
-    case 5:
+    case 4:
       Invalid.AddressU = D3D12DDI_TEXTURE_ADDRESS_MODE_BORDER;
       Invalid.FloatBorderColor[0] = std::numeric_limits<float>::quiet_NaN();
       break;
-    case 6:
+    case 5:
       Invalid.Filter = D3D12DDI_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
       Invalid.ComparisonFunc = static_cast<D3D12DDI_COMPARISON_FUNC>(0);
       break;
@@ -992,6 +990,16 @@ bool testSamplerDescriptors(D3D12DDI_HDEVICE Device,
             std::memcmp(Before.data(), reinterpret_cast<void *>(CPU.ptr),
                         Stride) == 0;
   }
+  // Like stock, an anisotropic filter with no anisotropy takes one sample.
+  auto NoAnisotropy = Desc;
+  NoAnisotropy.Filter = D3D12DDI_FILTER_ANISOTROPIC;
+  Args.pSamplerDesc = &NoAnisotropy;
+  LastError = S_OK;
+  Core.pfnCreateSampler(Device, &Args, CPU);
+  Good &= LastError == S_OK;
+  Args.pSamplerDesc = &Desc;
+  Core.pfnCreateSampler(Device, &Args, CPU);
+  LastError = S_OK;
   auto Flagged = Desc;
   Flagged.Flags = static_cast<D3D12DDI_SAMPLER_FLAGS_0096>(4);
   Args.pSamplerDesc = &Flagged;
@@ -1084,7 +1092,8 @@ bool testNormalizedRootLayouts(D3D12DDI_HDEVICE Device,
   Parameter.DescriptorTable = {2, Ranges.data()};
   Desc.NumParameters = 1;
   Desc.pRootParameters = &Parameter;
-  Good &= Check(E_INVALIDARG);
+  // Like stock, ranges of different types may alias table offsets.
+  Good &= Check(S_OK);
   Ranges[1].OffsetInDescriptorsFromTableStart = 2;
   Good &= Check(S_OK);
   Ranges[1].OffsetInDescriptorsFromTableStart = UINT_MAX;
@@ -1095,7 +1104,7 @@ bool testNormalizedRootLayouts(D3D12DDI_HDEVICE Device,
   Good &= Check(S_OK);
   Ranges[0].NumDescriptors = UINT_MAX;
   Ranges[1].RangeType = D3D12DDI_DESCRIPTOR_RANGE_TYPE_UAV;
-  Good &= Check(E_INVALIDARG);
+  Good &= Check(S_OK);
   Ranges[0].NumDescriptors = 2;
   Ranges[1].OffsetInDescriptorsFromTableStart = UINT_MAX;
   Good &= Check(S_OK);
@@ -2292,7 +2301,8 @@ static bool testWideBindingCommands(
   Core.pfnCreateShaderResourceView(Device, &WrongArrayImage,
                                    {CPU.ptr + (300 + 21) * Stride});
   auto WrongComponentBuffer = Buffer;
-  WrongComponentBuffer.Format = DXGI_FORMAT_R32_SINT;
+  // Like stock WARP, SINT views serve uint declarations; a float view does not.
+  WrongComponentBuffer.Format = DXGI_FORMAT_R32_FLOAT;
   WrongComponentBuffer.Buffer.Flags = {};
   WrongComponentBuffer.Buffer.StructureByteStride = 0;
   if (BufferKind == 2)
@@ -2417,6 +2427,12 @@ static bool testWideBindingCommands(
   if (RuntimeExtents) {
     Lists.pfnSetComputeRootDescriptorTable(List, 4, {GPU.ptr + 602 * Stride});
     CheckError("sentinel table");
+  }
+  // Like stock WARP, rebinding heaps keeps the tables, even ones in a heap
+  // the call leaves unbound (here the sampler table).
+  if (InvalidClass == UINT_MAX) {
+    Lists.pfnSetDescriptorHeaps(List, 1, &Heap);
+    CheckError("resource heap rebind");
   }
   Lists.pfnDispatch(List, 1, 1, 1);
   CheckError("dispatch");

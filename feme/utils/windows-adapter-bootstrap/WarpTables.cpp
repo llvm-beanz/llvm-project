@@ -408,6 +408,37 @@ void APIENTRY queryNodeMap(D3D12DDI_HDEVICE Device, UINT Count, UINT *Map) {
 
 UINT APIENTRY implicitAdapterMask(D3D12DDI_HDEVICE) { return 0; }
 
+// Shader comments carry no disassembly; like stock, every pipeline answers
+// with the same placeholder naming each stage. The size is in bytes and ends
+// with two null characters.
+HRESULT APIENTRY retrieveShaderComment(D3D12DDI_HDEVICE,
+                                       D3D12DDI_HPIPELINESTATE, WCHAR *Buffer,
+                                       SIZE_T *Size) {
+  static const char Comment[] =
+      "<comments>\n"
+      "<shader ilsource=\"DXBC\" stage=\"VS\"><comment><![CDATA[WARP does "
+      "not support shader comments (VS)\n]]></comment>\n</shader>\n"
+      "<shader ilsource=\"DXBC\" stage=\"HS\"><comment><![CDATA[WARP does "
+      "not support shader comments (HS)\n]]></comment>\n</shader>\n"
+      "<shader ilsource=\"DXBC\" stage=\"DS\"><comment><![CDATA[WARP does "
+      "not support shader comments (DS)\n]]></comment>\n</shader>\n"
+      "<shader ilsource=\"DXBC\" stage=\"GS\"><comment><![CDATA[WARP does "
+      "not support shader comments (GS)\n]]></comment>\n</shader>\n"
+      "<shader ilsource=\"DXBC\" stage=\"PS\"><comment><![CDATA[WARP does "
+      "not support shader comments (PS)\n]]></comment>\n</shader>\n"
+      "<shader ilsource=\"DXBC\" stage=\"CS\"><comment><![CDATA[WARP does "
+      "not support shader comments (CS)\n]]></comment>\n</shader>\n"
+      "</comments>\n\0\0\0";
+  SIZE_T Bytes = (sizeof(Comment) - 2) & ~SIZE_T(1);
+  HRESULT Result = S_OK;
+  if (*Size < Bytes)
+    Result = DXGI_ERROR_MORE_DATA;
+  else if (Buffer)
+    std::memcpy(Buffer, Comment, Bytes);
+  *Size = Bytes;
+  return Result;
+}
+
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 static_assert(FeMeWarpDefaultComponentMapping ==
               D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING);
@@ -442,6 +473,14 @@ bool blendableFormat(DXGI_FORMAT Format) {
 bool logicOpFormat(DXGI_FORMAT Format) {
   return renderTargetFormat(Format) &&
          feme::probe::warpFormatComponentType(Format) == 2;
+}
+
+// Whether a view's format serves a declaration's component type. Like stock
+// WARP, signed and unsigned integer views pass their bits to either integer
+// declaration.
+bool viewComponentTypeMatches(UINT Declared, DXGI_FORMAT Format) {
+  UINT Type = feme::probe::warpFormatComponentType(Format);
+  return Declared != 0 && (Declared == Type || (Declared >= 2 && Type >= 2));
 }
 
 // Depth-stencil view formats conventional draws test, write and clear.
@@ -660,8 +699,10 @@ FeMeWarpSamplerBinding nativeSamplerState(const NativeSampler &Desc) {
   Sampler.AddressV = Desc.AddressV;
   Sampler.AddressW = Desc.AddressW;
   Sampler.MipLODBias = Desc.MipLODBias;
-  // The runtime can zero fields that are unused by the selected filter.
-  Sampler.MaxAnisotropy = (Sampler.Filter & 0x40) ? Desc.MaxAnisotropy : 1;
+  // The runtime can zero fields that are unused by the selected filter, and
+  // an anisotropic filter with no anisotropy takes one sample, as stock does.
+  Sampler.MaxAnisotropy =
+      (Sampler.Filter & 0x40) ? std::max<UINT>(Desc.MaxAnisotropy, 1) : 1;
   Sampler.ComparisonFunc = (Sampler.Filter & 0x180) == 0x80
                                ? Desc.ComparisonFunc
                                : D3D12DDI_COMPARISON_FUNC_NEVER;
@@ -680,7 +721,7 @@ HRESULT staticSamplerState(const D3D12DDI_STATIC_SAMPLER_0100 &Desc,
   if ((Desc.Flags & ~(D3D12DDI_SAMPLER_FLAG_UINT_BORDER_COLOR |
                       D3D12DDI_SAMPLER_FLAG_NON_NORMALIZED_COORDINATES)) ||
       static_cast<UINT>(Desc.ShaderVisibility) >
-          D3D12DDI_SHADER_VISIBILITY_PIXEL ||
+          D3D12DDI_SHADER_VISIBILITY_MESH ||
       static_cast<UINT>(Desc.BorderColor) >
           D3D12DDI_STATIC_BORDER_COLOR_OPAQUE_WHITE_UINT)
     return E_NOTIMPL;
@@ -1148,7 +1189,8 @@ struct ElementLayoutState : ImmutableStateEntry {
 HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 *Args) {
   // Like stock, the 0100 entry takes only version 1.2 descriptions; the
   // runtime converts earlier versions.
-  if (!Args || !Args->pRootSignature_1_2 || Args->NodeMask != 1)
+  // Like stock, the node mask is not checked; the runtime owns it.
+  if (!Args || !Args->pRootSignature_1_2)
     return E_INVALIDARG;
   if (Args->Version != D3D12DDI_ROOT_SIGNATURE_VERSION_1_2)
     return E_NOTIMPL;
@@ -1261,7 +1303,7 @@ HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 *Args) {
          Parameter.ParameterType !=
              D3D12DDI_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS) ||
         static_cast<UINT>(Parameter.ShaderVisibility) >
-            D3D12DDI_SHADER_VISIBILITY_PIXEL)
+            D3D12DDI_SHADER_VISIBILITY_MESH)
       return E_NOTIMPL;
     bool Constants =
         Parameter.ParameterType == D3D12DDI_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
@@ -1316,22 +1358,8 @@ HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0100 *Args) {
           return E_INVALIDARG;
         UINT64 End = Unbounded ? std::numeric_limits<UINT>::max()
                                : Offset + Range.NumDescriptors;
-        UINT64 PreviousEnd = 0;
-        for (UINT K = 0; K < J; ++K) {
-          const auto &Previous = Ranges.pDescriptorRanges[K];
-          UINT64 PreviousOffset =
-              Previous.OffsetInDescriptorsFromTableStart ==
-                      std::numeric_limits<UINT>::max()
-                  ? PreviousEnd
-                  : Previous.OffsetInDescriptorsFromTableStart;
-          PreviousEnd =
-              Previous.NumDescriptors == std::numeric_limits<UINT>::max()
-                  ? std::numeric_limits<UINT>::max()
-                  : PreviousOffset + Previous.NumDescriptors;
-          if (Previous.RangeType != Range.RangeType && Offset < PreviousEnd &&
-              PreviousOffset < End)
-            return E_INVALIDARG;
-        }
+        // Like stock, ranges of different types may alias the same table
+        // offsets; a descriptor is only checked when a shader reads it.
         auto Element = Binding;
         Element.Namespace = Namespace;
         Element.Space = Range.RegisterSpace;
@@ -2073,16 +2101,30 @@ HRESULT APIENTRY createQueryHeap(D3D12DDI_HDEVICE Device,
   Data->Statistics1 = Statistics1;
   Data->Occlusion = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_OCCLUSION;
   Data->StreamOutput = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_SO_STATISTICS;
+  // Like stock, every query heap owns a raw KMD allocation. The results stay
+  // in Data, which command lists may keep alive past the heap. Devices
+  // without allocation callbacks (unit-test devices) skip it.
+  feme::probe::WarpCpuPageableRegistration Storage{};
+  if (Owner->UMCallbacks && Owner->UMCallbacks->pfnAllocateCb) {
+    Result = feme::probe::allocateWarpRawMemory(
+        Owner, UINT64(Args->Count) * SlotSize, Storage);
+    if (FAILED(Result)) {
+      delete Data;
+      return Result;
+    }
+  }
   AcquireSRWLockExclusive(&Owner->CpuPageableLock);
   for (auto *Entry = Owner->CpuPageableList; Entry; Entry = Entry->Next)
     if (Entry->Handle == Handle.pDrvPrivate) {
       ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
       delete Data;
+      feme::probe::releaseWarpRawMemory(Owner, Storage);
       return E_INVALIDARG;
     }
-  auto *Heap = new (Handle.pDrvPrivate) QueryHeap{
-      {Owner->CpuPageableList, Handle.pDrvPrivate, D3D12DDI_HT_QUERY_HEAP},
-      Data};
+  Storage.Next = Owner->CpuPageableList;
+  Storage.Handle = Handle.pDrvPrivate;
+  Storage.Type = D3D12DDI_HT_QUERY_HEAP;
+  auto *Heap = new (Handle.pDrvPrivate) QueryHeap{Storage, Data};
   Owner->CpuPageableList = &Heap->Registration;
   ++Owner->LiveImmutableStates;
   ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
@@ -2111,6 +2153,7 @@ void APIENTRY destroyQueryHeap(D3D12DDI_HDEVICE Device,
   --Owner->LiveImmutableStates;
   ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
   releaseQueryData(Heap->Data);
+  feme::probe::releaseWarpRawMemory(Owner, Heap->Registration);
   Heap->~QueryHeap();
 }
 
@@ -2154,15 +2197,57 @@ Object **findCommandObject(Object *&Head, const void *Handle) {
   return Entry;
 }
 
-struct CommandPool {
-  feme::probe::WarpDeviceState *Owner;
-  std::vector<UINT8> Bytes;
-  PoolEpoch *Epoch;
-  CommandPool *Next;
+// A raw KMD allocation standing for a command pool's command buffer, which
+// allocation-info queries report like stock's. Commands themselves stay in
+// CPU nodes.
+struct CommandBuffer {
+  feme::probe::WarpCpuPageableRegistration Storage{};
   feme::probe::WarpMemoryReservation Charge{};
 };
 
+struct CommandPool {
+  feme::probe::WarpDeviceState *Owner;
+  PoolEpoch *Epoch;
+  CommandPool *Next;
+  feme::probe::WarpMemoryReservation Charge{};
+  std::vector<CommandBuffer> Buffers{};
+  // Command bytes recorded since the last reset, and the buffers' total size.
+  UINT64 Used = 0;
+  UINT64 Capacity = 0;
+};
+
 CommandPool *CommandPools = nullptr;
+
+CommandPool *findEpochPool(const PoolEpoch *Epoch) {
+  for (auto *Pool = CommandPools; Pool; Pool = Pool->Next)
+    if (Pool->Epoch == Epoch)
+      return Epoch->Alive ? Pool : nullptr;
+  return nullptr;
+}
+
+/// Add a command buffer of at least \p Need bytes to the epoch's pool, if it
+/// is still alive. Takes the command object lock; releases one reference to
+/// \p Epoch.
+void growCommandPool(feme::probe::WarpDeviceState *Owner, PoolEpoch *Epoch,
+                     UINT64 Need) {
+  constexpr UINT64 Granule = 64 * 1024;
+  UINT64 Size = (Need + Granule - 1) & ~(Granule - 1);
+  CommandBuffer Buffer;
+  bool Allocated = SUCCEEDED(Buffer.Charge.reserve(Size)) &&
+                   SUCCEEDED(feme::probe::allocateWarpRawMemory(
+                       Owner, Size, Buffer.Storage));
+  {
+    CommandObjectAccess Access;
+    auto *Pool = findEpochPool(Epoch);
+    releaseEpoch(Epoch);
+    if (Allocated && Pool) {
+      Pool->Capacity += Buffer.Storage.AllocationSize;
+      Pool->Buffers.push_back(std::move(Buffer));
+      return;
+    }
+  }
+  feme::probe::releaseWarpRawMemory(Owner, Buffer.Storage);
+}
 
 SIZE_T APIENTRY commandPoolSize(
     D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATE_COMMAND_POOL_0040 *Args) {
@@ -2196,8 +2281,7 @@ HRESULT APIENTRY createCommandPool(
   if (!Epoch)
     return E_OUTOFMEMORY;
   Epoch->Charge.swap(EpochCharge);
-  CommandPools =
-      new (Pool.pDrvPrivate) CommandPool{Owner, {}, Epoch, CommandPools};
+  CommandPools = new (Pool.pDrvPrivate) CommandPool{Owner, Epoch, CommandPools};
   CommandPools->Charge.swap(Charge);
   ++Owner->LiveCommandPools;
   return S_OK;
@@ -2217,8 +2301,12 @@ void APIENTRY destroyCommandPool(D3D12DDI_HDEVICE Device,
   *Entry = State->Next;
   State->Epoch->Alive = false;
   releaseEpoch(State->Epoch);
+  std::vector<CommandBuffer> Buffers = std::move(State->Buffers);
   State->~CommandPool();
   --Owner->LiveCommandPools;
+  Access.unlock();
+  for (auto &Buffer : Buffers)
+    feme::probe::releaseWarpRawMemory(Owner, Buffer.Storage);
 }
 
 void APIENTRY resetCommandPool(D3D12DDI_HDEVICE Device,
@@ -2231,7 +2319,7 @@ void APIENTRY resetCommandPool(D3D12DDI_HDEVICE Device,
     reportError(Device, E_INVALIDARG);
     return;
   }
-  State->Bytes.clear();
+  State->Used = 0;
   ++State->Epoch->Generation;
 }
 
@@ -2290,12 +2378,23 @@ struct DescriptorSlot {
 static_assert(sizeof(DescriptorSlot) == offsetof(DescriptorSlot, Sampler) +
                                             sizeof(FeMeWarpSamplerBinding));
 
+// Shader-visible heaps keep their slots in the heap's KMD allocation, which
+// the heap frees itself; other heaps own an array.
+struct DescriptorSlotRelease {
+  bool Array = true;
+  void operator()(DescriptorSlot *Slots) const {
+    if (Array)
+      delete[] Slots;
+  }
+};
+static_assert(std::is_trivially_destructible_v<DescriptorSlot>);
+
 struct DescriptorHeap {
   DescriptorHeap *Next;
   feme::probe::WarpDeviceState *Owner;
   D3D12DDIARG_CREATE_DESCRIPTOR_HEAP_0001 Desc;
   feme::probe::WarpMemoryReservation Charge{};
-  std::unique_ptr<DescriptorSlot[]> Slots;
+  std::unique_ptr<DescriptorSlot[], DescriptorSlotRelease> Slots;
   feme::probe::WarpCpuPageableRegistration Registration{};
   // One past the highest slot any descriptor write or copy has targeted.
   std::atomic<UINT> WrittenSlots{0};
@@ -2408,6 +2507,20 @@ DescriptorSlot *descriptorTableSlot(DescriptorHeap *Heap, UINT64 Address,
   return Heap->Slots.get() + Index + Offset;
 }
 
+// Stock WARP binds a descriptor table by its address alone, so a table stays
+// usable after SetDescriptorHeaps unbinds or replaces its heap. Find the
+// device's shader-visible heap of the table's type that holds the address.
+DescriptorHeap *tableHeap(feme::probe::WarpDeviceState *Owner, UINT64 Address,
+                          bool Sampler) {
+  auto Type = Sampler ? D3D12DDI_DESCRIPTOR_HEAP_TYPE_SAMPLER
+                      : D3D12DDI_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+  for (auto *Heap = DescriptorHeaps; Heap; Heap = Heap->Next)
+    if (Heap->Owner == Owner && Heap->Desc.Type == Type &&
+        descriptorTableSlot(Heap, Address, 0))
+      return Heap;
+  return nullptr;
+}
+
 DescriptorSlot *descriptorRange(feme::probe::WarpDeviceState *Owner,
                                 UINT64 Address, UINT Count,
                                 bool CopySource = false,
@@ -2492,29 +2605,57 @@ createDescriptorHeap(D3D12DDI_HDEVICE Device,
   Result = Owner->QueueRemovalResult.load();
   if (FAILED(Result))
     return Result;
-  DescriptorAccess Access;
-  if (*findDescriptorHeap(Heap))
-    return E_INVALIDARG;
+  DescriptorHeap *State;
   feme::probe::WarpMemoryReservation Charge;
   UINT64 Words = DescriptorHeap::writtenWords(Args->NumDescriptors);
-  Result =
-      Charge.reserve(sizeof(DescriptorHeap) +
-                     UINT64(Args->NumDescriptors) * sizeof(DescriptorSlot) +
-                     Words * sizeof(std::atomic<UINT64>));
+  UINT64 SlotBytes = UINT64(Args->NumDescriptors) * sizeof(DescriptorSlot);
+  Result = Charge.reserve(sizeof(DescriptorHeap) +
+                          ((SlotBytes + 4095) & ~UINT64{4095}) +
+                          Words * sizeof(std::atomic<UINT64>));
   if (FAILED(Result))
     return Result;
-  std::unique_ptr<DescriptorSlot[]> Slots(
-      new (std::nothrow) DescriptorSlot[Args->NumDescriptors]);
+  // Like stock, a shader-visible heap lives in a raw KMD allocation. Devices
+  // without allocation callbacks (unit-test devices) use CPU storage.
+  feme::probe::WarpCpuPageableRegistration Storage{};
+  std::unique_ptr<DescriptorSlot[], DescriptorSlotRelease> Slots;
+  if ((Args->Flags & D3D12DDI_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) &&
+      Owner->UMCallbacks && Owner->UMCallbacks->pfnAllocateCb) {
+    Result = feme::probe::allocateWarpRawMemory(Owner, SlotBytes, Storage);
+    if (FAILED(Result))
+      return Result;
+    auto *First = static_cast<DescriptorSlot *>(Storage.Memory);
+    std::uninitialized_default_construct_n(First, Args->NumDescriptors);
+    Slots = std::unique_ptr<DescriptorSlot[], DescriptorSlotRelease>(
+        First, DescriptorSlotRelease{false});
+  } else {
+    Slots.reset(new (std::nothrow) DescriptorSlot[Args->NumDescriptors]);
+  }
   std::unique_ptr<std::atomic<UINT64>[]> Written(
       new (std::nothrow) std::atomic<UINT64>[Words]());
-  if (!Slots || !Written)
+  if (!Slots || !Written) {
+    Slots.reset();
+    feme::probe::releaseWarpRawMemory(Owner, Storage);
     return E_OUTOFMEMORY;
-  auto *State = new (Heap.pDrvPrivate) DescriptorHeap{
-      DescriptorHeaps, Owner, *Args, std::move(Charge), std::move(Slots)};
-  State->Written = std::move(Written);
-  DescriptorHeaps = State;
+  }
+  {
+    DescriptorAccess Access;
+    if (*findDescriptorHeap(Heap)) {
+      Slots.reset();
+      feme::probe::releaseWarpRawMemory(Owner, Storage);
+      return E_INVALIDARG;
+    }
+    State = new (Heap.pDrvPrivate) DescriptorHeap{
+        DescriptorHeaps, Owner, *Args, std::move(Charge), std::move(Slots)};
+    State->Written = std::move(Written);
+    DescriptorHeaps = State;
+  }
+  // The handle is not yet visible to the application, so registering it
+  // after the descriptor lock is released (see the device lock order) is
+  // safe.
   AcquireSRWLockExclusive(&Owner->CpuPageableLock);
-  State->Registration = {Owner->CpuPageableList, Heap.pDrvPrivate};
+  State->Registration = Storage;
+  State->Registration.Next = Owner->CpuPageableList;
+  State->Registration.Handle = Heap.pDrvPrivate;
   Owner->CpuPageableList = &State->Registration;
   ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
   ++Owner->LiveImmutableStates;
@@ -2524,21 +2665,28 @@ createDescriptorHeap(D3D12DDI_HDEVICE Device,
 void APIENTRY destroyDescriptorHeap(D3D12DDI_HDEVICE Device,
                                     D3D12DDI_HDESCRIPTORHEAP Heap) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  DescriptorAccess Access;
-  auto **Entry = findDescriptorHeap(Heap);
-  if (!Owner || !*Entry || (*Entry)->Owner != Owner) {
-    reportError(Device, E_INVALIDARG);
-    return;
+  DescriptorHeap *State;
+  {
+    DescriptorAccess Access;
+    auto **Entry = findDescriptorHeap(Heap);
+    if (!Owner || !*Entry || (*Entry)->Owner != Owner) {
+      reportError(Device, E_INVALIDARG);
+      return;
+    }
+    State = *Entry;
+    *Entry = State->Next;
   }
-  auto *State = *Entry;
-  *Entry = State->Next;
+  // Unlinked under the descriptor lock, so no descriptor access can reach
+  // the heap any more.
   AcquireSRWLockExclusive(&Owner->CpuPageableLock);
   auto **Registration = &Owner->CpuPageableList;
   while (*Registration != &State->Registration)
     Registration = &(*Registration)->Next;
   *Registration = State->Registration.Next;
   ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
+  feme::probe::WarpCpuPageableRegistration Storage = State->Registration;
   State->~DescriptorHeap();
+  feme::probe::releaseWarpRawMemory(Owner, Storage);
   --Owner->LiveImmutableStates;
 }
 
@@ -3126,8 +3274,13 @@ HRESULT depthStencilSlot(feme::probe::WarpDeviceState *Owner,
   if (FAILED(Result))
     return Result;
   UINT Samples = Resource.SampleDesc.Count;
-  if (Layout.Pitch !=
-      Layout.PhysicalWidth * depthStencilTexelSize(Desc.Format) * Samples)
+  UINT TexelBytes = depthStencilTexelSize(Desc.Format);
+  // Output storage rounds widths up to even texels, so a single-sample view
+  // of an odd-width resource covers the resource's padding as well.
+  if (Samples == 1 && Layout.Pitch > Layout.PhysicalWidth * TexelBytes &&
+      Layout.Pitch % TexelBytes == 0)
+    Layout.PhysicalWidth = Layout.Pitch / TexelBytes;
+  if (Layout.Pitch != Layout.PhysicalWidth * TexelBytes * Samples)
     return E_NOTIMPL;
   Value.TargetSamples = Samples;
   Value.ByteOffset = Info.Offset;
@@ -4113,14 +4266,20 @@ std::vector<Entry> selectExports(const std::vector<Entry> &All, UINT Count,
   if (!Count)
     return All;
   std::vector<Entry> Selected;
+  std::vector<bool> Used(All.size());
   for (UINT I = 0; I < Count; ++I) {
     auto Source = unmangledExportName(Exports[I].ExportToRename
                                           ? Exports[I].ExportToRename
                                           : Exports[I].Name);
-    for (const auto &Candidate : All)
-      if (Candidate.Name == Source) {
-        Selected.push_back(Candidate);
+    for (size_t J = 0; J < All.size(); ++J)
+      if (All[J].Name == Source) {
+        Selected.push_back(All[J]);
         Selected.back().Name = unmangledExportName(Exports[I].Name);
+        // Each export of the same code is a distinct shader with its own
+        // identifier, and so its own local root signature.
+        if (Used[J])
+          Selected.back().Identifier = newRayIdentifier();
+        Used[J] = true;
       }
   }
   return Selected;
@@ -5602,6 +5761,10 @@ struct RecordedBinding {
   // One slot of the heap seen by SM 6.6 heap-direct indexing (see
   // FeMeWarpDescriptorHeapSpace).
   bool HeapEntry = false;
+  // A table register past the end of its bound heap, with TableDescriptor
+  // the table's base. Like stock WARP, this is only an error if the shader
+  // reads it, which sees an invalid descriptor.
+  bool OutOfHeap = false;
   // Root constants read from elsewhere than the command's RootConstants:
   // a shader record's local arguments.
   const UINT *ConstantData = nullptr;
@@ -7812,6 +7975,20 @@ void APIENTRY closeList(D3D12DDI_HCOMMANDLIST List) {
     reportError(Device, E_INVALIDARG);
     return;
   }
+  // Like stock's command buffers, the pool's KMD allocations cover what its
+  // lists recorded since the last reset.
+  UINT64 Need = 0;
+  if (auto *Pool = findEpochPool(State->Epoch);
+      Pool && State->Generation == State->Epoch->Generation) {
+    for (auto *Command = State->First; Command; Command = Command->Next)
+      Pool->Used += Command->Charge.size();
+    if (Pool->Used > Pool->Capacity) {
+      Need = Pool->Used - Pool->Capacity;
+      ++State->Epoch->References;
+    }
+  }
+  PoolEpoch *Epoch = State->Epoch;
+  feme::probe::WarpDeviceState *Owner = State->Owner;
   if (SUCCEEDED(State->RecordingError) &&
       State->Type == D3D12DDI_COMMAND_LIST_TYPE_DIRECT) {
     HRESULT Result = closeRecording(State);
@@ -7821,6 +7998,10 @@ void APIENTRY closeList(D3D12DDI_HCOMMANDLIST List) {
     }
   }
   closeListState(State);
+  if (Need) {
+    Access.unlock();
+    growCommandPool(Owner, Epoch, Need);
+  }
 }
 
 void reportRecordingError(CommandList *State, HRESULT Result) {
@@ -7863,15 +8044,11 @@ struct RefusedListWork<void(APIENTRY *)(D3D12DDI_HCOMMANDLIST, Args...),
 };
 
 // Binds a pipeline into the list's state. Access keeps the pipeline's owner
-// alive until its compiled pipeline is retained.
+// alive until its compiled pipeline is retained. Like stock, any list type
+// accepts any pipeline: the runtime passes a compute list's initial graphics
+// pipeline through, and that list has no draw that could use it.
 void bindPipeline(CommandList *State, D3D12DDI_HCOMMANDLIST List,
                   const PipelineBinding &Binding, CommandObjectAccess &Access) {
-  if (!(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE) ||
-      (!Binding.Compute && !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D))) {
-    Access.unlock();
-    reportObjectError(List, E_INVALIDARG);
-    return;
-  }
   if (!Binding.Compute) {
     if (!Binding.Graphics) {
       // The runtime's neutral pipeline clears both pipeline slots.
@@ -8085,11 +8262,8 @@ void APIENTRY setRootTable(D3D12DDI_HCOMMANDLIST List, UINT Index,
     reportObjectError(List, E_INVALIDARG);
     return;
   }
-  auto *Heap = *findDescriptorHeap(State->RootParameters[Index].Namespace == 4
-                                       ? Recording->SamplerHeap
-                                       : Recording->DescriptorHeap);
-  if (!Heap || Heap->Owner != Recording->Owner ||
-      !descriptorTableSlot(Heap, Address.ptr, 0)) {
+  if (!tableHeap(Recording->Owner, Address.ptr,
+                 State->RootParameters[Index].Namespace == 4)) {
     reportObjectError(List, E_INVALIDARG);
     return;
   }
@@ -8156,9 +8330,9 @@ HRESULT prepareBindings(feme::probe::WarpDeviceState *Owner,
       if (!Root.RootTables[I])
         continue;
       DescriptorAccess Access;
-      auto *Heap = *findDescriptorHeap(
-          Parameter.Namespace == 4 ? SamplerHeap : DescriptorHeap);
-      if (!Heap || Heap->Owner != Owner)
+      auto *Heap =
+          tableHeap(Owner, Root.RootTables[I], Parameter.Namespace == 4);
+      if (!Heap)
         return E_INVALIDARG;
       for (UINT J = 0; J < Parameter.RangeCount; ++J) {
         const auto &Range = Root.RootRanges[Parameter.RangeBase + J];
@@ -8243,7 +8417,7 @@ HRESULT prepareBindings(feme::probe::WarpDeviceState *Owner,
               return E_INVALIDARG;
             auto *Slot = descriptorTableSlot(Heap, Root.RootTables[I],
                                              static_cast<UINT>(Offset));
-            if (!Slot)
+            if (!Slot && Runtime)
               return E_INVALIDARG;
             if (Command->BindingCount == std::numeric_limits<UINT>::max())
               return E_INVALIDARG;
@@ -8255,7 +8429,9 @@ HRESULT prepareBindings(feme::probe::WarpDeviceState *Owner,
                 return Result;
             }
             auto &Binding = Command->Bindings[Command->BindingCount++];
-            Binding.TableDescriptor = reinterpret_cast<UINT64>(Slot);
+            Binding.TableDescriptor =
+                Slot ? reinterpret_cast<UINT64>(Slot) : Root.RootTables[I];
+            Binding.OutOfHeap = !Slot;
             Binding.Namespace = Range.Namespace;
             Binding.Space = Range.Space;
             Binding.Register = Register;
@@ -8295,17 +8471,9 @@ HRESULT prepareBindings(feme::probe::WarpDeviceState *Owner,
       Binding.IndirectAddress = true;
       Binding.IndirectOffset = IndirectBuffer->SourceOffset;
     } else {
-      void *Data = nullptr;
-      UINT64 Size = 0;
-      Result =
-          validateRootAddress(*Command, Parameter.Namespace, Parameter.Space,
-                              Parameter.Register, Root.RootAddresses[I]);
-      if (FAILED(Result))
-        return Result;
-      Result = feme::probe::getWarpBufferAddress(
-          Owner, Root.RootAddresses[I], Data, Size, Parameter.Namespace == 2);
-      if (FAILED(Result))
-        return Result;
+      // Like stock, an invalid root address (e.g. an unwritten shader record
+      // argument) is only an error if the shader reads it; execution checks
+      // it again.
       Binding.Address = Root.RootAddresses[I];
     }
     Binding.Namespace = Parameter.Namespace;
@@ -8486,6 +8654,10 @@ HRESULT prepareDraw(CommandList &State,
 void APIENTRY dispatch(D3D12DDI_HCOMMANDLIST List, UINT X, UINT Y, UINT Z) {
   auto *State = recordingList(List);
   if (!State)
+    return;
+  // Dispatching with no compute pipeline bound, such as after binding a
+  // graphics pipeline, dispatches nothing.
+  if (!State->Pipeline && dispatchInRange(X, Y, Z))
     return;
   std::unique_ptr<RecordedCommand> Command;
   HRESULT Result =
@@ -9267,19 +9439,17 @@ HRESULT prepareTextureCopy(feme::probe::WarpBufferAccess &Access,
       static_cast<UINT>(Region.Bottom - Region.Top) > Dst.Height - Y ||
       static_cast<UINT>(Region.Back - Region.Front) > Dst.Depth - Z)
     return E_INVALIDARG;
-  // Multisample copies keep each sample: they move whole subresources of
-  // matching sample counts, stepping across a pixel's adjacent samples.
+  // Multisample copies keep each sample: like stock, they move any region
+  // between subresources of matching sample counts, stepping across a
+  // pixel's adjacent samples.
   if (Src.Samples != Dst.Samples)
     return E_INVALIDARG;
   if (Src.Samples > 1) {
-    if (X || Y || Z || Region.Left || Region.Top || Region.Front ||
-        static_cast<UINT>(Region.Right) != Src.Width ||
-        static_cast<UINT>(Region.Bottom) != Src.Height ||
-        Src.Width != Dst.Width || Src.Height != Dst.Height)
-      return E_INVALIDARG;
     Src.Width *= Src.Samples;
     Dst.Width *= Dst.Samples;
-    Region.Right = static_cast<LONG>(Src.Width);
+    Region.Left *= static_cast<LONG>(Src.Samples);
+    Region.Right *= static_cast<LONG>(Src.Samples);
+    X *= Src.Samples;
   }
   UINT Block = warpTextureBlockExtent(Src.Format);
   UINT BlockWidth = feme::probe::warpTextureBlockWidth(Src.Format);
@@ -10231,13 +10401,8 @@ void APIENTRY setDescriptorHeaps(D3D12DDI_HCOMMANDLIST List, UINT Count,
       Target = Heaps[I];
     }
   }
-  bool ResourcesChanged =
-      State->DescriptorHeap.pDrvPrivate != Selected.pDrvPrivate;
-  bool SamplersChanged = State->SamplerHeap.pDrvPrivate != Samplers.pDrvPrivate;
-  if (ResourcesChanged || SamplersChanged) {
-    State->ComputeRoot.RootTables.fill(0);
-    State->GraphicsRoot.RootTables.fill(0);
-  }
+  // Like stock WARP, unlisted heap types become unbound, and root tables
+  // stay bound by address (see tableHeap).
   State->DescriptorHeap = Selected;
   State->SamplerHeap = Samplers;
 }
@@ -10578,6 +10743,11 @@ void recordDraw(D3D12DDI_HCOMMANDLIST List, bool Indexed, UINT Count,
   auto *State = recordingList(List);
   if (!State)
     return;
+  // Drawing with no graphics pipeline bound, such as after binding a compute
+  // pipeline, draws nothing.
+  if (!State->GraphicsPipeline &&
+      State->Type == D3D12DDI_COMMAND_LIST_TYPE_DIRECT)
+    return;
   std::unique_ptr<RecordedCommand> Command;
   // A mesh pipeline draws only through DispatchMesh.
   HRESULT Result = State->GraphicsMesh ? E_INVALIDARG
@@ -10789,6 +10959,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
     return E_INVALIDARG;
   std::array<UINT64, 3> Counts{0, 0, Command->StaticSamplerCount};
   bool ValidateDescriptors = false;
+  bool RootAddressErrors = false;
   std::size_t EntryCount = 0;
   auto AddEntry = [&](UINT J, UINT Register, DescriptorSlot *Slot) -> HRESULT {
     if (EntryCount == Entries->size()) {
@@ -10803,12 +10974,13 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
   for (UINT J = 0; J < Command->BindingCount; ++J) {
     const auto &Binding = Command->Bindings[J];
     DescriptorSlot *Slot = nullptr;
-    if (Binding.TableDescriptor) {
+    if (Binding.OutOfHeap)
       ValidateDescriptors = true;
-      auto *Heap =
-          *findDescriptorHeap(Binding.Namespace == 4 ? Command->SamplerHeap
-                                                     : Command->DescriptorHeap);
-      if (!Heap || Heap->Owner != State->Owner)
+    if (Binding.TableDescriptor && !Binding.OutOfHeap) {
+      ValidateDescriptors = true;
+      auto *Heap = tableHeap(State->Owner, Binding.TableDescriptor,
+                             Binding.Namespace == 4);
+      if (!Heap)
         return E_INVALIDARG;
       Slot = descriptorTableSlot(Heap, Binding.TableDescriptor, 0);
       if (!Slot)
@@ -11031,24 +11203,32 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
       // stride over the view's bytes, so either non-typed view kind serves
       // either non-typed declaration (structured ones need whole elements).
       bool Untyped = Kind != 2 && Binding.Kind != 2;
-      Valid = (Untyped ? Binding.Kind == 0 ||
-                             (Binding.StructuredStride &&
-                              Slot->ByteSize % Binding.StructuredStride == 0)
-                       : Kind == Binding.Kind) &&
-              (Kind != 2 ||
-               (Binding.ComponentType != 0 &&
-                Binding.ComponentType ==
-                    feme::probe::warpFormatComponentType(Slot->Format)));
+      // Stock WARP's typed UAV accesses (atomics included) index the bound
+      // view in 4-byte elements whatever its kind, so a typed UAV
+      // declaration over a raw or structured view reads it as 32-bit
+      // elements of the declared component type.
+      bool TypedOverUntyped =
+          Binding.Namespace == 2 && Kind != 2 && Binding.Kind == 2;
+      Valid = (TypedOverUntyped
+                   ? Binding.ComponentType >= 1 && Binding.ComponentType <= 3
+               : Untyped ? Binding.Kind == 0 ||
+                               (Binding.StructuredStride &&
+                                Slot->ByteSize % Binding.StructuredStride == 0)
+                         : Kind == Binding.Kind) &&
+              (Kind != 2 || Binding.Namespace == 2 ||
+               viewComponentTypeMatches(Binding.ComponentType, Slot->Format));
     }
+    // Stock WARP's typed UAV loads and stores pass raw 32-bit values through
+    // the view format, ignoring the declared return type.
     if (Valid && Binding.TableDescriptor && !HeapEntry && Class == 1)
       Valid = imageKindMatches(Binding.ImageKind, *Slot) &&
               (Slot->Feedback ? Binding.ComponentType == 0
-                              : Binding.ComponentType != 0 &&
-                                    Binding.ComponentType ==
-                                        feme::probe::warpFormatComponentType(
-                                            Slot->Namespace == 2
-                                                ? Slot->UAVImageView.Format
-                                                : Slot->ImageView.Format));
+               : Slot->Namespace == 2
+                   ? Binding.ComponentType != 0
+                   : viewComponentTypeMatches(Binding.ComponentType,
+                                              Slot->Namespace == 2
+                                                  ? Slot->UAVImageView.Format
+                                                  : Slot->ImageView.Format));
     if (Valid && Binding.TableDescriptor && !HeapEntry && Class == 2)
       Valid = Binding.SamplerMode <= 1 &&
               Binding.SamplerMode ==
@@ -11084,8 +11264,16 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
                                                Prepared.ImageLayouts[Index])
                            : Buffers.imageView(Slot->ImageView, Image,
                                                Prepared.ImageLayouts[Index]);
-      if (FAILED(Result))
+      // Like a released CBV below, a view whose resource has since been
+      // destroyed (or is being torn down) only matters if the shader
+      // accesses it.
+      if (FAILED(Result) && Result != E_INVALIDARG)
         return Result;
+      if (FAILED(Result)) {
+        Image = {};
+        Prepared.ImageResources[Index] = {};
+        Prepared.DescriptorErrors[1][Index] = E_INVALIDARG;
+      }
       Image.Namespace = Namespace;
       Image.Space = Binding.Space;
       Image.Register = Register;
@@ -11125,6 +11313,11 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
         Buffer.Stride = Binding.Kind == 1 ? Binding.StructuredStride : 0;
       }
       Buffer.Format = Slot->Format;
+      if (Binding.TableDescriptor && !HeapEntry && Buffer.Kind == 2 &&
+          Buffer.Format == DXGI_FORMAT_UNKNOWN)
+        Buffer.Format = Binding.ComponentType == 2   ? DXGI_FORMAT_R32_UINT
+                        : Binding.ComponentType == 3 ? DXGI_FORMAT_R32_SINT
+                                                     : DXGI_FORMAT_R32_FLOAT;
       Buffer.Shader4ComponentMapping = Slot->Shader4ComponentMapping;
       if (Slot->Namespace == 3) {
         if (!Slot->Address)
@@ -11145,6 +11338,11 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
         HRESULT Result =
             Buffers.range(Slot->Resource, Slot->ByteOffset, Slot->ByteSize,
                           Buffer.Data, Slot->Namespace == 2);
+        if (Result == E_INVALIDARG) {
+          Buffer.Data = nullptr;
+          Prepared.DescriptorErrors[0][BufferIndex] = E_INVALIDARG;
+          continue;
+        }
         if (FAILED(Result))
           return Result;
         Span.Resource = Slot->Resource;
@@ -11153,7 +11351,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
                                 Buffer.Residency);
       }
       Buffer.SizeInBytes = Slot->ByteSize;
-      if (Slot->CounterResource.pDrvPrivate) {
+      if (Slot->CounterResource.pDrvPrivate && Buffer.Kind != 2) {
         HRESULT Result =
             Buffers.range(Slot->CounterResource, Slot->CounterOffset,
                           sizeof(UINT), Buffer.CounterData, true);
@@ -11172,15 +11370,28 @@ HRESULT resolveDispatchBindings(CommandQueue *State,
       std::memcpy(&Address, Arguments + Binding.IndirectOffset,
                   sizeof(Address));
     }
-    HRESULT Alignment = validateRootAddress(
+    HRESULT Result = validateRootAddress(
         *Command, Buffer.Namespace, Buffer.Space, Buffer.Register, Address);
-    if (FAILED(Alignment))
-      return Alignment;
-    HRESULT Result = Buffers.address(Address, Buffer.Data, Buffer.SizeInBytes,
-                                     Buffer.Namespace == 2);
+    if (SUCCEEDED(Result))
+      Result = Buffers.address(Address, Buffer.Data, Buffer.SizeInBytes,
+                               Buffer.Namespace == 2);
+    // Like an invalid descriptor, an invalid root address only matters if
+    // the shader accesses it.
+    if (Result == E_INVALIDARG) {
+      Buffer.Data = nullptr;
+      Buffer.SizeInBytes = 0;
+      Prepared.DescriptorErrors[0][BufferIndex] = E_INVALIDARG;
+      RootAddressErrors = true;
+      continue;
+    }
     if (FAILED(Result))
       return Result;
     Span.Address = Address;
+  }
+  if (RootAddressErrors) {
+    Prepared.Dispatch.ValidateDescriptorBinding =
+        DispatchBindings::validateDescriptorBinding;
+    Prepared.Dispatch.DescriptorBindingContext = &Prepared;
   }
   for (UINT I = 0; I < Command->StaticSamplerCount; ++I)
     Prepared.Samplers[Prepared.Dispatch.SamplerCount++] =
@@ -11982,15 +12193,17 @@ constexpr UINT EngineOmmFlags =
     D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_DISABLE_OMMS_0110;
 static_assert(EngineOmmFlags == 0xC0);
 
-// The engine VertexFormat enumerator and vertex bytes of a tier 1.1 format.
+// The engine VertexFormat enumerator and the vertex bytes read of a tier 1.1
+// format. Like stock, the fourth component of byte-aligned four-component
+// formats is never read, so tightly packed XYZ buffers are accepted.
 bool asVertexFormat(DXGI_FORMAT Format, UINT &Engine, UINT &Bytes) {
   static constexpr std::pair<DXGI_FORMAT, UINT> Formats[] = {
       {DXGI_FORMAT_R32G32_FLOAT, 8},       {DXGI_FORMAT_R32G32B32_FLOAT, 12},
-      {DXGI_FORMAT_R16G16_FLOAT, 4},       {DXGI_FORMAT_R16G16B16A16_FLOAT, 8},
-      {DXGI_FORMAT_R16G16_SNORM, 4},       {DXGI_FORMAT_R16G16B16A16_SNORM, 8},
-      {DXGI_FORMAT_R16G16B16A16_UNORM, 8}, {DXGI_FORMAT_R16G16_UNORM, 4},
-      {DXGI_FORMAT_R10G10B10A2_UNORM, 4},  {DXGI_FORMAT_R8G8B8A8_UNORM, 4},
-      {DXGI_FORMAT_R8G8_UNORM, 2},         {DXGI_FORMAT_R8G8B8A8_SNORM, 4},
+      {DXGI_FORMAT_R16G16_FLOAT, 4},       {DXGI_FORMAT_R16G16B16A16_FLOAT, 6},
+      {DXGI_FORMAT_R16G16_SNORM, 4},       {DXGI_FORMAT_R16G16B16A16_SNORM, 6},
+      {DXGI_FORMAT_R16G16B16A16_UNORM, 6}, {DXGI_FORMAT_R16G16_UNORM, 4},
+      {DXGI_FORMAT_R10G10B10A2_UNORM, 4},  {DXGI_FORMAT_R8G8B8A8_UNORM, 3},
+      {DXGI_FORMAT_R8G8_UNORM, 2},         {DXGI_FORMAT_R8G8B8A8_SNORM, 3},
       {DXGI_FORMAT_R8G8_SNORM, 2}};
   for (UINT I = 0; I < std::size(Formats); ++I)
     if (Formats[I].first == Format) {
@@ -12028,6 +12241,11 @@ HRESULT asInput(feme::probe::WarpBufferAccess &Access, UINT64 Address,
                        D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
   if (FAILED(Result))
     return Result;
+  // Like stock, which reads build inputs through the GPUVA mapping, inputs
+  // the application sized short may read on into the buffer's heap.
+  UINT64 HeapBytes = 0;
+  if (Extent < Needed && SUCCEEDED(Access.heapExtent(Address, HeapBytes)))
+    Extent = std::max(Extent, std::min(HeapBytes, Needed));
   Data = static_cast<const std::uint8_t *>(Mapped);
   Size = Extent;
   return S_OK;
@@ -12094,6 +12312,10 @@ HRESULT rayTables(feme::probe::WarpBufferAccess &Access,
     void *Mapped = nullptr;
     UINT64 Extent = 0;
     HRESULT Result = Access.address(Address, Mapped, Extent);
+    // Like stock, a table the dispatch never resolves (e.g. an unset
+    // callable table) is not an error; it binds no records.
+    if (Result == E_INVALIDARG)
+      return S_OK;
     if (FAILED(Result))
       return Result;
     Table.Base = static_cast<const std::uint8_t *>(Mapped);
@@ -13304,6 +13526,10 @@ HRESULT executeRecording(CommandQueue *State,
   // Only commands write shadows or tile memory, so a barrier with no command
   // since the previous synchronization has nothing to make visible.
   bool TiledPending = true;
+  // The runtime fences an AtomicCopyBuffer's dependent resources with ranged
+  // barriers just before the copy. Stock reads them in place, so CPU writes
+  // made before the atomic read must be visible; reload them after it too.
+  std::vector<D3D12DDI_HRESOURCE> AtomicDependents;
   for (const auto *Command = Recording->Commands.First;
        Command && SUCCEEDED(Result); Command = Command->Next) {
     Result = State->Owner->QueueRemovalResult.load();
@@ -13311,6 +13537,9 @@ HRESULT executeRecording(CommandQueue *State,
       break;
     if (Command->Type != RecordedCommand::Kind::Barrier)
       TiledPending = true;
+    if (Command->Type != RecordedCommand::Kind::Barrier &&
+        Command->Type != RecordedCommand::Kind::AtomicCopy)
+      AtomicDependents.clear();
     // Mapping updates take the pageable lock before any resource access.
     if (Command->Type == RecordedCommand::Kind::TileMapping) {
       Result = feme::probe::applyWarpTileMapping(State->Owner, Batch,
@@ -13479,6 +13708,22 @@ HRESULT executeRecording(CommandQueue *State,
         if (TiledPending) {
           Access.synchronizeTiled();
           TiledPending = false;
+        }
+        // Ranged barriers acquire the CPU's writes to mapped tiles, such as
+        // AtomicCopyBuffer dependent resources.
+        bool Ranged =
+            Command->EnhancedBarrier
+                ? Command->Enhanced.Type == D3D12DDI_BARRIER_TYPE_RANGED
+                : Command->Barrier.Type ==
+                      D3D12DDI_RESOURCE_BARRIER_TYPE_0022_RANGED;
+        if (Ranged) {
+          D3D12DDI_HRESOURCE Dependent =
+              Command->EnhancedBarrier
+                  ? Command->Enhanced.RangedBarrier.hResource
+                  : Command->BarrierResource;
+          Access.acquireTiled(Dependent);
+          if (Dependent.pDrvPrivate)
+            AtomicDependents.push_back(Dependent);
         }
         std::atomic_thread_fence(std::memory_order_seq_cst);
       }
@@ -13689,6 +13934,9 @@ HRESULT executeRecording(CommandQueue *State,
               static_cast<volatile LONG64 *>(Destination),
               InterlockedCompareExchange64(
                   static_cast<volatile LONG64 *>(Source), 0, 0));
+        for (D3D12DDI_HRESOURCE Dependent : AtomicDependents)
+          Access.acquireTiled(Dependent);
+        AtomicDependents.clear();
         ++CopiesExecuted;
         continue;
       }
@@ -14668,6 +14916,39 @@ const FeMeWarpMemoryCallbacks &feme::probe::getWarpCompilerMemoryCallbacks() {
 namespace {
 using namespace feme::probe;
 
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+decltype(D3D12DDI_DEVICE_FUNCS_CORE_0109::pfnGetDebugAllocationInfo)
+    HeapDebugAllocationInfo = nullptr;
+
+// Command pools report their command buffers; the heap DDIs answer the rest.
+void APIENTRY debugAllocationInfo(
+    D3D12DDI_HDEVICE Device, D3D12DDI_HANDLE_AND_TYPE Object, UINT *NumVAInfos,
+    D3D12DDI_DEBUG_VIRTUAL_ADDRESS_ALLOCATION_INFO_0012 *VAInfos,
+    UINT *NumKMTInfos, D3D12DDI_DEBUG_KMT_ALLOCATION_INFO_0014 *KMTInfos) {
+  if (Object.Type != D3D12DDI_HT_0040_COMMAND_POOL || !NumVAInfos ||
+      !NumKMTInfos) {
+    HeapDebugAllocationInfo(Device, Object, NumVAInfos, VAInfos, NumKMTInfos,
+                            KMTInfos);
+    return;
+  }
+  UINT Capacity = KMTInfos ? *NumKMTInfos : 0;
+  *NumVAInfos = 0;
+  *NumKMTInfos = 0;
+  CommandObjectAccess Access;
+  auto *Pool = *findCommandObject(CommandPools, Object.Handle);
+  if (!Pool || Pool->Owner != Device.pDrvPrivate)
+    return;
+  UINT Count = static_cast<UINT>(Pool->Buffers.size());
+  if (KMTInfos && Capacity) {
+    Count = std::min(Count, Capacity);
+    for (UINT I = 0; I < Count; ++I)
+      KMTInfos[I] = {0, Pool->Buffers[I].Storage.Allocation, 0,
+                     Pool->Buffers[I].Storage.AllocationSize};
+  }
+  *NumKMTInfos = Count;
+}
+#endif
+
 void buildCoreTable(D3D12DDI_DEVICE_FUNCS_CORE_0109 &Table) {
 #define WARP_CORE_DDI(Name)                                                    \
   Table.Name = UnsupportedDDI<decltype(Table.Name), Name##Entry>::call;
@@ -14676,8 +14957,13 @@ void buildCoreTable(D3D12DDI_DEVICE_FUNCS_CORE_0109 &Table) {
 #undef WARP_CORE_DDI
 #undef WARP_LIST_DDI
   populateWarpHeapDDIs(Table);
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  HeapDebugAllocationInfo = Table.pfnGetDebugAllocationInfo;
+  Table.pfnGetDebugAllocationInfo = debugAllocationInfo;
+#endif
   Table.pfnQueryNodeMap = queryNodeMap;
   Table.pfnGetImplicitPhysicalAdapterMask = implicitAdapterMask;
+  Table.pfnRetrieveShaderComment = retrieveShaderComment;
   Table.pfnCheckFormatSupport = checkFormat;
   Table.pfnCheckMultisampleQualityLevels = checkMultisample;
   Table.pfnCalcPrivateBlendStateSize = BlendState::size;

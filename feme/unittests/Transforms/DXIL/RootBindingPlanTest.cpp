@@ -331,8 +331,9 @@ TEST(RootBindingPlanTest, UnboundedRangesAndExplicitFollowingOffsets) {
 }
 
 TEST(RootBindingPlanTest, RejectsDescriptorRangeConflictsAndOverflow) {
-  expectError(root(2, {table(2, {0, 2, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1})}),
-              "offsets overlap");
+  // Like stock WARP, ranges of different types may alias table offsets.
+  EXPECT_TRUE(bool(RootBindingPlan::parse(
+      root(2, {table(2, {0, 2, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1})}))));
   expectError(root(2, {table(2, {0, 2, 0, 0, 0, 0, 0, 1, 1, 0, 0, 2})}),
               "bindings overlap");
   expectError(root(2, {table(2, {0, 1, 0, 0, 0, 0, 3, 1, 0, 0, 0, 1})}),

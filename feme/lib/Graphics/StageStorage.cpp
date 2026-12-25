@@ -143,13 +143,21 @@ Expected<StageStorage> buildStageStorage(const EntrySignature &Sig,
     // which does try to copy it, since `linkStageElements`'s own consumer
     // filter only excludes `PrimitiveID`/`InvocationID` -- wrote straight
     // past the (empty) `Data` buffer.
+    //
+    // A Direct3D hull/domain stage may also forward
+    // `SV_RenderTargetArrayIndex`/`SV_ViewportArrayIndex` per control point
+    // (VPAndRTArrayIndexFromAnyShaderFeedingRasterizer); the fragment
+    // stage reads its own from the invocation record, so storage for it
+    // there is unused.
     bool IsForwardedPerControlPointInput =
         Direction == SignatureDirection::Input &&
         (Elt.SystemValue == SignatureSystemValue::ClipDistance ||
          Elt.SystemValue == SignatureSystemValue::CullDistance ||
          Elt.SystemValue == SignatureSystemValue::Position ||
          Elt.SystemValue == SignatureSystemValue::PointSize ||
-         Elt.SystemValue == SignatureSystemValue::Barycentrics);
+         Elt.SystemValue == SignatureSystemValue::Barycentrics ||
+         Elt.SystemValue == SignatureSystemValue::RenderTargetArrayIndex ||
+         Elt.SystemValue == SignatureSystemValue::ViewportArrayIndex);
     bool IsGeometryInputVertexArrayMember =
         AllInputSystemValuesAreStorageBacked &&
         Direction == SignatureDirection::Input &&

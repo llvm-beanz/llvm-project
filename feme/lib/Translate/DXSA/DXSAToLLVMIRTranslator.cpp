@@ -4421,12 +4421,16 @@ llvm::MDNode *Translator::emitResourceBindings(ResourceClass Class) {
         Fields.push_back(llvm::ConstantAsMetadata::get(
             llvm::ConstantInt::get(i32Ty(), R->SampleCount)));
       }
-      // Tag 0 names the element type a typed resource returns.
+      // Tag 0 names the element type a typed resource returns; tag 1 names
+      // a structured buffer's stride, which a root descriptor -- having no
+      // view to carry it -- can only learn from here.
+      bool Structured = R->Kind == ResourceKind::StructuredBuffer;
       Fields.push_back(llvm::MDNode::get(
           Context,
-          {llvm::ConstantAsMetadata::get(llvm::ConstantInt::get(i32Ty(), 0)),
-           llvm::ConstantAsMetadata::get(
-               llvm::ConstantInt::get(i32Ty(), unsigned(R->Component)))}));
+          {llvm::ConstantAsMetadata::get(
+               llvm::ConstantInt::get(i32Ty(), Structured ? 1 : 0)),
+           llvm::ConstantAsMetadata::get(llvm::ConstantInt::get(
+               i32Ty(), Structured ? R->Stride : unsigned(R->Component)))}));
     }
     Entries.push_back(llvm::MDNode::get(Context, Fields));
   }

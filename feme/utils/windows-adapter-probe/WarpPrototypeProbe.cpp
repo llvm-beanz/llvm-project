@@ -232,6 +232,7 @@ constexpr const char *CompilerExports[] = {
     "FeMeWarpDispatchCompute",
     "FeMeWarpDispatchComputeWithWorkspace",
     "FeMeWarpDrawGraphics",
+    "FeMeWarpRetainCompiledShader",
     "FeMeWarpRetainComputePipeline",
     "FeMeWarpRetainGraphicsPipeline",
     "FeMeWarpRTBuild",
@@ -4313,6 +4314,21 @@ exerciseFootprintCopies(
                                          nullptr, IID_PPV_ARGS(&TextureCopy));
       if (FAILED(Result))
         return report("Create small placed texture pair", Result);
+      // A committed small texture gets an implicit heap of its 4 KiB size.
+      for (bool Custom : {false, true}) {
+        D3D12_HEAP_PROPERTIES SmallHeap = Heap;
+        if (Custom)
+          SmallHeap =
+              Device->GetCustomHeapProperties(0, D3D12_HEAP_TYPE_UPLOAD);
+        ComPtr<ID3D12Resource> Committed;
+        Result = report("Create small committed texture",
+                        Device->CreateCommittedResource(
+                            &SmallHeap, D3D12_HEAP_FLAG_NONE, &Desc,
+                            D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                            IID_PPV_ARGS(&Committed)));
+        if (FAILED(Result))
+          return Result;
+      }
     } else {
       Result = report("Create mipmapped copy texture",
                       Device->CreateCommittedResource(
@@ -18136,6 +18152,315 @@ RWStructuredBuffer<Record> Out : register(u0);
   return Result;
 }
 
+// Like stock WARP, a typed UAV declaration over a structured view (with a
+// counter) in a descriptor table accesses the view's bytes as 32-bit
+// elements of the declared type instead of removing the device.
+HRESULT exerciseTypedOverStructuredView(ID3D12Device *Device) {
+  constexpr char ShaderSource[] = R"(
+RWBuffer<uint> Out : register(u0);
+[numthreads(1, 1, 1)] void main() {
+  InterlockedMax(Out[0], 9u);
+  InterlockedAdd(Out[1], 5u);
+}
+)";
+  D3D12_DESCRIPTOR_RANGE Range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 0};
+  D3D12_ROOT_PARAMETER Parameter{};
+  Parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Parameter.DescriptorTable = {1, &Range};
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{};
+  RootDesc.NumParameters = 1;
+  RootDesc.pParameters = &Parameter;
+  ComPtr<ID3D12RootSignature> Root;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  HRESULT Result = createComputePipeline(
+      Device, ShaderSource, sizeof(ShaderSource) - 1, RootDesc, Root, Pipeline);
+  if (FAILED(Result))
+    return Result;
+
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  ComPtr<ID3D12Fence> Fence;
+  ComPtr<ID3D12DescriptorHeap> Heap;
+  D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1,
+                                      D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                                      0};
+  Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandAllocator(QueueDesc.Type,
+                                            IID_PPV_ARGS(&Allocator));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                       nullptr, IID_PPV_ARGS(&List));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Heap));
+  if (FAILED(Result))
+    return report("Create typed-over-structured command objects", Result);
+
+  constexpr UINT Bytes = 16;
+  D3D12_HEAP_PROPERTIES HeapProps{};
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Desc.Width = Bytes;
+  Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.SampleDesc.Count = 1;
+  Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  auto CreateBuffer = [&](D3D12_HEAP_TYPE Type, D3D12_RESOURCE_STATES State,
+                          ComPtr<ID3D12Resource> &Buffer) {
+    HeapProps.Type = Type;
+    Desc.Flags = Type == D3D12_HEAP_TYPE_DEFAULT
+                     ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                     : D3D12_RESOURCE_FLAG_NONE;
+    return Device->CreateCommittedResource(&HeapProps, D3D12_HEAP_FLAG_NONE,
+                                           &Desc, State, nullptr,
+                                           IID_PPV_ARGS(&Buffer));
+  };
+  ComPtr<ID3D12Resource> Upload, Out, Counter, Readback;
+  Result = CreateBuffer(D3D12_HEAP_TYPE_UPLOAD,
+                        D3D12_RESOURCE_STATE_GENERIC_READ, Upload);
+  if (SUCCEEDED(Result))
+    Result = CreateBuffer(D3D12_HEAP_TYPE_DEFAULT,
+                          D3D12_RESOURCE_STATE_COPY_DEST, Out);
+  if (SUCCEEDED(Result))
+    Result = CreateBuffer(D3D12_HEAP_TYPE_DEFAULT,
+                          D3D12_RESOURCE_STATE_UNORDERED_ACCESS, Counter);
+  if (SUCCEEDED(Result))
+    Result = CreateBuffer(D3D12_HEAP_TYPE_READBACK,
+                          D3D12_RESOURCE_STATE_COPY_DEST, Readback);
+  if (FAILED(Result))
+    return report("Create typed-over-structured resources", Result);
+  const UINT Seed[4] = {3, 10, 0xabababab, 0xcdcdcdcd};
+  void *Mapped = nullptr;
+  D3D12_RANGE NoRead{};
+  Result = report("Map typed-over-structured seed",
+                  Upload->Map(0, &NoRead, &Mapped));
+  if (FAILED(Result) || !Mapped)
+    return FAILED(Result) ? Result : E_FAIL;
+  std::memcpy(Mapped, Seed, sizeof(Seed));
+  Upload->Unmap(0, nullptr);
+
+  D3D12_UNORDERED_ACCESS_VIEW_DESC View{};
+  View.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+  View.Buffer.NumElements = 2;
+  View.Buffer.StructureByteStride = 8;
+  Device->CreateUnorderedAccessView(Out.Get(), Counter.Get(), &View,
+                                    Heap->GetCPUDescriptorHandleForHeapStart());
+
+  auto Transition = [&](D3D12_RESOURCE_STATES Before,
+                        D3D12_RESOURCE_STATES After) {
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Transition = {Out.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                          Before, After};
+    List->ResourceBarrier(1, &Barrier);
+  };
+  List->CopyBufferRegion(Out.Get(), 0, Upload.Get(), 0, Bytes);
+  Transition(D3D12_RESOURCE_STATE_COPY_DEST,
+             D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  ID3D12DescriptorHeap *Heaps[] = {Heap.Get()};
+  List->SetDescriptorHeaps(1, Heaps);
+  List->SetComputeRootSignature(Root.Get());
+  List->SetPipelineState(Pipeline.Get());
+  List->SetComputeRootDescriptorTable(
+      0, Heap->GetGPUDescriptorHandleForHeapStart());
+  List->Dispatch(1, 1, 1);
+  Transition(D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+             D3D12_RESOURCE_STATE_COPY_SOURCE);
+  List->CopyBufferRegion(Readback.Get(), 0, Out.Get(), 0, Bytes);
+  Result = report("Close typed-over-structured list", List->Close());
+  if (FAILED(Result))
+    return Result;
+  ID3D12CommandList *Lists[] = {List.Get()};
+  Queue->ExecuteCommandLists(1, Lists);
+  Result = report("Execute typed-over-structured list",
+                  waitQueue(Queue.Get(), Fence.Get(), 1));
+  if (FAILED(Result))
+    return Result;
+
+  D3D12_RANGE Read{0, Bytes};
+  Result = report("Map typed-over-structured readback",
+                  Readback->Map(0, &Read, &Mapped));
+  if (FAILED(Result) || !Mapped)
+    return FAILED(Result) ? Result : E_FAIL;
+  UINT Got[4];
+  std::memcpy(Got, Mapped, sizeof(Got));
+  D3D12_RANGE NoWrite{};
+  Readback->Unmap(0, &NoWrite);
+  const UINT Expected[4] = {9, 15, Seed[2], Seed[3]};
+  if (std::memcmp(Got, Expected, sizeof(Got)) ||
+      Device->GetDeviceRemovedReason() != S_OK) {
+    std::fprintf(stderr,
+                 "Typed over structured view: got %08x %08x %08x %08x\n",
+                 Got[0], Got[1], Got[2], Got[3]);
+    return report("Typed over structured view results", E_FAIL);
+  }
+  std::printf("Typed over structured view: PASS\n");
+  return S_OK;
+}
+
+// Like stock WARP, typed UAV stores pass the shader's raw 32-bit values
+// through the view format, so float declarations over R32_UINT buffer and
+// texture views store the float bits instead of removing the device.
+HRESULT exerciseTypedUAVComponentMismatch(ID3D12Device *Device) {
+  constexpr char ShaderSource[] = R"(
+RWBuffer<float> OutBuffer : register(u0);
+RWTexture2D<float> OutTexture : register(u1);
+[numthreads(1, 1, 1)] void main() {
+  OutBuffer[0] = 0.75f;
+  OutTexture[uint2(0, 0)] = -2.5f;
+}
+)";
+  D3D12_DESCRIPTOR_RANGE Range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 0, 0, 0};
+  D3D12_ROOT_PARAMETER Parameter{};
+  Parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Parameter.DescriptorTable = {1, &Range};
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{};
+  RootDesc.NumParameters = 1;
+  RootDesc.pParameters = &Parameter;
+  ComPtr<ID3D12RootSignature> Root;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  HRESULT Result = createComputePipeline(
+      Device, ShaderSource, sizeof(ShaderSource) - 1, RootDesc, Root, Pipeline);
+  if (FAILED(Result))
+    return Result;
+
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  ComPtr<ID3D12Fence> Fence;
+  ComPtr<ID3D12DescriptorHeap> Heap;
+  D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2,
+                                      D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                                      0};
+  Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandAllocator(QueueDesc.Type,
+                                            IID_PPV_ARGS(&Allocator));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                       nullptr, IID_PPV_ARGS(&List));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Heap));
+  if (FAILED(Result))
+    return report("Create typed UAV mismatch command objects", Result);
+
+  D3D12_HEAP_PROPERTIES HeapProps{};
+  HeapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Desc.Width = 4;
+  Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.SampleDesc.Count = 1;
+  Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  ComPtr<ID3D12Resource> Buffer, Texture, Readback;
+  Result = Device->CreateCommittedResource(
+      &HeapProps, D3D12_HEAP_FLAG_NONE, &Desc,
+      D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&Buffer));
+  D3D12_RESOURCE_DESC TextureDesc = Desc;
+  TextureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  TextureDesc.Width = 1;
+  TextureDesc.Format = DXGI_FORMAT_R32_UINT;
+  TextureDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommittedResource(
+        &HeapProps, D3D12_HEAP_FLAG_NONE, &TextureDesc,
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&Texture));
+  // The texture's copy footprint places its row at offset 256.
+  constexpr UINT TextureOffset = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+  HeapProps.Type = D3D12_HEAP_TYPE_READBACK;
+  Desc.Width = TextureOffset + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
+  Desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommittedResource(
+        &HeapProps, D3D12_HEAP_FLAG_NONE, &Desc, D3D12_RESOURCE_STATE_COPY_DEST,
+        nullptr, IID_PPV_ARGS(&Readback));
+  if (FAILED(Result))
+    return report("Create typed UAV mismatch resources", Result);
+
+  auto Slot = Heap->GetCPUDescriptorHandleForHeapStart();
+  D3D12_UNORDERED_ACCESS_VIEW_DESC View{};
+  View.Format = DXGI_FORMAT_R32_UINT;
+  View.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+  View.Buffer.NumElements = 1;
+  Device->CreateUnorderedAccessView(Buffer.Get(), nullptr, &View, Slot);
+  Slot.ptr += Device->GetDescriptorHandleIncrementSize(
+      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+  View = {};
+  View.Format = DXGI_FORMAT_R32_UINT;
+  View.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+  Device->CreateUnorderedAccessView(Texture.Get(), nullptr, &View, Slot);
+
+  ID3D12DescriptorHeap *Heaps[] = {Heap.Get()};
+  List->SetDescriptorHeaps(1, Heaps);
+  List->SetComputeRootSignature(Root.Get());
+  List->SetPipelineState(Pipeline.Get());
+  List->SetComputeRootDescriptorTable(
+      0, Heap->GetGPUDescriptorHandleForHeapStart());
+  List->Dispatch(1, 1, 1);
+  D3D12_RESOURCE_BARRIER Barriers[2]{};
+  ID3D12Resource *Outputs[] = {Buffer.Get(), Texture.Get()};
+  for (UINT I = 0; I < 2; ++I) {
+    Barriers[I].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barriers[I].Transition = {Outputs[I],
+                              D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                              D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                              D3D12_RESOURCE_STATE_COPY_SOURCE};
+  }
+  List->ResourceBarrier(2, Barriers);
+  List->CopyBufferRegion(Readback.Get(), 0, Buffer.Get(), 0, 4);
+  D3D12_TEXTURE_COPY_LOCATION Source{};
+  Source.pResource = Texture.Get();
+  Source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+  D3D12_TEXTURE_COPY_LOCATION Destination{};
+  Destination.pResource = Readback.Get();
+  Destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+  Destination.PlacedFootprint.Offset = TextureOffset;
+  Destination.PlacedFootprint.Footprint = {DXGI_FORMAT_R32_UINT, 1, 1, 1,
+                                           D3D12_TEXTURE_DATA_PITCH_ALIGNMENT};
+  List->CopyTextureRegion(&Destination, 0, 0, 0, &Source, nullptr);
+  Result = report("Close typed UAV mismatch list", List->Close());
+  if (FAILED(Result))
+    return Result;
+  ID3D12CommandList *Lists[] = {List.Get()};
+  Queue->ExecuteCommandLists(1, Lists);
+  Result = report("Execute typed UAV mismatch list",
+                  waitQueue(Queue.Get(), Fence.Get(), 1));
+  if (FAILED(Result))
+    return Result;
+
+  void *Mapped = nullptr;
+  D3D12_RANGE Read{0, static_cast<SIZE_T>(Desc.Width)};
+  Result = report("Map typed UAV mismatch readback",
+                  Readback->Map(0, &Read, &Mapped));
+  if (FAILED(Result) || !Mapped)
+    return FAILED(Result) ? Result : E_FAIL;
+  UINT Got[2];
+  std::memcpy(&Got[0], Mapped, 4);
+  std::memcpy(&Got[1], static_cast<const char *>(Mapped) + TextureOffset, 4);
+  D3D12_RANGE NoWrite{};
+  Readback->Unmap(0, &NoWrite);
+  // The bit patterns of 0.75f and -2.5f.
+  if (Got[0] != 0x3f400000u || Got[1] != 0xc0200000u ||
+      Device->GetDeviceRemovedReason() != S_OK) {
+    std::fprintf(stderr, "Typed UAV component mismatch: got %08x %08x\n",
+                 Got[0], Got[1]);
+    return report("Typed UAV component mismatch results", E_FAIL);
+  }
+  std::printf("Typed UAV component mismatch: PASS\n");
+  return S_OK;
+}
+
 HRESULT
 exerciseGraphicsFirstTriangle(ID3D12Device *Device,
                               const D3D12_SHADER_BYTECODE (&Shaders)[4]);
@@ -20471,6 +20796,10 @@ int wmain(int Argc, wchar_t **Argv) {
       Result = exerciseStructuredAppendConsume(Device.Get());
     if (SUCCEEDED(Result))
       Result = exerciseUnalignedStructuredRoots(Device.Get());
+    if (SUCCEEDED(Result))
+      Result = exerciseTypedOverStructuredView(Device.Get());
+    if (SUCCEEDED(Result))
+      Result = exerciseTypedUAVComponentMismatch(Device.Get());
     return FAILED(Result) ? 1 : 0;
   }
   if (MemoryAdmission) {
@@ -20888,7 +21217,7 @@ int wmain(int Argc, wchar_t **Argv) {
                                ? 4
                            : TimestampQueries ? 3
                            : TextureViews     ? 6
-                           : TextureCopies    ? (SmallPlacedTextures ? 4 : 5)
+                           : TextureCopies    ? (SmallPlacedTextures ? 6 : 5)
                            : CounterDelta     ? 9
                            : CBV || Indirect || Predication ? 6
                            : BufferCommands                 ? 4
@@ -20922,7 +21251,7 @@ int wmain(int Argc, wchar_t **Argv) {
                    ? 5u
                : TimestampQueries ? 4u
                : TextureViews     ? 7u
-               : TextureCopies    ? (SmallPlacedTextures ? 5u : 6u)
+               : TextureCopies    ? (SmallPlacedTextures ? 7u : 6u)
                : CounterDelta     ? 10u
                : CBV || Indirect || Predication    ? 7u
                : BufferCommands                    ? 5u

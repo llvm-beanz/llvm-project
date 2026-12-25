@@ -30,6 +30,7 @@ void failWarpHistoryAllocationForTest(bool Fail);
 #include <cwchar>
 #include <functional>
 #include <limits>
+#include <map>
 #include <thread>
 #include <vector>
 
@@ -62,7 +63,25 @@ struct ErrorState {
   UINT32 ResidentFlags = 0;
   UINT32 EvictFlags = 0;
   feme::probe::WarpKmdAllocationInfo AllocatedInfo{};
+  // Raw allocations (query heaps, shader-visible descriptor heaps, command
+  // buffers) are tracked apart from the one heap allocation under test.
+  std::map<D3DKMT_HANDLE, void *> RawMemory;
+  D3DKMT_HANDLE NextRawHandle = 0x1000;
+  UINT RawAllocations = 0;
 };
+
+// A raw allocation is a resource-less buffer that is not shared.
+bool isRawAllocation(const D3D12DDICB_ALLOCATE_0022 *Args) {
+  if (!Args || Args->hResource || Args->NumAllocations != 1 ||
+      !Args->pAllocationInfo ||
+      Args->pAllocationInfo->PrivateDriverDataSize !=
+          sizeof(feme::probe::WarpKmdAllocationInfo))
+    return false;
+  auto *Info = static_cast<const feme::probe::WarpKmdAllocationInfo *>(
+      Args->pAllocationInfo->pPrivateDriverData);
+  return Info && Info->ResourceDimension == D3D10DDIRESOURCE_BUFFER &&
+         !(Info->Flags & feme::probe::WarpAllocationFlagShared);
+}
 
 void APIENTRY setError(D3D12DDI_HRTDEVICE Device, HRESULT Result) {
   auto *State = static_cast<ErrorState *>(Device.handle);
@@ -73,6 +92,22 @@ void APIENTRY setError(D3D12DDI_HRTDEVICE Device, HRESULT Result) {
 HRESULT APIENTRY allocate(D3D12DDI_HRTDEVICE Device,
                           D3D12DDICB_ALLOCATE_0022 *Args) {
   auto *State = static_cast<ErrorState *>(Device.handle);
+  if (isRawAllocation(Args)) {
+    auto *Info = static_cast<feme::probe::WarpKmdAllocationInfo *>(
+        Args->pAllocationInfo->pPrivateDriverData);
+    if (Info->TotalSize % 4096 || Info->Width != Info->TotalSize) {
+      State->ValidCallbacks = false;
+      return E_INVALIDARG;
+    }
+    void *Memory = VirtualAlloc(nullptr, Info->TotalSize,
+                                MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!Memory)
+      return E_OUTOFMEMORY;
+    ++State->RawAllocations;
+    Args->pAllocationInfo->hAllocation = State->NextRawHandle++;
+    State->RawMemory[Args->pAllocationInfo->hAllocation] = Memory;
+    return S_OK;
+  }
   ++State->Allocations;
   if (!Args || Args->NumAllocations != 1 || !Args->pAllocationInfo ||
       Args->pAllocationInfo->PrivateDriverDataSize !=
@@ -117,6 +152,10 @@ HRESULT APIENTRY allocate(D3D12DDI_HRTDEVICE Device,
 
 HRESULT APIENTRY lock(HANDLE Device, D3DDDICB_LOCK *Args) {
   auto *State = static_cast<ErrorState *>(Device);
+  if (Args && State->RawMemory.count(Args->hAllocation)) {
+    Args->pData = State->RawMemory[Args->hAllocation];
+    return S_OK;
+  }
   ++State->Locks;
   if (!Args || Args->hAllocation != State->AllocationHandle || !State->Memory) {
     State->ValidCallbacks = false;
@@ -130,6 +169,9 @@ HRESULT APIENTRY lock(HANDLE Device, D3DDDICB_LOCK *Args) {
 
 HRESULT APIENTRY unlock(HANDLE Device, const D3DDDICB_UNLOCK *Args) {
   auto *State = static_cast<ErrorState *>(Device);
+  if (Args && Args->NumAllocations == 1 && Args->phAllocations &&
+      State->RawMemory.count(Args->phAllocations[0]))
+    return S_OK;
   ++State->Unlocks;
   if (!Args || Args->NumAllocations != 1 || !Args->phAllocations ||
       Args->phAllocations[0] != State->AllocationHandle) {
@@ -142,6 +184,15 @@ HRESULT APIENTRY unlock(HANDLE Device, const D3DDDICB_UNLOCK *Args) {
 HRESULT APIENTRY deallocate(D3D12DDI_HRTDEVICE Device,
                             const D3D12DDICB_DEALLOCATE_0022 *Args) {
   auto *State = static_cast<ErrorState *>(Device.handle);
+  if (Args && !Args->hResource && Args->NumAllocations == 1 &&
+      Args->HandleList) {
+    auto Raw = State->RawMemory.find(Args->HandleList[0]);
+    if (Raw != State->RawMemory.end()) {
+      VirtualFree(Raw->second, 0, MEM_RELEASE);
+      State->RawMemory.erase(Raw);
+      return S_OK;
+    }
+  }
   ++State->Deallocations;
   if (!Args ||
       Args->Flags != D3D12DDI_DEALLOCATE_FLAGS_0022_SYNCHRONOUS_DESTROY ||
@@ -1469,15 +1520,16 @@ bool placement() {
               Access.validateBarrierRange(
                   Placed, 0, {0, std::numeric_limits<UINT64>::max()}) == S_OK,
           "finite and full barriers use placed logical buffer extents");
+      // Like stock WARP, spans past the extent fence the whole buffer.
       for (auto Range : {D3D12DDI_RANGE{4096, 4098},
                          {4097, 4098},
-                         {4, 4},
-                         {4, 3},
                          {1, std::numeric_limits<UINT64>::max()}})
+        Valid &= check(Access.validateBarrierRange(Placed, 0, Range) == S_OK,
+                       "barrier ranges accept oversized spans");
+      for (auto Range : {D3D12DDI_RANGE{4, 4}, {4, 3}})
         Valid &=
             check(Access.validateBarrierRange(Placed, 0, Range) == E_INVALIDARG,
-                  "barrier ranges reject padding, empty, reversed and "
-                  "oversized spans");
+                  "barrier ranges reject empty and reversed spans");
       Valid &= check(
           Access.validateBarrierRange(Placed, 1, {0, 1}) == E_INVALIDARG &&
               ForeignAccess.validateBarrierRange(Placed, 0, {0, 1}) ==
@@ -1537,10 +1589,10 @@ bool placement() {
                        "resource-handle bounds remain alias-specific");
         {
           feme::probe::WarpBufferAccess Access(&F.State);
-          Valid &= check(
-              Access.validateBarrierRange(Alias, 0, {0, 1}) == S_OK &&
-                  Access.validateBarrierRange(Alias, 0, {0, 2}) == E_INVALIDARG,
-              "barrier ranges retain the selected alias's own extent");
+          Valid &=
+              check(Access.validateBarrierRange(Alias, 0, {0, 1}) == S_OK &&
+                        Access.validateBarrierRange(Alias, 0, {0, 2}) == S_OK,
+                    "barrier ranges past the alias extent fence the alias");
         }
         F.Table.pfnDestroyHeapAndResource(F.Device, {}, Alias);
       }
@@ -1792,10 +1844,10 @@ bool memoryAdmission() {
           Selected == std::numeric_limits<UINT64>::max() &&
           feme::probe::selectWarpMemoryBudget(nullptr, UINT64(8) << 30,
                                               Selected) == S_OK &&
-          Selected == 536870912 &&
+          Selected == (UINT64(4) << 30) &&
           feme::probe::selectWarpMemoryBudget(L"auto", UINT64(32) << 30,
                                               Selected) == S_OK &&
-          Selected == 1073741824,
+          Selected == (UINT64(16) << 30),
       "byte overrides and automatic physical-memory scaling");
   UINT64 Limit = 0, Initial = 0, Charged = 0;
   if (!check(feme::probe::getWarpMemoryBudget(Limit, Initial) == S_OK,
@@ -2174,10 +2226,11 @@ bool recordTextureBarrierRanges(Fixture &F, UINT Count,
       Lists.pfnResourceBarrier(List, 1, &Barrier);
       Valid &= check(F.Errors.Result == S_OK,
                      "record finite selected texture byte barrier");
+      // Like stock WARP, ranges past the subresource extent are accepted.
       Barrier.Ranged.Range = {0, Extent + 1};
       Lists.pfnResourceBarrier(List, 1, &Barrier);
-      Valid &= check(F.Errors.Result == E_INVALIDARG,
-                     "native texture barrier rejects the next subresource");
+      Valid &= check(F.Errors.Result == S_OK,
+                     "native texture barrier accepts a past-extent range");
     }
     Barrier = {};
     Barrier.Type = D3D12DDI_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -2333,18 +2386,20 @@ bool textureBarrierRanges() {
                 Access.validateBarrierRange(F.Resource, Index,
                                             {Extent - 1, Extent}) == S_OK &&
                 Access.validateBarrierRange(F.Resource, Index,
-                                            {0, Extent + 1}) == E_INVALIDARG &&
+                                            {0, Extent + 1}) == S_OK &&
                 Access.validateBarrierRange(
                     F.Resource, Index,
                     {0, std::numeric_limits<UINT64>::max()}) == S_OK,
             "texture barrier ranges retain selected mip/layer/depth extents");
       }
-      for (auto Range : {D3D12DDI_RANGE{1, 1},
-                         {2, 1},
-                         {1, std::numeric_limits<UINT64>::max()}})
-        Valid &= check(
-            Access.validateBarrierRange(F.Resource, 0, Range) == E_INVALIDARG,
-            "texture barriers reject empty, reversed and overflowing spans");
+      for (auto Range : {D3D12DDI_RANGE{1, 1}, {2, 1}})
+        Valid &= check(Access.validateBarrierRange(F.Resource, 0, Range) ==
+                           E_INVALIDARG,
+                       "texture barriers reject empty and reversed spans");
+      Valid &= check(
+          Access.validateBarrierRange(
+              F.Resource, 0, {1, std::numeric_limits<UINT64>::max()}) == S_OK,
+          "texture barriers accept overflowing spans like stock");
       Valid &= check(
           Access.validateBarrierRange(F.Resource, Count, {0, 1}) ==
                   E_INVALIDARG &&
@@ -2357,8 +2412,8 @@ bool textureBarrierRanges() {
                          {0, TotalExtent}) == S_OK &&
                          Access.validateBarrierRange(
                              F.Resource, std::numeric_limits<UINT>::max(),
-                             {0, TotalExtent + 1}) == E_INVALIDARG,
-                     "whole texture ranges exclude backing allocation padding");
+                             {0, TotalExtent + 1}) == S_OK,
+                     "whole texture ranges accept spans past the extent");
       feme::probe::WarpDeviceState Foreign;
       feme::probe::WarpBufferAccess ForeignAccess(&Foreign);
       Valid &= check(ForeignAccess.validateBarrierRange(F.Resource, 0,
@@ -2393,13 +2448,13 @@ bool textureBarrierRanges() {
     return false;
   {
     feme::probe::WarpBufferAccess Access(&AdapterDependent.State);
-    Valid &= check(
-        Access.validateBarrierRange(AdapterDependent.Resource, 0, {0, 512}) ==
-                E_NOTIMPL &&
-            Access.validateBarrierRange(
-                AdapterDependent.Resource, 0,
-                {0, std::numeric_limits<UINT64>::max()}) == S_OK,
-        "adapter-dependent texture layout requires the whole range marker");
+    Valid &=
+        check(Access.validateBarrierRange(AdapterDependent.Resource, 0,
+                                          {0, 512}) == S_OK &&
+                  Access.validateBarrierRange(
+                      AdapterDependent.Resource, 0,
+                      {0, std::numeric_limits<UINT64>::max()}) == S_OK,
+              "adapter-dependent texture ranges fence the whole subresource");
   }
   AdapterDependent.destroy();
   Valid &= check(AdapterDependent.Errors.ValidCallbacks &&
@@ -2428,12 +2483,12 @@ bool textureBarrierRanges() {
       for (UINT Layer = 0; Layer < 2; ++Layer)
         for (auto [Index, End] : {std::pair{Layer, 6 * RowBytes},
                                   std::pair{Layer + 2, 3 * RowBytes}})
-          Valid &= check(
-              Access.validateBarrierRange(F.Resource, Index, {End - 1, End}) ==
-                      S_OK &&
-                  Access.validateBarrierRange(F.Resource, Index,
-                                              {End, End + 1}) == E_INVALIDARG,
-              "selected planar barrier range stops at that plane boundary");
+          Valid &=
+              check(Access.validateBarrierRange(F.Resource, Index,
+                                                {End - 1, End}) == S_OK &&
+                        Access.validateBarrierRange(F.Resource, Index,
+                                                    {End, End + 1}) == S_OK,
+                    "selected planar barrier ranges fence the whole plane");
     }
     F.destroy();
     Valid &= check(F.Errors.ValidCallbacks && !F.State.LiveResources &&
@@ -4037,6 +4092,137 @@ bool canonicalSharedTextureImports() {
   return true;
 }
 
+// Like stock, query heaps, shader-visible descriptor heaps and command pools
+// own KMD allocations that allocation-info queries report; CPU-only descriptor
+// heaps own none.
+bool debugAllocationInfo() {
+  Fixture F;
+  D3D12DDI_DEVICE_FUNCS_CORE_0109 Core{};
+  D3D12DDI_COMMAND_LIST_FUNCS_3D_0108 Lists{};
+  if (!check(
+          feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
+                                              &Core, sizeof(Core), 0) == S_OK &&
+              feme::probe::fillWarpPrototypeTable(
+                  D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D, &Lists, sizeof(Lists),
+                  0) == S_OK,
+          "load allocation-info tables"))
+    return false;
+  auto Storage = [](SIZE_T Size) {
+    return std::vector<std::max_align_t>((Size + sizeof(std::max_align_t) - 1) /
+                                         sizeof(std::max_align_t));
+  };
+  D3D12DDI_DEBUG_KMT_ALLOCATION_INFO_0014 KMT{};
+  auto Report = [&](D3D12DDI_HANDLETYPE Type, void *Handle) {
+    D3D12DDI_HANDLE_AND_TYPE Object{};
+    Object.Type = Type;
+    Object.Handle = Handle;
+    UINT VAInfos = 1, KMTInfos = 1;
+    KMT = {};
+    Core.pfnGetDebugAllocationInfo(F.Device, Object, &VAInfos, nullptr,
+                                   &KMTInfos, &KMT);
+    return VAInfos ? ~0u : KMTInfos;
+  };
+  bool Valid = true;
+  D3D12DDIARG_CREATE_DESCRIPTOR_HEAP_0001 Descriptor{};
+  Descriptor.Type = D3D12DDI_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+  Descriptor.NumDescriptors = 100;
+  Descriptor.NodeMask = 1;
+  for (bool Visible : {false, true}) {
+    Descriptor.Flags = D3D12DDI_DESCRIPTOR_HEAP_FLAG_CPU_VISIBLE;
+    if (Visible)
+      Descriptor.Flags |= D3D12DDI_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    auto Bytes =
+        Storage(Core.pfnCalcPrivateDescriptorHeapSize(F.Device, &Descriptor));
+    D3D12DDI_HDESCRIPTORHEAP Heap{Bytes.data()};
+    if (!check(Core.pfnCreateDescriptorHeap(F.Device, &Descriptor, Heap) ==
+                   S_OK,
+               "create allocation-info descriptor heap"))
+      return false;
+    if (Visible) {
+      auto Start = Core.pfnGetCPUDescriptorHandleForHeapStart(F.Device, Heap);
+      Valid &=
+          check(Report(D3D12DDI_HT_DESCRIPTOR_HEAP, Heap.pDrvPrivate) == 1 &&
+                    KMT.Size && KMT.Size % 4096 == 0 &&
+                    reinterpret_cast<void *>(Start.ptr) ==
+                        F.Errors.RawMemory[KMT.hAllocation],
+                "shader-visible descriptors live in a KMD allocation");
+    } else {
+      Valid &= check(Report(D3D12DDI_HT_DESCRIPTOR_HEAP, Heap.pDrvPrivate) == 0,
+                     "CPU descriptor heaps report no KMD allocation");
+    }
+    Core.pfnDestroyDescriptorHeap(F.Device, Heap);
+  }
+
+  D3D12DDIARG_CREATE_QUERY_HEAP_0001 QueryArgs{};
+  QueryArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP;
+  QueryArgs.Count = 4;
+  QueryArgs.NodeMask = 1;
+  auto QueryBytes =
+      Storage(Core.pfnCalcPrivateQueryHeapSize(F.Device, &QueryArgs));
+  D3D12DDI_HQUERYHEAP Query{QueryBytes.data()};
+  if (!check(Core.pfnCreateQueryHeap(F.Device, &QueryArgs, Query) == S_OK,
+             "create allocation-info query heap"))
+    return false;
+  Valid &= check(Report(D3D12DDI_HT_QUERY_HEAP, Query.pDrvPrivate) == 1 &&
+                     KMT.hAllocation && KMT.Size == 4096,
+                 "query heaps report a page-rounded KMD allocation");
+
+  D3D12DDI_HRTTABLE Tables[4]{};
+  for (auto &Table : Tables)
+    Table.handle = &F.Errors;
+  F.State.CommandListTables = Tables;
+  F.Callbacks.pfnSetCommandListDDITableCb = setRangeListTable;
+  F.Callbacks.pfnSetCommandListErrorCb = setRangeListError;
+  D3D12DDIARG_CREATE_COMMAND_POOL_0040 PoolArgs{};
+  auto PoolBytes =
+      Storage(Core.pfnCalcPrivateCommandPoolSize(F.Device, &PoolArgs));
+  D3D12DDI_HCOMMANDPOOL_0040 Pool{PoolBytes.data()};
+  D3D12DDIARG_CREATE_COMMAND_RECORDER_0040 RecorderArgs{};
+  RecorderArgs.QueueFlags = D3D12DDI_COMMAND_QUEUE_FLAG_3D |
+                            D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE |
+                            D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
+  auto RecorderBytes =
+      Storage(Core.pfnCalcPrivateCommandRecorderSize(F.Device, &RecorderArgs));
+  D3D12DDI_HCOMMANDRECORDER_0040 Recorder{RecorderBytes.data()};
+  D3D12DDIARG_CREATE_COMMAND_LIST_0040 ListArgs{};
+  ListArgs.NodeMask = 1;
+  ListArgs.QueueFlags = RecorderArgs.QueueFlags;
+  auto ListBytes =
+      Storage(Core.pfnCalcPrivateCommandListSize(F.Device, &ListArgs));
+  D3D12DDI_HCOMMANDLIST List{ListBytes.data()};
+  if (!check(Core.pfnCreateCommandPool(F.Device, &PoolArgs, Pool) == S_OK &&
+                 Core.pfnCreateCommandRecorder(F.Device, &RecorderArgs,
+                                               Recorder) == S_OK &&
+                 Core.pfnCreateCommandList(F.Device, &ListArgs, List,
+                                           {&F.Errors}) == S_OK,
+             "create allocation-info command objects"))
+    return false;
+  Core.pfnCommandRecorderSetCommandPoolAsTarget(F.Device, Recorder, Pool);
+  Valid &= check(Report(D3D12DDI_HT_0040_COMMAND_POOL, Pool.pDrvPrivate) == 0,
+                 "empty command pools report no command buffer");
+  D3D12DDIARG_RESETCOMMANDLIST_0040 Reset{};
+  Reset.hDrvCommandRecorder = Recorder;
+  Lists.pfnResetCommandList(List, &Reset);
+  for (UINT I = 0; I < 1024; ++I)
+    Lists.pfnEndQuery(List, Query, D3D12DDI_QUERY_TYPE_TIMESTAMP, I % 4);
+  Lists.pfnCloseCommandList(List);
+  UINT Buffers = Report(D3D12DDI_HT_0040_COMMAND_POOL, Pool.pDrvPrivate);
+  Valid &= check(F.Errors.Result == S_OK && Buffers == 1 &&
+                     KMT.Size >= 1024 * sizeof(UINT32) &&
+                     F.Errors.RawMemory.count(KMT.hAllocation),
+                 "command pools report buffers covering recorded commands");
+  Core.pfnDestroyCommandList(F.Device, List);
+  Core.pfnDestroyCommandRecorder(F.Device, Recorder);
+  Core.pfnDestroyCommandPool(F.Device, Pool);
+  Core.pfnDestroyQueryHeap(F.Device, Query);
+  F.State.CommandListTables = nullptr;
+  F.Callbacks.pfnSetCommandListDDITableCb = nullptr;
+  F.Callbacks.pfnSetCommandListErrorCb = nullptr;
+  return Valid && check(F.Errors.ValidCallbacks && F.Errors.RawMemory.empty() &&
+                            F.Errors.RawAllocations == 3,
+                        "raw KMD allocations are released");
+}
+
 bool testWarpHeapRangeBounds() {
   return runHeapScenario(L"memory-admission") && residencyScratch() &&
          runHeapScenario(L"placement") &&
@@ -4072,7 +4258,7 @@ bool testWarpHeapRangeBounds() {
          textureBarrierRanges() && atomicCopyBounds() && stateHistory() &&
          testWarpTextureStateHistory() && testWarpEnhancedBarrierHistory() &&
          removalCallbacks() && removedResourceOperations() &&
-         removedObjectCreation();
+         removedObjectCreation() && debugAllocationInfo();
 }
 #else
 int wmain(int Argc, wchar_t **Argv) {

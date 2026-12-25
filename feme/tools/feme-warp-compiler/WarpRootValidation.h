@@ -45,8 +45,8 @@ bool isValidNormalizedRootInput(const FeMeWarpRootSignatureView *Root);
 
 /// Borrows unchanged normalized root records and original shader requirements.
 /// Readers and validation must not allocate or retain any input storage.
-/// Stage All admits compute; Vertex and Pixel honour per-parameter visibility
-/// and the root flags denying that stage's root access.
+/// Stage All admits compute; the graphics stages honour per-parameter
+/// visibility and the root flags denying that stage's root access.
 std::int32_t validateNormalizedComputeRoot(
     const FeMeWarpRootSignatureView *Root, size_t RequirementCount,
     llvm::function_ref<dxil::ShaderRootBinding(size_t)> GetRequirement,

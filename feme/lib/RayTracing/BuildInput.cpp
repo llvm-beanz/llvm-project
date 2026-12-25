@@ -41,6 +41,20 @@ unsigned feme::raytracing::getVertexFormatSize(VertexFormat Format) {
   llvm_unreachable("unknown vertex format");
 }
 
+unsigned feme::raytracing::getVertexPositionSize(VertexFormat Format) {
+  switch (Format) {
+  case VertexFormat::R16G16B16A16Float:
+  case VertexFormat::R16G16B16A16SNorm:
+  case VertexFormat::R16G16B16A16UNorm:
+    return 6;
+  case VertexFormat::R8G8B8A8UNorm:
+  case VertexFormat::R8G8B8A8SNorm:
+    return 3;
+  default:
+    return getVertexFormatSize(Format);
+  }
+}
+
 static float halfToFloat(uint16_t H) {
   uint32_t Sign = uint32_t(H & 0x8000) << 16;
   uint32_t Exponent = (H >> 10) & 0x1F;

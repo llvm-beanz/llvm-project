@@ -1675,8 +1675,18 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
 #endif
     return Options(Value);
   }
-  case D3D12DDICAPS_TYPE_OPTIONS_0091:
-    return Options(D3D12DDI_OPTIONS_DATA_0091{});
+  case D3D12DDICAPS_TYPE_OPTIONS_0091: {
+    // Copies take any buffer footprint pitch and offset, input layouts any
+    // element offset, and a negative viewport height flips Y, as stock
+    // reports. Without these the runtime enforces the legacy alignments.
+    D3D12DDI_OPTIONS_DATA_0091 Value{};
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    Value.UnrestrictedBufferTextureCopyPitchSupported = TRUE;
+    Value.UnrestrictedVertexElementAlignmentSupported = TRUE;
+    Value.InvertedViewportHeightFlipsYSupported = TRUE;
+#endif
+    return Options(Value);
+  }
   case D3D12DDICAPS_TYPE_OPTIONS_0093: {
     // Shader Model 6.7's advanced texture operations and writeable
     // multisampled UAVs, as stock reports.

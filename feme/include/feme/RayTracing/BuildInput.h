@@ -56,9 +56,13 @@ constexpr unsigned VertexFormatCount = 13;
 
 /// Bytes one vertex of \p Format occupies.
 unsigned getVertexFormatSize(VertexFormat Format);
+/// Bytes of a vertex of \p Format that hold its position: the fourth
+/// component of a byte-aligned four-component format is never read, so a
+/// tightly packed XYZ vertex buffer may omit it.
+unsigned getVertexPositionSize(VertexFormat Format);
 /// Decodes one vertex; two-component formats produce Z = 0 and the fourth
 /// component of four-component formats is ignored. \p Bytes must hold
-/// getVertexFormatSize(Format) bytes.
+/// getVertexPositionSize(Format) bytes.
 std::array<float, 3> decodeVertex(VertexFormat Format, const uint8_t *Bytes);
 
 enum class IndexFormat : uint32_t { None, UInt16, UInt32 };

@@ -1609,6 +1609,79 @@ self-aliased reserved resources.
 A per-device compiled-shader cache keeps GBV tests from recompiling the same
 instrumented shader repeatedly.
 
+### Full D3DConf_12 conformance reconciliation
+
+A full HLK `D3DConf_12_*` run on FeMe left 222 failures that stock WARP
+passes. Each fix below matches stock WARP's source or observed behavior:
+
+- **Barriers and views.** Ranged barriers validate their subresource range
+  rather than the whole resource. A typed UAV declared over a raw or
+  structured view reads 32-bit elements of the declared class. A DXBC
+  structured buffer records its stride, so a root descriptor without a view
+  still learns it.
+- **Heaps and allocations.** Resources may be placed in small (4 KB aligned)
+  heaps. `GetResourceAllocationInfo` reports kernel-mode allocations the way
+  stock does. Tiled atomic copies refresh their shadows. Descriptor-heap
+  locks follow one order, which removes a queue/descriptor deadlock.
+- **Nodes and queues.** A nonzero single-node `NodeMask` is accepted. Any
+  pipeline may be bound on any command list type; stock does not reject a
+  PSO by queue type.
+- **Root signatures.** Descriptor-table ranges of different classes may
+  overlap, and amplification and mesh stages honor their deny-root-access
+  flags.
+- **Copies.** Partial copies between multisample textures (ProgrammableMSAA)
+  copy the requested region only.
+- **Shaders.** Several Linearize fixes:
+  - Nested-cycle mask phis survive until the enclosing cycle has narrowed
+    them.
+  - Loops containing volatile or atomic accesses keep their guard.
+  - Patch-constant conditions built from loads stay uniform.
+  - A single-invocation patch-constant function keeps its uniform CFG
+    instead of being linearized. Flattening it computed an inner loop's
+    masks from `true` rather than from the enclosing switch case, so
+    ray-query atomics ran for unselected cases (`RayQuery` `SkipFlags`).
+
+  A noreturn any-hit shader returns after lowering.
+- **Memory budget.** The automatic device budget is half of physical memory,
+  so large copies and overlapping-resource tests fit, as they do on stock.
+- **Ray tracing.** Acceleration-structure builds read only position bytes,
+  so packed XYZ vertices of four-component formats are accepted.
+- **Mask-less image queries.** `QueryLevels`, `QuerySamples` and the other
+  mask-less image queries carry their flattened region's live mask as a
+  `feme.divergence.mask` bundle. SIMDize validates their descriptor only for
+  the lanes that reach them. GBV guards a destroyed `Texture2DMS`'s
+  `GetDimensions` with a branch; the query used to be validated for every
+  lane and removed the device (`DebugLayerScenarios`
+  `NonResourceStateValidation`).
+
+One failure is environmental:
+`MeshShaders2::GenericProgramRayQueryMeshWithAmplification`. The test builds
+its acceleration structure on the hardware device, and that build crashes
+inside the NVIDIA user-mode driver (`nvwgf2umx.dll`) before WARP or FeMe runs.
+Stock WARP crashes the same way, and also fails the other three RayQuery
+mesh tests on this host.
+
+The final full run has 2455 tests: 2148 passed, 198 skipped, 99 failed and
+10 blocked. Nine failures are FeMe-only. In isolation, four of them pass
+(`CrossAdapterResource::CopyStdSwizzle2D` sets 6 and 7,
+`ResourceBindingAdditional::RelaxedCasting` and
+`TimingData::BundleMarkersDisabled`); they fail only under full-suite load.
+Besides the mesh test above, whose crash also drops that class's `LeakTest`,
+the remaining ones are accepted deviations:
+
+- **`LatestUMDVersions::ConsistentWDDM2_4Support` and `2_7Support`.** Both
+  create a D3D11 device on the adapter, and FeMe has no native D3D11 DDI,
+  which is a separate scope decision.
+- **`TimingData::TimestampRange`.** Stock WARP writes per-call timestamps into
+  DXGK history buffers and submits them to the kernel with
+  `pfnSubmitCommandCb` or `pfnSubmitHistorySequenceCb`; dxgkrnl then emits the
+  history-buffer ETW events that the test requires. FeMe executes command
+  lists in user mode and never submits DMA buffers, so no such events exist.
+  Stock fails four of the other history-buffer tests on this host as well.
+
+`WorkGraphs::RootSig` sets 0 and 1 also fail on FeMe, but stock WARP crashes
+the test host there, so they have no stock baseline.
+
 ### W2 worker job-bounded memory (routing A)
 
 Under compiler routing decision A, the worker's job limit bounds the worker's
@@ -5020,7 +5093,7 @@ mismatch exception are unchanged.
 Implementation 2c3c0fff4210 begins the selected conservative residency
 contract. The UMD initializes one stable process-wide memory cap, with
 `FEME_WARP_MEMORY_BUDGET_BYTES` selecting a positive decimal override or
-`auto`/unset selecting `min(1 GiB, physical RAM / 16)`. Atomic reservations
+`auto`/unset selecting `physical RAM / 2` (originally `min(1 GiB, physical RAM / 16)`; raised to match stock WARP's advertised shared segment during HLK reconciliation). Atomic reservations
 cover KMD backing/private layout storage, resource/transition metadata,
 descriptor slots and retained query slots. Aliases do not duplicate backing
 charges; eviction and failed deallocation do not return backing allowance.
@@ -5258,7 +5331,7 @@ or repeated error-substitution experiment is made.
 | Native resource-layout construction | Satisfied by profile230: fixed inline geometry replaces pre-admission vectors, its actual resource private size is charged once, and eight calibrated native sizing probes allocate no heap storage. Other compiler/LLVM/ORC construction remains separate. |
 | Compiler construction admission | Resolved by routing decision A ([default service compiler routing](#w2-default-service-compiler-routing)): compiler construction runs in the persistent job-limited worker, whose job limit bounds it, and the parent charges transport and results. Historical evidence: profile242 directly observes allocations before the first compiler admission callback: warmed simple DXIL585 requests/152444 bytes, buffer DXIL940/203380, including when that first callback denies all allowance. The calibrated observer forwards four direct compiler CRT imports unchanged and restores them; cumulative requested bytes are not retained/peak/total memory. Implement a genuinely fallible lifetime-tracked compiler allocation boundary, including parser/MLIR/LLVM/ORC bookkeeping and retained JIT metadata, or explicitly design equivalent isolation/transport. Current mapped JIT leases do not cover these allocations. An early token charge, guessed multiplier, memory/thread-scaled cap or more sampler tests does not close this gate. This is a concrete current counterexample, not a universal impossibility claim or an approved exclusion. |
 | Native submission ownership | Profile231 pre-admits immutable original-chain owners and compatible-queue cells at Close/queue creation. Execute retains them without cloning or new quota requests. Focused native denial/rollback/duplicate/reset controls and independent public owned/reference atomic trace controls cover this slice. Profile232 additionally requires actual public owner-Close/cell-creation quota denial, health/null-output checks, allocator/queue recovery and changed guarded replay on both compatible queues. Remaining execution/compiler infrastructure is not inferred. |
-| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile228 pre-admits physical CPU dispatch heaps and optional runtime range tables, using checked borrowed preparation instead of native execution-time vectors. Profile227 eliminates unused UMD fence private storage while preserving runtime/KMD synchronization and paired liveness validation. Profile226 pre-admits compiler-side dispatch arrays through bridge24 with pipeline-pinned synchronized reuse. Profile225 pre-admits shared native frontend workspaces and preserves live descriptor refresh. Profile224 pre-admits pipeline-owned groupshared workspace; profile223 removes full native decoded BC images/block caches. Root/binding/extent/sampler/clear payload and timestamp/barrier recording admission retain clean public Close OOM and allocator/new-list recovery. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Profile231 removes native submission snapshots as described above. Finish LLVM/ORC bookkeeping, construction scratch and other execution/cache/worker infrastructure. The required gate demands eleven actual quota phases: queue stack, mapped JIT, reflection, control block, query recording, barrier recording, root snapshots, pipeline groupshared, frontend workspace, compiler arrays and CPU heaps, plus successful runtime-owned fence operations at the metadata limit. Other shader/stage/payload boundaries are not inferred. The earlier device-callback recording failure does not invalidate the verified list-local path; historical fence creation/sizing OOM removals are not clean admission evidence. No global pressure/priority-ordering claim or shared-host pressure tests. |
+| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `physical RAM / 2` (the advertised shared segment), an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile228 pre-admits physical CPU dispatch heaps and optional runtime range tables, using checked borrowed preparation instead of native execution-time vectors. Profile227 eliminates unused UMD fence private storage while preserving runtime/KMD synchronization and paired liveness validation. Profile226 pre-admits compiler-side dispatch arrays through bridge24 with pipeline-pinned synchronized reuse. Profile225 pre-admits shared native frontend workspaces and preserves live descriptor refresh. Profile224 pre-admits pipeline-owned groupshared workspace; profile223 removes full native decoded BC images/block caches. Root/binding/extent/sampler/clear payload and timestamp/barrier recording admission retain clean public Close OOM and allocator/new-list recovery. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Profile231 removes native submission snapshots as described above. Finish LLVM/ORC bookkeeping, construction scratch and other execution/cache/worker infrastructure. The required gate demands eleven actual quota phases: queue stack, mapped JIT, reflection, control block, query recording, barrier recording, root snapshots, pipeline groupshared, frontend workspace, compiler arrays and CPU heaps, plus successful runtime-owned fence operations at the metadata limit. Other shader/stage/payload boundaries are not inferred. The earlier device-callback recording failure does not invalidate the verified list-local path; historical fence creation/sizing OOM removals are not clean admission evidence. No global pressure/priority-ordering claim or shared-host pressure tests. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 
 Checkpoint243 subsequently fixes the separate late shared-control-block charge:

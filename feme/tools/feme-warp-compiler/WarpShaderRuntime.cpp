@@ -3327,7 +3327,11 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
        Desc->BlendFactor[3]},
       /*PrimitiveRestartEnable=*/false, /*SampleShadingEnable=*/false,
       /*AlphaToOneEnable=*/false, Object.AlphaToCoverage);
-  Graphics.setSampleMask(Object.SampleMask);
+  // Like stock, UAV-only rendering at one sample, with no depth format, forced
+  // sample count or coarse shading, covers its sample regardless of the mask.
+  bool UAVOnly = !HasTarget && !Object.DepthFormat && Object.SampleCount == 1 &&
+                 !Object.ForcedSampleCount && !Desc->ShadingRate;
+  Graphics.setSampleMask(UAVOnly ? 1u : Object.SampleMask);
   // D3D's SV_Target1 is the second source of dual-source blending.
   Graphics.setDualSourceAtLocationOne(true);
   Graphics.setTruncateSmallFloats(true);
@@ -3488,21 +3492,6 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
       return Result;
     Draw.FragmentResources = &PixelResources;
   }
-  // Inline ray queries in any graphics stage resolve acceleration structures
-  // through the UMD; every stage's descriptor carries the same resolver.
-  const FeMeWarpRTResolver *RTResolver = nullptr;
-  for (const FeMeWarpDispatchDesc *Bindings :
-       {FirstBindings, Desc->AmplificationBindings, Desc->PixelBindings})
-    if (Bindings && Bindings->RayResolver && !RTResolver)
-      RTResolver = Bindings->RayResolver;
-  feme::warp::BridgeResolver RayResolver(RTResolver);
-  feme::raytracing::RayQueryContext RayQueries(
-      &RayResolver, Object.AllowPreSM69OpacityMicromaps);
-  if (RTResolver) {
-    Draw.Resources.RayContext = RayQueries.get();
-    AmplificationResources.RayContext = RayQueries.get();
-    PixelResources.RayContext = RayQueries.get();
-  }
   if (Object.Geometry) {
     if (auto Result = prepareStageBindings(
             Object.Geometry->Stage->getResourceInfo(),
@@ -3534,6 +3523,23 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
       Stage.Target = &Stage.Resources;
     }
   }
+  // Inline ray queries in any graphics stage resolve acceleration structures
+  // through the UMD; every stage's descriptor carries the same resolver.
+  const FeMeWarpRTResolver *RTResolver = nullptr;
+  for (const FeMeWarpDispatchDesc *Bindings :
+       {FirstBindings, Desc->AmplificationBindings, Desc->PixelBindings,
+        Desc->GeometryBindings, Desc->HullBindings,
+        Desc->HullPatchConstantBindings, Desc->DomainBindings})
+    if (Bindings && Bindings->RayResolver && !RTResolver)
+      RTResolver = Bindings->RayResolver;
+  feme::warp::BridgeResolver RayResolver(RTResolver);
+  feme::raytracing::RayQueryContext RayQueries(
+      &RayResolver, Object.AllowPreSM69OpacityMicromaps);
+  if (RTResolver)
+    for (auto *Resources : {&Draw.Resources, &AmplificationResources,
+                            &PixelResources, &GeometryResources, &HullResources,
+                            &PatchConstantResources, &DomainResources})
+      Resources->RayContext = RayQueries.get();
   PreparedDraw::D3DStreamOutputState StreamOutput;
   std::array<PreparedDraw::D3DStreamOutputCounters, 4> StreamOutputCounters{};
   if (Object.HasStreamOutput) {
@@ -3701,7 +3707,10 @@ FeMeWarpValidateNormalizedComputeRoot(void *Shader,
       : Stage == feme::ShaderStage::Hull ? llvm::dxbc::ShaderVisibility::Hull
       : Stage == feme::ShaderStage::Domain
           ? llvm::dxbc::ShaderVisibility::Domain
-          : llvm::dxbc::ShaderVisibility::All);
+      : Stage == feme::ShaderStage::Amplification
+          ? llvm::dxbc::ShaderVisibility::Amplification
+      : Stage == feme::ShaderStage::Mesh ? llvm::dxbc::ShaderVisibility::Mesh
+                                         : llvm::dxbc::ShaderVisibility::All);
 }
 
 std::int32_t FeMeWarpRetainComputePipeline(void *Pipeline, void **Retained) {

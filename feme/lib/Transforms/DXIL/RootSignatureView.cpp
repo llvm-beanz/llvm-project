@@ -221,10 +221,6 @@ RootSignatureViewFailure RootSignatureView::parse(ArrayRef<uint8_t> Bytes,
           if ((Other.Class == ResourceClass::Sampler) !=
               (B.Class == ResourceClass::Sampler))
             return {"sampler and resource ranges share a table"};
-          if (Other.Class != B.Class &&
-              overlaps(B.TableOffset, endOffset(B), Other.TableOffset,
-                       endOffset(Other)))
-            return {"descriptor table offsets overlap"};
         }
       }
     }

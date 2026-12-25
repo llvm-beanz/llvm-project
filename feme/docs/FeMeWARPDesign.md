@@ -3302,13 +3302,17 @@ per device. Compute the automatic budget once, before the first device admits
 storage, and keep the selected cap fixed for the process lifetime:
 
 ```text
-automatic_budget_bytes = min(1 GiB, total_physical_memory_bytes / 16)
+automatic_budget_bytes = total_physical_memory_bytes / 2
 ```
 
-GiB and MiB use binary units. The automatic allowance is 512 MiB on an 8 GiB
-machine and 1 GiB on machines with 16 GiB or more. These are conservative
-development defaults, not measured safe thresholds or a physical-memory
-reservation.
+GiB and MiB use binary units. The automatic allowance matches the shared
+system segment the WDDM runtime reports for the WARP adapter (half of physical
+memory), so FeMe admits the allocations that conformance tests size from the
+reported `SharedSystemMemory`. Stock WARP applies no cap of its own. The
+earlier `min(1 GiB, physical / 16)` development default denied stock-passing
+HLK allocations (LargeResourceCopyTest's 2 GiB upload buffer and
+OverlappingResourcesTest's 1 GiB heap). The allowance is not a measured safe
+threshold or a physical-memory reservation.
 
 | Policy setting | Selected behavior |
 |---|---|
@@ -3726,6 +3730,10 @@ command counts. The adapter must:
   proved safe.
 - Convert asynchronous failures into device removal without deadlocking queues
   or host fence waits.
+- Acquire device locks in one order: the CPU-pageable registry, then the
+  resource list, then the descriptor lock. Queue workers resolve descriptors
+  while holding the resource list, so descriptor-lock holders never take the
+  other two.
 - Route diagnostics through the D3D12 debug layer, DRED, or an explicit test
   callback; reusable libraries never print or mutate global diagnostic state.
   The debug layer and DRED are runtime components above the driver, so they are
@@ -4462,7 +4470,11 @@ Finite and runtime table slots compare the live SRV/UAV view format against
 that class before metadata preparation. The native classifier reuses supported
 texture-view format admission, rejecting unknown/typeless formats rather than
 defaulting them to float. Raw/structured buffers keep independent kind/stride
-rules. Dormant component mismatches retain errors without rejecting dispatch;
+rules. Like stock WARP, a typed UAV declaration over a raw or structured view
+(counter included) addresses the view as 32-bit elements of the declared
+uint/sint/float class instead of failing; typed SRV declarations over
+non-typed views still fail. Dormant component mismatches retain errors
+without rejecting dispatch;
 active mismatches fail before reads, including otherwise valid null views.
 Original-DXIL `Buffer<uint>` runtime arrays execute actual allocation inputs,
 live rebinding, an independent raw sentinel, zero extents, partial failure and

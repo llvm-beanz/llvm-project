@@ -206,6 +206,10 @@ public:
                       WarpCastableFormats *Castable = nullptr);
   /// The bytes of an owned resource's storage.
   HRESULT storageBytes(D3D12DDI_HRESOURCE Resource, UINT64 &Bytes);
+  /// The bytes from Address, within a live buffer, to the end of its heap's
+  /// memory. Stock WARP reads some inputs through the raw GPUVA mapping, so
+  /// they may run past the buffer's logical width into its heap.
+  HRESULT heapExtent(UINT64 Address, UINT64 &Bytes);
   /// Check nonempty byte ranges against owned buffer or texture subresources.
   HRESULT validateBarrierRange(D3D12DDI_HRESOURCE Resource, UINT Subresource,
                                const D3D12DDI_RANGE &Range);
@@ -247,6 +251,10 @@ public:
   /// Write tiled shadows back to their mapped tiles, then reload every
   /// shadow, so commands after a barrier observe aliased tile memory.
   void synchronizeTiled();
+  /// Reload a tiled resource's shadow from tiles the CPU or another device
+  /// may write during the batch. Pending shadow writes must already be
+  /// flushed.
+  void acquireTiled(D3D12DDI_HRESOURCE Resource);
   /// CopyTiles between a tiled resource's tile memory and a buffer.
   HRESULT copyTiles(D3D12DDI_HRESOURCE Resource,
                     const D3D12DDI_TILED_RESOURCE_COORDINATE &Start,
@@ -272,6 +280,14 @@ HRESULT getWarpBufferAddress(WarpDeviceState *Owner, UINT64 Address,
 HRESULT getWarpPresentAllocation(WarpDeviceState *Owner,
                                  D3D12DDI_HRESOURCE Resource, UINT Subresource,
                                  D3DKMT_HANDLE &Allocation);
+/// Allocate and persistently lock a page-rounded raw KMD allocation into
+/// \p Registration, like stock WARP's query and shader-visible descriptor
+/// heaps. Returns E_NOINTERFACE when the device has no allocation callbacks.
+HRESULT allocateWarpRawMemory(WarpDeviceState *Owner, UINT64 Size,
+                              WarpCpuPageableRegistration &Registration);
+/// Unlock and free an allocation from allocateWarpRawMemory, if any.
+void releaseWarpRawMemory(WarpDeviceState *Owner,
+                          WarpCpuPageableRegistration &Registration);
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 /// Validate a CopyTiles command when it is recorded.
 HRESULT validateWarpTileCopy(WarpDeviceState *Owner,
